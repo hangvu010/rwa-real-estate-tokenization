@@ -1,0 +1,78 @@
+@import "tailwindcss";
+
+:root {
+  --bg: #f3efe6;
+  --ink: #1c2a24;
+  --muted: #5c6b63;
+  --panel: #fffaf2;
+  --line: #d5cbb8;
+  --accent: #1f6b4a;
+  --accent-soft: #d9ebe1;
+  --warn: #8a4b1f;
+}
+
+@theme inline {
+  --color-background: var(--bg);
+  --color-foreground: var(--ink);
+  --font-sans: var(--font-source);
+  --font-display: var(--font-fraunces);
+}
+
+body {
+  background:
+    radial-gradient(circle at 10% 0%, #e7f0e6 0%, transparent 40%),
+    radial-gradient(circle at 90% 10%, #efe4d2 0%, transparent 35%),
+    var(--bg);
+  color: var(--ink);
+  min-height: 100vh;
+}
+
+.panel {
+  background: color-mix(in srgb, var(--panel) 92%, white);
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  border-radius: 0.7rem;
+  padding: 0.65rem 1rem;
+  font-weight: 600;
+  background: var(--accent);
+  color: white;
+  transition: transform 160ms ease, opacity 160ms ease;
+}
+
+.btn:hover {
+  transform: translateY(-1px);
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  transform: none;
+}
+
+.btn-ghost {
+  background: transparent;
+  color: var(--ink);
+  border: 1px solid var(--line);
+}
+
+.input {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 0.7rem;
+  background: white;
+  padding: 0.65rem 0.8rem;
+  color: var(--ink);
+}
+
+.label {
+  display: block;
+  font-size: 0.85rem;
+  color: var(--muted);
+  margin-bottom: 0.35rem;
+}

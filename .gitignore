@@ -1,0 +1,18 @@
+.env
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+node_modules/
+.next/
+# forge build outs (ABI copies kept in contracts/abi/)
+contracts/out/
+contracts/cache/
+contracts/broadcast/
+*.db
+*.sqlite
+backend/data/
+deployments/local.json
+scripts/.run/
+.DS_Store
+frontend/.env.local

@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.24;
+
+import {AccessControl} from "@openzeppelin/contracts/access/AccessControl.sol";
+import {AssetToken} from "./AssetToken.sol";
+import {IdentityRegistry} from "./IdentityRegistry.sol";
+
+/// @title AssetFactory — deploys one AssetToken per real-estate listing
+contract AssetFactory is AccessControl {
+    bytes32 public constant ISSUER_ROLE = keccak256("ISSUER_ROLE");
+
+    IdentityRegistry public immutable identityRegistry;
+    address public immutable admin;
+    address public immutable compliance;
+
+    address[] public allAssets;
+
+    event AssetCreated(
+        address indexed token,
+        address indexed issuer,
+        string name,
+        string symbol,
+        string metadataURI
+    );
+
+    constructor(address admin_, address issuer, address compliance_, address identityRegistry_) {
+        require(admin_ != address(0) && issuer != address(0) && compliance_ != address(0), "role=0");
+        require(identityRegistry_ != address(0), "registry=0");
+
+        admin = admin_;
+        compliance = compliance_;
+        identityRegistry = IdentityRegistry(identityRegistry_);
+
+        _grantRole(DEFAULT_ADMIN_ROLE, admin_);
+        _grantRole(ISSUER_ROLE, issuer);
+    }
+
+    function createAsset(string calldata name, string calldata symbol, string calldata metadataURI)
+        external
+        onlyRole(ISSUER_ROLE)
+        returns (address token)
+    {
+        AssetToken t = new AssetToken(
+            name, symbol, admin, msg.sender, compliance, address(identityRegistry), metadataURI
+        );
+        token = address(t);
+        allAssets.push(token);
+        emit AssetCreated(token, msg.sender, name, symbol, metadataURI);
+    }
+
+    function assetCount() external view returns (uint256) {
+        return allAssets.length;
+    }
+}
