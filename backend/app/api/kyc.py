@@ -82,7 +82,7 @@ def my_kyc(user: User = Depends(get_current_user), db: Session = Depends(get_db)
 @router.post("/{kyc_id}/approve")
 def approve_kyc(
     kyc_id: int,
-    reviewer: User = Depends(require_role("compliance")),
+    reviewer: User = Depends(require_role("compliance", "admin")),
     db: Session = Depends(get_db),
 ):
     app = db.get(KycApplication, kyc_id)
@@ -115,7 +115,7 @@ def approve_kyc(
 @router.post("/{kyc_id}/reject")
 def reject_kyc(
     kyc_id: int,
-    reviewer: User = Depends(require_role("compliance")),
+    reviewer: User = Depends(require_role("compliance", "admin")),
     db: Session = Depends(get_db),
 ):
     app = db.get(KycApplication, kyc_id)

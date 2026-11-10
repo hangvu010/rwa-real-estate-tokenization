@@ -2,9 +2,9 @@
 
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { api } from "@/lib/api";
+import { formatUnits, parseUnits } from "ethers";
+import { api, type LabUser } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { ANVIL_RPC, readTokenBalance } from "@/lib/chain";
 
 type Asset = {
   id: number;
@@ -18,12 +18,28 @@ type Asset = {
   create_tx_hash?: string;
 };
 
+const TOKEN_DECIMALS = 18;
+
+function toRawAmount(human: string): string {
+  return parseUnits(human.trim() || "0", TOKEN_DECIMALS).toString();
+}
+
+function formatBalance(raw: string, symbol: string): string {
+  try {
+    return `${formatUnits(BigInt(raw), TOKEN_DECIMALS)} ${symbol}`;
+  } catch {
+    return `${raw} (raw)`;
+  }
+}
+
 export default function DashboardPage() {
   const { user, loading, logout } = useAuth();
   const router = useRouter();
   const [assets, setAssets] = useState<Asset[]>([]);
+  const [accounts, setAccounts] = useState<LabUser[]>([]);
   const [msg, setMsg] = useState("");
-  const [balances, setBalances] = useState<Record<string, string>>({});
+  const [myBalances, setMyBalances] = useState<Record<number, string>>({});
+  const [lookupBalance, setLookupBalance] = useState("");
   const [pending, setPending] = useState<
     {
       id: number;
@@ -35,28 +51,36 @@ export default function DashboardPage() {
   >([]);
   const [myKyc, setMyKyc] = useState<{ id: number; status: string; tx_hash?: string }[]>([]);
 
+  const canApproveKyc = user?.role_label === "compliance" || user?.role_label === "admin";
+  const canMint = user?.role_label === "issuer";
+  const canTransfer =
+    user?.role_label === "issuer" ||
+    user?.role_label === "investor" ||
+    user?.role_label === "admin";
+
   const reload = useCallback(async () => {
     if (!user) return;
-    const list = await api.listAssets();
+    const [list, labs] = await Promise.all([api.listAssets(), api.accounts()]);
     setAssets(list);
-    if (user.role_label === "compliance" || user.role_label === "admin") {
+    setAccounts(labs);
+    if (canApproveKyc) {
       setPending(await api.pendingKyc());
     }
     if (user.role_label === "investor") {
       setMyKyc(await api.myKyc());
     }
-    const next: Record<string, string> = {};
+    const next: Record<number, string> = {};
     for (const a of list) {
       if (!a.token_address) continue;
       try {
-        const bal = await readTokenBalance(a.token_address, user.address);
-        next[a.token_address] = `${bal.balance} ${bal.symbol}`;
+        const bal = await api.balance(a.id, user.address);
+        next[a.id] = formatBalance(bal.balance, a.symbol);
       } catch {
-        next[a.token_address] = "—";
+        next[a.id] = "—";
       }
     }
-    setBalances(next);
-  }, [user]);
+    setMyBalances(next);
+  }, [user, canApproveKyc]);
 
   useEffect(() => {
     if (!loading && !user) router.replace("/login");
@@ -73,6 +97,8 @@ export default function DashboardPage() {
       </main>
     );
   }
+
+  const tokenAssets = assets.filter((a) => a.token_address);
 
   async function onSubmitKyc(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -125,6 +151,64 @@ export default function DashboardPage() {
     }
   }
 
+  async function onMint(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const fd = new FormData(form);
+    const assetId = Number(fd.get("asset_id"));
+    const to = String(fd.get("to") || "");
+    const amountHuman = String(fd.get("amount") || "");
+    setMsg("");
+    try {
+      const res = await api.mint(assetId, { to, amount: toRawAmount(amountHuman) });
+      setMsg(`Minted ${amountHuman} → ${res.to} · tx ${res.tx_hash}`);
+      form?.reset();
+      await reload();
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : "Mint failed");
+    }
+  }
+
+  async function onLookupBalance(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const fd = new FormData(form);
+    const assetId = Number(fd.get("asset_id"));
+    const address = String(fd.get("address") || "");
+    const asset = assets.find((a) => a.id === assetId);
+    setMsg("");
+    setLookupBalance("");
+    try {
+      const res = await api.balance(assetId, address);
+      setLookupBalance(
+        `${asset?.title ?? `Asset #${assetId}`} · ${address}: ${formatBalance(
+          res.balance,
+          asset?.symbol ?? ""
+        )}`
+      );
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : "Balance lookup failed");
+    }
+  }
+
+  async function onTransfer(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const fd = new FormData(form);
+    const assetId = Number(fd.get("asset_id"));
+    const to = String(fd.get("to") || "");
+    const amountHuman = String(fd.get("amount") || "");
+    setMsg("");
+    try {
+      const res = await api.transfer(assetId, { to, amount: toRawAmount(amountHuman) });
+      setMsg(`Transferred ${amountHuman} → ${res.to} · tx ${res.tx_hash}`);
+      form?.reset();
+      await reload();
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : "Transfer failed");
+    }
+  }
+
   return (
     <main className="mx-auto max-w-5xl space-y-8 px-6 py-10">
       <header className="flex flex-wrap items-end justify-between gap-4">
@@ -136,7 +220,9 @@ export default function DashboardPage() {
           <p className="text-sm text-[var(--muted)]">
             {user.role_label} · <span className="font-mono">{user.address}</span>
           </p>
-          <p className="mt-1 text-xs text-[var(--muted)]">RPC đọc: {ANVIL_RPC} (ethers JsonRpcProvider)</p>
+          <p className="mt-1 text-xs text-[var(--muted)]">
+            Balance/mint/transfer qua API (server-side signing) · mật khẩu lab
+          </p>
         </div>
         <button
           className="btn btn-ghost"
@@ -186,13 +272,16 @@ export default function DashboardPage() {
         </section>
       )}
 
-      {user.role_label === "compliance" && (
+      {canApproveKyc && (
         <section className="panel space-y-4 p-6">
           <h2 className="text-xl font-semibold">Duyệt KYC → whitelist on-chain</h2>
           {pending.length === 0 && <p className="text-sm text-[var(--muted)]">Không có hồ sơ chờ.</p>}
           <div className="space-y-3">
             {pending.map((p) => (
-              <div key={p.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--line)] bg-white px-4 py-3">
+              <div
+                key={p.id}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--line)] bg-white px-4 py-3"
+              >
                 <div>
                   <div className="font-medium">
                     #{p.id} {p.full_name}
@@ -210,7 +299,7 @@ export default function DashboardPage() {
         </section>
       )}
 
-      {user.role_label === "issuer" && (
+      {canMint && (
         <section className="panel space-y-4 p-6">
           <h2 className="text-xl font-semibold">Đăng ký BĐS → createAsset</h2>
           <form className="grid gap-3 sm:grid-cols-2" onSubmit={onCreateAsset}>
@@ -245,8 +334,149 @@ export default function DashboardPage() {
         </section>
       )}
 
+      {canMint && (
+        <section className="panel space-y-4 p-6">
+          <h2 className="text-xl font-semibold">Mint token</h2>
+          <p className="text-sm text-[var(--muted)]">
+            Người nhận phải đã được compliance whitelist (KYC). Số lượng tính theo đơn vị token (18
+            decimals).
+          </p>
+          {tokenAssets.length === 0 ? (
+            <p className="text-sm text-[var(--muted)]">Chưa có AssetToken — tạo asset trước.</p>
+          ) : (
+            <form className="grid gap-3 sm:grid-cols-2" onSubmit={onMint}>
+              <div className="sm:col-span-2">
+                <label className="label">Asset</label>
+                <select className="input" name="asset_id" required defaultValue="">
+                  <option value="" disabled>
+                    Chọn asset
+                  </option>
+                  {tokenAssets.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      #{a.id} {a.title} ({a.symbol})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="label">Mint tới ví lab</label>
+                <select className="input" name="to" required defaultValue="">
+                  <option value="" disabled>
+                    Chọn địa chỉ
+                  </option>
+                  {accounts.map((a) => (
+                    <option key={a.id} value={a.address}>
+                      {a.display_name} · {a.username}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="label">Số lượng</label>
+                <input className="input" name="amount" required placeholder="1000" inputMode="decimal" />
+              </div>
+              <button className="btn sm:col-span-2 sm:w-fit" type="submit">
+                Mint
+              </button>
+            </form>
+          )}
+        </section>
+      )}
+
       <section className="panel space-y-4 p-6">
-        <h2 className="text-xl font-semibold">Danh sách BĐS / token</h2>
+        <h2 className="text-xl font-semibold">Xem số dư token</h2>
+        <p className="text-sm text-[var(--muted)]">
+          Chọn asset + ví lab để đọc số dư on-chain qua API.
+        </p>
+        {tokenAssets.length === 0 ? (
+          <p className="text-sm text-[var(--muted)]">Chưa có token để tra cứu.</p>
+        ) : (
+          <form className="grid gap-3 sm:grid-cols-2" onSubmit={onLookupBalance}>
+            <div>
+              <label className="label">Asset</label>
+              <select className="input" name="asset_id" required defaultValue={tokenAssets[0]?.id}>
+                {tokenAssets.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    #{a.id} {a.title} ({a.symbol})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="label">Ví lab</label>
+              <select className="input" name="address" required defaultValue={user.address}>
+                {accounts.map((a) => (
+                  <option key={a.id} value={a.address}>
+                    {a.display_name} · {a.username}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <button className="btn sm:col-span-2 sm:w-fit" type="submit">
+              Tra cứu số dư
+            </button>
+          </form>
+        )}
+        {lookupBalance && (
+          <p className="rounded-xl border border-[var(--line)] bg-white px-4 py-3 font-mono text-sm">
+            {lookupBalance}
+          </p>
+        )}
+      </section>
+
+      {canTransfer && (
+        <section className="panel space-y-4 p-6">
+          <h2 className="text-xl font-semibold">Transfer giữa ví lab</h2>
+          <p className="text-sm text-[var(--muted)]">
+            Ký server-side bằng key của bạn. Cả người gửi và người nhận phải đã whitelist KYC.
+          </p>
+          {tokenAssets.length === 0 ? (
+            <p className="text-sm text-[var(--muted)]">Chưa có token để transfer.</p>
+          ) : (
+            <form className="grid gap-3 sm:grid-cols-2" onSubmit={onTransfer}>
+              <div className="sm:col-span-2">
+                <label className="label">Asset</label>
+                <select className="input" name="asset_id" required defaultValue="">
+                  <option value="" disabled>
+                    Chọn asset
+                  </option>
+                  {tokenAssets.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      #{a.id} {a.title} ({a.symbol}) · số dư của bạn:{" "}
+                      {myBalances[a.id] ?? "…"}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="label">Người nhận (ví lab)</label>
+                <select className="input" name="to" required defaultValue="">
+                  <option value="" disabled>
+                    Chọn địa chỉ
+                  </option>
+                  {accounts
+                    .filter((a) => a.address.toLowerCase() !== user.address.toLowerCase())
+                    .map((a) => (
+                      <option key={a.id} value={a.address}>
+                        {a.display_name} · {a.username}
+                      </option>
+                    ))}
+                </select>
+              </div>
+              <div>
+                <label className="label">Số lượng</label>
+                <input className="input" name="amount" required placeholder="10" inputMode="decimal" />
+              </div>
+              <button className="btn sm:col-span-2 sm:w-fit" type="submit">
+                Transfer
+              </button>
+            </form>
+          )}
+        </section>
+      )}
+
+      <section className="panel space-y-4 p-6">
+        <h2 className="text-xl font-semibold">Danh sách BĐS / token (chỉ xem)</h2>
         {assets.length === 0 && <p className="text-sm text-[var(--muted)]">Chưa có tài sản.</p>}
         <div className="space-y-3">
           {assets.map((a) => (
@@ -261,9 +491,7 @@ export default function DashboardPage() {
               {a.token_address && (
                 <div className="mt-2 space-y-1 font-mono text-xs">
                   <div>token: {a.token_address}</div>
-                  <div>
-                    số dư ví lab: {balances[a.token_address] ?? "đang đọc…"}
-                  </div>
+                  <div>số dư ví của bạn: {myBalances[a.id] ?? "đang đọc…"}</div>
                 </div>
               )}
             </article>

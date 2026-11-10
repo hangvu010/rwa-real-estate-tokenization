@@ -86,6 +86,26 @@ export const api = {
       "/assets",
       { method: "POST", body: JSON.stringify(body) }
     ),
+  balance: (assetId: number, address: string) =>
+    request<{ token_address: string; address: string; balance: string }>(
+      `/assets/${assetId}/balance/${address}`
+    ),
+  mint: (assetId: number, body: { to: string; amount: string }) =>
+    request<{ token_address: string; to: string; amount: string; tx_hash: string }>(
+      `/assets/${assetId}/mint`,
+      { method: "POST", body: JSON.stringify(body) }
+    ),
+  transfer: (assetId: number, body: { to: string; amount: string }) =>
+    request<{
+      token_address: string;
+      from: string;
+      to: string;
+      amount: string;
+      tx_hash: string;
+    }>(`/assets/${assetId}/transfer`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   chainStatus: () =>
     request<{ connected: boolean; block?: number; deployments: Record<string, unknown> }>(
       "/assets/chain/status"
