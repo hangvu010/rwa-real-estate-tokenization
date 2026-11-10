@@ -76,7 +76,8 @@ export default function DashboardPage() {
 
   async function onSubmitKyc(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const fd = new FormData(e.currentTarget);
+    const form = e.currentTarget;
+    const fd = new FormData(form);
     setMsg("");
     try {
       const res = await api.submitKyc({
@@ -85,7 +86,7 @@ export default function DashboardPage() {
         note: String(fd.get("note") || ""),
       });
       setMsg(`KYC submitted #${res.id}`);
-      e.currentTarget.reset();
+      form?.reset();
       await reload();
     } catch (err) {
       setMsg(err instanceof Error ? err.message : "KYC failed");
@@ -105,7 +106,8 @@ export default function DashboardPage() {
 
   async function onCreateAsset(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const fd = new FormData(e.currentTarget);
+    const form = e.currentTarget;
+    const fd = new FormData(form);
     setMsg("");
     try {
       const res = await api.createAsset({
@@ -116,7 +118,7 @@ export default function DashboardPage() {
         symbol: String(fd.get("symbol") || ""),
       });
       setMsg(`AssetToken ${res.token_address} · tx ${res.tx_hash}`);
-      e.currentTarget.reset();
+      form?.reset();
       await reload();
     } catch (err) {
       setMsg(err instanceof Error ? err.message : "Create asset failed");
