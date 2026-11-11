@@ -14,5 +14,7 @@ contracts/broadcast/
 backend/data/
 deployments/local.json
 scripts/.run/
+# Anvil chain dump (--state). Also covered by scripts/.run/; listed so it stays untracked.
+scripts/.run/anvil-state.json
 .DS_Store
 frontend/.env.local
