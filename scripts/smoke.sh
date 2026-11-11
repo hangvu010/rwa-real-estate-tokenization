@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Kiểm tra tối thiểu tuần 1: health + KYC + createAsset + mint + balance + transfer.
+# Kiểm tra tối thiểu tuần 1: health + lab whitelist + createAsset + mint-to-issuer + transfer.
 set -euo pipefail
 API="${API_URL:-http://127.0.0.1:8000}"
 
 python3 - <<PY
-import json, urllib.request, sys
+import json, urllib.request
 
 API = "${API}"
 
@@ -27,11 +27,27 @@ inv_a = login("investorA")
 inv_b = login("investorB")
 comp = login("compliance")
 iss_token = login("issuer")
-accounts = {u["username"]: u["address"] for u in call("GET", "/auth/accounts")}
-addr_a = accounts["investorA"]
-addr_b = accounts["investorB"]
+accounts = {u["username"]: u for u in call("GET", "/auth/accounts")}
+addr_issuer = accounts["issuer"]["address"]
+addr_a = accounts["investorA"]["address"]
+addr_b = accounts["investorB"]["address"]
+issuer_id = accounts["issuer"]["id"]
 
-print("==> KYC submit + approve (A and B)")
+print("==> lab-wallets (issuer must appear without KYC submit)")
+wallets = call("GET", "/kyc/lab-wallets", comp)
+by_user = {w["username"]: w for w in wallets}
+assert "issuer" in by_user, wallets
+assert by_user["issuer"]["role_label"] == "issuer"
+print("issuer row", by_user["issuer"])
+
+print("==> whitelist issuer (direct, no submit)")
+wl = call("POST", f"/kyc/whitelist/{issuer_id}", comp)
+print(wl)
+assert wl["verified"] is True
+wallets2 = call("GET", "/kyc/lab-wallets", comp)
+assert next(w for w in wallets2 if w["username"] == "issuer")["verified"] is True
+
+print("==> KYC submit + approve investors A and B")
 ka = call("POST", "/kyc/submit", inv_a, {"full_name": "Smoke A", "id_number": "S1", "note": "smoke"})
 kb = call("POST", "/kyc/submit", inv_b, {"full_name": "Smoke B", "id_number": "S2", "note": "smoke"})
 call("POST", f"/kyc/{ka['id']}/approve", comp)
@@ -55,24 +71,28 @@ aid = asset["id"]
 token = asset["token_address"]
 assert len(token) == 42, token
 
-print("==> mint 1000 to investorA")
+print("==> mint 1000 to issuer wallet")
 raw_1000 = str(1000 * 10**18)
-mint = call("POST", f"/assets/{aid}/mint", iss_token, {"to": addr_a, "amount": raw_1000})
+mint = call("POST", f"/assets/{aid}/mint", iss_token, {"to": addr_issuer, "amount": raw_1000})
 print(mint)
+bal_iss = call("GET", f"/assets/{aid}/balance/{addr_issuer}")
+assert bal_iss["balance"] == raw_1000, bal_iss
+print("issuer balance", bal_iss)
 
-print("==> balance")
-bal_a = call("GET", f"/assets/{aid}/balance/{addr_a}")
-assert bal_a["balance"] == raw_1000, bal_a
-print(bal_a)
-
-print("==> transfer 10 A -> B")
+print("==> transfer 10 issuer -> investorA")
 raw_10 = str(10 * 10**18)
-xfer = call("POST", f"/assets/{aid}/transfer", inv_a, {"to": addr_b, "amount": raw_10})
+xfer = call("POST", f"/assets/{aid}/transfer", iss_token, {"to": addr_a, "amount": raw_10})
 print(xfer)
-bal_a2 = call("GET", f"/assets/{aid}/balance/{addr_a}")
+bal_iss2 = call("GET", f"/assets/{aid}/balance/{addr_issuer}")
+bal_a = call("GET", f"/assets/{aid}/balance/{addr_a}")
+assert bal_iss2["balance"] == str(990 * 10**18), bal_iss2
+assert bal_a["balance"] == raw_10, bal_a
+
+print("==> transfer 5 A -> B")
+raw_5 = str(5 * 10**18)
+call("POST", f"/assets/{aid}/transfer", inv_a, {"to": addr_b, "amount": raw_5})
 bal_b = call("GET", f"/assets/{aid}/balance/{addr_b}")
-assert bal_a2["balance"] == str(990 * 10**18), bal_a2
-assert bal_b["balance"] == raw_10, bal_b
-print("balances", bal_a2["balance"], bal_b["balance"])
-print(f"OK week1: AssetToken {token} mint+balance+transfer")
+assert bal_b["balance"] == raw_5, bal_b
+
+print(f"OK week1: whitelist issuer + mint-to-issuer + transfer · AssetToken {token}")
 PY

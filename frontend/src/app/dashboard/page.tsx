@@ -49,6 +49,18 @@ export default function DashboardPage() {
       user: { id: number; username: string; address: string } | null;
     }[]
   >([]);
+  const [labWallets, setLabWallets] = useState<
+    {
+      id: number;
+      username: string;
+      display_name: string;
+      role_label: string;
+      address: string;
+      verified: boolean;
+      kyc_status: string | null;
+      pending_kyc_id: number | null;
+    }[]
+  >([]);
   const [myKyc, setMyKyc] = useState<{ id: number; status: string; tx_hash?: string }[]>([]);
 
   const canApproveKyc = user?.role_label === "compliance" || user?.role_label === "admin";
@@ -64,7 +76,9 @@ export default function DashboardPage() {
     setAssets(list);
     setAccounts(labs);
     if (canApproveKyc) {
-      setPending(await api.pendingKyc());
+      const [pendingRows, wallets] = await Promise.all([api.pendingKyc(), api.labWallets()]);
+      setPending(pendingRows);
+      setLabWallets(wallets);
     }
     if (user.role_label === "investor") {
       setMyKyc(await api.myKyc());
@@ -123,10 +137,25 @@ export default function DashboardPage() {
     setMsg("");
     try {
       const res = await api.approveKyc(id);
-      setMsg(`Whitelisted ${res.address} · tx ${res.tx_hash}`);
+      setMsg(`Whitelisted ${res.address} · tx ${res.tx_hash ?? "(already on-chain)"}`);
       await reload();
     } catch (err) {
       setMsg(err instanceof Error ? err.message : "Approve failed");
+    }
+  }
+
+  async function onWhitelistLabWallet(userId: number) {
+    setMsg("");
+    try {
+      const res = await api.whitelistLabWallet(userId);
+      setMsg(
+        res.already_whitelisted
+          ? `${res.username} already whitelisted · ${res.address}`
+          : `Whitelisted ${res.username} · ${res.address} · tx ${res.tx_hash}`
+      );
+      await reload();
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : "Whitelist failed");
     }
   }
 
@@ -274,7 +303,42 @@ export default function DashboardPage() {
 
       {canApproveKyc && (
         <section className="panel space-y-4 p-6">
-          <h2 className="text-xl font-semibold">Duyệt KYC → whitelist on-chain</h2>
+          <h2 className="text-xl font-semibold">Whitelist ví lab (on-chain)</h2>
+          <p className="text-sm text-[var(--muted)]">
+            Duyệt Issuer Lab / investor / admin trực tiếp — không cần issuer nộp KYC như investor.
+            Mint/transfer chỉ thành công khi địa chỉ đã verified.
+          </p>
+          <div className="space-y-3">
+            {labWallets.map((w) => (
+              <div
+                key={w.id}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--line)] bg-white px-4 py-3"
+              >
+                <div>
+                  <div className="font-medium">
+                    {w.display_name}{" "}
+                    <span className="text-sm font-normal text-[var(--muted)]">
+                      @{w.username} · {w.role_label}
+                    </span>
+                  </div>
+                  <div className="font-mono text-xs text-[var(--muted)]">{w.address}</div>
+                  <div className="mt-1 text-sm text-[var(--muted)]">
+                    on-chain: {w.verified ? "verified ✓" : "chưa whitelist"}
+                    {w.kyc_status ? ` · KYC ${w.kyc_status}` : " · chưa có hồ sơ KYC"}
+                  </div>
+                </div>
+                {w.verified ? (
+                  <span className="btn btn-ghost pointer-events-none opacity-70">Đã whitelist</span>
+                ) : (
+                  <button className="btn" onClick={() => onWhitelistLabWallet(w.id)}>
+                    Whitelist
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+
+          <h3 className="pt-2 text-lg font-semibold">Hồ sơ KYC investor chờ duyệt</h3>
           {pending.length === 0 && <p className="text-sm text-[var(--muted)]">Không có hồ sơ chờ.</p>}
           <div className="space-y-3">
             {pending.map((p) => (

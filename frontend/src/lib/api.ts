@@ -56,8 +56,30 @@ export const api = {
         user: { id: number; username: string; address: string } | null;
       }[]
     >("/kyc/pending"),
+  labWallets: () =>
+    request<
+      {
+        id: number;
+        username: string;
+        display_name: string;
+        role_label: string;
+        address: string;
+        verified: boolean;
+        kyc_status: string | null;
+        pending_kyc_id: number | null;
+      }[]
+    >("/kyc/lab-wallets"),
+  whitelistLabWallet: (userId: number) =>
+    request<{
+      user_id: number;
+      username: string;
+      address: string;
+      verified: boolean;
+      tx_hash: string | null;
+      already_whitelisted: boolean;
+    }>(`/kyc/whitelist/${userId}`, { method: "POST" }),
   approveKyc: (id: number) =>
-    request<{ id: number; status: string; tx_hash: string; address: string }>(
+    request<{ id: number; status: string; tx_hash: string | null; address: string }>(
       `/kyc/${id}/approve`,
       { method: "POST" }
     ),

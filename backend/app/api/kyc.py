@@ -79,6 +79,128 @@ def my_kyc(user: User = Depends(get_current_user), db: Session = Depends(get_db)
     ]
 
 
+def _on_chain_verified(address: str) -> bool:
+    registry = contract("IdentityRegistry")
+    return bool(registry.functions.isVerified(Web3.to_checksum_address(address)).call())
+
+
+def _whitelist_address(*, address: str, reviewer: User, db: Session, action: str = "addToWhitelist") -> str:
+    registry = contract("IdentityRegistry")
+    addr = Web3.to_checksum_address(address)
+    if registry.functions.isVerified(addr).call():
+        return ""  # already whitelisted; caller may treat as no-op
+    return send_role_tx(
+        role="compliance",
+        user_id=reviewer.id,
+        action=action,
+        contract_name="IdentityRegistry",
+        fn=registry.functions.addToWhitelist(addr),
+        db=db,
+    )
+
+
+@router.get("/lab-wallets")
+def list_lab_wallets(
+    _: User = Depends(require_role("compliance", "admin")),
+    db: Session = Depends(get_db),
+):
+    """All seeded lab wallets + on-chain whitelist status (issuer included, no submit required)."""
+    users = db.query(User).order_by(User.id).all()
+    out = []
+    for u in users:
+        latest = (
+            db.query(KycApplication)
+            .filter(KycApplication.user_id == u.id)
+            .order_by(KycApplication.id.desc())
+            .first()
+        )
+        pending = (
+            db.query(KycApplication)
+            .filter(KycApplication.user_id == u.id, KycApplication.status == "pending")
+            .order_by(KycApplication.id.desc())
+            .first()
+        )
+        try:
+            verified = _on_chain_verified(u.address)
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail=f"RPC/registry unavailable: {exc}") from exc
+        out.append(
+            {
+                "id": u.id,
+                "username": u.username,
+                "display_name": u.display_name,
+                "role_label": u.role_label,
+                "address": u.address,
+                "verified": verified,
+                "kyc_status": latest.status if latest else None,
+                "pending_kyc_id": pending.id if pending else None,
+            }
+        )
+    return out
+
+
+@router.post("/whitelist/{user_id}")
+def whitelist_lab_wallet(
+    user_id: int,
+    reviewer: User = Depends(require_role("compliance", "admin")),
+    db: Session = Depends(get_db),
+):
+    """Whitelist any lab wallet on-chain without a KYC submit (needed for Issuer Lab mint/transfer)."""
+    target = db.get(User, user_id)
+    if not target:
+        raise HTTPException(status_code=404, detail="Lab user not found")
+
+    addr = Web3.to_checksum_address(target.address)
+    if _on_chain_verified(addr):
+        return {
+            "user_id": target.id,
+            "username": target.username,
+            "address": addr,
+            "verified": True,
+            "tx_hash": None,
+            "already_whitelisted": True,
+        }
+
+    tx_hash = _whitelist_address(address=addr, reviewer=reviewer, db=db)
+
+    # Mark any pending KYC apps for this user as approved so UI stays consistent.
+    pending_rows = (
+        db.query(KycApplication)
+        .filter(KycApplication.user_id == target.id, KycApplication.status == "pending")
+        .all()
+    )
+    now = datetime.utcnow()
+    for app in pending_rows:
+        app.status = "approved"
+        app.reviewed_at = now
+        app.reviewer_id = reviewer.id
+        app.tx_hash = tx_hash
+
+    # If issuer/admin never submitted KYC, record a lab whitelist audit row.
+    if not pending_rows and target.role_label != "investor":
+        db.add(
+            KycApplication(
+                user_id=target.id,
+                full_name=target.display_name,
+                id_number="lab-direct",
+                note="Direct lab whitelist (no investor KYC submit)",
+                status="approved",
+                reviewed_at=now,
+                reviewer_id=reviewer.id,
+                tx_hash=tx_hash,
+            )
+        )
+    db.commit()
+    return {
+        "user_id": target.id,
+        "username": target.username,
+        "address": addr,
+        "verified": True,
+        "tx_hash": tx_hash,
+        "already_whitelisted": False,
+    }
+
+
 @router.post("/{kyc_id}/approve")
 def approve_kyc(
     kyc_id: int,
@@ -94,16 +216,12 @@ def approve_kyc(
     if not applicant:
         raise HTTPException(status_code=400, detail="Applicant missing")
 
-    registry = contract("IdentityRegistry")
     addr = Web3.to_checksum_address(applicant.address)
-    tx_hash = send_role_tx(
-        role="compliance",
-        user_id=reviewer.id,
-        action="addToWhitelist",
-        contract_name="IdentityRegistry",
-        fn=registry.functions.addToWhitelist(addr),
-        db=db,
-    )
+    if _on_chain_verified(addr):
+        tx_hash = None
+    else:
+        tx_hash = _whitelist_address(address=addr, reviewer=reviewer, db=db)
+
     app.status = "approved"
     app.reviewed_at = datetime.utcnow()
     app.reviewer_id = reviewer.id
