@@ -27,7 +27,17 @@ Sau khi lên:
 | API health | http://127.0.0.1:8000/health |
 | Web login | http://127.0.0.1:3000/login |
 
-Dừng: `make demo-down`
+Dừng: `make demo-down` — gửi SIGTERM cho Anvil (không SIGKILL) để ghi chain state vào `scripts/.run/anvil-state.json`. `backend/data/lab.db` và `deployments/local.json` được giữ.
+
+`make demo-up` lần sau nạp lại state đó và **bỏ qua deploy** nếu `IdentityRegistry` / `AssetFactory` trong `local.json` vẫn còn code (`cast code`). Asset, KYC và số dư vẫn đọc được. `seed.py` chỉ upsert user lab, không tạo thêm dòng user hay giao dịch KYC on-chain.
+
+Xóa sạch state Anvil, `lab.db`, `local.json` và `contracts/broadcast`: `make demo-reset`
+
+Script gọi `alembic` / `uvicorn` trong `.venv` nếu thư mục đó tồn tại. Nếu không thấy `alembic`:
+
+```bash
+source .venv/bin/activate
+```
 
 Kiểm thử contract:
 
@@ -104,6 +114,6 @@ URL draft/repo mong đợi dạng: `https://origin.cursor.com/<owner>/ttcs-rwa`
 contracts/   Foundry (IdentityRegistry, AssetFactory, AssetToken, MockUSDC; Marketplace stub deferred)
 backend/     FastAPI + SQLAlchemy/Alembic + web3.py
 frontend/    Next.js App Router shell
-scripts/     demo-up.sh, demo-down.sh
+scripts/     demo-up.sh, demo-down.sh, demo-reset.sh
 deployments/ local.json (sinh bởi Deploy.s.sol)
 ```

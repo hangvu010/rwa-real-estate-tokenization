@@ -1,4 +1,4 @@
-.PHONY: demo-up demo-down smoke test-contracts migrate seed
+.PHONY: demo-up demo-down demo-reset smoke test-contracts migrate seed
 
 export PATH := $(HOME)/.foundry/bin:$(HOME)/.local/bin:$(PATH)
 
@@ -7,6 +7,9 @@ demo-up:
 
 demo-down:
 	bash scripts/demo-down.sh
+
+demo-reset:
+	bash scripts/demo-reset.sh
 
 smoke:
 	bash scripts/smoke.sh
