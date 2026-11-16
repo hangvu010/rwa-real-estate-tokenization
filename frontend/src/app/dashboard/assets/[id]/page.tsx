@@ -150,7 +150,16 @@ export default function AssetDetailPage() {
                         sha256 {doc.sha256.slice(0, 16)}… · {verifyLabel(checked?.status || "missing")}
                       </div>
                     </div>
-                    <button className="btn" onClick={() => void api.downloadDocument(asset.id, doc.cid, doc.filename)}>
+                    <button
+                      className="btn"
+                      type="button"
+                      onClick={() => {
+                        setMsg("");
+                        void api.downloadDocument(asset.id, doc.cid, doc.filename).catch((err: unknown) => {
+                          setMsg(err instanceof Error ? err.message : "Tải xuống thất bại");
+                        });
+                      }}
+                    >
                       Tải xuống
                     </button>
                   </div>

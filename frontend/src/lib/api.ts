@@ -8,6 +8,24 @@ export type LabUser = {
   address: string;
 };
 
+/** RFC 6266: prefer filename*=UTF-8''<percent-encoded>, then the ASCII filename=. */
+export function filenameFromContentDisposition(header: string | null, fallback: string): string {
+  if (!header) return fallback;
+  const star = /filename\*\s*=\s*(?:UTF-8''|utf-8'')([^;]+)/i.exec(header);
+  if (star?.[1]) {
+    const raw = star[1].trim().replace(/^"(.*)"$/, "$1");
+    try {
+      const name = decodeURIComponent(raw);
+      if (name) return name;
+    } catch {
+      /* header was not percent-encoded; try the ASCII filename */
+    }
+  }
+  const plain = /filename\s*=\s*"([^"]*)"|filename\s*=\s*([^;]+)/i.exec(header);
+  const ascii = (plain?.[1] || plain?.[2] || "").trim();
+  return ascii || fallback;
+}
+
 function authHeaders(): HeadersInit {
   if (typeof window === "undefined") return {};
   const token = localStorage.getItem("lab_token");
@@ -159,17 +177,26 @@ export const api = {
       tx_hash: string;
       documents: { filename: string; cid: string; sha256: string }[];
     }>(`/assets/${id}/documents`, { method: "POST", body: form }),
-  downloadDocument: async (id: number, cid: string, filename: string) => {
+  downloadDocument: async (id: number, cid: string, fallbackName = "document") => {
     const headers = new Headers();
     const auth = authHeaders();
     if ("Authorization" in auth && auth.Authorization) {
       headers.set("Authorization", String(auth.Authorization));
     }
-    const res = await fetch(`${API_BASE}/assets/${id}/documents/${cid}`, {
-      headers,
-      credentials: "include",
-    });
+    let res: Response;
+    try {
+      res = await fetch(`${API_BASE}/assets/${id}/documents/${encodeURIComponent(cid)}`, {
+        headers,
+        credentials: "include",
+      });
+    } catch (err) {
+      if (err instanceof TypeError) {
+        throw new Error("Không tải được hồ sơ. API không trả về phản hồi (kiểm tra backend đang chạy).");
+      }
+      throw err;
+    }
     if (!res.ok) throw new Error(await errorText(res));
+    const filename = filenameFromContentDisposition(res.headers.get("Content-Disposition"), fallbackName);
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
@@ -177,6 +204,7 @@ export const api = {
     link.download = filename;
     link.click();
     URL.revokeObjectURL(url);
+    return filename;
   },
   listSales: () => request<PrimarySale[]>("/sales"),
   openSale: (body: { asset_id: number; amount: string; price_per_token: string }) =>

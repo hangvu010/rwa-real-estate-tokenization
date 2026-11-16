@@ -1,7 +1,7 @@
 import hashlib
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 from web3 import Web3
@@ -19,12 +19,13 @@ from app.services.chain import (
 from app.services.documents import (
     ALLOWED_TYPES,
     MAX_UPLOAD_BYTES,
+    content_disposition,
     pin_metadata,
     publish_metadata,
     safe_filename,
     verification,
 )
-from app.services.ipfs import add_bytes, cat
+from app.services.ipfs import IpfsError, IpfsUnavailable, add_bytes, cat
 
 router = APIRouter(prefix="/assets", tags=["assets"])
 
@@ -284,26 +285,35 @@ def download_document(
     db: Session = Depends(get_db),
     _: User = Depends(get_current_user),
 ):
-    row, _token = _token_for_asset(asset_id, db)
-    doc = (
-        db.query(PropertyDocument)
-        .filter(PropertyDocument.real_estate_id == row.id, PropertyDocument.cid == cid)
-        .first()
-    )
-    if doc is None and cid != (row.metadata_cid or ""):
-        raise HTTPException(status_code=404, detail="Document CID is not part of this asset")
-    data = cat(cid)
-    if doc is None:
-        media = "application/json"
-        filename = f"asset-{row.id}-metadata.json"
-    else:
-        media = doc.content_type or "application/octet-stream"
-        filename = doc.filename
-    return Response(
-        content=data,
-        media_type=media,
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
-    )
+    try:
+        row, _token = _token_for_asset(asset_id, db)
+        doc = (
+            db.query(PropertyDocument)
+            .filter(PropertyDocument.real_estate_id == row.id, PropertyDocument.cid == cid)
+            .first()
+        )
+        if doc is None and cid != (row.metadata_cid or ""):
+            raise HTTPException(status_code=404, detail="Document CID is not part of this asset")
+        data = cat(cid)
+        if doc is None:
+            media = "application/json"
+            filename = f"asset-{row.id}-metadata.json"
+        else:
+            media = doc.content_type or "application/octet-stream"
+            if not media.isascii():
+                media = "application/octet-stream"
+            filename = doc.filename
+        return Response(
+            content=data,
+            media_type=media,
+            headers={"Content-Disposition": content_disposition(filename)},
+        )
+    except HTTPException:
+        raise
+    except (IpfsUnavailable, IpfsError):
+        raise
+    except Exception as exc:
+        return JSONResponse(status_code=500, content={"detail": f"Không tải được hồ sơ: {exc}"})
 
 
 def _token_for_asset(asset_id: int, db: Session):
