@@ -13,11 +13,14 @@ contract AssetToken is ERC20, AccessControl, Pausable {
 
     IdentityRegistry public immutable identityRegistry;
     string public metadataURI;
+    /// @notice sha256 of the exact metadata bytes addressed by `metadataURI`.
+    bytes32 public metadataHash;
     mapping(address => bool) private _frozen;
     bool private _forcing;
 
     event Frozen(address indexed account, bool status);
     event MetadataURIUpdated(string uri);
+    event MetadataUpdated(string uri, bytes32 contentHash);
     event ForcedTransfer(address indexed from, address indexed to, uint256 amount);
 
     error NotVerified(address account);
@@ -30,13 +33,15 @@ contract AssetToken is ERC20, AccessControl, Pausable {
         address issuer,
         address compliance,
         address identityRegistry_,
-        string memory metadataURI_
+        string memory metadataURI_,
+        bytes32 metadataHash_
     ) ERC20(name_, symbol_) {
         require(admin != address(0) && issuer != address(0) && compliance != address(0), "role=0");
         require(identityRegistry_ != address(0), "registry=0");
 
         identityRegistry = IdentityRegistry(identityRegistry_);
         metadataURI = metadataURI_;
+        metadataHash = metadataHash_;
 
         _grantRole(DEFAULT_ADMIN_ROLE, admin);
         _grantRole(ISSUER_ROLE, issuer);
@@ -46,6 +51,14 @@ contract AssetToken is ERC20, AccessControl, Pausable {
     function setMetadataURI(string calldata uri) external onlyRole(ISSUER_ROLE) {
         metadataURI = uri;
         emit MetadataURIUpdated(uri);
+    }
+
+    /// @notice Issuer publishes a new metadata CID and the sha256 of those exact bytes.
+    function setMetadata(string calldata uri, bytes32 contentHash) external onlyRole(ISSUER_ROLE) {
+        metadataURI = uri;
+        metadataHash = contentHash;
+        emit MetadataURIUpdated(uri);
+        emit MetadataUpdated(uri, contentHash);
     }
 
     function mint(address to, uint256 amount) external onlyRole(ISSUER_ROLE) {

@@ -1,0 +1,234 @@
+from datetime import datetime
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+from sqlalchemy.orm import Session
+from web3 import Web3
+
+from app.api.units import parse_positive_int
+from app.models.db import MarketListing, RealEstate, User, get_db
+from app.services.auth import get_current_user, require_role
+from app.services.chain import asset_token, contract, ensure_allowance, send_address_tx
+
+router = APIRouter(prefix="/market", tags=["market"])
+
+
+class ListBody(BaseModel):
+    asset_id: int
+    amount: str
+    price_per_token: str
+
+
+class BuyBody(BaseModel):
+    amount: str
+
+
+def _name_for(db: Session, address: str) -> str | None:
+    target = address.lower()
+    for user in db.query(User).all():
+        if user.address.lower() == target:
+            return user.username
+    return None
+
+
+def _asset_for_token(db: Session, token_address: str) -> RealEstate | None:
+    target = token_address.lower()
+    for row in db.query(RealEstate).all():
+        if row.token_address and row.token_address.lower() == target:
+            return row
+    return None
+
+
+def _payload(row: MarketListing, asset: RealEstate | None, seller_name: str | None) -> dict:
+    return {
+        "id": row.id,
+        "chain_id": row.chain_id,
+        "asset_id": asset.id if asset else row.real_estate_id,
+        "title": asset.title if asset else "",
+        "symbol": asset.symbol if asset else "",
+        "subtype": asset.subtype if asset else "",
+        "token_address": row.token_address,
+        "seller": row.seller_address,
+        "seller_username": seller_name,
+        "amount": row.amount,
+        "remaining": row.remaining,
+        "price_per_token": row.price_per_token,
+        "active": row.active,
+        "list_tx_hash": row.list_tx_hash,
+    }
+
+
+def _refresh(row: MarketListing, market) -> None:
+    seller, _asset, remaining, price, active = market.functions.listings(row.chain_id).call()
+    row.seller_address = seller
+    row.remaining = str(remaining)
+    row.price_per_token = str(price)
+    row.active = bool(active)
+    row.updated_at = datetime.utcnow()
+
+
+@router.get("/listings")
+def list_listings(db: Session = Depends(get_db), _: User = Depends(get_current_user)):
+    rows = db.query(MarketListing).order_by(MarketListing.chain_id.desc()).all()
+    market = contract("Marketplace")
+    out = []
+    for row in rows:
+        try:
+            _refresh(row, market)
+        except Exception:
+            pass
+        asset = db.get(RealEstate, row.real_estate_id)
+        out.append(_payload(row, asset, _name_for(db, row.seller_address)))
+    db.commit()
+    return out
+
+
+@router.post("/listings")
+def create_listing(
+    body: ListBody,
+    user: User = Depends(require_role("investor", "issuer")),
+    db: Session = Depends(get_db),
+):
+    asset = db.get(RealEstate, body.asset_id)
+    if not asset or not asset.token_address:
+        raise HTTPException(status_code=404, detail="Asset/token not found")
+    amount = parse_positive_int(body.amount, "amount")
+    price = parse_positive_int(body.price_per_token, "price_per_token")
+    token = asset_token(asset.token_address)
+    balance = int(token.functions.balanceOf(Web3.to_checksum_address(user.address)).call())
+    if balance < amount:
+        raise HTTPException(status_code=400, detail=f"Token balance {balance} is below listed {amount}")
+    market = contract("Marketplace")
+    ensure_allowance(
+        token=token,
+        owner=user.address,
+        spender=market.address,
+        amount=amount,
+        role_label=user.role_label,
+        user_id=user.id,
+        action="approveMarketplace",
+        contract_name="AssetToken",
+        db=db,
+    )
+    before = int(market.functions.nextListingId().call())
+    tx_hash = send_address_tx(
+        address=user.address,
+        role_label=user.role_label,
+        user_id=user.id,
+        action="list",
+        contract_name="Marketplace",
+        fn=market.functions.list(Web3.to_checksum_address(asset.token_address), amount, price),
+        db=db,
+    )
+    chain_id = int(market.functions.nextListingId().call())
+    if chain_id <= before:
+        raise HTTPException(status_code=500, detail="Marketplace did not create a listing")
+    now = datetime.utcnow()
+    row = MarketListing(
+        chain_id=chain_id,
+        seller_address=user.address,
+        real_estate_id=asset.id,
+        token_address=asset.token_address,
+        amount=str(amount),
+        remaining=str(amount),
+        price_per_token=str(price),
+        active=True,
+        list_tx_hash=tx_hash,
+        created_at=now,
+        updated_at=now,
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return _payload(row, asset, user.username) | {"tx_hash": tx_hash}
+
+
+@router.post("/listings/{chain_id}/buy")
+def buy_listing(
+    chain_id: int,
+    body: BuyBody,
+    user: User = Depends(require_role("investor", "issuer")),
+    db: Session = Depends(get_db),
+):
+    row = db.query(MarketListing).filter(MarketListing.chain_id == chain_id).one_or_none()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Listing not found")
+    amount = parse_positive_int(body.amount, "amount")
+    market = contract("Marketplace")
+    seller, token_addr, remaining, price, active = market.functions.listings(chain_id).call()
+    if not active:
+        raise HTTPException(status_code=400, detail="Listing is not active")
+    if amount > int(remaining):
+        raise HTTPException(status_code=400, detail=f"Amount exceeds remaining {remaining}")
+    if user.address.lower() == str(seller).lower():
+        raise HTTPException(status_code=400, detail="Seller cannot buy their own listing")
+    cost = int(market.functions.quote(amount, int(price)).call())
+    usdc = contract("MockUSDC")
+    usdc_bal = int(usdc.functions.balanceOf(Web3.to_checksum_address(user.address)).call())
+    if usdc_bal < cost:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Need {cost} mUSDC raw units, wallet has {usdc_bal}. Use the faucet first.",
+        )
+    ensure_allowance(
+        token=usdc,
+        owner=user.address,
+        spender=market.address,
+        amount=cost,
+        role_label=user.role_label,
+        user_id=user.id,
+        action="approveMarketPayment",
+        contract_name="MockUSDC",
+        db=db,
+    )
+    tx_hash = send_address_tx(
+        address=user.address,
+        role_label=user.role_label,
+        user_id=user.id,
+        action="buyListing",
+        contract_name="Marketplace",
+        fn=market.functions.buy(chain_id, amount),
+        db=db,
+    )
+    _refresh(row, market)
+    db.commit()
+    asset = _asset_for_token(db, str(token_addr))
+    token = asset_token(str(token_addr))
+    return {
+        "chain_id": chain_id,
+        "amount": str(amount),
+        "cost": str(cost),
+        "remaining": row.remaining,
+        "active": row.active,
+        "tx_hash": tx_hash,
+        "token_balance": str(token.functions.balanceOf(Web3.to_checksum_address(user.address)).call()),
+        "usdc_balance": str(usdc.functions.balanceOf(Web3.to_checksum_address(user.address)).call()),
+        "listing": _payload(row, asset, _name_for(db, row.seller_address)),
+    }
+
+
+@router.post("/listings/{chain_id}/cancel")
+def cancel_listing(
+    chain_id: int,
+    user: User = Depends(require_role("investor", "issuer")),
+    db: Session = Depends(get_db),
+):
+    row = db.query(MarketListing).filter(MarketListing.chain_id == chain_id).one_or_none()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Listing not found")
+    if row.seller_address.lower() != user.address.lower():
+        raise HTTPException(status_code=403, detail="Only the seller can cancel this listing")
+    market = contract("Marketplace")
+    tx_hash = send_address_tx(
+        address=user.address,
+        role_label=user.role_label,
+        user_id=user.id,
+        action="cancelListing",
+        contract_name="Marketplace",
+        fn=market.functions.cancel(chain_id),
+        db=db,
+    )
+    _refresh(row, market)
+    db.commit()
+    asset = db.get(RealEstate, row.real_estate_id)
+    return _payload(row, asset, user.username) | {"tx_hash": tx_hash}

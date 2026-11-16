@@ -1,9 +1,93 @@
-"""Week-1: mock metadata URI only. Pinata/IPFS production deferred."""
+"""Local Kubo (IPFS) HTTP API. Loopback only — no Pinata or public gateway."""
 
-import hashlib
+from __future__ import annotations
+
 import json
+import re
+from urllib.parse import urlparse
+
+import httpx
+
+from app.core.config import get_settings
+
+_CID_RE = re.compile(r"^(?:Qm[1-9A-HJ-NP-Za-km-z]{44}|baf[a-z2-7]{20,})$")
 
 
-def pin_json(metadata: dict) -> str:
-    digest = hashlib.sha256(json.dumps(metadata, sort_keys=True).encode()).hexdigest()[:32]
-    return f"ipfs://mock-{digest}"
+class IpfsUnavailable(Exception):
+    """The local Kubo daemon is not reachable. API maps this to HTTP 503."""
+
+
+class IpfsError(Exception):
+    """Kubo answered with an error, or the URL is not a local API. HTTP 502."""
+
+
+def _api_base() -> str:
+    base = get_settings().ipfs_api_url.rstrip("/")
+    parsed = urlparse(base)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme != "http" or host not in {"127.0.0.1", "localhost"}:
+        raise IpfsError(
+            f"IPFS_API_URL must be an http URL on 127.0.0.1 (got {base}). "
+            "This lab does not use a hosted IPFS service."
+        )
+    return base
+
+
+def _post(method: str, *, params: dict | None = None, files=None, timeout: float = 30.0) -> httpx.Response:
+    base = _api_base()
+    url = f"{base}/api/v0/{method}"
+    try:
+        response = httpx.post(
+            url,
+            params=params,
+            files=files,
+            timeout=httpx.Timeout(timeout, connect=2.0),
+            follow_redirects=False,
+        )
+    except httpx.ConnectError as exc:
+        raise IpfsUnavailable(
+            f"IPFS node is not running at {base}. Install Kubo with `bash scripts/install-kubo.sh` "
+            "and start the lab with `make demo-up`. The API only talks to 127.0.0.1."
+        ) from exc
+    except httpx.TimeoutException as exc:
+        raise IpfsUnavailable(
+            f"IPFS node at {base} did not respond in time. See scripts/.run/ipfs.log."
+        ) from exc
+    if response.status_code >= 400:
+        body = response.text[:300].strip()
+        raise IpfsError(f"IPFS {method} failed ({response.status_code}): {body or 'empty response'}")
+    return response
+
+
+def is_up() -> bool:
+    try:
+        _post("id", timeout=2.0)
+    except (IpfsUnavailable, IpfsError):
+        return False
+    return True
+
+
+def add_bytes(data: bytes, filename: str) -> str:
+    """Pin `data` on the local node and return the CIDv1."""
+    if not filename or "/" in filename or "\\" in filename:
+        filename = "file.bin"
+    response = _post(
+        "add",
+        params={"cid-version": "1", "pin": "true", "hash": "sha2-256"},
+        files={"file": (filename, data)},
+    )
+    line = response.text.strip().splitlines()[-1] if response.text.strip() else ""
+    try:
+        payload = json.loads(line)
+    except json.JSONDecodeError as exc:
+        raise IpfsError(f"IPFS add returned non-JSON: {response.text[:200]}") from exc
+    cid = payload.get("Hash") or payload.get("hash") or ""
+    if not _CID_RE.match(cid):
+        raise IpfsError(f"IPFS add returned an unexpected CID: {cid!r}")
+    return cid
+
+
+def cat(cid: str) -> bytes:
+    if not _CID_RE.match(cid):
+        raise IpfsError(f"Refusing to fetch an unexpected CID: {cid!r}")
+    return _post("cat", params={"arg": cid}).content

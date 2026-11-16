@@ -26,20 +26,10 @@ contract Deploy is Script {
         IdentityRegistry registry = new IdentityRegistry(ADMIN, COMPLIANCE);
         AssetFactory factory = new AssetFactory(ADMIN, ISSUER, COMPLIANCE, address(registry));
         MockUSDC usdc = new MockUSDC();
-        Marketplace market = new Marketplace();
+        Marketplace market = new Marketplace(address(usdc), address(registry));
+        // One PrimarySale for every property. Issuer opens a sale per asset later.
+        PrimarySale sale = new PrimarySale(ADMIN, ISSUER, address(usdc));
 
-        // Stub PrimarySale pointing at a placeholder — real sales attach per-asset later.
-        // Deploy a throwaway asset so PrimarySale has a token address for wiring demos.
-        vm.stopBroadcast();
-
-        // createAsset must be called by ISSUER
-        vm.startBroadcast(
-            uint256(0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d)
-        );
-        address demoToken = factory.createAsset("Lab Placeholder", "LAB", "ipfs://lab-placeholder");
-        PrimarySale sale = new PrimarySale(
-            ADMIN, ISSUER, demoToken, address(usdc), ISSUER, 1e6 // 1 mUSDC per token unit
-        );
         vm.stopBroadcast();
 
         string memory json = string.concat(
@@ -61,9 +51,6 @@ contract Deploy is Script {
             '  "PrimarySale": "',
             vm.toString(address(sale)),
             '",\n',
-            '  "DemoAssetToken": "',
-            vm.toString(demoToken),
-            '",\n',
             '  "accounts": {\n',
             '    "admin": "',
             vm.toString(ADMIN),
@@ -83,5 +70,7 @@ contract Deploy is Script {
         console2.log("IdentityRegistry", address(registry));
         console2.log("AssetFactory", address(factory));
         console2.log("MockUSDC", address(usdc));
+        console2.log("Marketplace", address(market));
+        console2.log("PrimarySale", address(sale));
     }
 }

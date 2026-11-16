@@ -1,0 +1,246 @@
+from datetime import datetime
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+from sqlalchemy.orm import Session
+from web3 import Web3
+
+from app.api.units import parse_positive_int
+from app.models.db import PrimarySaleRow, RealEstate, User, get_db
+from app.services.auth import get_current_user, require_role
+from app.services.chain import asset_token, contract, ensure_allowance, send_address_tx
+
+router = APIRouter(prefix="/sales", tags=["sales"])
+
+
+class OpenSaleBody(BaseModel):
+    asset_id: int
+    amount: str  # raw asset units (18 decimals)
+    price_per_token: str  # raw mUSDC (6 decimals) per 1 whole token
+
+
+class BuySaleBody(BaseModel):
+    amount: str
+
+
+def _require_asset(asset_id: int, db: Session) -> RealEstate:
+    row = db.get(RealEstate, asset_id)
+    if not row or not row.token_address:
+        raise HTTPException(status_code=404, detail="Asset/token not found")
+    return row
+
+
+def _sale_payload(row: PrimarySaleRow, asset: RealEstate, seller_name: str | None) -> dict:
+    return {
+        "id": row.id,
+        "asset_id": asset.id,
+        "title": asset.title,
+        "symbol": asset.symbol,
+        "subtype": asset.subtype,
+        "token_address": asset.token_address,
+        "seller": row.seller_address,
+        "seller_username": seller_name,
+        "price_per_token": row.price_per_token,
+        "inventory": row.inventory,
+        "proceeds_receiver": row.proceeds_receiver,
+        "open": row.open,
+        "tx_hash": row.tx_hash,
+    }
+
+
+def _name_for(db: Session, address: str) -> str | None:
+    target = address.lower()
+    for user in db.query(User).all():
+        if user.address.lower() == target:
+            return user.username
+    return None
+
+
+@router.get("")
+def list_sales(db: Session = Depends(get_db), _: User = Depends(get_current_user)):
+    rows = db.query(PrimarySaleRow).order_by(PrimarySaleRow.id.desc()).all()
+    sale = contract("PrimarySale")
+    out = []
+    for row in rows:
+        asset = db.get(RealEstate, row.real_estate_id)
+        if not asset or not asset.token_address:
+            continue
+        try:
+            seller, price, receiver, inventory, is_open = sale.functions.sales(
+                Web3.to_checksum_address(asset.token_address)
+            ).call()
+            row.seller_address = seller
+            row.price_per_token = str(price)
+            row.proceeds_receiver = receiver
+            row.inventory = str(inventory)
+            row.open = bool(is_open)
+            row.updated_at = datetime.utcnow()
+        except Exception:
+            pass
+        out.append(_sale_payload(row, asset, _name_for(db, row.seller_address)))
+    db.commit()
+    return out
+
+
+@router.post("")
+def open_sale(
+    body: OpenSaleBody,
+    issuer: User = Depends(require_role("issuer")),
+    db: Session = Depends(get_db),
+):
+    asset = _require_asset(body.asset_id, db)
+    if asset.issuer_id != issuer.id:
+        raise HTTPException(status_code=403, detail="Only the asset issuer can open a primary sale")
+    amount = parse_positive_int(body.amount, "amount")
+    price = parse_positive_int(body.price_per_token, "price_per_token")
+    token = asset_token(asset.token_address)
+    balance = int(token.functions.balanceOf(Web3.to_checksum_address(issuer.address)).call())
+    if balance < amount:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Issuer token balance {balance} is below the offered {amount}. Mint first.",
+        )
+    sale = contract("PrimarySale")
+    ensure_allowance(
+        token=token,
+        owner=issuer.address,
+        spender=sale.address,
+        amount=amount,
+        role_label=issuer.role_label,
+        user_id=issuer.id,
+        action="approvePrimarySale",
+        contract_name="AssetToken",
+        db=db,
+    )
+    tx_hash = send_address_tx(
+        address=issuer.address,
+        role_label=issuer.role_label,
+        user_id=issuer.id,
+        action="openSale",
+        contract_name="PrimarySale",
+        fn=sale.functions.openSale(
+            Web3.to_checksum_address(asset.token_address),
+            amount,
+            price,
+            Web3.to_checksum_address(issuer.address),
+        ),
+        db=db,
+    )
+    now = datetime.utcnow()
+    row = db.query(PrimarySaleRow).filter(PrimarySaleRow.real_estate_id == asset.id).one_or_none()
+    if row is None:
+        row = PrimarySaleRow(
+            real_estate_id=asset.id,
+            seller_address=issuer.address,
+            price_per_token=str(price),
+            inventory=str(amount),
+            proceeds_receiver=issuer.address,
+            open=True,
+            tx_hash=tx_hash,
+            created_at=now,
+            updated_at=now,
+        )
+        db.add(row)
+    else:
+        row.seller_address = issuer.address
+        row.price_per_token = str(price)
+        row.inventory = str(amount)
+        row.proceeds_receiver = issuer.address
+        row.open = True
+        row.tx_hash = tx_hash
+        row.updated_at = now
+    db.commit()
+    db.refresh(row)
+    return _sale_payload(row, asset, issuer.username) | {"tx_hash": tx_hash}
+
+
+@router.post("/{asset_id}/buy")
+def buy_sale(
+    asset_id: int,
+    body: BuySaleBody,
+    user: User = Depends(require_role("investor", "issuer")),
+    db: Session = Depends(get_db),
+):
+    asset = _require_asset(asset_id, db)
+    amount = parse_positive_int(body.amount, "amount")
+    sale = contract("PrimarySale")
+    token_addr = Web3.to_checksum_address(asset.token_address)
+    seller, price, _receiver, inventory, is_open = sale.functions.sales(token_addr).call()
+    if not is_open:
+        raise HTTPException(status_code=400, detail="Primary sale is closed")
+    if amount > int(inventory):
+        raise HTTPException(status_code=400, detail=f"Amount exceeds inventory {inventory}")
+    cost = int(sale.functions.quote(amount, int(price)).call())
+    usdc = contract("MockUSDC")
+    usdc_bal = int(usdc.functions.balanceOf(Web3.to_checksum_address(user.address)).call())
+    if usdc_bal < cost:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Need {cost} mUSDC raw units, wallet has {usdc_bal}. Use the faucet first.",
+        )
+    ensure_allowance(
+        token=usdc,
+        owner=user.address,
+        spender=sale.address,
+        amount=cost,
+        role_label=user.role_label,
+        user_id=user.id,
+        action="approveSalePayment",
+        contract_name="MockUSDC",
+        db=db,
+    )
+    tx_hash = send_address_tx(
+        address=user.address,
+        role_label=user.role_label,
+        user_id=user.id,
+        action="buyPrimary",
+        contract_name="PrimarySale",
+        fn=sale.functions.buy(token_addr, amount),
+        db=db,
+    )
+    row = db.query(PrimarySaleRow).filter(PrimarySaleRow.real_estate_id == asset.id).one_or_none()
+    if row is not None:
+        _seller, price2, receiver, inventory2, is_open2 = sale.functions.sales(token_addr).call()
+        row.price_per_token = str(price2)
+        row.proceeds_receiver = receiver
+        row.inventory = str(inventory2)
+        row.open = bool(is_open2)
+        row.updated_at = datetime.utcnow()
+        db.commit()
+    token = asset_token(asset.token_address)
+    return {
+        "asset_id": asset.id,
+        "amount": str(amount),
+        "cost": str(cost),
+        "tx_hash": tx_hash,
+        "token_balance": str(token.functions.balanceOf(Web3.to_checksum_address(user.address)).call()),
+        "usdc_balance": str(usdc.functions.balanceOf(Web3.to_checksum_address(user.address)).call()),
+        "seller": seller,
+    }
+
+
+@router.post("/{asset_id}/close")
+def close_sale(
+    asset_id: int,
+    issuer: User = Depends(require_role("issuer")),
+    db: Session = Depends(get_db),
+):
+    asset = _require_asset(asset_id, db)
+    if asset.issuer_id != issuer.id:
+        raise HTTPException(status_code=403, detail="Only the asset issuer can close this sale")
+    sale = contract("PrimarySale")
+    tx_hash = send_address_tx(
+        address=issuer.address,
+        role_label=issuer.role_label,
+        user_id=issuer.id,
+        action="closeSale",
+        contract_name="PrimarySale",
+        fn=sale.functions.closeSale(Web3.to_checksum_address(asset.token_address)),
+        db=db,
+    )
+    row = db.query(PrimarySaleRow).filter(PrimarySaleRow.real_estate_id == asset.id).one_or_none()
+    if row is not None:
+        row.open = False
+        row.updated_at = datetime.utcnow()
+        db.commit()
+    return {"asset_id": asset.id, "open": False, "tx_hash": tx_hash}

@@ -7,6 +7,26 @@ from web3 import Web3
 
 from app.core.config import get_settings
 
+MAX_UINT256 = 2**256 - 1
+
+
+class ChainError(Exception):
+    """A call would revert or reverted. The API maps this to HTTP 400."""
+
+
+def _revert_text(exc: Exception) -> str:
+    message = getattr(exc, "message", None) or str(exc)
+    text = str(message).replace("\n", " ").strip()
+    data = getattr(exc, "data", None)
+    if data is not None and str(data) not in text:
+        extra = str(data)
+        if len(extra) > 180:
+            extra = extra[:180] + "…"
+        text = f"{text} ({extra})" if text else extra
+    if len(text) > 700:
+        text = text[:700] + "…"
+    return text or "transaction reverted"
+
 
 def load_deployments() -> dict:
     path = Path(get_settings().deployments_path)
@@ -72,6 +92,11 @@ def contract(name: str, address: str | None = None):
     return w3.eth.contract(address=Web3.to_checksum_address(addr), abi=load_abi(name))
 
 
+def asset_token(address: str):
+    w3 = get_web3()
+    return w3.eth.contract(address=Web3.to_checksum_address(address), abi=load_abi("AssetToken"))
+
+
 def send_signed_tx(
     *,
     private_key: str,
@@ -96,17 +121,17 @@ def send_signed_tx(
     }
     try:
         estimated = fn.estimate_gas(base)
-        gas = int(estimated * 1.3) + 50_000
-    except Exception:
-        gas = 3_500_000
-    tx = fn.build_transaction({**base, "gas": max(gas, 1_500_000)})
+    except Exception as exc:
+        raise ChainError(f"Transaction would revert: {_revert_text(exc)}") from exc
+    gas = max(int(estimated * 1.3) + 50_000, 1_500_000)
+    tx = fn.build_transaction({**base, "gas": gas})
 
     signed = acct.sign_transaction(tx)
     raw = getattr(signed, "raw_transaction", None) or signed.rawTransaction
     tx_hash = w3.eth.send_raw_transaction(raw)
     receipt = w3.eth.wait_for_transaction_receipt(tx_hash)
     if receipt.status != 1:
-        raise RuntimeError(f"Tx failed: {tx_hash.hex()}")
+        raise ChainError(f"Transaction reverted: {tx_hash.hex()}")
 
     hex_hash = tx_hash.hex() if hasattr(tx_hash, "hex") else w3.to_hex(tx_hash)
     if not hex_hash.startswith("0x"):
@@ -133,6 +158,35 @@ def send_role_tx(role: str, user_id: int | None, action: str, contract_name: str
         action=action,
         contract_name=contract_name,
         fn=fn,
+        db=db,
+    )
+
+
+def ensure_allowance(
+    *,
+    token,
+    owner: str,
+    spender: str,
+    amount: int,
+    role_label: str,
+    user_id: int | None,
+    action: str,
+    contract_name: str,
+    db,
+) -> str | None:
+    """Approve MAX if `owner` has not already allowed `spender` to pull `amount`."""
+    owner_cs = Web3.to_checksum_address(owner)
+    spender_cs = Web3.to_checksum_address(spender)
+    current = token.functions.allowance(owner_cs, spender_cs).call()
+    if current >= amount:
+        return None
+    return send_address_tx(
+        address=owner_cs,
+        role_label=role_label,
+        user_id=user_id,
+        action=action,
+        contract_name=contract_name,
+        fn=token.functions.approve(spender_cs, MAX_UINT256),
         db=db,
     )
 

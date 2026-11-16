@@ -6,6 +6,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 bash "$ROOT/scripts/demo-down.sh"
 
 rm -f "$ROOT/scripts/.run/anvil-state.json"
+rm -rf "$ROOT/scripts/.run/ipfs"
 rm -f "$ROOT/backend/data/lab.db" \
   "$ROOT/backend/data/lab.db-journal" \
   "$ROOT/backend/data/lab.db-wal" \
@@ -15,6 +16,7 @@ rm -rf "$ROOT/contracts/broadcast"
 
 echo "demo-reset complete"
 echo "  removed scripts/.run/anvil-state.json"
+echo "  removed scripts/.run/ipfs (Kubo repo; the ipfs binary under scripts/.run/bin is kept)"
 echo "  removed backend/data/lab.db"
 echo "  removed deployments/local.json"
 echo "  removed contracts/broadcast"

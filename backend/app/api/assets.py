@@ -1,9 +1,12 @@
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+import hashlib
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi.responses import Response
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 from web3 import Web3
 
-from app.models.db import RealEstate, User, get_db
+from app.models.db import PropertyDocument, RealEstate, User, get_db
 from app.services.auth import get_current_user, require_role
 from app.services.chain import (
     contract,
@@ -13,7 +16,15 @@ from app.services.chain import (
     send_address_tx,
     send_role_tx,
 )
-from app.services.ipfs import pin_json
+from app.services.documents import (
+    ALLOWED_TYPES,
+    MAX_UPLOAD_BYTES,
+    pin_metadata,
+    publish_metadata,
+    safe_filename,
+    verification,
+)
+from app.services.ipfs import add_bytes, cat
 
 router = APIRouter(prefix="/assets", tags=["assets"])
 
@@ -24,6 +35,8 @@ class CreateAsset(BaseModel):
     location: str
     description: str = ""
     symbol: str
+    area_m2: float | None = Field(default=None, ge=0)
+    legal_status: str = ""
 
 
 class MintBody(BaseModel):
@@ -57,23 +70,28 @@ def chain_status():
     }
 
 
+def _asset_dict(row: RealEstate) -> dict:
+    return {
+        "id": row.id,
+        "title": row.title,
+        "subtype": row.subtype,
+        "location": row.location,
+        "description": row.description,
+        "area_m2": row.area_m2,
+        "legal_status": row.legal_status or "",
+        "metadata_uri": row.metadata_uri,
+        "metadata_cid": row.metadata_cid or "",
+        "metadata_sha256": row.metadata_sha256 or "",
+        "token_address": row.token_address,
+        "symbol": row.symbol,
+        "create_tx_hash": row.create_tx_hash,
+    }
+
+
 @router.get("")
 def list_assets(db: Session = Depends(get_db), _: User = Depends(get_current_user)):
     rows = db.query(RealEstate).order_by(RealEstate.id.desc()).all()
-    return [
-        {
-            "id": r.id,
-            "title": r.title,
-            "subtype": r.subtype,
-            "location": r.location,
-            "description": r.description,
-            "metadata_uri": r.metadata_uri,
-            "token_address": r.token_address,
-            "symbol": r.symbol,
-            "create_tx_hash": r.create_tx_hash,
-        }
-        for r in rows
-    ]
+    return [_asset_dict(r) for r in rows]
 
 
 @router.post("")
@@ -82,19 +100,27 @@ def create_asset(
     issuer: User = Depends(require_role("issuer")),
     db: Session = Depends(get_db),
 ):
-    metadata = {
-        "title": body.title,
-        "subtype": body.subtype,
-        "location": body.location,
-        "description": body.description,
-        "symbol": body.symbol,
-    }
-    uri = pin_json(metadata)
+    subtype = body.subtype.strip().lower()
+    if subtype not in ALLOWED_TYPES:
+        raise HTTPException(status_code=400, detail="subtype must be apartment, land, or house")
+    if len(body.legal_status) > 512:
+        raise HTTPException(status_code=400, detail="legal_status is too long")
+
+    # Pin metadata before the token exists so createAssetWithHash can store the sha256.
+    draft = RealEstate(
+        title=body.title,
+        subtype=subtype,
+        location=body.location,
+        description=body.description,
+        area_m2=body.area_m2,
+        legal_status=body.legal_status,
+        symbol=body.symbol,
+        issuer_id=issuer.id,
+    )
+    cid, uri, digest = pin_metadata(draft, [])
     factory = contract("AssetFactory")
     name = body.title[:32]
 
-    w3 = get_web3()
-    # Pre-read count to find new token after tx
     before = factory.functions.assetCount().call()
 
     tx_hash = send_role_tx(
@@ -102,7 +128,7 @@ def create_asset(
         user_id=issuer.id,
         action="createAsset",
         contract_name="AssetFactory",
-        fn=factory.functions.createAsset(name, body.symbol, uri),
+        fn=factory.functions.createAssetWithHash(name, body.symbol, uri, digest),
         db=db,
     )
 
@@ -114,10 +140,14 @@ def create_asset(
 
     row = RealEstate(
         title=body.title,
-        subtype=body.subtype,
+        subtype=subtype,
         location=body.location,
         description=body.description,
+        area_m2=body.area_m2,
+        legal_status=body.legal_status,
         metadata_uri=uri,
+        metadata_cid=cid,
+        metadata_sha256="0x" + digest.hex(),
         token_address=Web3.to_checksum_address(token_addr),
         symbol=body.symbol,
         issuer_id=issuer.id,
@@ -130,8 +160,150 @@ def create_asset(
         "id": row.id,
         "token_address": row.token_address,
         "metadata_uri": row.metadata_uri,
+        "metadata_cid": row.metadata_cid,
+        "metadata_sha256": row.metadata_sha256,
         "tx_hash": tx_hash,
     }
+
+
+@router.get("/{asset_id}")
+def asset_detail(
+    asset_id: int,
+    db: Session = Depends(get_db),
+    _: User = Depends(get_current_user),
+):
+    row, _token = _token_for_asset(asset_id, db)
+    docs = (
+        db.query(PropertyDocument)
+        .filter(PropertyDocument.real_estate_id == row.id)
+        .order_by(PropertyDocument.id)
+        .all()
+    )
+    try:
+        check = verification(row)
+    except Exception as exc:
+        check = {
+            "status": "unavailable",
+            "error": str(exc),
+            "onchain_uri": row.metadata_uri,
+            "onchain_sha256": row.metadata_sha256,
+            "metadata_cid": row.metadata_cid,
+            "computed_sha256": None,
+            "metadata": None,
+            "documents": [],
+        }
+    return {
+        **_asset_dict(row),
+        "stored_documents": [
+            {
+                "id": doc.id,
+                "filename": doc.filename,
+                "cid": doc.cid,
+                "sha256": doc.sha256,
+                "content_type": doc.content_type,
+                "size_bytes": doc.size_bytes,
+            }
+            for doc in docs
+        ],
+        "verification": check,
+    }
+
+
+@router.post("/{asset_id}/documents")
+async def upload_documents(
+    asset_id: int,
+    files: list[UploadFile] | None = File(default=None),
+    area_m2: float | None = Form(default=None),
+    legal_status: str | None = Form(default=None),
+    issuer: User = Depends(require_role("issuer")),
+    db: Session = Depends(get_db),
+):
+    row, _token = _token_for_asset(asset_id, db)
+    if row.issuer_id != issuer.id:
+        raise HTTPException(status_code=403, detail="Only the asset issuer can upload documents")
+    uploads = [item for item in (files or []) if item.filename]
+    if not uploads and area_m2 is None and legal_status is None:
+        raise HTTPException(status_code=400, detail="Provide a file or an updated area/legal status")
+    if area_m2 is not None and area_m2 < 0:
+        raise HTTPException(status_code=400, detail="area_m2 must be >= 0")
+    if legal_status is not None and len(legal_status) > 512:
+        raise HTTPException(status_code=400, detail="legal_status is too long")
+
+    if area_m2 is not None:
+        row.area_m2 = area_m2
+    if legal_status is not None:
+        row.legal_status = legal_status
+
+    new_rows: list[PropertyDocument] = []
+    for upload in uploads:
+        data = await upload.read()
+        if not data:
+            raise HTTPException(status_code=400, detail=f"Empty file: {upload.filename}")
+        if len(data) > MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=400, detail=f"File exceeds 8MB: {upload.filename}")
+        filename = safe_filename(upload.filename)
+        cid = add_bytes(data, filename)
+        new_rows.append(
+            PropertyDocument(
+                real_estate_id=row.id,
+                filename=filename,
+                cid=cid,
+                sha256=hashlib.sha256(data).hexdigest(),
+                content_type=(upload.content_type or "application/octet-stream")[:128],
+                size_bytes=len(data),
+            )
+        )
+    for doc in new_rows:
+        db.add(doc)
+    db.flush()
+    docs = (
+        db.query(PropertyDocument)
+        .filter(PropertyDocument.real_estate_id == row.id)
+        .order_by(PropertyDocument.id)
+        .all()
+    )
+    tx_hash = publish_metadata(row, docs, issuer, db)
+    db.commit()
+    return {
+        "id": row.id,
+        "metadata_uri": row.metadata_uri,
+        "metadata_cid": row.metadata_cid,
+        "metadata_sha256": row.metadata_sha256,
+        "tx_hash": tx_hash,
+        "documents": [
+            {"filename": doc.filename, "cid": doc.cid, "sha256": doc.sha256, "size_bytes": doc.size_bytes}
+            for doc in docs
+        ],
+    }
+
+
+@router.get("/{asset_id}/documents/{cid}")
+def download_document(
+    asset_id: int,
+    cid: str,
+    db: Session = Depends(get_db),
+    _: User = Depends(get_current_user),
+):
+    row, _token = _token_for_asset(asset_id, db)
+    doc = (
+        db.query(PropertyDocument)
+        .filter(PropertyDocument.real_estate_id == row.id, PropertyDocument.cid == cid)
+        .first()
+    )
+    if doc is None and cid != (row.metadata_cid or ""):
+        raise HTTPException(status_code=404, detail="Document CID is not part of this asset")
+    data = cat(cid)
+    if doc is None:
+        media = "application/json"
+        filename = f"asset-{row.id}-metadata.json"
+    else:
+        media = doc.content_type or "application/octet-stream"
+        filename = doc.filename
+    return Response(
+        content=data,
+        media_type=media,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 def _token_for_asset(asset_id: int, db: Session):

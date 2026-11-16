@@ -40,8 +40,34 @@ contract AssetFactory is AccessControl {
         onlyRole(ISSUER_ROLE)
         returns (address token)
     {
+        return _createAsset(name, symbol, metadataURI, bytes32(0));
+    }
+
+    /// @notice Same as createAsset, plus the sha256 of the metadata bytes at `metadataURI`.
+    function createAssetWithHash(
+        string calldata name,
+        string calldata symbol,
+        string calldata metadataURI,
+        bytes32 metadataHash
+    ) external onlyRole(ISSUER_ROLE) returns (address token) {
+        return _createAsset(name, symbol, metadataURI, metadataHash);
+    }
+
+    function _createAsset(
+        string calldata name,
+        string calldata symbol,
+        string calldata metadataURI,
+        bytes32 metadataHash
+    ) internal returns (address token) {
         AssetToken t = new AssetToken(
-            name, symbol, admin, msg.sender, compliance, address(identityRegistry), metadataURI
+            name,
+            symbol,
+            admin,
+            msg.sender,
+            compliance,
+            address(identityRegistry),
+            metadataURI,
+            metadataHash
         );
         token = address(t);
         allAssets.push(token);

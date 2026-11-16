@@ -29,7 +29,9 @@ class Settings(BaseSettings):
     investor_a_private_key: str = "0x7c852118294e51e653712a81e05800f419141751be58f605c371e15141b007a6"
     investor_b_private_key: str = "0x47e179ec197488593b187f80a00eb0da91f1b9d0b13f8733639f19c30a34926a"
 
-    pinata_jwt: str = ""
+    pinata_jwt: str = ""  # unused — week 2 uses a local Kubo node, not Pinata
+    # Kubo HTTP API. Must stay on loopback; the service rejects any other host.
+    ipfs_api_url: str = "http://127.0.0.1:5001"
     cors_origins: str = "http://127.0.0.1:3000,http://localhost:3000"
 
     @model_validator(mode="after")
