@@ -2,14 +2,17 @@
 pragma solidity ^0.8.24;
 
 import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
-import {AccessControl} from "@openzeppelin/contracts/access/AccessControl.sol";
+import {SeparatedAccessControl} from "./SeparatedAccessControl.sol";
 import {Pausable} from "@openzeppelin/contracts/utils/Pausable.sol";
 import {IdentityRegistry} from "./IdentityRegistry.sol";
 
 /// @title AssetToken — compliance-gated ERC-20 for one real-estate asset
-contract AssetToken is ERC20, AccessControl, Pausable {
+/// @notice Roles: DEFAULT_ADMIN_ROLE grants/revokes ISSUER_ROLE and may pause.
+/// Compliance (freeze, forced recovery) is whoever holds COMPLIANCE_ROLE in the
+/// shared IdentityRegistry, so the admin manages compliance in one place and
+/// cannot freeze or move balances itself.
+contract AssetToken is ERC20, SeparatedAccessControl, Pausable {
     bytes32 public constant ISSUER_ROLE = keccak256("ISSUER_ROLE");
-    bytes32 public constant COMPLIANCE_ROLE = keccak256("COMPLIANCE_ROLE");
 
     IdentityRegistry public immutable identityRegistry;
     string public metadataURI;
@@ -25,18 +28,18 @@ contract AssetToken is ERC20, AccessControl, Pausable {
 
     error NotVerified(address account);
     error AccountFrozen(address account);
+    error NotCompliance(address account);
 
     constructor(
         string memory name_,
         string memory symbol_,
         address admin,
         address issuer,
-        address compliance,
         address identityRegistry_,
         string memory metadataURI_,
         bytes32 metadataHash_
     ) ERC20(name_, symbol_) {
-        require(admin != address(0) && issuer != address(0) && compliance != address(0), "role=0");
+        require(admin != address(0) && issuer != address(0), "role=0");
         require(identityRegistry_ != address(0), "registry=0");
 
         identityRegistry = IdentityRegistry(identityRegistry_);
@@ -45,7 +48,16 @@ contract AssetToken is ERC20, AccessControl, Pausable {
 
         _grantRole(DEFAULT_ADMIN_ROLE, admin);
         _grantRole(ISSUER_ROLE, issuer);
-        _grantRole(COMPLIANCE_ROLE, compliance);
+    }
+
+    modifier onlyCompliance() {
+        if (!identityRegistry.isCompliance(msg.sender)) revert NotCompliance(msg.sender);
+        _;
+    }
+
+    function _operationalRoles() internal pure override returns (bytes32[] memory roles) {
+        roles = new bytes32[](1);
+        roles[0] = ISSUER_ROLE;
     }
 
     function setMetadataURI(string calldata uri) external onlyRole(ISSUER_ROLE) {
@@ -65,7 +77,7 @@ contract AssetToken is ERC20, AccessControl, Pausable {
         _mint(to, amount);
     }
 
-    function setFrozen(address account, bool frozen) external onlyRole(COMPLIANCE_ROLE) {
+    function setFrozen(address account, bool frozen) external onlyCompliance {
         _frozen[account] = frozen;
         emit Frozen(account, frozen);
     }
@@ -82,11 +94,8 @@ contract AssetToken is ERC20, AccessControl, Pausable {
         _unpause();
     }
 
-    /// @notice Admin recovery — bypasses whitelist/frozen/pause checks.
-    function forcedTransfer(address from, address to, uint256 amount)
-        external
-        onlyRole(DEFAULT_ADMIN_ROLE)
-    {
+    /// @notice Compliance recovery (ERC-3643 agent) — bypasses whitelist/frozen/pause checks.
+    function forcedTransfer(address from, address to, uint256 amount) external onlyCompliance {
         _forcing = true;
         _update(from, to, amount);
         _forcing = false;

@@ -24,7 +24,7 @@ contract Deploy is Script {
         vm.startBroadcast(deployerKey);
 
         IdentityRegistry registry = new IdentityRegistry(ADMIN, COMPLIANCE);
-        AssetFactory factory = new AssetFactory(ADMIN, ISSUER, COMPLIANCE, address(registry));
+        AssetFactory factory = new AssetFactory(ADMIN, ISSUER, address(registry));
         MockUSDC usdc = new MockUSDC();
         Marketplace market = new Marketplace(address(usdc), address(registry));
         // One PrimarySale for every property. Issuer opens a sale per asset later.

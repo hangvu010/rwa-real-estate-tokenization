@@ -19,7 +19,7 @@ contract AssetTokenTest is Test {
 
     function setUp() public {
         registry = new IdentityRegistry(admin, compliance);
-        factory = new AssetFactory(admin, issuer, compliance, address(registry));
+        factory = new AssetFactory(admin, issuer, address(registry));
 
         vm.prank(issuer);
         address tokenAddr = factory.createAsset("Can Ho Demo", "CHD", "ipfs://demo");
@@ -84,8 +84,8 @@ contract AssetTokenTest is Test {
         vm.prank(issuer);
         token.mint(investorA, 50 ether);
 
-        // investorB not verified — forced transfer still works
-        vm.prank(admin);
+        // investorB not verified — compliance recovery still works
+        vm.prank(compliance);
         token.forcedTransfer(investorA, investorB, 10 ether);
         assertEq(token.balanceOf(investorB), 10 ether);
     }
