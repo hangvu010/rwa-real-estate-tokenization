@@ -1,232 +1,283 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import { FormEvent } from "react";
 import { useParams } from "next/navigation";
-import { LabShell } from "@/components/LabShell";
-import { api, type AssetDetail, type PrimarySale } from "@/lib/api";
+import { AppShell, useShell } from "@/components/AppShell";
+import { Badge, Card, Empty, Field } from "@/components/ui";
+import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { TOKEN_DECIMALS, USDC_DECIMALS, fromRaw, toRaw, verifyLabel } from "@/lib/format";
+import { SUBTYPE_LABEL, TOKEN_DECIMALS, USDC_DECIMALS, toRaw, tokens, usdc, verifyLabel } from "@/lib/format";
+import { useBusy, useData } from "@/lib/useData";
 
-export default function AssetDetailPage() {
+function tone(status: string | undefined) {
+  return status === "verified" ? "ok" : status === "mismatch" ? "bad" : "warn";
+}
+
+function sizeLabel(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function AssetPage() {
   const params = useParams<{ id: string }>();
   const assetId = Number(params.id);
   const { user } = useAuth();
-  const [asset, setAsset] = useState<AssetDetail | null>(null);
-  const [sale, setSale] = useState<PrimarySale | null>(null);
-  const [balance, setBalance] = useState("");
-  const [msg, setMsg] = useState("");
+  const { role, notify, fail, refreshUsdc } = useShell();
+  const { busy, run } = useBusy();
+  const isIssuer = role === "issuer";
 
-  const reload = useCallback(async () => {
-    if (!user || !Number.isFinite(assetId)) return;
-    const [detail, sales, bal] = await Promise.all([
+  const detail = useData(async () => {
+    const [asset, sales, bal] = await Promise.all([
       api.assetDetail(assetId),
       api.listSales(),
       user ? api.balance(assetId, user.address).catch(() => null) : Promise.resolve(null),
     ]);
-    setAsset(detail);
-    setSale(sales.find((item) => item.asset_id === assetId) ?? null);
-    setBalance(bal ? fromRaw(bal.balance, TOKEN_DECIMALS, detail.symbol) : "—");
-  }, [user, assetId]);
+    return { asset, sale: sales.find((s) => s.asset_id === assetId) ?? null, balance: bal?.balance ?? "0" };
+  }, fail);
 
-  useEffect(() => {
-    if (user) void reload().catch((e: Error) => setMsg(e.message));
-  }, [user, reload]);
+  const d = detail.data;
+  const asset = d?.asset;
 
-  async function onUpload(e: FormEvent<HTMLFormElement>) {
+  function onUpload(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const formEl = e.currentTarget;
-    const fd = new FormData(formEl);
-    const files = fd.getAll("files").filter((item) => item instanceof File && item.size > 0);
+    const form = e.currentTarget;
+    const fd = new FormData(form);
     const body = new FormData();
-    for (const file of files) body.append("files", file);
+    for (const f of fd.getAll("files")) if (f instanceof File && f.size > 0) body.append("files", f);
     const area = String(fd.get("area_m2") || "").trim();
     const legal = String(fd.get("legal_status") || "").trim();
     if (area) body.append("area_m2", area);
     if (legal) body.append("legal_status", legal);
-    setMsg("");
-    try {
-      const res = await api.uploadDocuments(assetId, body);
-      setMsg(`Đã cập nhật metadata ${res.metadata_cid} · tx ${res.tx_hash}`);
-      formEl.reset();
-      await reload();
-    } catch (err) {
-      setMsg(err instanceof Error ? err.message : "Upload failed");
-    }
+    void run("upload", async () => {
+      try {
+        await api.uploadDocuments(assetId, body);
+        notify("Đã cập nhật hồ sơ");
+        form.reset();
+        await detail.reload();
+      } catch (err) {
+        fail(err);
+      }
+    });
   }
 
-  async function onOpenSale(e: FormEvent<HTMLFormElement>) {
+  function onOpenSale(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const fd = new FormData(e.currentTarget);
-    setMsg("");
-    try {
-      const res = await api.openSale({
-        asset_id: assetId,
-        amount: toRaw(String(fd.get("amount") || ""), TOKEN_DECIMALS),
-        price_per_token: toRaw(String(fd.get("price") || ""), USDC_DECIMALS),
-      });
-      setMsg(`Đã mở bán sơ cấp · tồn ${fromRaw(res.inventory, TOKEN_DECIMALS)}`);
-      await reload();
-    } catch (err) {
-      setMsg(err instanceof Error ? err.message : "Open sale failed");
-    }
+    void run("sale", async () => {
+      try {
+        await api.openSale({
+          asset_id: assetId,
+          amount: toRaw(String(fd.get("amount") || ""), TOKEN_DECIMALS),
+          price_per_token: toRaw(String(fd.get("price") || ""), USDC_DECIMALS),
+        });
+        notify("Đã mở đợt bán");
+        await detail.reload();
+      } catch (err) {
+        fail(err);
+      }
+    });
   }
 
-  async function onBuy(e: FormEvent<HTMLFormElement>) {
+  function onBuy(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const fd = new FormData(e.currentTarget);
-    setMsg("");
-    try {
-      const res = await api.buySale(assetId, toRaw(String(fd.get("amount") || ""), TOKEN_DECIMALS));
-      setMsg(`Đã mua · phí ${fromRaw(res.cost, USDC_DECIMALS, "mUSDC")} · tx ${res.tx_hash}`);
-      await reload();
-    } catch (err) {
-      setMsg(err instanceof Error ? err.message : "Buy failed");
-    }
+    const form = e.currentTarget;
+    const qty = String(new FormData(form).get("amount") || "");
+    void run("buy", async () => {
+      try {
+        const res = await api.buySale(assetId, toRaw(qty, TOKEN_DECIMALS));
+        notify(`Đã mua ${qty} ${asset?.symbol ?? ""} · ${usdc(res.cost)}`);
+        form.reset();
+        await Promise.all([detail.reload(), refreshUsdc()]);
+      } catch (err) {
+        fail(err);
+      }
+    });
   }
 
-  const status = asset?.verification.status ?? "missing";
-  const badgeClass =
-    status === "verified"
-      ? "bg-[var(--accent-soft)] text-[var(--accent)]"
-      : status === "mismatch"
-        ? "bg-red-100 text-red-800"
-        : "bg-amber-100 text-amber-900";
+  const download = (cid: string, filename: string) =>
+    run(`dl-${cid}`, async () => {
+      try {
+        await api.downloadDocument(assetId, cid, filename);
+      } catch (err) {
+        fail(err);
+      }
+    });
+
+  if (!asset) {
+    return <Empty>Đang tải…</Empty>;
+  }
+
+  const status = asset.verification.status;
+  const sale = d.sale;
 
   return (
-    <LabShell>
-      {msg && (
-        <p className="panel break-all px-4 py-3 text-sm" style={{ background: "var(--accent-soft)" }}>
-          {msg}
-        </p>
-      )}
-      {!asset ? (
-        <p className="text-[var(--muted)]">Đang đọc tài sản…</p>
-      ) : (
-        <>
-          <section className="panel space-y-3 p-6">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 className="text-2xl font-semibold" style={{ fontFamily: "var(--font-fraunces), serif" }}>
-                {asset.title}
-              </h2>
-              <span className={`rounded-full px-3 py-1 text-sm font-semibold ${badgeClass}`}>
-                {verifyLabel(status)}
-              </span>
-            </div>
-            <p className="text-sm text-[var(--muted)]">
-              {asset.subtype} · {asset.symbol}
-              {asset.area_m2 != null ? ` · ${asset.area_m2} m²` : ""} · {asset.location}
-            </p>
-            <p>{asset.description}</p>
-            <p className="text-sm">Pháp lý: {asset.legal_status || "—"}</p>
-            <p className="font-mono text-xs text-[var(--muted)]">token {asset.token_address}</p>
-            <p className="text-sm">Số dư của bạn: {balance || "…"}</p>
-            <div className="space-y-1 font-mono text-xs text-[var(--muted)]">
-              <div>on-chain sha256: {asset.verification.onchain_sha256}</div>
-              <div>tính lại từ IPFS: {asset.verification.computed_sha256 || "—"}</div>
-              <div>CID: {asset.verification.metadata_cid || asset.metadata_cid || "—"}</div>
-            </div>
-            {asset.verification.error && (
-              <p className="text-sm text-[var(--warn)]">{asset.verification.error}</p>
-            )}
-          </section>
+    <>
+      <div className="mb-5">
+        <Link href="/dashboard" className="text-xs text-[var(--muted)] hover:text-[var(--ink)]">
+          ← Quay lại
+        </Link>
+        <div className="mt-1 flex flex-wrap items-center gap-3">
+          <h1 className="text-xl font-semibold tracking-tight">{asset.title}</h1>
+          <Badge>{SUBTYPE_LABEL[asset.subtype] ?? asset.subtype}</Badge>
+          <Badge tone={tone(status)}>{verifyLabel(status)}</Badge>
+        </div>
+      </div>
 
-          <section className="panel space-y-3 p-6">
-            <h2 className="text-xl font-semibold">Hồ sơ bất động sản</h2>
-            {asset.stored_documents.length === 0 && (
-              <p className="text-sm text-[var(--muted)]">Chưa có tệp đính kèm.</p>
-            )}
-            <div className="space-y-2">
-              {asset.stored_documents.map((doc) => {
-                const checked = asset.verification.documents.find((item) => item.cid === doc.cid);
-                return (
-                  <div
-                    key={doc.id}
-                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--line)] bg-white px-4 py-3"
-                  >
-                    <div>
-                      <div className="font-medium">{doc.filename}</div>
-                      <div className="font-mono text-xs text-[var(--muted)]">{doc.cid}</div>
-                      <div className="text-sm text-[var(--muted)]">
-                        sha256 {doc.sha256.slice(0, 16)}… · {verifyLabel(checked?.status || "missing")}
-                      </div>
-                    </div>
-                    <button
-                      className="btn"
-                      type="button"
-                      onClick={() => {
-                        setMsg("");
-                        void api.downloadDocument(asset.id, doc.cid, doc.filename).catch((err: unknown) => {
-                          setMsg(err instanceof Error ? err.message : "Tải xuống thất bại");
-                        });
-                      }}
-                    >
-                      Tải xuống
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
+      <div className="grid items-start gap-5 lg:grid-cols-3">
+        <div className="space-y-5 lg:col-span-2">
+          <Card title="Thông tin">
+            <dl className="grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-4">
+              <div>
+                <dt className="label">Mã token</dt>
+                <dd className="mono font-semibold">{asset.symbol}</dd>
+              </div>
+              <div>
+                <dt className="label">Diện tích</dt>
+                <dd>{asset.area_m2 != null ? `${asset.area_m2} m²` : "—"}</dd>
+              </div>
+              <div>
+                <dt className="label">Pháp lý</dt>
+                <dd>{asset.legal_status || "—"}</dd>
+              </div>
+              <div>
+                <dt className="label">Bạn đang giữ</dt>
+                <dd className="tabular-nums">{tokens(d.balance)}</dd>
+              </div>
+              <div className="col-span-2 sm:col-span-4">
+                <dt className="label">Địa chỉ</dt>
+                <dd>{asset.location}</dd>
+              </div>
+              {asset.description && (
+                <div className="col-span-2 sm:col-span-4">
+                  <dt className="label">Mô tả</dt>
+                  <dd>{asset.description}</dd>
+                </div>
+              )}
+            </dl>
+          </Card>
 
-            {user?.role_label === "issuer" && (
-              <form className="grid gap-3 sm:grid-cols-2" onSubmit={onUpload}>
-                <div className="sm:col-span-2">
-                  <label className="label">Tệp (PDF, ảnh sổ hồng)</label>
-                  <input className="input" name="files" type="file" multiple />
-                </div>
-                <div>
-                  <label className="label">Diện tích m²</label>
-                  <input className="input" name="area_m2" defaultValue={asset.area_m2 ?? ""} inputMode="decimal" />
-                </div>
-                <div>
-                  <label className="label">Tình trạng pháp lý</label>
-                  <input className="input" name="legal_status" defaultValue={asset.legal_status} />
-                </div>
-                <button className="btn sm:col-span-2 sm:w-fit" type="submit">
-                  Tải lên và ghi CID on-chain
-                </button>
-              </form>
-            )}
-          </section>
-
-          <section className="panel space-y-3 p-6">
-            <h2 className="text-xl font-semibold">Bán sơ cấp</h2>
-            {sale ? (
-              <p className="text-sm text-[var(--muted)]">
-                {sale.open ? "Đang mở" : "Đã đóng"} · giá {fromRaw(sale.price_per_token, USDC_DECIMALS, "mUSDC")} / token
-                · tồn {fromRaw(sale.inventory, TOKEN_DECIMALS, asset.symbol)}
-              </p>
+          <Card title="Hồ sơ pháp lý" flush>
+            {asset.stored_documents.length === 0 ? (
+              <Empty>Chưa có tệp</Empty>
             ) : (
-              <p className="text-sm text-[var(--muted)]">Chưa mở bán.</p>
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>Tệp</th>
+                    <th>Kích thước</th>
+                    <th>Xác minh</th>
+                    <th />
+                  </tr>
+                </thead>
+                <tbody>
+                  {asset.stored_documents.map((doc) => {
+                    const checked = asset.verification.documents.find((x) => x.cid === doc.cid);
+                    return (
+                      <tr key={doc.id}>
+                        <td className="font-medium">{doc.filename}</td>
+                        <td className="text-[var(--muted)]">{sizeLabel(doc.size_bytes)}</td>
+                        <td>
+                          <span title={`sha256 ${doc.sha256}`}>
+                            <Badge tone={tone(checked?.status)}>{verifyLabel(checked?.status || "missing")}</Badge>
+                          </span>
+                        </td>
+                        <td className="text-right">
+                          <button
+                            className="btn btn-ghost btn-sm"
+                            disabled={busy === `dl-${doc.cid}`}
+                            onClick={() => void download(doc.cid, doc.filename)}
+                          >
+                            {busy === `dl-${doc.cid}` ? "…" : "Tải xuống"}
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             )}
-            {user?.role_label === "issuer" && (
-              <form className="grid gap-3 sm:grid-cols-2" onSubmit={onOpenSale}>
+            <details className="border-t border-[var(--line)] px-4 py-3 text-xs text-[var(--muted)]">
+              <summary className="cursor-pointer select-none">Chi tiết xác minh</summary>
+              <div className="mono mt-2 space-y-1 break-all">
+                <div>CID: {asset.verification.metadata_cid || asset.metadata_cid || "—"}</div>
+                <div>On-chain: {asset.verification.onchain_sha256 || "—"}</div>
+                <div>IPFS: {asset.verification.computed_sha256 || "—"}</div>
+              </div>
+            </details>
+          </Card>
+        </div>
+
+        <div className="space-y-5">
+          <Card title="Bán sơ cấp">
+            {sale && sale.open ? (
+              <div className="mb-3 grid grid-cols-2 gap-3">
                 <div>
-                  <label className="label">Số token chào bán</label>
-                  <input className="input" name="amount" required placeholder="1000" />
+                  <div className="label">Giá / token</div>
+                  <div className="font-semibold tabular-nums">{usdc(sale.price_per_token)}</div>
                 </div>
                 <div>
-                  <label className="label">Giá mUSDC / token</label>
-                  <input className="input" name="price" required placeholder="50" />
+                  <div className="label">Còn lại</div>
+                  <div className="font-semibold tabular-nums">{tokens(sale.inventory)}</div>
                 </div>
-                <button className="btn sm:col-span-2 sm:w-fit" type="submit">
-                  Mở bán (issuer duyệt allowance)
+              </div>
+            ) : (
+              <p className="mb-3 text-[13px] text-[var(--muted)]">{sale ? "Đợt bán đã đóng" : "Chưa mở bán"}</p>
+            )}
+            {isIssuer && !(sale && sale.open) && (
+              <form className="grid grid-cols-2 gap-3" onSubmit={onOpenSale}>
+                <Field label="Số token">
+                  <input className="input" name="amount" required inputMode="decimal" placeholder="1000" />
+                </Field>
+                <Field label="Giá (mUSDC)">
+                  <input className="input" name="price" required inputMode="decimal" placeholder="50" />
+                </Field>
+                <button className="btn col-span-2" type="submit" disabled={busy === "sale"}>
+                  Mở bán
                 </button>
               </form>
             )}
-            {user?.role_label === "investor" && sale?.open && (
-              <form className="flex flex-wrap items-end gap-3" onSubmit={onBuy}>
-                <div>
-                  <label className="label">Số lượng mua</label>
-                  <input className="input" name="amount" required placeholder="100" />
-                </div>
-                <button className="btn" type="submit">
-                  Mua bằng mUSDC
+            {role === "investor" && sale?.open && (
+              <form className="flex gap-2" onSubmit={onBuy}>
+                <input className="input" name="amount" required inputMode="decimal" placeholder="Số lượng" aria-label="Số lượng mua" />
+                <button className="btn" type="submit" disabled={busy === "buy"}>
+                  {busy === "buy" ? "…" : "Mua"}
                 </button>
               </form>
             )}
-          </section>
-        </>
-      )}
-    </LabShell>
+          </Card>
+
+          {isIssuer && (
+            <Card title="Cập nhật hồ sơ">
+              <form className="grid gap-3" onSubmit={onUpload}>
+                <Field label="Tệp (PDF, ảnh)">
+                  <input className="input" name="files" type="file" multiple />
+                </Field>
+                <div className="grid grid-cols-2 gap-3">
+                  <Field label="Diện tích (m²)">
+                    <input className="input" name="area_m2" defaultValue={asset.area_m2 ?? ""} inputMode="decimal" />
+                  </Field>
+                  <Field label="Pháp lý">
+                    <input className="input" name="legal_status" defaultValue={asset.legal_status} />
+                  </Field>
+                </div>
+                <button className="btn" type="submit" disabled={busy === "upload"}>
+                  {busy === "upload" ? "Đang tải lên…" : "Tải lên"}
+                </button>
+              </form>
+            </Card>
+          )}
+        </div>
+      </div>
+    </>
+  );
+}
+
+export default function Page() {
+  return (
+    <AppShell allow={["issuer", "investor"]}>
+      <AssetPage />
+    </AppShell>
   );
 }
