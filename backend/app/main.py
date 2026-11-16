@@ -17,6 +17,8 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    # downloadDocument reads filename* from this header in the browser.
+    expose_headers=["Content-Disposition"],
 )
 
 app.include_router(auth.router)

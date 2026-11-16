@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
+import unicodedata
 from pathlib import PurePosixPath
+from urllib.parse import quote, unquote
 
 from app.models.db import PropertyDocument, RealEstate
 from app.services import ipfs
@@ -67,6 +70,45 @@ def publish_metadata(asset: RealEstate, docs: list[PropertyDocument], issuer, db
 def safe_filename(name: str | None) -> str:
     base = PurePosixPath(name or "document").name.replace("\\", "_").strip() or "document"
     return base[:200]
+
+
+def content_disposition(filename: str) -> str:
+    """RFC 6266 header. The whole value is latin-1, which is what Starlette sends.
+
+    Vietnamese names such as ``sổ hồng căn hộ.pdf`` cannot go in ``filename=""``.
+    They are percent-encoded in ``filename*`` (RFC 5987). ``filename`` is an ASCII fallback.
+    """
+    original = (filename or "document").replace("\r", " ").replace("\n", " ").strip() or "document"
+    folded = original.replace("đ", "d").replace("Đ", "D")
+    ascii_chars: list[str] = []
+    for ch in unicodedata.normalize("NFKD", folded):
+        if unicodedata.combining(ch):
+            continue
+        if 32 <= ord(ch) < 127 and ch not in {'"', "\\", ";"}:
+            ascii_chars.append(ch)
+        else:
+            ascii_chars.append("_")
+    fallback = "".join(ascii_chars).strip(" .") or "document"
+    value = f"attachment; filename=\"{fallback[:180]}\"; filename*=UTF-8''{quote(original, safe='')}"
+    value.encode("latin-1")
+    return value
+
+
+def filename_from_content_disposition(header: str) -> str:
+    """Decode ``filename*`` (UTF-8 percent-encoding), then the ASCII ``filename``."""
+    star = re.search(r"filename\*\s*=\s*(?:UTF-8''|utf-8'')([^;]+)", header, re.IGNORECASE)
+    if star:
+        raw = star.group(1).strip().strip('"')
+        try:
+            name = unquote(raw)
+        except Exception:
+            name = ""
+        if name:
+            return name
+    plain = re.search(r'filename\s*=\s*"([^"]*)"|filename\s*=\s*([^;]+)', header, re.IGNORECASE)
+    if plain:
+        return (plain.group(1) or plain.group(2) or "").strip()
+    return ""
 
 
 def _hash_hex(data: bytes) -> str:
