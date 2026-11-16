@@ -1,0 +1,188 @@
+"""Admin = system owner: role management, overview, pause.
+
+Admin has no KYC/whitelist/freeze endpoints and no balances or trading. The
+contracts enforce the same split (SeparatedAccessControl): the admin wallet
+cannot be granted COMPLIANCE_ROLE or ISSUER_ROLE, and compliance cannot grant
+roles.
+"""
+
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+from sqlalchemy.orm import Session
+from web3 import Web3
+
+from app.models.db import KycApplication, MarketListing, PrimarySaleRow, RealEstate, User, get_db
+from app.services.auth import require_role
+from app.services.chain import asset_token, contract, get_web3, send_role_tx
+
+router = APIRouter(prefix="/admin", tags=["admin"])
+
+ADMIN_ROLE = b"\x00" * 32
+ManagedRole = Literal["issuer", "compliance"]
+
+
+def _role_id(c, name: str) -> bytes:
+    return getattr(c.functions, name)().call()
+
+
+def _issuer_targets(db: Session) -> list[tuple[str, object]]:
+    """Every contract where ISSUER_ROLE matters: factory, primary sale, each property token."""
+    targets: list[tuple[str, object]] = [
+        ("AssetFactory", contract("AssetFactory")),
+        ("PrimarySale", contract("PrimarySale")),
+    ]
+    for row in db.query(RealEstate).filter(RealEstate.token_address.isnot(None)).order_by(RealEstate.id).all():
+        targets.append(("AssetToken", asset_token(row.token_address)))
+    return targets
+
+
+def _roles_of(address: str) -> dict:
+    addr = Web3.to_checksum_address(address)
+    registry = contract("IdentityRegistry")
+    factory = contract("AssetFactory")
+    return {
+        "admin": bool(registry.functions.hasRole(ADMIN_ROLE, addr).call()),
+        "compliance": bool(registry.functions.hasRole(_role_id(registry, "COMPLIANCE_ROLE"), addr).call()),
+        "issuer": bool(factory.functions.hasRole(_role_id(factory, "ISSUER_ROLE"), addr).call()),
+    }
+
+
+@router.get("/overview")
+def overview(_: User = Depends(require_role("admin")), db: Session = Depends(get_db)):
+    try:
+        w3 = get_web3()
+        chain = {"connected": True, "block": w3.eth.block_number, "chain_id": w3.eth.chain_id}
+    except Exception as exc:
+        chain = {"connected": False, "error": str(exc)}
+    assets = []
+    for row in db.query(RealEstate).order_by(RealEstate.id.desc()).all():
+        paused = None
+        supply = None
+        if row.token_address and chain["connected"]:
+            token = asset_token(row.token_address)
+            paused = bool(token.functions.paused().call())
+            supply = str(token.functions.totalSupply().call())
+        assets.append(
+            {
+                "id": row.id,
+                "title": row.title,
+                "symbol": row.symbol,
+                "subtype": row.subtype,
+                "token_address": row.token_address,
+                "paused": paused,
+                "total_supply": supply,
+            }
+        )
+    return {
+        "chain": chain,
+        "counts": {
+            "users": db.query(User).count(),
+            "assets": len(assets),
+            "open_sales": db.query(PrimarySaleRow).filter(PrimarySaleRow.open.is_(True)).count(),
+            "active_listings": db.query(MarketListing).filter(MarketListing.active.is_(True)).count(),
+            "pending_kyc": db.query(KycApplication).filter(KycApplication.status == "pending").count(),
+        },
+        "assets": assets,
+    }
+
+
+@router.get("/roles")
+def list_roles(_: User = Depends(require_role("admin")), db: Session = Depends(get_db)):
+    out = []
+    for u in db.query(User).order_by(User.id).all():
+        try:
+            roles = _roles_of(u.address)
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail=f"RPC/contracts unavailable: {exc}") from exc
+        out.append(
+            {
+                "id": u.id,
+                "username": u.username,
+                "display_name": u.display_name,
+                "role_label": u.role_label,
+                "address": u.address,
+                "roles": roles,
+            }
+        )
+    return out
+
+
+class RoleBody(BaseModel):
+    user_id: int
+    role: ManagedRole
+
+
+def _change_role(body: RoleBody, admin: User, db: Session, grant: bool) -> dict:
+    target = db.get(User, body.user_id)
+    if not target:
+        raise HTTPException(status_code=404, detail="Lab user not found")
+    addr = Web3.to_checksum_address(target.address)
+    if grant and _roles_of(addr)["admin"]:
+        raise HTTPException(status_code=400, detail="Ví admin không được giữ vai trò nghiệp vụ")
+
+    if body.role == "compliance":
+        registry = contract("IdentityRegistry")
+        targets = [("IdentityRegistry", registry)]
+        role_name = "COMPLIANCE_ROLE"
+    else:
+        targets = _issuer_targets(db)
+        role_name = "ISSUER_ROLE"
+
+    txs = []
+    for name, c in targets:
+        role_id = _role_id(c, role_name)
+        has = bool(c.functions.hasRole(role_id, addr).call())
+        if has == grant:
+            continue
+        fn = c.functions.grantRole(role_id, addr) if grant else c.functions.revokeRole(role_id, addr)
+        txs.append(
+            send_role_tx(
+                role="admin",
+                user_id=admin.id,
+                action=f"{'grant' if grant else 'revoke'}:{body.role}",
+                contract_name=name,
+                fn=fn,
+                db=db,
+            )
+        )
+    return {"user_id": target.id, "address": addr, "role": body.role, "granted": grant, "tx_hashes": txs, "roles": _roles_of(addr)}
+
+
+@router.post("/roles/grant")
+def grant_role(body: RoleBody, admin: User = Depends(require_role("admin")), db: Session = Depends(get_db)):
+    return _change_role(body, admin, db, grant=True)
+
+
+@router.post("/roles/revoke")
+def revoke_role(body: RoleBody, admin: User = Depends(require_role("admin")), db: Session = Depends(get_db)):
+    return _change_role(body, admin, db, grant=False)
+
+
+def _set_paused(asset_id: int, paused: bool, admin: User, db: Session) -> dict:
+    row = db.get(RealEstate, asset_id)
+    if not row or not row.token_address:
+        raise HTTPException(status_code=404, detail="Asset/token not found")
+    token = asset_token(row.token_address)
+    if bool(token.functions.paused().call()) == paused:
+        return {"asset_id": row.id, "paused": paused, "tx_hash": None}
+    tx_hash = send_role_tx(
+        role="admin",
+        user_id=admin.id,
+        action="pause" if paused else "unpause",
+        contract_name="AssetToken",
+        fn=token.functions.pause() if paused else token.functions.unpause(),
+        db=db,
+    )
+    return {"asset_id": row.id, "paused": paused, "tx_hash": tx_hash}
+
+
+@router.post("/assets/{asset_id}/pause")
+def pause_asset(asset_id: int, admin: User = Depends(require_role("admin")), db: Session = Depends(get_db)):
+    return _set_paused(asset_id, True, admin, db)
+
+
+@router.post("/assets/{asset_id}/unpause")
+def unpause_asset(asset_id: int, admin: User = Depends(require_role("admin")), db: Session = Depends(get_db)):
+    return _set_paused(asset_id, False, admin, db)

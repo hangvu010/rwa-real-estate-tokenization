@@ -118,7 +118,22 @@ Tuần 1 vẫn giữ: `/health`, `/auth/login`, `/kyc/*`, `/assets`, mint, trans
 - `POST /market/listings`, `GET /market/listings`, `POST /market/listings/{chain_id}/buy`, `POST /market/listings/{chain_id}/cancel`
 - `POST /assets/{id}/documents` multipart (issuer). `GET /assets/{id}` gồm khối `verification`. `GET /assets/{id}/documents/{cid}` tải file
 
-Role: issuer tạo tài sản / mở bán / upload; investor (và issuer) mua và niêm yết; chỉ người bán hủy lệnh; compliance/admin whitelist như tuần 1. Mọi chữ ký vẫn ở server.
+Role: issuer tạo tài sản / mở bán / upload; investor (và issuer) mua và niêm yết; chỉ người bán hủy lệnh; chỉ compliance whitelist / đóng băng. Mọi chữ ký vẫn ở server.
+
+---
+
+## Phân tách nhiệm vụ admin / compliance
+
+| Vai trò | Được làm | Bị chặn (API 403 và revert on-chain) |
+|---|---|---|
+| Admin | cấp / thu hồi vai trò issuer, compliance; tạm dừng / mở lại token; xem tổng quan | KYC, whitelist, đóng băng, chuyển cưỡng bức, mint, mua bán, faucet |
+| Compliance | duyệt KYC, whitelist / bỏ whitelist, đóng băng / mở băng, chuyển cưỡng bức | cấp / thu hồi vai trò, tạm dừng, mint, mua bán, faucet |
+| Issuer | tạo BĐS, upload hồ sơ, mint, mở bán sơ cấp, chuyển token | quản lý vai trò, KYC, đóng băng |
+| Investor | faucet, mua sơ cấp, thị trường, chuyển token, xem hồ sơ | quản lý vai trò, KYC, mint |
+
+On-chain: `SeparatedAccessControl` không cho một ví vừa giữ `DEFAULT_ADMIN_ROLE` vừa giữ vai trò nghiệp vụ (`ISSUER_ROLE`, `COMPLIANCE_ROLE`), nên admin không thể tự cấp quyền compliance để tự whitelist. `COMPLIANCE_ROLE` chỉ nằm ở `IdentityRegistry`; `AssetToken.setFrozen` / `forcedTransfer` hỏi registry, nên admin thu hồi / cấp compliance ở một chỗ là áp dụng cho mọi token.
+
+API mới: `GET /admin/overview`, `GET /admin/roles`, `POST /admin/roles/grant|revoke` `{user_id, role: issuer|compliance}`, `POST /admin/assets/{id}/pause|unpause`; `POST /kyc/unwhitelist/{user_id}`, `GET /kyc/freezes/{asset_id}`, `POST /kyc/freeze` `{asset_id, user_id, frozen}`.
 
 ---
 

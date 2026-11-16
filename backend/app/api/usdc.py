@@ -5,7 +5,7 @@ from web3 import Web3
 
 from app.api.units import parse_positive_int
 from app.models.db import User, get_db
-from app.services.auth import get_current_user
+from app.services.auth import get_current_user, require_role
 from app.services.chain import contract, send_address_tx
 
 router = APIRouter(prefix="/usdc", tags=["usdc"])
@@ -41,7 +41,7 @@ def balance_of(address: str, _: User = Depends(get_current_user)):
 @router.post("/faucet")
 def faucet(
     body: FaucetBody,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_role("issuer", "investor")),
     db: Session = Depends(get_db),
 ):
     """Mint MockUSDC to the logged-in lab wallet. Signing stays server-side."""

@@ -5,11 +5,14 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from web3 import Web3
 
-from app.models.db import KycApplication, User, get_db
+from app.models.db import KycApplication, RealEstate, User, get_db
 from app.services.auth import get_current_user, require_role
-from app.services.chain import contract, send_role_tx
+from app.services.chain import asset_token, contract, send_role_tx
 
 router = APIRouter(prefix="/kyc", tags=["kyc"])
+
+# Separation of duties: KYC, whitelist and freeze belong to compliance only.
+# Admin manages roles (see app.api.admin) and is refused here, on-chain too.
 
 
 class SubmitKyc(BaseModel):
@@ -39,7 +42,7 @@ def submit_kyc(
 
 @router.get("/pending")
 def list_pending(
-    _: User = Depends(require_role("compliance", "admin")),
+    _: User = Depends(require_role("compliance")),
     db: Session = Depends(get_db),
 ):
     rows = db.query(KycApplication).filter(KycApplication.status == "pending").all()
@@ -101,7 +104,7 @@ def _whitelist_address(*, address: str, reviewer: User, db: Session, action: str
 
 @router.get("/lab-wallets")
 def list_lab_wallets(
-    _: User = Depends(require_role("compliance", "admin")),
+    _: User = Depends(require_role("compliance")),
     db: Session = Depends(get_db),
 ):
     """All seeded lab wallets + on-chain whitelist status (issuer included, no submit required)."""
@@ -142,7 +145,7 @@ def list_lab_wallets(
 @router.post("/whitelist/{user_id}")
 def whitelist_lab_wallet(
     user_id: int,
-    reviewer: User = Depends(require_role("compliance", "admin")),
+    reviewer: User = Depends(require_role("compliance")),
     db: Session = Depends(get_db),
 ):
     """Whitelist any lab wallet on-chain without a KYC submit (needed for Issuer Lab mint/transfer)."""
@@ -204,7 +207,7 @@ def whitelist_lab_wallet(
 @router.post("/{kyc_id}/approve")
 def approve_kyc(
     kyc_id: int,
-    reviewer: User = Depends(require_role("compliance", "admin")),
+    reviewer: User = Depends(require_role("compliance")),
     db: Session = Depends(get_db),
 ):
     app = db.get(KycApplication, kyc_id)
@@ -233,7 +236,7 @@ def approve_kyc(
 @router.post("/{kyc_id}/reject")
 def reject_kyc(
     kyc_id: int,
-    reviewer: User = Depends(require_role("compliance", "admin")),
+    reviewer: User = Depends(require_role("compliance")),
     db: Session = Depends(get_db),
 ):
     app = db.get(KycApplication, kyc_id)
@@ -244,3 +247,89 @@ def reject_kyc(
     app.reviewer_id = reviewer.id
     db.commit()
     return {"id": app.id, "status": app.status}
+
+
+@router.post("/unwhitelist/{user_id}")
+def unwhitelist_lab_wallet(
+    user_id: int,
+    reviewer: User = Depends(require_role("compliance")),
+    db: Session = Depends(get_db),
+):
+    target = db.get(User, user_id)
+    if not target:
+        raise HTTPException(status_code=404, detail="Lab user not found")
+    addr = Web3.to_checksum_address(target.address)
+    if not _on_chain_verified(addr):
+        return {"user_id": target.id, "address": addr, "verified": False, "tx_hash": None}
+    registry = contract("IdentityRegistry")
+    tx_hash = send_role_tx(
+        role="compliance",
+        user_id=reviewer.id,
+        action="removeFromWhitelist",
+        contract_name="IdentityRegistry",
+        fn=registry.functions.removeFromWhitelist(addr),
+        db=db,
+    )
+    return {"user_id": target.id, "address": addr, "verified": False, "tx_hash": tx_hash}
+
+
+def _asset_or_404(asset_id: int, db: Session) -> RealEstate:
+    row = db.get(RealEstate, asset_id)
+    if not row or not row.token_address:
+        raise HTTPException(status_code=404, detail="Asset/token not found")
+    return row
+
+
+@router.get("/freezes/{asset_id}")
+def list_freezes(
+    asset_id: int,
+    _: User = Depends(require_role("compliance")),
+    db: Session = Depends(get_db),
+):
+    """Frozen status of every lab wallet on one property token."""
+    row = _asset_or_404(asset_id, db)
+    token = asset_token(row.token_address)
+    out = []
+    for u in db.query(User).order_by(User.id).all():
+        addr = Web3.to_checksum_address(u.address)
+        out.append(
+            {
+                "user_id": u.id,
+                "username": u.username,
+                "display_name": u.display_name,
+                "role_label": u.role_label,
+                "address": addr,
+                "frozen": bool(token.functions.isFrozen(addr).call()),
+                "balance": str(token.functions.balanceOf(addr).call()),
+            }
+        )
+    return out
+
+
+class FreezeBody(BaseModel):
+    asset_id: int
+    user_id: int
+    frozen: bool
+
+
+@router.post("/freeze")
+def set_frozen(
+    body: FreezeBody,
+    reviewer: User = Depends(require_role("compliance")),
+    db: Session = Depends(get_db),
+):
+    row = _asset_or_404(body.asset_id, db)
+    target = db.get(User, body.user_id)
+    if not target:
+        raise HTTPException(status_code=404, detail="Lab user not found")
+    addr = Web3.to_checksum_address(target.address)
+    token = asset_token(row.token_address)
+    tx_hash = send_role_tx(
+        role="compliance",
+        user_id=reviewer.id,
+        action="freeze" if body.frozen else "unfreeze",
+        contract_name="AssetToken",
+        fn=token.functions.setFrozen(addr, body.frozen),
+        db=db,
+    )
+    return {"asset_id": row.id, "user_id": target.id, "address": addr, "frozen": body.frozen, "tx_hash": tx_hash}
