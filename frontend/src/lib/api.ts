@@ -14,20 +14,31 @@ function authHeaders(): HeadersInit {
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
+async function errorText(res: Response): Promise<string> {
+  const text = await res.text();
+  try {
+    const body = JSON.parse(text) as { detail?: unknown };
+    if (typeof body.detail === "string" && body.detail) return body.detail;
+  } catch {
+    /* response was not JSON */
+  }
+  return text || res.statusText;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const headers = new Headers(init?.headers);
+  const isForm = typeof FormData !== "undefined" && init?.body instanceof FormData;
+  if (!isForm && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+  const auth = authHeaders();
+  if ("Authorization" in auth && auth.Authorization && !headers.has("Authorization")) {
+    headers.set("Authorization", String(auth.Authorization));
+  }
   const res = await fetch(`${API_BASE}${path}`, {
     ...init,
-    headers: {
-      "Content-Type": "application/json",
-      ...authHeaders(),
-      ...(init?.headers || {}),
-    },
+    headers,
     credentials: "include",
   });
-  if (!res.ok) {
-    const detail = await res.text();
-    throw new Error(detail || res.statusText);
-  }
+  if (!res.ok) throw new Error(await errorText(res));
   return res.json() as Promise<T>;
 }
 
@@ -103,6 +114,8 @@ export const api = {
     location: string;
     description?: string;
     symbol: string;
+    area_m2?: number | null;
+    legal_status?: string;
   }) =>
     request<{ id: number; token_address: string; metadata_uri: string; tx_hash: string }>(
       "/assets",
@@ -132,4 +145,131 @@ export const api = {
     request<{ connected: boolean; block?: number; deployments: Record<string, unknown> }>(
       "/assets/chain/status"
     ),
+  usdcMe: () => request<{ address: string; balance: string; decimals: number }>("/usdc/me"),
+  faucet: (amount: string) =>
+    request<{ address: string; amount: string; balance: string; tx_hash: string }>("/usdc/faucet", {
+      method: "POST",
+      body: JSON.stringify({ amount }),
+    }),
+  assetDetail: (id: number) => request<AssetDetail>(`/assets/${id}`),
+  uploadDocuments: (id: number, form: FormData) =>
+    request<{
+      metadata_cid: string;
+      metadata_sha256: string;
+      tx_hash: string;
+      documents: { filename: string; cid: string; sha256: string }[];
+    }>(`/assets/${id}/documents`, { method: "POST", body: form }),
+  downloadDocument: async (id: number, cid: string, filename: string) => {
+    const headers = new Headers();
+    const auth = authHeaders();
+    if ("Authorization" in auth && auth.Authorization) {
+      headers.set("Authorization", String(auth.Authorization));
+    }
+    const res = await fetch(`${API_BASE}/assets/${id}/documents/${cid}`, {
+      headers,
+      credentials: "include",
+    });
+    if (!res.ok) throw new Error(await errorText(res));
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    link.click();
+    URL.revokeObjectURL(url);
+  },
+  listSales: () => request<PrimarySale[]>("/sales"),
+  openSale: (body: { asset_id: number; amount: string; price_per_token: string }) =>
+    request<PrimarySale>("/sales", { method: "POST", body: JSON.stringify(body) }),
+  buySale: (assetId: number, amount: string) =>
+    request<{ tx_hash: string; cost: string; token_balance: string; usdc_balance: string }>(
+      `/sales/${assetId}/buy`,
+      { method: "POST", body: JSON.stringify({ amount }) }
+    ),
+  closeSale: (assetId: number) =>
+    request<{ tx_hash: string }>(`/sales/${assetId}/close`, { method: "POST" }),
+  listListings: () => request<Listing[]>("/market/listings"),
+  createListing: (body: { asset_id: number; amount: string; price_per_token: string }) =>
+    request<Listing & { tx_hash?: string }>("/market/listings", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  buyListing: (chainId: number, amount: string) =>
+    request<{ tx_hash: string; cost: string; remaining: string; active: boolean }>(
+      `/market/listings/${chainId}/buy`,
+      { method: "POST", body: JSON.stringify({ amount }) }
+    ),
+  cancelListing: (chainId: number) =>
+    request<Listing>(`/market/listings/${chainId}/cancel`, { method: "POST" }),
+};
+
+export type AssetDetail = {
+  id: number;
+  title: string;
+  subtype: string;
+  location: string;
+  description: string;
+  area_m2: number | null;
+  legal_status: string;
+  metadata_uri: string;
+  metadata_cid: string;
+  metadata_sha256: string;
+  token_address: string | null;
+  symbol: string;
+  stored_documents: {
+    id: number;
+    filename: string;
+    cid: string;
+    sha256: string;
+    content_type: string;
+    size_bytes: number;
+  }[];
+  verification: {
+    status: string;
+    error: string | null;
+    onchain_uri: string;
+    onchain_sha256: string;
+    computed_sha256: string | null;
+    metadata_cid: string;
+    documents: {
+      name?: string;
+      cid?: string;
+      sha256?: string;
+      content_type?: string;
+      status: string;
+      size_bytes?: number;
+      error?: string;
+    }[];
+  };
+};
+
+export type PrimarySale = {
+  id: number;
+  asset_id: number;
+  title: string;
+  symbol: string;
+  subtype: string;
+  token_address: string | null;
+  seller: string;
+  seller_username: string | null;
+  price_per_token: string;
+  inventory: string;
+  open: boolean;
+  tx_hash?: string;
+};
+
+export type Listing = {
+  id: number;
+  chain_id: number;
+  asset_id: number;
+  title: string;
+  symbol: string;
+  seller: string;
+  seller_username: string | null;
+  token_address: string;
+  amount: string;
+  remaining: string;
+  price_per_token: string;
+  active: boolean;
+  tx_hash?: string;
 };

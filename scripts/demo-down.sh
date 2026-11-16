@@ -93,6 +93,7 @@ stop_group() {
 anvil_pids=()
 api_pids=()
 web_pids=()
+ipfs_pids=()
 
 if [[ -f "$RUN/anvil.pid" ]]; then
   add_matching anvil_pids "$(cat "$RUN/anvil.pid")" "anvil"
@@ -105,6 +106,11 @@ if [[ -f "$RUN/api.pid" ]]; then
 fi
 scan_matching api_pids "uvicorn app.main:app"
 
+if [[ -f "$RUN/ipfs.pid" ]]; then
+  add_matching ipfs_pids "$(cat "$RUN/ipfs.pid")" "ipfs"
+fi
+scan_matching ipfs_pids "ipfs daemon"
+
 if [[ -f "$RUN/web.pid" ]]; then
   web_pid="$(cat "$RUN/web.pid")"
   add_matching web_pids "$web_pid" "npm"
@@ -115,6 +121,9 @@ scan_matching web_pids "next-server"
 
 if [[ ${#web_pids[@]} -gt 0 ]]; then
   stop_group "frontend" "${web_pids[@]}" || true
+fi
+if [[ ${#ipfs_pids[@]} -gt 0 ]]; then
+  stop_group "ipfs" "${ipfs_pids[@]}" || true
 fi
 if [[ ${#api_pids[@]} -gt 0 ]]; then
   stop_group "api" "${api_pids[@]}" || true
@@ -141,7 +150,7 @@ if [[ ${#anvil_pids[@]} -gt 0 ]]; then
   fi
 fi
 
-rm -f "$RUN/web.pid" "$RUN/api.pid" "$RUN/anvil.pid"
+rm -f "$RUN/web.pid" "$RUN/api.pid" "$RUN/anvil.pid" "$RUN/ipfs.pid"
 
 if [[ -s "$ANVIL_STATE" ]]; then
   bytes="$(wc -c < "$ANVIL_STATE" | tr -d ' ')"

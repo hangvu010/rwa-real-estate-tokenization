@@ -162,6 +162,21 @@ if [[ -f "$DEPLOY_JSON" ]]; then
       echo "==> SKIP deploy: IdentityRegistry and AssetFactory already have code"
       echo "    IdentityRegistry $registry"
       echo "    AssetFactory    $factory"
+      market="$(json_addr "$DEPLOY_JSON" Marketplace || true)"
+      sale="$(json_addr "$DEPLOY_JSON" PrimarySale || true)"
+      week2_ok=1
+      if [[ -z "${market:-}" ]] || ! cast call "$market" "nextListingId()(uint256)" --rpc-url "$ANVIL_RPC" >/dev/null 2>&1; then
+        week2_ok=0
+      fi
+      if [[ -z "${sale:-}" ]] || ! cast call "$sale" "sales(address)(address,uint256,address,uint256,bool)" 0x0000000000000000000000000000000000000000 --rpc-url "$ANVIL_RPC" >/dev/null 2>&1; then
+        week2_ok=0
+      fi
+      if [[ "$week2_ok" != 1 ]]; then
+        echo "error: chain state is still the week-1 Marketplace stub (or PrimarySale has the old shape)." >&2
+        echo "Week 2 replaced those contracts. Wipe and redeploy:" >&2
+        echo "  make demo-reset && make demo-up" >&2
+        exit 1
+      fi
     else
       echo "==> RUN deploy: local.json addresses have no code on chain"
     fi
@@ -182,6 +197,55 @@ if [[ "$need_deploy" == 1 ]]; then
     --non-interactive \
     -vv
   cd "$ROOT"
+fi
+
+IPFS_API="${IPFS_API_URL:-http://127.0.0.1:5001}"
+IPFS_BIN=""
+if [[ -x "$RUN/bin/ipfs" ]]; then
+  IPFS_BIN="$RUN/bin/ipfs"
+elif command -v ipfs >/dev/null 2>&1; then
+  IPFS_BIN="$(command -v ipfs)"
+fi
+if [[ -z "$IPFS_BIN" ]]; then
+  echo "error: ipfs (Kubo) was not found." >&2
+  echo "Week 2 keeps property documents on a local node (127.0.0.1 only, no Pinata)." >&2
+  echo "Install once, then re-run make demo-up:" >&2
+  echo "  bash scripts/install-kubo.sh" >&2
+  exit 1
+fi
+export IPFS_PATH="$RUN/ipfs"
+if [[ ! -f "$IPFS_PATH/config" ]]; then
+  echo "==> ipfs init --profile server (repo $IPFS_PATH)"
+  "$IPFS_BIN" init --profile server
+  "$IPFS_BIN" config Addresses.API /ip4/127.0.0.1/tcp/5001
+  "$IPFS_BIN" config Addresses.Gateway /ip4/127.0.0.1/tcp/8080
+  "$IPFS_BIN" config --json Addresses.Swarm '[]'
+  "$IPFS_BIN" bootstrap rm --all || true
+fi
+
+ipfs_up() {
+  curl -sf -m 2 -X POST "${IPFS_API}/api/v0/id" >/dev/null 2>&1
+}
+
+echo "==> Starting local IPFS (Kubo offline, API ${IPFS_API})"
+if ipfs_up; then
+  echo "IPFS already running"
+else
+  "$IPFS_BIN" daemon --offline >"$RUN/ipfs.log" 2>&1 &
+  echo $! >"$RUN/ipfs.pid"
+  ipfs_ready=0
+  for _ in $(seq 1 50); do
+    if ipfs_up; then
+      ipfs_ready=1
+      break
+    fi
+    sleep 0.2
+  done
+  if [[ "$ipfs_ready" != 1 ]]; then
+    echo "error: IPFS daemon did not become ready. See $RUN/ipfs.log" >&2
+    tail -n 40 "$RUN/ipfs.log" >&2 || true
+    exit 1
+  fi
 fi
 
 echo "==> alembic + seed"
@@ -221,6 +285,7 @@ echo
 echo "Lab is up:"
 echo "  Anvil  $ANVIL_RPC"
 echo "  State  $ANVIL_STATE"
+echo "  IPFS   $IPFS_API   (repo $IPFS_PATH)"
 echo "  API    http://127.0.0.1:8000/health"
 echo "  Web    http://127.0.0.1:3000/login"
 echo "  Smoke  make smoke"

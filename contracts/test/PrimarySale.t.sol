@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.24;
+
+import {Test} from "forge-std/Test.sol";
+import {IdentityRegistry} from "../src/IdentityRegistry.sol";
+import {AssetFactory} from "../src/AssetFactory.sol";
+import {AssetToken} from "../src/AssetToken.sol";
+import {MockUSDC} from "../src/MockUSDC.sol";
+import {PrimarySale} from "../src/PrimarySale.sol";
+
+contract PrimarySaleTest is Test {
+    IdentityRegistry registry;
+    AssetFactory factory;
+    AssetToken token;
+    MockUSDC usdc;
+    PrimarySale sale;
+
+    address admin = address(0xA11);
+    address issuer = address(0x155);
+    address compliance = address(0xC0);
+    address investorA = address(0xA);
+    address stranger = address(0xD00);
+
+    uint256 constant PRICE = 25e6; // 25 USDC per whole token
+
+    function setUp() public {
+        registry = new IdentityRegistry(admin, compliance);
+        factory = new AssetFactory(admin, issuer, compliance, address(registry));
+        usdc = new MockUSDC();
+        sale = new PrimarySale(admin, issuer, address(usdc));
+
+        vm.prank(issuer);
+        token = AssetToken(factory.createAsset("Nha Pho", "NP", "ipfs://np"));
+
+        vm.startPrank(compliance);
+        registry.addToWhitelist(issuer);
+        registry.addToWhitelist(investorA);
+        vm.stopPrank();
+
+        vm.startPrank(issuer);
+        token.mint(issuer, 500 ether);
+        token.approve(address(sale), type(uint256).max);
+        sale.openSale(address(token), 200 ether, PRICE, issuer);
+        vm.stopPrank();
+    }
+
+    function test_buyPullsFromIssuer() public {
+        assertFalse(registry.isVerified(address(sale)));
+
+        vm.startPrank(investorA);
+        usdc.faucet(10_000e6);
+        usdc.approve(address(sale), type(uint256).max);
+        sale.buy(address(token), 40 ether);
+        vm.stopPrank();
+
+        assertEq(token.balanceOf(investorA), 40 ether);
+        assertEq(token.balanceOf(issuer), 460 ether);
+        assertEq(usdc.balanceOf(issuer), 40 * PRICE);
+        assertEq(usdc.balanceOf(investorA), 10_000e6 - 40 * PRICE);
+
+        (,,, uint256 inventory, bool open) = sale.sales(address(token));
+        assertEq(inventory, 160 ether);
+        assertTrue(open);
+    }
+
+    function test_unverifiedBuyerRevertsInsideToken() public {
+        vm.startPrank(stranger);
+        usdc.faucet(1_000e6);
+        usdc.approve(address(sale), type(uint256).max);
+        vm.expectRevert(abi.encodeWithSelector(AssetToken.NotVerified.selector, stranger));
+        sale.buy(address(token), 1 ether);
+        vm.stopPrank();
+        assertEq(usdc.balanceOf(stranger), 1_000e6);
+    }
+
+    function test_frozenBuyerReverts() public {
+        vm.prank(compliance);
+        token.setFrozen(investorA, true);
+        vm.startPrank(investorA);
+        usdc.faucet(1_000e6);
+        usdc.approve(address(sale), type(uint256).max);
+        vm.expectRevert(abi.encodeWithSelector(AssetToken.AccountFrozen.selector, investorA));
+        sale.buy(address(token), 1 ether);
+        vm.stopPrank();
+    }
+
+    function test_insufficientPaymentAndAllowance() public {
+        vm.prank(investorA);
+        usdc.approve(address(sale), type(uint256).max);
+        vm.prank(investorA);
+        vm.expectRevert(abi.encodeWithSelector(PrimarySale.InsufficientPayment.selector, 0, PRICE));
+        sale.buy(address(token), 1 ether);
+
+        vm.prank(investorA);
+        usdc.faucet(10_000e6);
+        vm.prank(investorA);
+        usdc.approve(address(sale), 0);
+        vm.prank(investorA);
+        vm.expectRevert(abi.encodeWithSelector(PrimarySale.InsufficientAllowance.selector, 0, PRICE));
+        sale.buy(address(token), 1 ether);
+    }
+
+    function test_closeAndOverBuy() public {
+        vm.prank(issuer);
+        sale.closeSale(address(token));
+        vm.prank(investorA);
+        vm.expectRevert(PrimarySale.SaleClosedErr.selector);
+        sale.buy(address(token), 1 ether);
+
+        vm.prank(issuer);
+        sale.openSale(address(token), 5 ether, PRICE, issuer);
+        vm.startPrank(investorA);
+        usdc.faucet(1_000e6);
+        usdc.approve(address(sale), type(uint256).max);
+        vm.expectRevert(PrimarySale.BadAmount.selector);
+        sale.buy(address(token), 6 ether);
+        vm.stopPrank();
+    }
+
+    function test_metadataHashRoundTrip() public {
+        bytes32 hash = keccak256("meta");
+        vm.prank(issuer);
+        address created = factory.createAssetWithHash("Dat Nen", "DN", "ipfs://cid", hash);
+        AssetToken minted = AssetToken(created);
+        assertEq(minted.metadataURI(), "ipfs://cid");
+        assertEq(minted.metadataHash(), hash);
+
+        vm.prank(issuer);
+        minted.setMetadata("ipfs://cid2", bytes32(uint256(2)));
+        assertEq(minted.metadataURI(), "ipfs://cid2");
+        assertEq(minted.metadataHash(), bytes32(uint256(2)));
+    }
+}

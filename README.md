@@ -1,14 +1,44 @@
-# ttcs-RWA — Lab tuần 1 (Anvil)
+# ttcs-RWA — Lab tuần 1–2 (Anvil + Kubo local)
 
-Monorepo token hóa **bất động sản** cho đồ án sinh viên.
+Monorepo token hóa **bất động sản** cho đồ án sinh viên. Mọi thứ chạy trên máy nhóm: chuỗi giả lập (Anvil, sau này có thể đổi Besu) và IPFS local. Không MetaMask, không Sepolia, không Pinata.
 
-**Phạm vi tuần 1 (đã khóa):**
-- `contracts/` Foundry: `IdentityRegistry` + `AssetFactory` → `AssetToken` ERC-20 (KYC trong `_update`)
-- `backend/` FastAPI + web3.py: `health`, tạo asset, đọc số dư, transfer — **ký server-side** bằng lab keys
-- `frontend/` shell/mockup nhẹ (login lab + dashboard gọi API tối thiểu)
-- RPC qua biến môi trường (`ANVIL_RPC_URL` / `CHAIN_RPC_URL`) — tuần 1 = Anvil `http://127.0.0.1:8545`; sau có thể đổi Besu mà không đụng MetaMask
+**Tuần 1 (đã có trên main):**
+- `contracts/` Foundry: `IdentityRegistry` + `AssetFactory` → `AssetToken` ERC-20 (KYC trong `_update`, revert `NotVerified` / `AccountFrozen`)
+- `backend/` FastAPI + web3.py + SQLAlchemy/Alembic (SQLite): KYC, tạo asset, mint, transfer — **ký server-side** bằng lab keys
+- `frontend/` login lab + dashboard
+- `make demo-up` giữ state Anvil (`--state`) và bỏ qua deploy nếu contract đã có code
 
-**Không làm tuần 1:** Marketplace đầy đủ, Pinata/IPFS production, UI Besu, smoke phức tạp, Sepolia, MetaMask/SIWE/`window.ethereum`.
+**Tuần 2 (nhánh này):**
+- `Marketplace` — sổ lệnh giá cố định: niêm yết, mua một phần hoặc toàn bộ, hủy. Thanh toán atomic token ↔ MockUSDC
+- `PrimarySale` — một hợp đồng cho mọi tài sản; issuer mở bán, investor mua bằng mUSDC (có faucet)
+- Hồ sơ BĐS trên **Kubo local** (`127.0.0.1:5001`). CID + sha256 ghi trên `AssetToken`. API/UI hiện Đã khớp / Không khớp
+- Bảng mới: `property_documents`, `primary_sales`, `market_listings` (Alembic `0002`)
+
+**Còn ngoài phạm vi:** Besu QBFT, ví trình duyệt, mạng công cộng, đấu giá / khớp lệnh liên tục, KYC thật, USDC thật.
+
+---
+
+## Cài đặt (WSL)
+
+Cần Foundry (`forge`, `anvil`, `cast`), Node.js, và một virtualenv Python.
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r backend/requirements.txt
+cd frontend && npm install && cd ..
+bash scripts/install-kubo.sh
+```
+
+`scripts/install-kubo.sh` tải Kubo **v0.32.1** (binary Linux/macOS) vào `scripts/.run/bin/ipfs`. Không dùng Docker — daemon local ổn định hơn trên WSL. API chỉ lắng nghe `127.0.0.1:5001`, repo nằm ở `scripts/.run/ipfs`, chạy `--offline` (không bootstrap ra mạng IPFS công cộng).
+
+Nếu nâng từ state tuần 1 (Marketplace còn là stub), xóa chain cũ trước:
+
+```bash
+make demo-reset
+```
+
+`demo-reset` xóa `anvil-state.json`, `backend/data/lab.db`, `deployments/local.json`, `contracts/broadcast`, và repo IPFS. Binary Kubo trong `scripts/.run/bin` được giữ.
 
 ---
 
@@ -19,37 +49,22 @@ cp .env.example .env
 make demo-up
 ```
 
-Sau khi lên:
-
 | Thành phần | URL |
 |---|---|
 | Anvil RPC | http://127.0.0.1:8545 |
-| API health | http://127.0.0.1:8000/health |
+| IPFS API | http://127.0.0.1:5001 |
+| API health | http://127.0.0.1:8000/health (`ipfs: true` khi daemon sống) |
 | Web login | http://127.0.0.1:3000/login |
 
-Dừng: `make demo-down` — gửi SIGTERM cho Anvil (không SIGKILL) để ghi chain state vào `scripts/.run/anvil-state.json`. `backend/data/lab.db` và `deployments/local.json` được giữ.
+`make demo-down` gửi SIGTERM (không SIGKILL) cho Anvil và Kubo để ghi state. `make demo-up` lần sau nạp lại chain, SQLite, và repo IPFS; bỏ qua deploy nếu `IdentityRegistry` / `AssetFactory` còn code **và** `Marketplace.nextListingId` / `PrimarySale.sales` gọi được. Stub tuần 1 làm `demo-up` dừng và yêu cầu `make demo-reset`.
 
-`make demo-up` lần sau nạp lại state đó và **bỏ qua deploy** nếu `IdentityRegistry` / `AssetFactory` trong `local.json` vẫn còn code (`cast code`). Asset, KYC và số dư vẫn đọc được. `seed.py` chỉ upsert user lab, không tạo thêm dòng user hay giao dịch KYC on-chain.
+Nếu daemon IPFS không chạy, upload hồ sơ trả **503** với thông báo cài Kubo — không phải traceback 500. Xem hồ sơ khi node tắt trả trạng thái `unavailable`.
 
-Xóa sạch state Anvil, `lab.db`, `local.json` và `contracts/broadcast`: `make demo-reset`
-
-Script gọi `alembic` / `uvicorn` trong `.venv` nếu thư mục đó tồn tại. Nếu không thấy `alembic`:
-
-```bash
-source .venv/bin/activate
-```
-
-Kiểm thử contract:
+Script dùng `alembic` / `uvicorn` trong `.venv` nếu có. Nếu không thấy `alembic`: `source .venv/bin/activate`.
 
 ```bash
 cd contracts && forge test -vv
-```
-
-Deploy (ghi `deployments/local.json`):
-
-```bash
-cd contracts
-forge script script/Deploy.s.sol:Deploy --rpc-url http://127.0.0.1:8545 --broadcast
+bash scripts/week2-walkthrough.py    # API, cần demo-up đang chạy
 ```
 
 ---
@@ -66,54 +81,70 @@ forge script script/Deploy.s.sol:Deploy --rpc-url http://127.0.0.1:8545 --broadc
 | 3 | InvestorA | `0x90F79bf6EB2c4f870365E785982E1f101E93b906` | `investorA` / `lab` |
 | 4 | InvestorB | `0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65` | `investorB` / `lab` |
 
-Private key lab nằm trong `.env.example` — **chỉ dùng môi trường lab**.
+Private key nằm trong `.env.example` — **chỉ dùng lab**.
 
 ---
 
-## API tuần 1 (tóm tắt)
+## Demo tuần 2 trên UI
 
-- `GET /health`
-- `POST /auth/login` — session lab (JWT/cookie)
-- `POST /kyc/submit`, `POST /kyc/{id}/approve` — approve → whitelist on-chain
-- `POST /assets` — Issuer tạo AssetToken qua factory
-- `GET /assets/{id}/balance/{address}`
-- `POST /assets/{id}/mint` — Issuer mint
-- `POST /assets/{id}/transfer` — transfer bằng key lab của user đang login
+1. **Compliance** đăng nhập → Whitelist `issuer`, `investorA`, `investorB`.
+2. **Issuer** → Tổng quan: tạo BĐS (căn hộ / đất / nhà, diện tích m², tình trạng pháp lý) → Mint token vào ví issuer.
+3. Mở **Hồ sơ** của tài sản đó → tải PDF/ảnh sổ hồng. UI hiện **Đã khớp** khi sha256 file metadata trên IPFS trùng `metadataHash` on-chain. Tải xuống để xem file.
+4. Cùng trang: mở bán sơ cấp (số token + giá mUSDC / 1 token).
+5. **Investor A** → nút **Nhận 10.000 mUSDC** → Sơ cấp → mua một phần.
+6. **Investor A** → Thị trường → niêm yết số token vừa mua, đặt giá.
+7. **Investor B** nhận mUSDC → mua một phần (hoặc hết) lệnh đó. Số dư token và mUSDC đổi ngay.
+8. Chủ lệnh có thể **Hủy lệnh**. Người khác hủy sẽ bị từ chối.
+9. `make demo-down` rồi `make demo-up`: tài sản, số dư, lệnh, và file IPFS vẫn còn. `GET /health` vẫn `ipfs: true`.
+
+Giá trên API là đơn vị raw: `price_per_token` = mUSDC × 10^6 cho **1 token** (10^18 raw). `amount` = số token × 10^18. UI tự đổi.
 
 ---
 
-## Push lên Cursor Origin (repo private mới)
+## Quyết định thiết kế
 
-**Không** đẩy vào GitHub `luxdecor` / `minh`. Dùng **Origin** private.
+**Allowance, không escrow.** `AssetToken._update` bắt cả người gửi và người nhận phải KYC và không bị đóng băng. Escrow sẽ chuyển token vào Marketplace, nên chính địa chỉ hợp đồng phải được whitelist (và không bao giờ bị freeze) — nếu không, mọi lệnh revert `NotVerified`. Cách đang dùng: người bán `approve` Marketplace, `buy` gọi `transferFrom(seller, buyer)` và `transferFrom` mUSDC trong **một** giao dịch (`nonReentrant`, cập nhật số lượng còn lại trước khi chuyển token). Tài khoản đóng băng hoặc mất KYC làm lệnh revert; hợp đồng không cần nằm trên whitelist. `PrimarySale` cùng mô hình: issuer approve, `buy` kéo token từ ví issuer.
 
-Trên máy có Origin CLI + đăng nhập Cursor:
+**CID nằm trên từng AssetToken**, không nằm trên factory. `metadataURI` (`ipfs://<cid>`) và `metadataHash` (sha256 của đúng byte JSON metadata). JSON gồm địa chỉ, diện tích m², loại (`apartment` / `land` / `house`), tình trạng pháp lý, và CID + sha256 từng file. UI so byte IPFS với hash on-chain: `verified` / `mismatch` / `unavailable`. CID là content-addressed nên đổi byte là đổi CID; lệch hash nghĩa là URI và hash on-chain không cùng một nội dung.
 
-```bash
-# tạo repo private trong namespace cá nhân
-origin repo create ttcs-rwa --visibility private
+---
 
-# gắn remote + push (từ thư mục monorepo này)
-cd /đường/dẫn/ttcs-rwa
-git remote remove origin 2>/dev/null || true
-git remote add origin https://origin.cursor.com/<owner>/ttcs-rwa.git
-# hoặc: origin repo doctor   (sau khi create)
-git branch -M main
-git push -u origin main
-```
+## API tuần 2 (cộng thêm tuần 1)
 
-Nếu agent cloud chưa inject được `CURSOR_AUTH_TOKEN`, tạo repo trên https://cursor.com/codebase (New → Private) rồi push như trên.
+Tuần 1 vẫn giữ: `/health`, `/auth/login`, `/kyc/*`, `/assets`, mint, transfer, balance.
 
-URL draft/repo mong đợi dạng: `https://origin.cursor.com/<owner>/ttcs-rwa`  
-(clone `.git`: `https://origin.cursor.com/<owner>/ttcs-rwa.git`)
+- `POST /usdc/faucet` `{amount}` — mint mUSDC vào ví lab đang đăng nhập. `GET /usdc/me`
+- `POST /sales` issuer mở bán `{asset_id, amount, price_per_token}`. `GET /sales`. `POST /sales/{asset_id}/buy`. `POST /sales/{asset_id}/close`
+- `POST /market/listings`, `GET /market/listings`, `POST /market/listings/{chain_id}/buy`, `POST /market/listings/{chain_id}/cancel`
+- `POST /assets/{id}/documents` multipart (issuer). `GET /assets/{id}` gồm khối `verification`. `GET /assets/{id}/documents/{cid}` tải file
+
+Role: issuer tạo tài sản / mở bán / upload; investor (và issuer) mua và niêm yết; chỉ người bán hủy lệnh; compliance/admin whitelist như tuần 1. Mọi chữ ký vẫn ở server.
 
 ---
 
 ## Cấu trúc
 
 ```
-contracts/   Foundry (IdentityRegistry, AssetFactory, AssetToken, MockUSDC; Marketplace stub deferred)
-backend/     FastAPI + SQLAlchemy/Alembic + web3.py
-frontend/    Next.js App Router shell
-scripts/     demo-up.sh, demo-down.sh, demo-reset.sh
-deployments/ local.json (sinh bởi Deploy.s.sol)
+contracts/   IdentityRegistry, AssetFactory, AssetToken, MockUSDC, PrimarySale, Marketplace
+backend/     FastAPI + Alembic + web3.py + Kubo HTTP API
+frontend/    Next.js — tổng quan, sơ cấp, thị trường, hồ sơ BĐS
+scripts/     demo-up.sh, demo-down.sh, demo-reset.sh, install-kubo.sh, week2-walkthrough.py
+deployments/ local.json (Deploy.s.sol)
 ```
+
+---
+
+## Push lên Cursor Origin (repo private)
+
+**Không** đẩy vào GitHub `luxdecor` / `minh`. Dùng **Origin** private.
+
+```bash
+origin repo create ttcs-rwa --visibility private
+cd /đường/dẫn/ttcs-rwa
+git remote remove origin 2>/dev/null || true
+git remote add origin https://origin.cursor.com/<owner>/ttcs-rwa.git
+git branch -M main
+git push -u origin main
+```
+
+Nếu agent cloud chưa inject được `CURSOR_AUTH_TOKEN`, tạo repo trên https://cursor.com/codebase (New → Private) rồi push như trên.

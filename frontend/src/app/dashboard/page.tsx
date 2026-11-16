@@ -1,8 +1,10 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { formatUnits, parseUnits } from "ethers";
+import { LabShell } from "@/components/LabShell";
 import { api, type LabUser } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 
@@ -33,7 +35,7 @@ function formatBalance(raw: string, symbol: string): string {
 }
 
 export default function DashboardPage() {
-  const { user, loading, logout } = useAuth();
+  const { user, loading } = useAuth();
   const router = useRouter();
   const [assets, setAssets] = useState<Asset[]>([]);
   const [accounts, setAccounts] = useState<LabUser[]>([]);
@@ -165,12 +167,15 @@ export default function DashboardPage() {
     const fd = new FormData(form);
     setMsg("");
     try {
+      const areaRaw = String(fd.get("area_m2") || "").trim();
       const res = await api.createAsset({
         title: String(fd.get("title") || ""),
         subtype: String(fd.get("subtype") || "apartment"),
         location: String(fd.get("location") || ""),
         description: String(fd.get("description") || ""),
         symbol: String(fd.get("symbol") || ""),
+        area_m2: areaRaw ? Number(areaRaw) : null,
+        legal_status: String(fd.get("legal_status") || ""),
       });
       setMsg(`AssetToken ${res.token_address} · tx ${res.tx_hash}`);
       form?.reset();
@@ -239,31 +244,7 @@ export default function DashboardPage() {
   }
 
   return (
-    <main className="mx-auto max-w-5xl space-y-8 px-6 py-10">
-      <header className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <p className="text-sm uppercase tracking-[0.18em] text-[var(--muted)]">ttcs-RWA lab</p>
-          <h1 className="text-3xl font-semibold" style={{ fontFamily: "var(--font-fraunces), serif" }}>
-            {user.display_name}
-          </h1>
-          <p className="text-sm text-[var(--muted)]">
-            {user.role_label} · <span className="font-mono">{user.address}</span>
-          </p>
-          <p className="mt-1 text-xs text-[var(--muted)]">
-            Balance/mint/transfer qua API (server-side signing) · mật khẩu lab
-          </p>
-        </div>
-        <button
-          className="btn btn-ghost"
-          onClick={() => {
-            logout();
-            router.push("/login");
-          }}
-        >
-          Đăng xuất
-        </button>
-      </header>
-
+    <LabShell>
       {msg && (
         <p className="panel break-all px-4 py-3 text-sm text-[var(--accent)]" style={{ background: "var(--accent-soft)" }}>
           {msg}
@@ -375,9 +356,17 @@ export default function DashboardPage() {
               <label className="label">Loại</label>
               <select className="input" name="subtype" defaultValue="apartment">
                 <option value="apartment">Căn hộ</option>
-                <option value="land">Đất nền</option>
-                <option value="building">Tòa nhà</option>
+                <option value="land">Đất</option>
+                <option value="house">Nhà</option>
               </select>
+            </div>
+            <div>
+              <label className="label">Diện tích (m²)</label>
+              <input className="input" name="area_m2" inputMode="decimal" placeholder="78.5" />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="label">Tình trạng pháp lý</label>
+              <input className="input" name="legal_status" placeholder="Sổ hồng riêng" />
             </div>
             <div>
               <label className="label">Symbol</label>
@@ -545,11 +534,16 @@ export default function DashboardPage() {
         <div className="space-y-3">
           {assets.map((a) => (
             <article key={a.id} className="rounded-xl border border-[var(--line)] bg-white px-4 py-3">
-              <div className="font-medium">
-                {a.title}{" "}
-                <span className="text-sm text-[var(--muted)]">
-                  ({a.subtype} · {a.symbol})
-                </span>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="font-medium">
+                  {a.title}{" "}
+                  <span className="text-sm text-[var(--muted)]">
+                    ({a.subtype} · {a.symbol})
+                  </span>
+                </div>
+                <Link className="btn" href={`/dashboard/assets/${a.id}`}>
+                  Hồ sơ
+                </Link>
               </div>
               <div className="text-sm text-[var(--muted)]">{a.location}</div>
               {a.token_address && (
@@ -562,6 +556,6 @@ export default function DashboardPage() {
           ))}
         </div>
       </section>
-    </main>
+    </LabShell>
   );
 }
