@@ -229,7 +229,70 @@ export const api = {
     ),
   cancelListing: (chainId: number) =>
     request<Listing>(`/market/listings/${chainId}/cancel`, { method: "POST" }),
+  kycStatus: () =>
+    request<{ address: string; verified: boolean; kyc_status: string | null }>("/kyc/status"),
+  rejectKyc: (id: number) =>
+    request<{ id: number; status: string }>(`/kyc/${id}/reject`, { method: "POST" }),
+  unwhitelistLabWallet: (userId: number) =>
+    request<{ user_id: number; verified: boolean; tx_hash: string | null }>(`/kyc/unwhitelist/${userId}`, {
+      method: "POST",
+    }),
+  freezes: (assetId: number) => request<FreezeRow[]>(`/kyc/freezes/${assetId}`),
+  setFrozen: (body: { asset_id: number; user_id: number; frozen: boolean }) =>
+    request<{ frozen: boolean; tx_hash: string }>("/kyc/freeze", { method: "POST", body: JSON.stringify(body) }),
+  adminOverview: () => request<AdminOverview>("/admin/overview"),
+  adminRoles: () => request<RoleRow[]>("/admin/roles"),
+  grantRole: (userId: number, role: "issuer" | "compliance") =>
+    request<RoleChange>("/admin/roles/grant", { method: "POST", body: JSON.stringify({ user_id: userId, role }) }),
+  revokeRole: (userId: number, role: "issuer" | "compliance") =>
+    request<RoleChange>("/admin/roles/revoke", { method: "POST", body: JSON.stringify({ user_id: userId, role }) }),
+  setPaused: (assetId: number, paused: boolean) =>
+    request<{ asset_id: number; paused: boolean; tx_hash: string | null }>(
+      `/admin/assets/${assetId}/${paused ? "pause" : "unpause"}`,
+      { method: "POST" }
+    ),
 };
+
+export type FreezeRow = {
+  user_id: number;
+  username: string;
+  display_name: string;
+  role_label: string;
+  address: string;
+  frozen: boolean;
+  balance: string;
+};
+
+export type AdminOverview = {
+  chain: { connected: boolean; block?: number; chain_id?: number; error?: string };
+  counts: { users: number; assets: number; open_sales: number; active_listings: number; pending_kyc: number };
+  assets: {
+    id: number;
+    title: string;
+    symbol: string;
+    subtype: string;
+    token_address: string | null;
+    paused: boolean | null;
+    total_supply: string | null;
+  }[];
+};
+
+export type RoleFlags = { admin: boolean; compliance: boolean; issuer: boolean };
+
+export type RoleRow = {
+  id: number;
+  username: string;
+  display_name: string;
+  role_label: string;
+  address: string;
+  roles: RoleFlags;
+};
+
+export type RoleChange = { user_id: number; role: string; granted: boolean; tx_hashes: string[]; roles: RoleFlags };
+
+export type Asset = Awaited<ReturnType<typeof api.listAssets>>[number];
+export type LabWallet = Awaited<ReturnType<typeof api.labWallets>>[number];
+export type PendingKyc = Awaited<ReturnType<typeof api.pendingKyc>>[number];
 
 export type AssetDetail = {
   id: number;
