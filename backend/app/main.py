@@ -1,4 +1,6 @@
-from fastapi import FastAPI
+import logging
+
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
@@ -10,6 +12,21 @@ from app.services.ipfs import IpfsError, IpfsUnavailable, is_up
 settings = get_settings()
 
 app = FastAPI(title=settings.app_name, version="0.2.0")
+log = logging.getLogger("rwa.api")
+
+
+@app.middleware("http")
+async def unhandled_as_json(request: Request, call_next):
+    """Any unexpected error becomes JSON 500. Registered before CORSMiddleware, so
+    CORS stays the outer layer and the browser can read the error (otherwise the
+    UI only sees a network failure)."""
+    try:
+        return await call_next(request)
+    except Exception as exc:  # noqa: BLE001
+        log.exception("unhandled error on %s %s", request.method, request.url.path)
+        return JSONResponse(status_code=500, content={"detail": f"Lỗi máy chủ: {exc}"})
+
+
 origins = [o.strip() for o in settings.cors_origins.split(",") if o.strip()]
 app.add_middleware(
     CORSMiddleware,

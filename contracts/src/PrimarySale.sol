@@ -6,6 +6,7 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
+import {AssetToken} from "./AssetToken.sol";
 
 /// @title PrimarySale — issuer sells inventory of any AssetToken for MockUSDC
 /// @notice Allowance-based, same reason as Marketplace: AssetToken checks the
@@ -50,6 +51,10 @@ contract PrimarySale is SeparatedAccessControl, ReentrancyGuard {
     error InsufficientAllowance(uint256 have, uint256 need);
     error InsufficientAssetBalance(uint256 have, uint256 need);
     error InsufficientAssetAllowance(uint256 have, uint256 need);
+    error SellerFrozen(address seller);
+    error SellerNotVerified(address seller);
+    error BuyerFrozen(address buyer);
+    error SaleAlreadyOpen();
 
     constructor(address admin, address issuer, address paymentToken_) {
         require(admin != address(0) && issuer != address(0) && paymentToken_ != address(0), "addr=0");
@@ -75,6 +80,12 @@ contract PrimarySale is SeparatedAccessControl, ReentrancyGuard {
         if (asset == address(0) || inventory == 0 || pricePerToken == 0 || proceedsReceiver == address(0)) {
             revert BadAmount();
         }
+        // Re-opening would silently replace price and inventory: close the running sale first.
+        if (sales[asset].open) revert SaleAlreadyOpen();
+        // A frozen or de-whitelisted seller could never deliver; refuse the sale up front.
+        AssetToken token = AssetToken(asset);
+        if (token.isFrozen(msg.sender)) revert SellerFrozen(msg.sender);
+        if (!token.identityRegistry().isVerified(msg.sender)) revert SellerNotVerified(msg.sender);
         sales[asset] = Sale({
             seller: msg.sender,
             pricePerToken: pricePerToken,
@@ -97,6 +108,11 @@ contract PrimarySale is SeparatedAccessControl, ReentrancyGuard {
         Sale storage sale = sales[asset];
         if (!sale.open) revert SaleClosedErr();
         if (amount == 0 || amount > sale.inventory) revert BadAmount();
+
+        // Name the frozen party before any payment logic (the token would only say AccountFrozen).
+        AssetToken token = AssetToken(asset);
+        if (token.isFrozen(sale.seller)) revert SellerFrozen(sale.seller);
+        if (token.isFrozen(msg.sender)) revert BuyerFrozen(msg.sender);
 
         uint256 cost = quote(amount, sale.pricePerToken);
         if (cost == 0) revert BadAmount();

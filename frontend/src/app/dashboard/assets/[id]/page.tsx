@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { FormEvent } from "react";
+import { FormEvent, useState } from "react";
 import { useParams } from "next/navigation";
 import { AppShell, useShell } from "@/components/AppShell";
 import { Badge, Card, Empty, Field } from "@/components/ui";
@@ -12,6 +12,7 @@ import {
   TOKEN_DECIMALS,
   USDC_DECIMALS,
   dateTime,
+  friendlyError,
   duration,
   pct,
   toRaw,
@@ -39,14 +40,17 @@ function AssetPage() {
   const { busy, run } = useBusy();
   const isIssuer = role === "issuer";
 
+  const [loadError, setLoadError] = useState<string | null>(null);
   const detail = useData(async () => {
+    if (!Number.isInteger(assetId) || assetId <= 0) throw new Error("Mã tài sản không hợp lệ");
     const [asset, sales, bal] = await Promise.all([
       api.assetDetail(assetId),
       api.listSales(),
       user ? api.balance(assetId, user.address).catch(() => null) : Promise.resolve(null),
     ]);
+    setLoadError(null);
     return { asset, sale: sales.find((s) => s.asset_id === assetId) ?? null, balance: bal?.balance ?? "0" };
-  }, fail);
+  }, (err) => setLoadError(friendlyError(err)));
 
   const d = detail.data;
   const asset = d?.asset;
@@ -117,6 +121,18 @@ function AssetPage() {
     });
 
   if (!asset) {
+    if (loadError) {
+      return (
+        <Card>
+          <Empty>
+            <div className="mb-2 font-medium text-[var(--danger)]">Không mở được tài sản: {loadError}</div>
+            <Link className="font-medium text-[var(--accent)]" href="/dashboard">
+              ← Về trang chính
+            </Link>
+          </Empty>
+        </Card>
+      );
+    }
     return <Empty>Đang tải…</Empty>;
   }
 

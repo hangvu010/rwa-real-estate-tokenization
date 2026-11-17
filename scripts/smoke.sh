@@ -48,10 +48,16 @@ wallets2 = call("GET", "/kyc/lab-wallets", comp)
 assert next(w for w in wallets2 if w["username"] == "issuer")["verified"] is True
 
 print("==> KYC submit + approve investors A and B")
-ka = call("POST", "/kyc/submit", inv_a, {"full_name": "Smoke A", "id_number": "S1", "note": "smoke"})
-kb = call("POST", "/kyc/submit", inv_b, {"full_name": "Smoke B", "id_number": "S2", "note": "smoke"})
-call("POST", f"/kyc/{ka['id']}/approve", comp)
-call("POST", f"/kyc/{kb['id']}/approve", comp)
+# Re-runnable: a wallet that is already verified (or has a pending file) cannot submit again.
+for tok, name, idn in ((inv_a, "Smoke A", "S1"), (inv_b, "Smoke B", "S2")):
+    if call("GET", "/kyc/status", tok)["verified"]:
+        print(name, "already verified")
+        continue
+    pending = [k for k in call("GET", "/kyc/mine", tok) if k["status"] == "pending"]
+    kid = pending[0]["id"] if pending else call(
+        "POST", "/kyc/submit", tok, {"full_name": name, "id_number": idn, "note": "smoke"}
+    )["id"]
+    call("POST", f"/kyc/{kid}/approve?foreign=false", comp)
 
 print("==> createAsset")
 asset = call(

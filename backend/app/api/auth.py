@@ -1,9 +1,9 @@
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.models.db import User, get_db
-from app.services.auth import create_access_token, get_current_user
+from app.services.auth import create_access_token, get_current_user, request_token, revoke_token
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -32,7 +32,7 @@ def list_lab_accounts(db: Session = Depends(get_db)):
 def login(body: LoginBody, response: Response, db: Session = Depends(get_db)):
     user = db.query(User).filter(User.username == body.username).first()
     if not user or user.password != body.password:
-        raise HTTPException(status_code=401, detail="Invalid credentials")
+        raise HTTPException(status_code=401, detail="Sai tài khoản hoặc mật khẩu")
     token = create_access_token(user, db)
     response.set_cookie(
         key="lab_session",
@@ -55,9 +55,14 @@ def login(body: LoginBody, response: Response, db: Session = Depends(get_db)):
 
 
 @router.post("/logout")
-def logout(response: Response):
+def logout(request: Request, response: Response, db: Session = Depends(get_db)):
+    """Revoke the session server-side (Bearer and cookie) and clear the cookie."""
+    revoked = False
+    for token in {request_token(request), request.cookies.get("lab_session")}:
+        if token:
+            revoked = revoke_token(token, db) or revoked
     response.delete_cookie("lab_session")
-    return {"ok": True}
+    return {"ok": True, "revoked": revoked}
 
 
 @router.get("/me")

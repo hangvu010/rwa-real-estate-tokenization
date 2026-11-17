@@ -5,7 +5,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from web3 import Web3
 
-from app.api.units import parse_positive_int
+from app.api.units import fmt_tokens, fmt_usdc, parse_positive_int
 from app.models.db import MarketListing, RealEstate, User, get_db
 from app.services.auth import get_current_user, require_role
 from app.services.chain import asset_token, contract, ensure_allowance, revert_detail, send_address_tx
@@ -23,12 +23,31 @@ class BuyBody(BaseModel):
     amount: str
 
 
-def _name_for(db: Session, address: str) -> str | None:
+def _user_for(db: Session, address: str) -> User | None:
     target = address.lower()
     for user in db.query(User).all():
         if user.address.lower() == target:
-            return user.username
+            return user
     return None
+
+
+def _names(db: Session, address: str) -> tuple[str | None, str | None]:
+    user = _user_for(db, address)
+    return (user.username, user.display_name) if user else (None, None)
+
+
+def _committed(db: Session, seller: str, asset_id: int, exclude_chain_id: int | None = None) -> int:
+    """Tokens the seller already promised in other active listings of this asset."""
+    rows = (
+        db.query(MarketListing)
+        .filter(MarketListing.real_estate_id == asset_id, MarketListing.active.is_(True))
+        .all()
+    )
+    return sum(
+        int(r.remaining)
+        for r in rows
+        if r.seller_address.lower() == seller.lower() and r.chain_id != exclude_chain_id
+    )
 
 
 def _asset_for_token(db: Session, token_address: str) -> RealEstate | None:
@@ -39,7 +58,9 @@ def _asset_for_token(db: Session, token_address: str) -> RealEstate | None:
     return None
 
 
-def _payload(row: MarketListing, asset: RealEstate | None, seller_name: str | None) -> dict:
+def _payload(
+    row: MarketListing, asset: RealEstate | None, seller_name: str | None, seller_display: str | None = None
+) -> dict:
     return {
         "id": row.id,
         "chain_id": row.chain_id,
@@ -50,6 +71,7 @@ def _payload(row: MarketListing, asset: RealEstate | None, seller_name: str | No
         "token_address": row.token_address,
         "seller": row.seller_address,
         "seller_username": seller_name,
+        "seller_display_name": seller_display,
         "amount": row.amount,
         "remaining": row.remaining,
         "price_per_token": row.price_per_token,
@@ -78,7 +100,7 @@ def list_listings(db: Session = Depends(get_db), _: User = Depends(get_current_u
         except Exception:
             pass
         asset = db.get(RealEstate, row.real_estate_id)
-        out.append(_payload(row, asset, _name_for(db, row.seller_address)))
+        out.append(_payload(row, asset, *_names(db, row.seller_address)))
     db.commit()
     return out
 
@@ -91,17 +113,30 @@ def create_listing(
 ):
     asset = db.get(RealEstate, body.asset_id)
     if not asset or not asset.token_address:
-        raise HTTPException(status_code=404, detail="Asset/token not found")
+        raise HTTPException(status_code=404, detail="Không tìm thấy tài sản hoặc token")
     amount = parse_positive_int(body.amount, "amount")
     price = parse_positive_int(body.price_per_token, "price_per_token")
     token = asset_token(asset.token_address)
     balance = int(token.functions.balanceOf(Web3.to_checksum_address(user.address)).call())
     if balance < amount:
-        raise HTTPException(status_code=400, detail=f"Token balance {balance} is below listed {amount}")
+        raise HTTPException(
+            status_code=400,
+            detail=f"Ví chỉ có {fmt_tokens(balance, asset.symbol)}, ít hơn số niêm yết {fmt_tokens(amount, asset.symbol)}",
+        )
     # Lock-up: the token would only refuse at fill time; refuse the listing up front.
     free = int(token.functions.transferableBalanceOf(Web3.to_checksum_address(user.address)).call())
     if free < amount:
         raise HTTPException(status_code=400, detail=revert_detail("TokensLocked(address,uint256)"))
+    # Listings are allowance based (no escrow): do not promise the same tokens twice.
+    committed = _committed(db, user.address, asset.id)
+    if committed + amount > free:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Bạn đã niêm yết {fmt_tokens(committed, asset.symbol)} ở lệnh khác; chỉ còn "
+                f"{fmt_tokens(max(free - committed, 0), asset.symbol)} có thể niêm yết thêm"
+            ),
+        )
     market = contract("Marketplace")
     ensure_allowance(
         token=token,
@@ -126,7 +161,7 @@ def create_listing(
     )
     chain_id = int(market.functions.nextListingId().call())
     if chain_id <= before:
-        raise HTTPException(status_code=500, detail="Marketplace did not create a listing")
+        raise HTTPException(status_code=500, detail="Không tạo được lệnh bán")
     now = datetime.utcnow()
     row = MarketListing(
         chain_id=chain_id,
@@ -144,7 +179,7 @@ def create_listing(
     db.add(row)
     db.commit()
     db.refresh(row)
-    return _payload(row, asset, user.username) | {"tx_hash": tx_hash}
+    return _payload(row, asset, user.username, user.display_name) | {"tx_hash": tx_hash}
 
 
 @router.post("/listings/{chain_id}/buy")
@@ -156,23 +191,33 @@ def buy_listing(
 ):
     row = db.query(MarketListing).filter(MarketListing.chain_id == chain_id).one_or_none()
     if row is None:
-        raise HTTPException(status_code=404, detail="Listing not found")
+        raise HTTPException(status_code=404, detail="Không tìm thấy lệnh bán")
     amount = parse_positive_int(body.amount, "amount")
     market = contract("Marketplace")
     seller, token_addr, remaining, price, active = market.functions.listings(chain_id).call()
+    row_asset = _asset_for_token(db, str(token_addr))
+    row_symbol = row_asset.symbol if row_asset else ""
     if not active:
-        raise HTTPException(status_code=400, detail="Listing is not active")
+        raise HTTPException(status_code=400, detail="Lệnh bán đã kết thúc")
     if amount > int(remaining):
-        raise HTTPException(status_code=400, detail=f"Amount exceeds remaining {remaining}")
+        raise HTTPException(status_code=400, detail=f"Lệnh bán chỉ còn {fmt_tokens(remaining, row_symbol)}")
     if user.address.lower() == str(seller).lower():
-        raise HTTPException(status_code=400, detail="Seller cannot buy their own listing")
+        raise HTTPException(status_code=400, detail="Không thể mua lệnh bán của chính mình")
     cost = int(market.functions.quote(amount, int(price)).call())
     usdc = contract("MockUSDC")
     usdc_bal = int(usdc.functions.balanceOf(Web3.to_checksum_address(user.address)).call())
     if usdc_bal < cost:
         raise HTTPException(
             status_code=400,
-            detail=f"Need {cost} mUSDC raw units, wallet has {usdc_bal}. Use the faucet first.",
+            detail=f"Cần {fmt_usdc(cost)}, ví chỉ có {fmt_usdc(usdc_bal)}. Hãy nhận thêm mUSDC trước.",
+        )
+    # The seller may have moved tokens away since listing: say so before any payment.
+    seller_token = asset_token(str(token_addr))
+    seller_free = int(seller_token.functions.transferableBalanceOf(Web3.to_checksum_address(str(seller))).call())
+    if seller_free < amount:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Người bán hiện chỉ còn {fmt_tokens(seller_free, row_symbol)} có thể chuyển, không đủ cho lệnh này",
         )
     ensure_allowance(
         token=usdc,
@@ -207,7 +252,7 @@ def buy_listing(
         "tx_hash": tx_hash,
         "token_balance": str(token.functions.balanceOf(Web3.to_checksum_address(user.address)).call()),
         "usdc_balance": str(usdc.functions.balanceOf(Web3.to_checksum_address(user.address)).call()),
-        "listing": _payload(row, asset, _name_for(db, row.seller_address)),
+        "listing": _payload(row, asset, *_names(db, row.seller_address)),
     }
 
 
@@ -219,9 +264,9 @@ def cancel_listing(
 ):
     row = db.query(MarketListing).filter(MarketListing.chain_id == chain_id).one_or_none()
     if row is None:
-        raise HTTPException(status_code=404, detail="Listing not found")
+        raise HTTPException(status_code=404, detail="Không tìm thấy lệnh bán")
     if row.seller_address.lower() != user.address.lower():
-        raise HTTPException(status_code=403, detail="Only the seller can cancel this listing")
+        raise HTTPException(status_code=403, detail="Chỉ người bán mới được hủy lệnh")
     market = contract("Marketplace")
     tx_hash = send_address_tx(
         address=user.address,
@@ -235,4 +280,4 @@ def cancel_listing(
     _refresh(row, market)
     db.commit()
     asset = db.get(RealEstate, row.real_estate_id)
-    return _payload(row, asset, user.username) | {"tx_hash": tx_hash}
+    return _payload(row, asset, user.username, user.display_name) | {"tx_hash": tx_hash}

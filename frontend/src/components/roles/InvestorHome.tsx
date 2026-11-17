@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { FormEvent } from "react";
+import { FormEvent, type ReactNode } from "react";
 import { useShell } from "@/components/AppShell";
 import { Badge, Card, Empty, Field, PageHeader, Stat } from "@/components/ui";
 import { api } from "@/lib/api";
@@ -13,6 +13,7 @@ export function InvestorHome() {
   const { notify, fail, usdcRaw, refreshUsdc } = useShell();
   const holdings = useHoldings(fail);
   const kyc = useData(api.kycStatus, fail);
+  const flags = useData(api.myFlags, fail);
   const { busy, run } = useBusy();
 
   const owned = (holdings.data ?? []).filter((h) => BigInt(h.balance) > BigInt(0));
@@ -41,6 +42,7 @@ export function InvestorHome() {
         notify("Đã gửi hồ sơ KYC");
         form.reset();
         await kyc.reload();
+        await flags.reload();
       } catch (err) {
         fail(err);
       }
@@ -54,6 +56,8 @@ export function InvestorHome() {
     <Badge tone="ok">Đã xác minh</Badge>
   ) : k.kyc_status === "pending" ? (
     <Badge tone="warn">Chờ duyệt</Badge>
+  ) : k.removed ? (
+    <Badge tone="bad">Đã bị gỡ whitelist</Badge>
   ) : k.kyc_status === "rejected" ? (
     <Badge tone="bad">Bị từ chối</Badge>
   ) : (
@@ -70,6 +74,27 @@ export function InvestorHome() {
           </button>
         }
       />
+      {k?.removed && (
+        <Banner>
+          Ví của bạn đã bị bộ phận tuân thủ gỡ khỏi whitelist: không mua, bán hay chuyển token được. Gửi lại hồ
+          sơ KYC bên dưới để được xét duyệt lại.
+        </Banner>
+      )}
+      {(flags.data ?? [])
+        .filter((f) => f.frozen)
+        .map((f) => (
+          <Banner key={`fz-${f.asset_id}`}>
+            Ví của bạn đang bị đóng băng với {f.title} ({f.symbol}): không mua, bán hay chuyển token này được cho đến khi
+            bộ phận tuân thủ mở băng.
+          </Banner>
+        ))}
+      {(flags.data ?? [])
+        .filter((f) => f.paused)
+        .map((f) => (
+          <Banner key={`ps-${f.asset_id}`} tone="warn">
+            Token {f.title} ({f.symbol}) đang tạm dừng giao dịch theo quyết định của quản trị.
+          </Banner>
+        ))}
       <div className="mb-5 grid grid-cols-2 gap-3 md:grid-cols-3">
         <Stat label="Số dư mUSDC" value={usdcRaw == null ? "…" : usdc(usdcRaw, false)} />
         <Stat label="Tài sản nắm giữ" value={holdings.data ? owned.length : "…"} />
@@ -135,5 +160,20 @@ export function InvestorHome() {
         )}
       </div>
     </>
+  );
+}
+
+function Banner({ tone = "bad", children }: { tone?: "bad" | "warn"; children: ReactNode }) {
+  return (
+    <div
+      role="alert"
+      className={`mb-3 rounded-lg border px-4 py-3 text-[13px] font-medium ${
+        tone === "bad"
+          ? "border-[var(--danger)] bg-[#fdf1f0] text-[var(--danger)]"
+          : "border-[#e0b44a] bg-[#fdf7e8] text-[#7a5a12]"
+      }`}
+    >
+      {children}
+    </div>
   );
 }

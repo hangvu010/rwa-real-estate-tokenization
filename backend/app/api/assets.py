@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 from web3 import Web3
 
+from app.api.units import parse_address, parse_positive_int
 from app.models.db import PropertyDocument, RealEstate, User, get_db
 from app.services.auth import get_current_user, require_role
 from app.services.chain import (
@@ -103,9 +104,9 @@ def create_asset(
 ):
     subtype = body.subtype.strip().lower()
     if subtype not in ALLOWED_TYPES:
-        raise HTTPException(status_code=400, detail="subtype must be apartment, land, or house")
+        raise HTTPException(status_code=400, detail="Loại tài sản phải là căn hộ, đất hoặc nhà")
     if len(body.legal_status) > 512:
-        raise HTTPException(status_code=400, detail="legal_status is too long")
+        raise HTTPException(status_code=400, detail="Thông tin pháp lý quá dài")
 
     # Pin metadata before the token exists so createAssetWithHash can store the sha256.
     draft = RealEstate(
@@ -136,7 +137,7 @@ def create_asset(
     # Resolve created token address
     after = factory.functions.assetCount().call()
     if after <= before:
-        raise HTTPException(status_code=500, detail="AssetFactory did not create token")
+        raise HTTPException(status_code=500, detail="Không tạo được token cho tài sản")
     token_addr = factory.functions.allAssets(after - 1).call()
 
     row = RealEstate(
@@ -228,14 +229,14 @@ async def upload_documents(
 ):
     row, _token = _token_for_asset(asset_id, db)
     if row.issuer_id != issuer.id:
-        raise HTTPException(status_code=403, detail="Only the asset issuer can upload documents")
+        raise HTTPException(status_code=403, detail="Chỉ nhà phát hành của tài sản mới được tải hồ sơ")
     uploads = [item for item in (files or []) if item.filename]
     if not uploads and area_m2 is None and legal_status is None:
-        raise HTTPException(status_code=400, detail="Provide a file or an updated area/legal status")
+        raise HTTPException(status_code=400, detail="Hãy chọn tệp hoặc cập nhật diện tích / pháp lý")
     if area_m2 is not None and area_m2 < 0:
-        raise HTTPException(status_code=400, detail="area_m2 must be >= 0")
+        raise HTTPException(status_code=400, detail="Diện tích không được âm")
     if legal_status is not None and len(legal_status) > 512:
-        raise HTTPException(status_code=400, detail="legal_status is too long")
+        raise HTTPException(status_code=400, detail="Thông tin pháp lý quá dài")
 
     if area_m2 is not None:
         row.area_m2 = area_m2
@@ -246,9 +247,9 @@ async def upload_documents(
     for upload in uploads:
         data = await upload.read()
         if not data:
-            raise HTTPException(status_code=400, detail=f"Empty file: {upload.filename}")
+            raise HTTPException(status_code=400, detail=f"Tệp rỗng: {upload.filename}")
         if len(data) > MAX_UPLOAD_BYTES:
-            raise HTTPException(status_code=400, detail=f"File exceeds 8MB: {upload.filename}")
+            raise HTTPException(status_code=400, detail=f"Tệp vượt quá 8MB: {upload.filename}")
         filename = safe_filename(upload.filename)
         cid = add_bytes(data, filename)
         new_rows.append(
@@ -300,7 +301,7 @@ def download_document(
             .first()
         )
         if doc is None and cid != (row.metadata_cid or ""):
-            raise HTTPException(status_code=404, detail="Document CID is not part of this asset")
+            raise HTTPException(status_code=404, detail="Hồ sơ không thuộc tài sản này")
         data = cat(cid)
         if doc is None:
             media = "application/json"
@@ -326,7 +327,7 @@ def download_document(
 def _token_for_asset(asset_id: int, db: Session):
     row = db.get(RealEstate, asset_id)
     if not row or not row.token_address:
-        raise HTTPException(status_code=404, detail="Asset/token not found")
+        raise HTTPException(status_code=404, detail="Không tìm thấy tài sản hoặc token")
     w3 = get_web3()
     token = w3.eth.contract(
         address=Web3.to_checksum_address(row.token_address),
@@ -339,8 +340,15 @@ def _token_for_asset(asset_id: int, db: Session):
 def read_balance(asset_id: int, address: str, db: Session = Depends(get_db)):
     """balanceOf qua RPC env (Anvil tuần 1; sau có thể trỏ Besu)."""
     row, token = _token_for_asset(asset_id, db)
-    bal = token.functions.balanceOf(Web3.to_checksum_address(address)).call()
-    return {"token_address": row.token_address, "address": address, "balance": str(bal)}
+    addr = Web3.to_checksum_address(address)
+    bal = token.functions.balanceOf(addr).call()
+    free = token.functions.transferableBalanceOf(addr).call()
+    return {
+        "token_address": row.token_address,
+        "address": address,
+        "balance": str(bal),
+        "transferable": str(free),
+    }
 
 
 @router.post("/{asset_id}/mint")
@@ -351,8 +359,8 @@ def mint_tokens(
     db: Session = Depends(get_db),
 ):
     row, token = _token_for_asset(asset_id, db)
-    to = Web3.to_checksum_address(body.to)
-    amount = int(body.amount)
+    to = parse_address(body.to)
+    amount = parse_positive_int(body.amount, "amount")
     tx_hash = send_role_tx(
         role="issuer",
         user_id=issuer.id,
@@ -373,8 +381,8 @@ def transfer_tokens(
 ):
     """Server-side transfer bằng lab key của user đang đăng nhập (cần KYC on-chain)."""
     row, token = _token_for_asset(asset_id, db)
-    to = Web3.to_checksum_address(body.to)
-    amount = int(body.amount)
+    to = parse_address(body.to)
+    amount = parse_positive_int(body.amount, "amount")
     tx_hash = send_address_tx(
         address=user.address,
         role_label=user.role_label,

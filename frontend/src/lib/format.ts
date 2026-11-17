@@ -80,6 +80,9 @@ const REVERTS: [string, string][] = [
   ["0xd370acbd", "Tài sản đã đủ số người nắm giữ tối đa"],
   ["0xac87f20a", "Token mua sơ cấp đang trong thời gian khóa, chưa được chuyển"],
   ["0x91c7d22b", "Thông số luật không hợp lệ"],
+  ["0xd9a8a00a", "Ví bên bán đang bị đóng băng với tài sản này, đợt bán tạm thời không giao dịch được"],
+  ["0xbc15cc62", "Ví bên bán chưa được KYC / whitelist, không thể mở đợt bán"],
+  ["0x56fb86b9", "Ví của bạn đang bị đóng băng với tài sản này"],
 ];
 
 export function friendlyError(err: unknown): string {
@@ -89,6 +92,10 @@ export function friendlyError(err: unknown): string {
   if (lower.includes("is below listed") || lower.includes("insufficient")) return "Số dư không đủ";
   if (lower.includes("requires role")) return "Vai trò của bạn không được phép thao tác này";
   if (lower.includes("failed to fetch")) return "Không kết nối được máy chủ";
+  // ethers parseUnits on a bad number ("abc", "1..2", too many decimals).
+  if (lower.includes("invalid fixednumber") || lower.includes("invalid_argument") || lower.includes("numeric_fault"))
+    return "Số lượng không hợp lệ";
+  if (text.trim().startsWith("{") || text.trim().startsWith("[")) return "Máy chủ trả về lỗi không xác định";
   return text.length > 160 ? `${text.slice(0, 160)}…` : text;
 }
 

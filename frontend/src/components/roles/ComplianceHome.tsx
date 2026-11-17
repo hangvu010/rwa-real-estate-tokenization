@@ -13,18 +13,28 @@ export function ComplianceHome() {
   const wallets = useData(api.labWallets, fail);
   const { busy, run } = useBusy();
   // Nationality picked before approving / whitelisting (key: "k<kycId>" or "w<userId>").
+  // No silent default: compliance must choose, except when a wallet that is already
+  // whitelisted is re-approved, where the stored on-chain nationality is prefilled.
   const [foreign, setForeign] = useState<Record<string, boolean>>({});
-  const pick = (key: string) => (
-    <select
-      className="input h-8 w-[7.5rem] py-0 text-xs"
-      aria-label="Quốc tịch"
-      value={foreign[key] ? "1" : "0"}
-      onChange={(e) => setForeign((m) => ({ ...m, [key]: e.target.value === "1" }))}
-    >
-      <option value="0">Việt Nam</option>
-      <option value="1">Nước ngoài</option>
-    </select>
-  );
+  const chosen = (key: string, stored?: boolean | null): boolean | undefined =>
+    key in foreign ? foreign[key] : (stored ?? undefined);
+  const pick = (key: string, stored?: boolean | null) => {
+    const value = chosen(key, stored);
+    return (
+      <select
+        className={`input h-8 w-[8.5rem] py-0 text-xs ${value === undefined ? "text-[var(--muted)]" : ""}`}
+        aria-label="Quốc tịch"
+        value={value === undefined ? "" : value ? "1" : "0"}
+        onChange={(e) => setForeign((m) => ({ ...m, [key]: e.target.value === "1" }))}
+      >
+        <option value="" disabled>
+          Chọn quốc tịch
+        </option>
+        <option value="0">Việt Nam</option>
+        <option value="1">Nước ngoài</option>
+      </select>
+    );
+  };
 
   const reloadAll = async () => {
     await Promise.all([pending.reload(), wallets.reload()]);
@@ -68,13 +78,16 @@ export function ComplianceHome() {
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
-                    {pick(`k${k.id}`)}
+                    {pick(`k${k.id}`, k.verified ? k.foreign : undefined)}
                     <button
                       className="btn btn-sm"
-                      disabled={busy === `ok-${k.id}`}
-                      onClick={() =>
-                        void act(`ok-${k.id}`, () => api.approveKyc(k.id, !!foreign[`k${k.id}`]), `Đã duyệt ${k.full_name}`)
-                      }
+                      disabled={busy === `ok-${k.id}` || chosen(`k${k.id}`, k.verified ? k.foreign : undefined) === undefined}
+                      title={chosen(`k${k.id}`, k.verified ? k.foreign : undefined) === undefined ? "Chọn quốc tịch trước khi duyệt" : undefined}
+                      onClick={() => {
+                        const f = chosen(`k${k.id}`, k.verified ? k.foreign : undefined);
+                        if (f === undefined) return;
+                        void act(`ok-${k.id}`, () => api.approveKyc(k.id, f), `Đã duyệt ${k.full_name}`);
+                      }}
                     >
                       Duyệt
                     </button>
@@ -129,10 +142,13 @@ export function ComplianceHome() {
                       ) : (
                         <button
                           className="btn btn-sm"
-                          disabled={busy === `wl-${w.id}`}
-                          onClick={() =>
-                            void act(`wl-${w.id}`, () => api.whitelistLabWallet(w.id, !!foreign[`w${w.id}`]), `Đã whitelist ${w.display_name}`)
-                          }
+                          disabled={busy === `wl-${w.id}` || chosen(`w${w.id}`) === undefined}
+                          title={chosen(`w${w.id}`) === undefined ? "Chọn quốc tịch trước khi whitelist" : undefined}
+                          onClick={() => {
+                            const f = chosen(`w${w.id}`);
+                            if (f === undefined) return;
+                            void act(`wl-${w.id}`, () => api.whitelistLabWallet(w.id, f), `Đã whitelist ${w.display_name}`);
+                          }}
                         >
                           Whitelist
                         </button>

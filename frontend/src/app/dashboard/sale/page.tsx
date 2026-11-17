@@ -34,7 +34,7 @@ function SalePage() {
         });
         notify("Đã mở đợt bán");
         form.reset();
-        await sales.reload();
+        await Promise.all([sales.reload(), holdings.reload()]);
       } catch (err) {
         fail(err);
       }
@@ -93,6 +93,13 @@ function SalePage() {
                     {s.title}
                   </Link>
                   <div className="mono text-[var(--muted)]">{s.symbol}</div>
+                  {s.open && s.seller_frozen && (
+                    <div className="mt-1 text-xs font-medium text-[var(--danger)]">
+                      {isIssuer
+                        ? "Ví của bạn đang bị đóng băng với tài sản này: nhà đầu tư không mua được cho đến khi bộ phận tuân thủ mở băng."
+                        : "Ví bên bán đang bị đóng băng: tạm thời không mua được đợt bán này."}
+                    </div>
+                  )}
                 </td>
                 <td className="text-right tabular-nums">{usdc(s.price_per_token)}</td>
                 <td className="text-right tabular-nums">{tokens(s.inventory)}</td>
@@ -118,7 +125,11 @@ function SalePage() {
                         placeholder="Số lượng"
                         aria-label="Số lượng mua"
                       />
-                      <button className="btn btn-sm h-9" type="submit" disabled={busy === `buy-${s.asset_id}`}>
+                      <button
+                        className="btn btn-sm h-9"
+                        type="submit"
+                        disabled={busy === `buy-${s.asset_id}` || !!s.seller_frozen}
+                      >
                         {busy === `buy-${s.asset_id}` ? "…" : "Mua"}
                       </button>
                     </form>
@@ -152,11 +163,16 @@ function SalePage() {
                 <option value="" disabled>
                   Chọn tài sản
                 </option>
-                {(holdings.data ?? []).map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.title} · có {tokens(a.balance)}
-                  </option>
-                ))}
+                {(holdings.data ?? []).map((a) => {
+                  // One running sale per asset: close it before opening a new one.
+                  const running = (sales.data ?? []).some((s) => s.asset_id === a.id && s.open);
+                  return (
+                    <option key={a.id} value={a.id} disabled={running}>
+                      {a.title} · có {tokens(a.balance)}
+                      {running ? " · đang mở bán" : ""}
+                    </option>
+                  );
+                })}
               </select>
             </Field>
             <div className="grid grid-cols-2 gap-3">

@@ -95,7 +95,7 @@ def list_roles(_: User = Depends(require_role("admin")), db: Session = Depends(g
         try:
             roles = _roles_of(u.address)
         except Exception as exc:
-            raise HTTPException(status_code=503, detail=f"RPC/contracts unavailable: {exc}") from exc
+            raise HTTPException(status_code=503, detail=f"Không kết nối được blockchain: {exc}") from exc
         out.append(
             {
                 "id": u.id,
@@ -117,7 +117,7 @@ class RoleBody(BaseModel):
 def _change_role(body: RoleBody, admin: User, db: Session, grant: bool) -> dict:
     target = db.get(User, body.user_id)
     if not target:
-        raise HTTPException(status_code=404, detail="Lab user not found")
+        raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản")
     addr = Web3.to_checksum_address(target.address)
     if grant and _roles_of(addr)["admin"]:
         raise HTTPException(status_code=400, detail="Ví admin không được giữ vai trò nghiệp vụ")
@@ -163,7 +163,7 @@ def revoke_role(body: RoleBody, admin: User = Depends(require_role("admin")), db
 def _set_paused(asset_id: int, paused: bool, admin: User, db: Session) -> dict:
     row = db.get(RealEstate, asset_id)
     if not row or not row.token_address:
-        raise HTTPException(status_code=404, detail="Asset/token not found")
+        raise HTTPException(status_code=404, detail="Không tìm thấy tài sản hoặc token")
     token = asset_token(row.token_address)
     if bool(token.functions.paused().call()) == paused:
         return {"asset_id": row.id, "paused": paused, "tx_hash": None}

@@ -506,6 +506,17 @@
   },
   {
     "type": "error",
+    "name": "BuyerFrozen",
+    "inputs": [
+      {
+        "name": "buyer",
+        "type": "address",
+        "internalType": "address"
+      }
+    ]
+  },
+  {
+    "type": "error",
     "name": "InsufficientAllowance",
     "inputs": [
       {
@@ -607,7 +618,34 @@
   },
   {
     "type": "error",
+    "name": "SaleAlreadyOpen",
+    "inputs": []
+  },
+  {
+    "type": "error",
     "name": "SaleClosedErr",
     "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "SellerFrozen",
+    "inputs": [
+      {
+        "name": "seller",
+        "type": "address",
+        "internalType": "address"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "SellerNotVerified",
+    "inputs": [
+      {
+        "name": "seller",
+        "type": "address",
+        "internalType": "address"
+      }
+    ]
   }
 ]
