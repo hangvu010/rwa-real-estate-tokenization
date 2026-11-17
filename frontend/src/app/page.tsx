@@ -13,9 +13,5 @@ export default function Home() {
     router.replace(user ? "/dashboard" : "/login");
   }, [user, loading, router]);
 
-  return (
-    <main className="grid min-h-screen place-items-center p-8">
-      <p className="text-[var(--muted)]">Đang tải lab…</p>
-    </main>
-  );
+  return <main className="min-h-screen" />;
 }

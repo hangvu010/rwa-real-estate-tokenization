@@ -1,168 +1,179 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { LabShell } from "@/components/LabShell";
+import { FormEvent } from "react";
+import { AppShell, useShell } from "@/components/AppShell";
+import { Card, Empty, Field, PageHeader } from "@/components/ui";
 import { api, type Listing } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { TOKEN_DECIMALS, USDC_DECIMALS, fromRaw, toRaw } from "@/lib/format";
+import { TOKEN_DECIMALS, USDC_DECIMALS, toRaw, tokens, usdc } from "@/lib/format";
+import { useBusy, useData } from "@/lib/useData";
+import { useHoldings } from "@/lib/useHoldings";
 
-type Asset = { id: number; title: string; symbol: string; token_address: string | null };
-
-export default function MarketPage() {
+function MarketPage() {
   const { user } = useAuth();
-  const [listings, setListings] = useState<Listing[]>([]);
-  const [assets, setAssets] = useState<Asset[]>([]);
-  const [msg, setMsg] = useState("");
-  const canTrade = user?.role_label === "investor" || user?.role_label === "issuer";
+  const { notify, fail, refreshUsdc } = useShell();
+  const listings = useData(api.listListings, fail);
+  const holdings = useHoldings(fail);
+  const { busy, run } = useBusy();
+  const me = user?.address.toLowerCase();
+  const active = (listings.data ?? []).filter((l) => l.active);
+  const owned = (holdings.data ?? []).filter((h) => BigInt(h.balance) > BigInt(0));
 
-  const reload = useCallback(async () => {
-    if (!user) return;
-    const [rows, owned] = await Promise.all([api.listListings(), api.listAssets()]);
-    setListings(rows);
-    setAssets(owned.filter((item) => item.token_address));
-  }, [user]);
+  const reloadAll = () => Promise.all([listings.reload(), holdings.reload(), refreshUsdc()]);
 
-  useEffect(() => {
-    if (user) void reload().catch((e: Error) => setMsg(e.message));
-  }, [user, reload]);
-
-  async function onList(e: FormEvent<HTMLFormElement>) {
+  function onList(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const form = e.currentTarget;
     const fd = new FormData(form);
-    setMsg("");
-    try {
-      const res = await api.createListing({
-        asset_id: Number(fd.get("asset_id")),
-        amount: toRaw(String(fd.get("amount") || ""), TOKEN_DECIMALS),
-        price_per_token: toRaw(String(fd.get("price") || ""), USDC_DECIMALS),
-      });
-      setMsg(`Đã niêm yết #${res.chain_id} · tx ${res.tx_hash ?? ""}`);
-      form.reset();
-      await reload();
-    } catch (err) {
-      setMsg(err instanceof Error ? err.message : "List failed");
-    }
+    void run("list", async () => {
+      try {
+        await api.createListing({
+          asset_id: Number(fd.get("asset_id")),
+          amount: toRaw(String(fd.get("amount") || ""), TOKEN_DECIMALS),
+          price_per_token: toRaw(String(fd.get("price") || ""), USDC_DECIMALS),
+        });
+        notify("Đã niêm yết");
+        form.reset();
+        await reloadAll();
+      } catch (err) {
+        fail(err);
+      }
+    });
   }
 
-  async function onBuy(chainId: number, e: FormEvent<HTMLFormElement>) {
+  function onBuy(l: Listing, e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const fd = new FormData(e.currentTarget);
-    setMsg("");
-    try {
-      const res = await api.buyListing(chainId, toRaw(String(fd.get("amount") || ""), TOKEN_DECIMALS));
-      setMsg(
-        `Đã mua · ${fromRaw(res.cost, USDC_DECIMALS, "mUSDC")} · còn ${fromRaw(res.remaining, TOKEN_DECIMALS)} · tx ${res.tx_hash}`
-      );
-      await reload();
-    } catch (err) {
-      setMsg(err instanceof Error ? err.message : "Buy failed");
-    }
+    const form = e.currentTarget;
+    const qty = String(new FormData(form).get("amount") || "");
+    void run(`buy-${l.chain_id}`, async () => {
+      try {
+        const res = await api.buyListing(l.chain_id, toRaw(qty, TOKEN_DECIMALS));
+        notify(`Đã mua ${qty} ${l.symbol} · ${usdc(res.cost)}`);
+        form.reset();
+        await reloadAll();
+      } catch (err) {
+        fail(err);
+      }
+    });
   }
 
-  async function onCancel(chainId: number) {
-    setMsg("");
-    try {
-      await api.cancelListing(chainId);
-      setMsg(`Đã hủy lệnh #${chainId}`);
-      await reload();
-    } catch (err) {
-      setMsg(err instanceof Error ? err.message : "Cancel failed");
-    }
-  }
+  const cancel = (l: Listing) =>
+    run(`cancel-${l.chain_id}`, async () => {
+      try {
+        await api.cancelListing(l.chain_id);
+        notify(`Đã hủy lệnh #${l.chain_id}`);
+        await reloadAll();
+      } catch (err) {
+        fail(err);
+      }
+    });
 
   return (
-    <LabShell>
-      <section className="panel space-y-4 p-6">
-        <h2 className="text-2xl font-semibold" style={{ fontFamily: "var(--font-fraunces), serif" }}>
-          Thị trường thứ cấp
-        </h2>
-        <p className="text-sm text-[var(--muted)]">
-          Giá cố định, thanh toán bằng mUSDC. Người bán approve token cho Marketplace; hợp đồng kéo token từ người bán
-          sang người mua trong cùng một giao dịch (không giữ hộ). Cả hai phải KYC và không bị đóng băng.
-        </p>
-        {msg && (
-          <p className="break-all rounded-xl px-4 py-3 text-sm" style={{ background: "var(--accent-soft)" }}>
-            {msg}
-          </p>
-        )}
-        {canTrade && (
-          <form className="grid gap-3 sm:grid-cols-3" onSubmit={onList}>
-            <div className="sm:col-span-3">
-              <label className="label">Tài sản</label>
+    <>
+      <PageHeader title="Thị trường thứ cấp" />
+      <div className="grid items-start gap-5 lg:grid-cols-3">
+        <Card title="Lệnh đang bán" className="lg:col-span-2" flush>
+          {!listings.data ? (
+            <Empty>Đang tải…</Empty>
+          ) : active.length === 0 ? (
+            <Empty>Chưa có lệnh</Empty>
+          ) : (
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Tài sản</th>
+                  <th>Người bán</th>
+                  <th className="text-right">Giá / token</th>
+                  <th className="text-right">Còn lại</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {active.map((l) => {
+                  const mine = l.seller.toLowerCase() === me;
+                  return (
+                    <tr key={l.chain_id}>
+                      <td>
+                        <Link className="font-medium hover:text-[var(--accent)]" href={`/dashboard/assets/${l.asset_id}`}>
+                          {l.title}
+                        </Link>
+                        <div className="mono text-[var(--muted)]">
+                          #{l.chain_id} · {l.symbol}
+                        </div>
+                      </td>
+                      <td>{mine ? "Bạn" : l.seller_username || l.seller.slice(0, 8)}</td>
+                      <td className="text-right tabular-nums">{usdc(l.price_per_token)}</td>
+                      <td className="text-right tabular-nums">{tokens(l.remaining)}</td>
+                      <td className="text-right">
+                        {mine ? (
+                          <button
+                            className="btn btn-danger btn-sm"
+                            disabled={busy === `cancel-${l.chain_id}`}
+                            onClick={() => void cancel(l)}
+                          >
+                            Hủy
+                          </button>
+                        ) : (
+                          <form className="flex justify-end gap-2" onSubmit={(e) => onBuy(l, e)}>
+                            <input
+                              className="input w-24"
+                              name="amount"
+                              required
+                              inputMode="decimal"
+                              placeholder="Số lượng"
+                              aria-label="Số lượng mua"
+                            />
+                            <button className="btn btn-sm h-9" type="submit" disabled={busy === `buy-${l.chain_id}`}>
+                              {busy === `buy-${l.chain_id}` ? "…" : "Mua"}
+                            </button>
+                          </form>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+        </Card>
+
+        <Card title="Niêm yết bán">
+          <form className="grid gap-3" onSubmit={onList}>
+            <Field label="Tài sản">
               <select className="input" name="asset_id" required defaultValue="">
                 <option value="" disabled>
-                  Chọn asset
+                  {owned.length ? "Chọn tài sản" : "Chưa có token"}
                 </option>
-                {assets.map((asset) => (
-                  <option key={asset.id} value={asset.id}>
-                    #{asset.id} {asset.title} ({asset.symbol})
+                {owned.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.title} · có {tokens(a.balance)}
                   </option>
                 ))}
               </select>
+            </Field>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Số lượng">
+                <input className="input" name="amount" required inputMode="decimal" placeholder="40" />
+              </Field>
+              <Field label="Giá (mUSDC)">
+                <input className="input" name="price" required inputMode="decimal" placeholder="60" />
+              </Field>
             </div>
-            <div>
-              <label className="label">Số lượng</label>
-              <input className="input" name="amount" required placeholder="40" />
-            </div>
-            <div>
-              <label className="label">Giá mUSDC / token</label>
-              <input className="input" name="price" required placeholder="60" />
-            </div>
-            <div className="flex items-end">
-              <button className="btn w-full" type="submit">
-                Niêm yết
-              </button>
-            </div>
+            <button className="btn" type="submit" disabled={busy === "list" || owned.length === 0}>
+              {busy === "list" ? "Đang niêm yết…" : "Niêm yết"}
+            </button>
           </form>
-        )}
-      </section>
+        </Card>
+      </div>
+    </>
+  );
+}
 
-      <section className="space-y-3">
-        {listings.length === 0 && <p className="text-sm text-[var(--muted)]">Chưa có lệnh.</p>}
-        {listings.map((listing) => {
-          const mine = user?.address.toLowerCase() === listing.seller.toLowerCase();
-          return (
-            <article key={listing.chain_id} className="panel space-y-3 px-4 py-4">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <div className="font-medium">
-                    #{listing.chain_id} {listing.title}{" "}
-                    <span className="text-sm text-[var(--muted)]">
-                      ({listing.symbol}) · {listing.active ? "đang bán" : "đã đóng"}
-                    </span>
-                  </div>
-                  <div className="text-sm text-[var(--muted)]">
-                    Người bán {listing.seller_username || listing.seller} · còn{" "}
-                    {fromRaw(listing.remaining, TOKEN_DECIMALS, listing.symbol)} · giá{" "}
-                    {fromRaw(listing.price_per_token, USDC_DECIMALS, "mUSDC")}
-                  </div>
-                </div>
-                <Link className="btn btn-ghost" href={`/dashboard/assets/${listing.asset_id}`}>
-                  Hồ sơ
-                </Link>
-              </div>
-              {listing.active && canTrade && !mine && (
-                <form className="flex flex-wrap items-end gap-3" onSubmit={(e) => onBuy(listing.chain_id, e)}>
-                  <div>
-                    <label className="label">Mua một phần hoặc toàn bộ</label>
-                    <input className="input" name="amount" required placeholder="25" />
-                  </div>
-                  <button className="btn" type="submit">
-                    Mua
-                  </button>
-                </form>
-              )}
-              {listing.active && mine && (
-                <button className="btn btn-ghost" onClick={() => void onCancel(listing.chain_id)}>
-                  Hủy lệnh
-                </button>
-              )}
-            </article>
-          );
-        })}
-      </section>
-    </LabShell>
+export default function Page() {
+  return (
+    <AppShell allow={["investor"]}>
+      <MarketPage />
+    </AppShell>
   );
 }

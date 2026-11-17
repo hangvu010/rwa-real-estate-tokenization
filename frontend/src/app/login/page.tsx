@@ -4,11 +4,12 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api, type LabUser } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { ROLE_LABEL, friendlyError, shortAddr } from "@/lib/format";
 
 export default function LoginPage() {
   const [accounts, setAccounts] = useState<LabUser[]>([]);
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState("");
   const { user, login } = useAuth();
   const router = useRouter();
 
@@ -20,60 +21,59 @@ export default function LoginPage() {
     api
       .accounts()
       .then(setAccounts)
-      .catch((e: Error) => setError(e.message));
+      .catch((e: unknown) => setError(friendlyError(e)));
   }, []);
 
   async function pick(username: string) {
-    setBusy(true);
+    setBusy(username);
     setError("");
     try {
       await login(username);
       router.push("/dashboard");
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Login failed");
-    } finally {
-      setBusy(false);
+      setError(friendlyError(e));
+      setBusy("");
     }
   }
 
   return (
-    <main className="mx-auto flex min-h-screen max-w-3xl flex-col justify-center gap-8 px-6 py-12">
-      <header className="space-y-3">
-        <p className="text-sm uppercase tracking-[0.2em] text-[var(--muted)]">Anvil lab · no MetaMask</p>
-        <h1
-          className="text-4xl font-semibold tracking-tight sm:text-5xl"
-          style={{ fontFamily: "var(--font-fraunces), serif" }}
-        >
-          ttcs-RWA
-        </h1>
-        <p className="max-w-xl text-[var(--muted)]">
-          Chọn tài khoản lab đã seed (Anvil mnemonic). Session login + server-side signing — không dùng
-          Connect Wallet.
-        </p>
-      </header>
+    <main className="grid min-h-screen place-items-center px-5 py-10">
+      <div className="w-full max-w-md">
+        <div className="mb-6 flex items-center gap-3">
+          <span className="grid h-10 w-10 place-items-center rounded-lg bg-[var(--accent)] text-base font-bold text-white">
+            R
+          </span>
+          <div>
+            <h1 className="text-lg font-semibold leading-tight">RWA Bất động sản</h1>
+            <p className="text-xs text-[var(--muted)]">Chọn tài khoản để đăng nhập</p>
+          </div>
+        </div>
 
-      {error && (
-        <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">{error}</p>
-      )}
+        {error && (
+          <p className="mb-3 rounded-lg bg-[var(--danger-soft)] px-3 py-2 text-[13px] text-[var(--danger)]">{error}</p>
+        )}
 
-      <div className="grid gap-3">
-        {accounts.map((a, i) => (
-          <button
-            key={a.id}
-            disabled={busy}
-            onClick={() => pick(a.username)}
-            className="panel flex items-center justify-between gap-4 px-5 py-4 text-left transition hover:-translate-y-0.5"
-          >
-            <div>
-              <div className="font-semibold">{a.display_name}</div>
-              <div className="text-sm text-[var(--muted)]">
-                @{a.username} · {a.role_label}
+        <div className="card divide-y divide-[var(--line)]">
+          {accounts.map((a) => (
+            <button
+              key={a.id}
+              disabled={!!busy}
+              onClick={() => pick(a.username)}
+              className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition hover:bg-[#f7f8f6] disabled:opacity-60"
+            >
+              <div className="flex items-center gap-3">
+                <span className="grid h-9 w-9 place-items-center rounded-full bg-[#eef0ed] text-[13px] font-semibold text-[var(--muted)]">
+                  {a.display_name.slice(0, 1)}
+                </span>
+                <div>
+                  <div className="font-medium">{a.display_name}</div>
+                  <div className="mono text-[var(--muted)]">{shortAddr(a.address)}</div>
+                </div>
               </div>
-              <div className="mt-1 font-mono text-xs text-[var(--muted)]">{a.address}</div>
-            </div>
-            <span className="btn">Đăng nhập</span>
-          </button>
-        ))}
+              <span className="badge">{busy === a.username ? "…" : ROLE_LABEL[a.role_label] ?? a.role_label}</span>
+            </button>
+          ))}
+        </div>
       </div>
     </main>
   );

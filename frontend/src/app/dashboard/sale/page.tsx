@@ -1,86 +1,186 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { LabShell } from "@/components/LabShell";
+import { FormEvent } from "react";
+import { AppShell, useShell } from "@/components/AppShell";
+import { Badge, Card, Empty, Field, PageHeader } from "@/components/ui";
 import { api, type PrimarySale } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { TOKEN_DECIMALS, USDC_DECIMALS, fromRaw, toRaw } from "@/lib/format";
+import { TOKEN_DECIMALS, USDC_DECIMALS, toRaw, tokens, usdc } from "@/lib/format";
+import { useBusy, useData } from "@/lib/useData";
+import { useHoldings } from "@/lib/useHoldings";
 
-export default function SalePage() {
+function SalePage() {
   const { user } = useAuth();
-  const [sales, setSales] = useState<PrimarySale[]>([]);
-  const [msg, setMsg] = useState("");
+  const { role, notify, fail, refreshUsdc } = useShell();
+  const sales = useData(api.listSales, fail);
+  const holdings = useHoldings(fail);
+  const { busy, run } = useBusy();
+  const isIssuer = role === "issuer";
+  const me = user?.address.toLowerCase();
 
-  const reload = useCallback(async () => {
-    if (!user) return;
-    setSales(await api.listSales());
-  }, [user]);
+  const rows = (sales.data ?? []).filter((s) => (isIssuer ? s.seller.toLowerCase() === me : s.open));
 
-  useEffect(() => {
-    if (user) void reload().catch((e: Error) => setMsg(e.message));
-  }, [user, reload]);
-
-  async function onBuy(assetId: number, e: FormEvent<HTMLFormElement>) {
+  function onOpen(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const fd = new FormData(e.currentTarget);
-    setMsg("");
-    try {
-      const res = await api.buySale(assetId, toRaw(String(fd.get("amount") || ""), TOKEN_DECIMALS));
-      setMsg(`Mua thành công · ${fromRaw(res.cost, USDC_DECIMALS, "mUSDC")} · tx ${res.tx_hash}`);
-      await reload();
-    } catch (err) {
-      setMsg(err instanceof Error ? err.message : "Buy failed");
-    }
+    const form = e.currentTarget;
+    const fd = new FormData(form);
+    void run("open", async () => {
+      try {
+        await api.openSale({
+          asset_id: Number(fd.get("asset_id")),
+          amount: toRaw(String(fd.get("amount") || ""), TOKEN_DECIMALS),
+          price_per_token: toRaw(String(fd.get("price") || ""), USDC_DECIMALS),
+        });
+        notify("Đã mở đợt bán");
+        form.reset();
+        await sales.reload();
+      } catch (err) {
+        fail(err);
+      }
+    });
   }
 
+  function onBuy(s: PrimarySale, e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const qty = String(new FormData(form).get("amount") || "");
+    void run(`buy-${s.asset_id}`, async () => {
+      try {
+        const res = await api.buySale(s.asset_id, toRaw(qty, TOKEN_DECIMALS));
+        notify(`Đã mua ${qty} ${s.symbol} · ${usdc(res.cost)}`);
+        form.reset();
+        await Promise.all([sales.reload(), refreshUsdc()]);
+      } catch (err) {
+        fail(err);
+      }
+    });
+  }
+
+  const close = (s: PrimarySale) =>
+    run(`close-${s.asset_id}`, async () => {
+      try {
+        await api.closeSale(s.asset_id);
+        notify(`Đã đóng đợt bán ${s.symbol}`);
+        await sales.reload();
+      } catch (err) {
+        fail(err);
+      }
+    });
+
+  const table = (
+    <Card title={isIssuer ? "Đợt bán của bạn" : "Đang mở bán"} className={isIssuer ? "lg:col-span-2" : ""} flush>
+      {!sales.data ? (
+        <Empty>Đang tải…</Empty>
+      ) : rows.length === 0 ? (
+        <Empty>Chưa có đợt bán</Empty>
+      ) : (
+        <table className="table">
+          <thead>
+            <tr>
+              <th>Tài sản</th>
+              <th className="text-right">Giá / token</th>
+              <th className="text-right">Còn lại</th>
+              {isIssuer && <th>Trạng thái</th>}
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((s) => (
+              <tr key={s.id}>
+                <td>
+                  <Link className="font-medium hover:text-[var(--accent)]" href={`/dashboard/assets/${s.asset_id}`}>
+                    {s.title}
+                  </Link>
+                  <div className="mono text-[var(--muted)]">{s.symbol}</div>
+                </td>
+                <td className="text-right tabular-nums">{usdc(s.price_per_token)}</td>
+                <td className="text-right tabular-nums">{tokens(s.inventory)}</td>
+                {isIssuer && <td>{s.open ? <Badge tone="ok">Đang mở</Badge> : <Badge>Đã đóng</Badge>}</td>}
+                <td className="text-right">
+                  {isIssuer ? (
+                    s.open && (
+                      <button
+                        className="btn btn-danger btn-sm"
+                        disabled={busy === `close-${s.asset_id}`}
+                        onClick={() => void close(s)}
+                      >
+                        Đóng
+                      </button>
+                    )
+                  ) : (
+                    <form className="flex justify-end gap-2" onSubmit={(e) => onBuy(s, e)}>
+                      <input
+                        className="input w-24"
+                        name="amount"
+                        required
+                        inputMode="decimal"
+                        placeholder="Số lượng"
+                        aria-label="Số lượng mua"
+                      />
+                      <button className="btn btn-sm h-9" type="submit" disabled={busy === `buy-${s.asset_id}`}>
+                        {busy === `buy-${s.asset_id}` ? "…" : "Mua"}
+                      </button>
+                    </form>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </Card>
+  );
+
+  if (!isIssuer)
+    return (
+      <>
+        <PageHeader title="Mua sơ cấp" />
+        {table}
+      </>
+    );
+
   return (
-    <LabShell>
-      <section className="panel space-y-4 p-6">
-        <h2 className="text-2xl font-semibold" style={{ fontFamily: "var(--font-fraunces), serif" }}>
-          Bán sơ cấp
-        </h2>
-        <p className="text-sm text-[var(--muted)]">
-          Issuer mở bán trên trang hồ sơ từng tài sản. Nhà đầu tư cần mUSDC (nút faucet ở trên) và đã được whitelist KYC.
-        </p>
-        {msg && (
-          <p className="break-all rounded-xl px-4 py-3 text-sm" style={{ background: "var(--accent-soft)" }}>
-            {msg}
-          </p>
-        )}
-        {sales.length === 0 && <p className="text-sm text-[var(--muted)]">Chưa có đợt bán.</p>}
-        <div className="space-y-3">
-          {sales.map((sale) => (
-            <article key={sale.id} className="rounded-xl border border-[var(--line)] bg-white px-4 py-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <div className="font-medium">
-                    {sale.title} <span className="text-sm text-[var(--muted)]">({sale.symbol})</span>
-                  </div>
-                  <div className="text-sm text-[var(--muted)]">
-                    {sale.open ? "Đang mở" : "Đã đóng"} · {fromRaw(sale.price_per_token, USDC_DECIMALS, "mUSDC")} / token
-                    · tồn {fromRaw(sale.inventory, TOKEN_DECIMALS, sale.symbol)} · {sale.seller_username}
-                  </div>
-                </div>
-                <Link className="btn btn-ghost" href={`/dashboard/assets/${sale.asset_id}`}>
-                  Hồ sơ
-                </Link>
-              </div>
-              {user?.role_label === "investor" && sale.open && (
-                <form className="mt-3 flex flex-wrap items-end gap-3" onSubmit={(e) => onBuy(sale.asset_id, e)}>
-                  <div>
-                    <label className="label">Số lượng</label>
-                    <input className="input" name="amount" required placeholder="10" />
-                  </div>
-                  <button className="btn" type="submit">
-                    Mua
-                  </button>
-                </form>
-              )}
-            </article>
-          ))}
-        </div>
-      </section>
-    </LabShell>
+    <>
+      <PageHeader title="Bán sơ cấp" />
+      <div className="grid items-start gap-5 lg:grid-cols-3">
+        {table}
+        <Card title="Mở đợt bán">
+          <form className="grid gap-3" onSubmit={onOpen}>
+            <Field label="Tài sản">
+              <select className="input" name="asset_id" required defaultValue="">
+                <option value="" disabled>
+                  Chọn tài sản
+                </option>
+                {(holdings.data ?? []).map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.title} · có {tokens(a.balance)}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Số token">
+                <input className="input" name="amount" required inputMode="decimal" placeholder="1000" />
+              </Field>
+              <Field label="Giá (mUSDC)">
+                <input className="input" name="price" required inputMode="decimal" placeholder="50" />
+              </Field>
+            </div>
+            <button className="btn" type="submit" disabled={busy === "open"}>
+              {busy === "open" ? "Đang mở…" : "Mở bán"}
+            </button>
+          </form>
+        </Card>
+      </div>
+    </>
+  );
+}
+
+export default function Page() {
+  return (
+    <AppShell allow={["issuer", "investor"]}>
+      <SalePage />
+    </AppShell>
   );
 }

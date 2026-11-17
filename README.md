@@ -85,17 +85,16 @@ Private key nằm trong `.env.example` — **chỉ dùng lab**.
 
 ---
 
-## Demo tuần 2 trên UI
+## Demo trên UI (giao diện theo vai trò)
 
-1. **Compliance** đăng nhập → Whitelist `issuer`, `investorA`, `investorB`.
-2. **Issuer** → Tổng quan: tạo BĐS (căn hộ / đất / nhà, diện tích m², tình trạng pháp lý) → Mint token vào ví issuer.
-3. Mở **Hồ sơ** của tài sản đó → tải PDF/ảnh sổ hồng. UI hiện **Đã khớp** khi sha256 file metadata trên IPFS trùng `metadataHash` on-chain. Tải xuống để xem file.
-4. Cùng trang: mở bán sơ cấp (số token + giá mUSDC / 1 token).
-5. **Investor A** → nút **Nhận 10.000 mUSDC** → Sơ cấp → mua một phần.
-6. **Investor A** → Thị trường → niêm yết số token vừa mua, đặt giá.
-7. **Investor B** nhận mUSDC → mua một phần (hoặc hết) lệnh đó. Số dư token và mUSDC đổi ngay.
-8. Chủ lệnh có thể **Hủy lệnh**. Người khác hủy sẽ bị từ chối.
-9. `make demo-down` rồi `make demo-up`: tài sản, số dư, lệnh, và file IPFS vẫn còn. `GET /health` vẫn `ipfs: true`.
+1. **Tuân thủ** → KYC & whitelist: whitelist `Issuer Lab`, `Investor A` (Investor B tự gửi KYC ở bước 5).
+2. **Phát hành** → Tài sản: tạo BĐS. Mở **Hồ sơ** → tải lên PDF/ảnh sổ hồng; nhãn **Đã khớp** khi sha256 metadata trên IPFS trùng `metadataHash` on-chain.
+3. **Phát hành** → Mint: mint vào ví phát hành. → Bán sơ cấp: mở bán (số token, giá mUSDC / token). → Chuyển token nếu cần.
+4. **Investor A** → Danh mục: **Nhận 10.000 mUSDC** → Sơ cấp: mua → Thị trường: niêm yết.
+5. **Investor B** → Danh mục: gửi KYC → **Tuân thủ** duyệt → Investor B nhận mUSDC → Thị trường: mua một phần.
+6. **Tuân thủ** → Đóng băng: chọn tài sản, đóng băng / mở băng một ví (ví bị đóng băng chuyển token sẽ báo lỗi).
+7. **Quản trị** → Tổng quan: tạm dừng / mở lại token. → Vai trò: cấp / thu hồi quyền Phát hành, Tuân thủ. Quản trị không có số dư, không giao dịch, không whitelist.
+8. `make demo-down` rồi `make demo-up`: dữ liệu vẫn còn.
 
 Giá trên API là đơn vị raw: `price_per_token` = mUSDC × 10^6 cho **1 token** (10^18 raw). `amount` = số token × 10^18. UI tự đổi.
 
@@ -142,7 +141,7 @@ API mới: `GET /admin/overview`, `GET /admin/roles`, `POST /admin/roles/grant|r
 ```
 contracts/   IdentityRegistry, AssetFactory, AssetToken, MockUSDC, PrimarySale, Marketplace
 backend/     FastAPI + Alembic + web3.py + Kubo HTTP API
-frontend/    Next.js — tổng quan, sơ cấp, thị trường, hồ sơ BĐS
+frontend/    Next.js — màn hình riêng cho quản trị, tuân thủ, phát hành, nhà đầu tư
 scripts/     demo-up.sh, demo-down.sh, demo-reset.sh, install-kubo.sh, week2-walkthrough.py
 deployments/ local.json (Deploy.s.sol)
 ```

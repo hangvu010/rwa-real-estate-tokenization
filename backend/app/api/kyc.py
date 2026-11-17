@@ -87,6 +87,22 @@ def _on_chain_verified(address: str) -> bool:
     return bool(registry.functions.isVerified(Web3.to_checksum_address(address)).call())
 
 
+@router.get("/status")
+def my_status(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """On-chain whitelist status of the logged-in wallet plus its latest KYC application."""
+    latest = (
+        db.query(KycApplication)
+        .filter(KycApplication.user_id == user.id)
+        .order_by(KycApplication.id.desc())
+        .first()
+    )
+    return {
+        "address": user.address,
+        "verified": _on_chain_verified(user.address),
+        "kyc_status": latest.status if latest else None,
+    }
+
+
 def _whitelist_address(*, address: str, reviewer: User, db: Session, action: str = "addToWhitelist") -> str:
     registry = contract("IdentityRegistry")
     addr = Web3.to_checksum_address(address)
