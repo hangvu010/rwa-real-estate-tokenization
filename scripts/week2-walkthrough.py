@@ -190,15 +190,18 @@ def main() -> None:
     print("sale open", sale["open"], "inventory", sale["inventory"], "price", sale["price_per_token"])
 
     print("==> investor A faucet + buy 100")
+    # Balances are compared as deltas so the walkthrough can run again on the same lab.
+    usdc_issuer_0 = int(call("GET", "/usdc/balance/" + addr_issuer, issuer)["balance"])
     call("POST", "/usdc/faucet", investor_a, {"amount": str(20_000 * USDC)})
+    usdc_a_0 = int(call("GET", "/usdc/me", investor_a)["balance"])
     bought = call("POST", f"/sales/{asset_id}/buy", investor_a, {"amount": str(100 * TOKEN)})
     print("buy cost", bought["cost"], "token_balance", bought["token_balance"])
     assert bought["cost"] == str(100 * 50 * USDC)
     assert bought["token_balance"] == str(100 * TOKEN)
     usdc_a = call("GET", "/usdc/me", investor_a)
-    assert usdc_a["balance"] == str(20_000 * USDC - 100 * 50 * USDC), usdc_a
+    assert int(usdc_a["balance"]) == usdc_a_0 - 100 * 50 * USDC, usdc_a
     usdc_issuer = call("GET", "/usdc/balance/" + addr_issuer, issuer)
-    assert usdc_issuer["balance"] == str(100 * 50 * USDC), usdc_issuer
+    assert int(usdc_issuer["balance"]) == usdc_issuer_0 + 100 * 50 * USDC, usdc_issuer
 
     print("==> investor A lists 40 SUN at 60 mUSDC")
     listing = call(
@@ -212,6 +215,7 @@ def main() -> None:
 
     print("==> investor B buys 25 (partial), then the remaining 15")
     call("POST", "/usdc/faucet", investor_b, {"amount": str(10_000 * USDC)})
+    usdc_b_0 = int(call("GET", "/usdc/me", investor_b)["balance"])
     partial = call("POST", f"/market/listings/{chain_id}/buy", investor_b, {"amount": str(25 * TOKEN)})
     print("partial cost", partial["cost"], "remaining", partial["remaining"], "active", partial["active"])
     assert partial["cost"] == str(25 * 60 * USDC)
@@ -224,7 +228,7 @@ def main() -> None:
     assert bal_b["balance"] == str(40 * TOKEN), bal_b
     assert bal_a["balance"] == str(60 * TOKEN), bal_a
     usdc_b = call("GET", "/usdc/me", investor_b)
-    assert usdc_b["balance"] == str(10_000 * USDC - 40 * 60 * USDC), usdc_b
+    assert int(usdc_b["balance"]) == usdc_b_0 - 40 * 60 * USDC, usdc_b
 
     print("==> investor A lists 5 and cancels; investor B cannot cancel")
     second = call(
