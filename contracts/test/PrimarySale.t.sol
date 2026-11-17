@@ -25,7 +25,7 @@ contract PrimarySaleTest is Test {
 
     function setUp() public {
         registry = new IdentityRegistry(admin, compliance);
-        factory = new AssetFactory(admin, issuer, compliance, address(registry));
+        factory = new AssetFactory(admin, issuer, address(registry));
         usdc = new MockUSDC();
         sale = new PrimarySale(admin, issuer, address(usdc));
 

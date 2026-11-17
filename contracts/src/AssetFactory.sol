@@ -1,17 +1,16 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-import {AccessControl} from "@openzeppelin/contracts/access/AccessControl.sol";
+import {SeparatedAccessControl} from "./SeparatedAccessControl.sol";
 import {AssetToken} from "./AssetToken.sol";
 import {IdentityRegistry} from "./IdentityRegistry.sol";
 
 /// @title AssetFactory — deploys one AssetToken per real-estate listing
-contract AssetFactory is AccessControl {
+contract AssetFactory is SeparatedAccessControl {
     bytes32 public constant ISSUER_ROLE = keccak256("ISSUER_ROLE");
 
     IdentityRegistry public immutable identityRegistry;
     address public immutable admin;
-    address public immutable compliance;
 
     address[] public allAssets;
 
@@ -23,16 +22,20 @@ contract AssetFactory is AccessControl {
         string metadataURI
     );
 
-    constructor(address admin_, address issuer, address compliance_, address identityRegistry_) {
-        require(admin_ != address(0) && issuer != address(0) && compliance_ != address(0), "role=0");
+    constructor(address admin_, address issuer, address identityRegistry_) {
+        require(admin_ != address(0) && issuer != address(0), "role=0");
         require(identityRegistry_ != address(0), "registry=0");
 
         admin = admin_;
-        compliance = compliance_;
         identityRegistry = IdentityRegistry(identityRegistry_);
 
         _grantRole(DEFAULT_ADMIN_ROLE, admin_);
         _grantRole(ISSUER_ROLE, issuer);
+    }
+
+    function _operationalRoles() internal pure override returns (bytes32[] memory roles) {
+        roles = new bytes32[](1);
+        roles[0] = ISSUER_ROLE;
     }
 
     function createAsset(string calldata name, string calldata symbol, string calldata metadataURI)
@@ -64,7 +67,6 @@ contract AssetFactory is AccessControl {
             symbol,
             admin,
             msg.sender,
-            compliance,
             address(identityRegistry),
             metadataURI,
             metadataHash

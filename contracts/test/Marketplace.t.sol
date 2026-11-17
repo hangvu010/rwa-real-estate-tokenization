@@ -57,7 +57,7 @@ contract MarketplaceTest is Test {
 
     function setUp() public {
         registry = new IdentityRegistry(admin, compliance);
-        factory = new AssetFactory(admin, issuer, compliance, address(registry));
+        factory = new AssetFactory(admin, issuer, address(registry));
         usdc = new MockUSDC();
         market = new Marketplace(address(usdc), address(registry));
 

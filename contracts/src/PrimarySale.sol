@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-import {AccessControl} from "@openzeppelin/contracts/access/AccessControl.sol";
+import {SeparatedAccessControl} from "./SeparatedAccessControl.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
@@ -15,7 +15,7 @@ import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 /// to a single placeholder token).
 ///
 /// `pricePerToken` is MockUSDC raw units (6 decimals) for 1 whole asset token (1e18).
-contract PrimarySale is AccessControl, ReentrancyGuard {
+contract PrimarySale is SeparatedAccessControl, ReentrancyGuard {
     using SafeERC20 for IERC20;
 
     uint256 public constant ASSET_UNIT = 1e18;
@@ -56,6 +56,11 @@ contract PrimarySale is AccessControl, ReentrancyGuard {
         paymentToken = IERC20(paymentToken_);
         _grantRole(DEFAULT_ADMIN_ROLE, admin);
         _grantRole(ISSUER_ROLE, issuer);
+    }
+
+    function _operationalRoles() internal pure override returns (bytes32[] memory roles) {
+        roles = new bytes32[](1);
+        roles[0] = ISSUER_ROLE;
     }
 
     function quote(uint256 amount, uint256 pricePerToken) public pure returns (uint256) {

@@ -361,7 +361,7 @@ def mint_tokens(
 def transfer_tokens(
     asset_id: int,
     body: TransferBody,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_role("issuer", "investor")),
     db: Session = Depends(get_db),
 ):
     """Server-side transfer bằng lab key của user đang đăng nhập (cần KYC on-chain)."""
