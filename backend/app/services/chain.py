@@ -5,6 +5,11 @@ from pathlib import Path
 from eth_account import Account
 from web3 import Web3
 
+try:  # web3 v7
+    from web3.middleware import ExtraDataToPOAMiddleware as _POA
+except ImportError:  # web3 v6
+    from web3.middleware import geth_poa_middleware as _POA
+
 from app.core.config import get_settings
 
 MAX_UINT256 = 2**256 - 1
@@ -82,12 +87,49 @@ def rpc_url() -> str:
     return s.chain_rpc_url or s.anvil_rpc_url
 
 
+@lru_cache(maxsize=4)
+def _web3_for(url: str) -> Web3:
+    # One provider (one pooled HTTP session) per RPC URL. A new Web3 per call leaked
+    # keep-alive connections; Besu caps RPC at 80 active connections and then refuses.
+    w3 = Web3(Web3.HTTPProvider(url, request_kwargs={"timeout": 30}))
+    # Besu QBFT puts validators + seals in extraData (>32 bytes); harmless on Anvil.
+    w3.middleware_onion.inject(_POA, layer=0)
+    return w3
+
+
 def get_web3() -> Web3:
     url = rpc_url()
-    w3 = Web3(Web3.HTTPProvider(url))
+    w3 = _web3_for(url)
     if not w3.is_connected():
         raise RuntimeError(f"Cannot connect to chain RPC at {url}")
     return w3
+
+
+def expected_chain_id(w3: Web3) -> int:
+    """CHAIN_ID from env, checked against the node so a tx is never signed for the wrong chain."""
+    actual = int(w3.eth.chain_id)
+    want = get_settings().chain_id
+    if want is not None and int(want) != actual:
+        raise ChainError(
+            f"Sai mạng: cấu hình CHAIN_ID={want} nhưng RPC {rpc_url()} trả về chainId {actual}. "
+            "Kiểm tra biến CHAIN / CHAIN_RPC_URL rồi chạy lại demo-up."
+        )
+    return actual
+
+
+def fee_fields(w3: Web3) -> dict:
+    """Gas price fields for this chain.
+
+    - Besu QBFT lab (zeroBaseFee, --min-gas-price=0): base fee 0 -> free EIP-1559 tx.
+    - Anvil: EIP-1559 with a small tip, as before.
+    - A chain without London (no baseFeePerGas): legacy gasPrice.
+    """
+    base_fee = w3.eth.get_block("latest").get("baseFeePerGas")
+    if base_fee is None:
+        return {"gasPrice": int(w3.eth.gas_price)}
+    if int(base_fee) == 0:
+        return {"maxFeePerGas": 0, "maxPriorityFeePerGas": 0}
+    return {"maxFeePerGas": w3.to_wei(2, "gwei"), "maxPriorityFeePerGas": w3.to_wei(1, "gwei")}
 
 
 def private_key_for_role(role: str) -> str:
@@ -142,6 +184,7 @@ def send_signed_tx(
     contract_name: str,
     fn,
     db,
+    note: str | None = None,
 ) -> str:
     """Sign & send a contract function call; append audit_signs row."""
     from app.models.db import AuditSign
@@ -150,10 +193,10 @@ def send_signed_tx(
     acct = Account.from_key(private_key)
     base = {
         "from": acct.address,
-        "nonce": w3.eth.get_transaction_count(acct.address),
-        "chainId": w3.eth.chain_id,
-        "maxFeePerGas": w3.to_wei(2, "gwei"),
-        "maxPriorityFeePerGas": w3.to_wei(1, "gwei"),
+        # "pending": Besu mines every ~2 s, so count txs still in the pool too.
+        "nonce": w3.eth.get_transaction_count(acct.address, "pending"),
+        "chainId": expected_chain_id(w3),
+        **fee_fields(w3),
     }
     try:
         estimated = fn.estimate_gas(base)
@@ -166,7 +209,7 @@ def send_signed_tx(
     signed = acct.sign_transaction(tx)
     raw = getattr(signed, "raw_transaction", None) or signed.rawTransaction
     tx_hash = w3.eth.send_raw_transaction(raw)
-    receipt = w3.eth.wait_for_transaction_receipt(tx_hash)
+    receipt = w3.eth.wait_for_transaction_receipt(tx_hash, timeout=120, poll_latency=0.25)
     if receipt.status != 1:
         raise ChainError(f"Transaction reverted: {tx_hash.hex()}")
 
@@ -180,14 +223,16 @@ def send_signed_tx(
             action=action,
             contract=contract_name,
             tx_hash=hex_hash,
-            payload=str(getattr(fn, "args", "")),
+            payload=str(getattr(fn, "args", "")) + (f" | {note}" if note else ""),
         )
     )
     db.commit()
     return hex_hash
 
 
-def send_role_tx(role: str, user_id: int | None, action: str, contract_name: str, fn, db) -> str:
+def send_role_tx(
+    role: str, user_id: int | None, action: str, contract_name: str, fn, db, note: str | None = None
+) -> str:
     return send_signed_tx(
         private_key=private_key_for_role(role),
         role_label=role,
@@ -196,6 +241,7 @@ def send_role_tx(role: str, user_id: int | None, action: str, contract_name: str
         contract_name=contract_name,
         fn=fn,
         db=db,
+        note=note,
     )
 
 

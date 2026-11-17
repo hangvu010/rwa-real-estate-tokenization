@@ -3,6 +3,11 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
+# CHAIN=besu wipes the Besu lab instead (chain data, lab-besu.db, deployments/besu.json).
+if [[ "${CHAIN:-anvil}" == besu ]]; then
+  exec bash "$ROOT/scripts/besu-reset.sh"
+fi
+
 bash "$ROOT/scripts/demo-down.sh"
 
 rm -f "$ROOT/scripts/.run/anvil-state.json"
