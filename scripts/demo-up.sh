@@ -281,6 +281,17 @@ else
   echo $! >"$RUN/web.pid"
 fi
 
+# Compile the main pages now, so the first login in the browser does not wait
+# on (or get interrupted by) `next dev` compiling /dashboard.
+echo "==> warming up pages"
+for _ in $(seq 1 60); do
+  curl -fs -o /dev/null http://127.0.0.1:3000/login && break
+  sleep 1
+done
+for page in /dashboard /dashboard/roles /dashboard/freeze /dashboard/mint /dashboard/sale /dashboard/market /dashboard/transfer; do
+  curl -fs -o /dev/null --max-time 120 "http://127.0.0.1:3000$page" || true
+done
+
 echo
 echo "Lab is up:"
 echo "  Anvil  $ANVIL_RPC"
