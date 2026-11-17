@@ -13,8 +13,17 @@ export default function LoginPage() {
   const { user, login } = useAuth();
   const router = useRouter();
 
+  // Once logged in, go to the dashboard. In `next dev` the first visit to
+  // /dashboard compiles the page and the hot-reload that follows can drop the
+  // client-side navigation, leaving the user on /login. Fall back to a full
+  // page load if we are still here shortly after.
   useEffect(() => {
-    if (user) router.replace("/dashboard");
+    if (!user) return;
+    router.replace("/dashboard");
+    const t = setTimeout(() => {
+      if (window.location.pathname.startsWith("/login")) window.location.assign("/dashboard");
+    }, 2500);
+    return () => clearTimeout(t);
   }, [user, router]);
 
   useEffect(() => {
@@ -29,7 +38,6 @@ export default function LoginPage() {
     setError("");
     try {
       await login(username);
-      router.push("/dashboard");
     } catch (e) {
       setError(friendlyError(e));
       setBusy("");
