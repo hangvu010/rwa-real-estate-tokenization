@@ -27,6 +27,17 @@ def submit_kyc(
     user: User = Depends(require_role("investor")),
     db: Session = Depends(get_db),
 ):
+    if not body.full_name.strip() or not body.id_number.strip():
+        raise HTTPException(status_code=400, detail="Hãy nhập họ tên và số giấy tờ")
+    pending = (
+        db.query(KycApplication)
+        .filter(KycApplication.user_id == user.id, KycApplication.status == "pending")
+        .first()
+    )
+    if pending:
+        raise HTTPException(status_code=409, detail="Bạn đã có hồ sơ KYC đang chờ duyệt")
+    if _on_chain_verified(user.address):
+        raise HTTPException(status_code=409, detail="Ví của bạn đã được xác minh, không cần gửi lại hồ sơ")
     app = KycApplication(
         user_id=user.id,
         full_name=body.full_name,
@@ -49,6 +60,8 @@ def list_pending(
     out = []
     for r in rows:
         u = db.get(User, r.user_id)
+        verified = _on_chain_verified(u.address) if u else False
+        foreign = _on_chain_foreign(u.address) if u and verified else None
         out.append(
             {
                 "id": r.id,
@@ -57,6 +70,10 @@ def list_pending(
                 "note": r.note,
                 "status": r.status,
                 "user": {"id": u.id, "username": u.username, "address": u.address} if u else None,
+                # Re-approval of an already whitelisted wallet: the UI prefills the stored
+                # nationality instead of a default, so approving never flips it silently.
+                "verified": verified,
+                "foreign": foreign,
             }
         )
     return out
@@ -96,11 +113,34 @@ def my_status(user: User = Depends(get_current_user), db: Session = Depends(get_
         .order_by(KycApplication.id.desc())
         .first()
     )
+    verified = _on_chain_verified(user.address)
     return {
         "address": user.address,
-        "verified": _on_chain_verified(user.address),
+        "verified": verified,
+        "foreign": _on_chain_foreign(user.address) if verified else None,
         "kyc_status": latest.status if latest else None,
+        # Approved earlier but compliance removed the wallet from the whitelist since.
+        "removed": bool(latest and latest.status in ("approved", "removed") and not verified),
     }
+
+
+@router.get("/my-flags")
+def my_flags(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Per token: paused, and whether the logged-in wallet is frozen on it (investor banners)."""
+    addr = Web3.to_checksum_address(user.address)
+    out = []
+    for row in db.query(RealEstate).filter(RealEstate.token_address.isnot(None)).order_by(RealEstate.id).all():
+        token = asset_token(row.token_address)
+        out.append(
+            {
+                "asset_id": row.id,
+                "title": row.title,
+                "symbol": row.symbol,
+                "paused": bool(token.functions.paused().call()),
+                "frozen": bool(token.functions.isFrozen(addr).call()),
+            }
+        )
+    return out
 
 
 def _on_chain_foreign(address: str) -> bool:
@@ -174,7 +214,7 @@ def set_nationality(
     """Mark a lab wallet as foreign (người nước ngoài) or Vietnamese on-chain."""
     target = db.get(User, body.user_id)
     if not target:
-        raise HTTPException(status_code=404, detail="Lab user not found")
+        raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản")
     hashes = _set_nationality(address=target.address, foreign=body.foreign, reviewer=reviewer, db=db)
     return {"user_id": target.id, "address": target.address, "foreign": body.foreign, "tx_hashes": hashes}
 
@@ -203,7 +243,7 @@ def list_lab_wallets(
         try:
             verified = _on_chain_verified(u.address)
         except Exception as exc:
-            raise HTTPException(status_code=503, detail=f"RPC/registry unavailable: {exc}") from exc
+            raise HTTPException(status_code=503, detail=f"Không kết nối được blockchain: {exc}") from exc
         out.append(
             {
                 "id": u.id,
@@ -230,7 +270,7 @@ def whitelist_lab_wallet(
     """Whitelist any lab wallet on-chain without a KYC submit (needed for Issuer Lab mint/transfer)."""
     target = db.get(User, user_id)
     if not target:
-        raise HTTPException(status_code=404, detail="Lab user not found")
+        raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản")
 
     addr = Web3.to_checksum_address(target.address)
     if _on_chain_verified(addr):
@@ -296,12 +336,12 @@ def approve_kyc(
 ):
     app = db.get(KycApplication, kyc_id)
     if not app:
-        raise HTTPException(status_code=404, detail="KYC not found")
+        raise HTTPException(status_code=404, detail="Không tìm thấy hồ sơ KYC")
     if app.status != "pending":
-        raise HTTPException(status_code=400, detail=f"Already {app.status}")
+        raise HTTPException(status_code=400, detail="Hồ sơ KYC này đã được xử lý")
     applicant = db.get(User, app.user_id)
     if not applicant:
-        raise HTTPException(status_code=400, detail="Applicant missing")
+        raise HTTPException(status_code=400, detail="Không tìm thấy người nộp hồ sơ")
 
     addr = Web3.to_checksum_address(applicant.address)
     if _on_chain_verified(addr):
@@ -327,7 +367,9 @@ def reject_kyc(
 ):
     app = db.get(KycApplication, kyc_id)
     if not app:
-        raise HTTPException(status_code=404, detail="KYC not found")
+        raise HTTPException(status_code=404, detail="Không tìm thấy hồ sơ KYC")
+    if app.status != "pending":
+        raise HTTPException(status_code=400, detail="Hồ sơ KYC này đã được xử lý")
     app.status = "rejected"
     app.reviewed_at = datetime.utcnow()
     app.reviewer_id = reviewer.id
@@ -343,7 +385,7 @@ def unwhitelist_lab_wallet(
 ):
     target = db.get(User, user_id)
     if not target:
-        raise HTTPException(status_code=404, detail="Lab user not found")
+        raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản")
     addr = Web3.to_checksum_address(target.address)
     if not _on_chain_verified(addr):
         return {"user_id": target.id, "address": addr, "verified": False, "tx_hash": None}
@@ -356,13 +398,27 @@ def unwhitelist_lab_wallet(
         fn=registry.functions.removeFromWhitelist(addr),
         db=db,
     )
+    # Record the removal so the investor's dashboard can say so (not "Chưa KYC").
+    db.add(
+        KycApplication(
+            user_id=target.id,
+            full_name=target.display_name,
+            id_number="lab-removed",
+            note="Removed from the whitelist by compliance",
+            status="removed",
+            reviewed_at=datetime.utcnow(),
+            reviewer_id=reviewer.id,
+            tx_hash=tx_hash,
+        )
+    )
+    db.commit()
     return {"user_id": target.id, "address": addr, "verified": False, "tx_hash": tx_hash}
 
 
 def _asset_or_404(asset_id: int, db: Session) -> RealEstate:
     row = db.get(RealEstate, asset_id)
     if not row or not row.token_address:
-        raise HTTPException(status_code=404, detail="Asset/token not found")
+        raise HTTPException(status_code=404, detail="Không tìm thấy tài sản hoặc token")
     return row
 
 
@@ -407,7 +463,7 @@ def set_frozen(
     row = _asset_or_404(body.asset_id, db)
     target = db.get(User, body.user_id)
     if not target:
-        raise HTTPException(status_code=404, detail="Lab user not found")
+        raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản")
     addr = Web3.to_checksum_address(target.address)
     token = asset_token(row.token_address)
     tx_hash = send_role_tx(
