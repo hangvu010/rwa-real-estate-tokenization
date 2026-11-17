@@ -1,0 +1,96 @@
+# Mạng Besu QBFT riêng 4 validator cho lab RWA (CHỈ DÙNG CHO LAB).
+# Khóa node trong besu/nodes/ là khóa dev công khai — không bao giờ dùng ngoài lab.
+# Chạy: make besu-up   (hoặc: docker compose -f besu/docker-compose.yml up -d)
+name: ttcs-besu
+
+x-besu: &besu
+  image: hyperledger/besu:${BESU_VERSION:-26.11.0}
+  restart: unless-stopped
+  environment:
+    BESU_OPTS: "-Xmx512m"
+  entrypoint:
+    - /opt/besu/bin/besu
+    - --genesis-file=/config/genesis.json
+    - --data-path=/opt/besu/data
+    - --node-private-key-file=/config/key
+    - --min-gas-price=0
+    - --rpc-http-enabled
+    - --rpc-http-host=0.0.0.0
+    - --rpc-http-port=8545
+    - --rpc-http-api=ETH,NET,WEB3,QBFT,TXPOOL
+    - --rpc-http-cors-origins=*
+    - --rpc-http-max-active-connections=500
+    - --host-allowlist=*
+    - --revert-reason-enabled=true
+    - --p2p-port=30303
+    - --bootnodes=enode://5a886ec4ad215095318852a5de87b3af81ac5910157cb3cb44866bc2b0817a541ae673c49313513d529ed0af1c607f72fc534d8b9bd093dca3c909dc2236bf39@172.28.0.11:30303
+  healthcheck:
+    # /liveness có sẵn trên cổng RPC; image không có curl nên dùng /dev/tcp của bash.
+    test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/8545 && printf \"GET /liveness HTTP/1.0\\r\\n\\r\\n\" >&3 && head -1 <&3 | grep -q 200'"]
+    interval: 5s
+    timeout: 3s
+    retries: 30
+    start_period: 10s
+
+services:
+  validator1:
+    <<: *besu
+    container_name: ttcs-besu-validator1
+    volumes:
+      - ./genesis.json:/config/genesis.json:ro
+      - ./nodes/validator1/key:/config/key:ro
+      - validator1-data:/opt/besu/data
+    ports:
+      # Chỉ validator1 mở RPC ra máy host (mặc định localhost:8546 để không đụng Anvil 8545).
+      - "127.0.0.1:${BESU_RPC_PORT:-8546}:8545"
+    networks:
+      besu:
+        ipv4_address: 172.28.0.11
+
+  validator2:
+    <<: *besu
+    container_name: ttcs-besu-validator2
+    volumes:
+      - ./genesis.json:/config/genesis.json:ro
+      - ./nodes/validator2/key:/config/key:ro
+      - validator2-data:/opt/besu/data
+    depends_on: [validator1]
+    networks:
+      besu:
+        ipv4_address: 172.28.0.12
+
+  validator3:
+    <<: *besu
+    container_name: ttcs-besu-validator3
+    volumes:
+      - ./genesis.json:/config/genesis.json:ro
+      - ./nodes/validator3/key:/config/key:ro
+      - validator3-data:/opt/besu/data
+    depends_on: [validator1]
+    networks:
+      besu:
+        ipv4_address: 172.28.0.13
+
+  validator4:
+    <<: *besu
+    container_name: ttcs-besu-validator4
+    volumes:
+      - ./genesis.json:/config/genesis.json:ro
+      - ./nodes/validator4/key:/config/key:ro
+      - validator4-data:/opt/besu/data
+    depends_on: [validator1]
+    networks:
+      besu:
+        ipv4_address: 172.28.0.14
+
+networks:
+  besu:
+    ipam:
+      config:
+        - subnet: 172.28.0.0/24
+
+volumes:
+  validator1-data:
+  validator2-data:
+  validator3-data:
+  validator4-data:
