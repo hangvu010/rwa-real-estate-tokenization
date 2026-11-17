@@ -84,7 +84,40 @@ contract PrimarySaleTest is Test {
         vm.stopPrank();
     }
 
+    function test_openSaleWhileOpenReverts() public {
+        vm.prank(issuer);
+        vm.expectRevert(PrimarySale.SaleAlreadyOpen.selector);
+        sale.openSale(address(token), 10 ether, 1e6, issuer);
+        (, uint256 price,, uint256 inventory, bool open) = sale.sales(address(token));
+        assertEq(price, PRICE);
+        assertEq(inventory, 200 ether);
+        assertTrue(open);
+
+        vm.prank(issuer);
+        sale.closeSale(address(token));
+        vm.prank(issuer);
+        sale.openSale(address(token), 10 ether, 1e6, issuer);
+        (, price,, inventory, open) = sale.sales(address(token));
+        assertEq(price, 1e6);
+        assertEq(inventory, 10 ether);
+        assertTrue(open);
+    }
+
+    function test_soldOutSaleCanBeReopened() public {
+        vm.startPrank(investorA);
+        usdc.faucet(10_000e6);
+        usdc.approve(address(sale), type(uint256).max);
+        sale.buy(address(token), 200 ether);
+        vm.stopPrank();
+        (,,,, bool open) = sale.sales(address(token));
+        assertFalse(open);
+        vm.prank(issuer);
+        sale.openSale(address(token), 50 ether, PRICE, issuer);
+    }
+
     function test_frozenSellerCannotOpenSale() public {
+        vm.prank(issuer);
+        sale.closeSale(address(token));
         vm.prank(compliance);
         token.setFrozen(issuer, true);
         vm.prank(issuer);
@@ -101,6 +134,8 @@ contract PrimarySaleTest is Test {
     }
 
     function test_unverifiedSellerCannotOpenSale() public {
+        vm.prank(issuer);
+        sale.closeSale(address(token));
         vm.prank(compliance);
         registry.removeFromWhitelist(issuer);
         vm.prank(issuer);

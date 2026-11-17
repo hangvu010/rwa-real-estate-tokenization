@@ -5,7 +5,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from web3 import Web3
 
-from app.api.units import parse_positive_int
+from app.api.units import fmt_tokens, fmt_usdc, parse_positive_int
 from app.models.db import PrimarySaleRow, RealEstate, User, get_db
 from app.services.auth import get_current_user, require_role
 from app.services.chain import asset_token, contract, ensure_allowance, revert_detail, send_address_tx
@@ -26,7 +26,7 @@ class BuySaleBody(BaseModel):
 def _require_asset(asset_id: int, db: Session) -> RealEstate:
     row = db.get(RealEstate, asset_id)
     if not row or not row.token_address:
-        raise HTTPException(status_code=404, detail="Asset/token not found")
+        raise HTTPException(status_code=404, detail="Không tìm thấy tài sản hoặc token")
     return row
 
 
@@ -106,10 +106,13 @@ def open_sale(
 ):
     asset = _require_asset(body.asset_id, db)
     if asset.issuer_id != issuer.id:
-        raise HTTPException(status_code=403, detail="Only the asset issuer can open a primary sale")
+        raise HTTPException(status_code=403, detail="Chỉ nhà phát hành của tài sản mới được mở bán")
     amount = parse_positive_int(body.amount, "amount")
     price = parse_positive_int(body.price_per_token, "price_per_token")
     token = asset_token(asset.token_address)
+    sale = contract("PrimarySale")
+    if bool(sale.functions.sales(Web3.to_checksum_address(asset.token_address)).call()[4]):
+        raise HTTPException(status_code=400, detail=revert_detail("SaleAlreadyOpen()"))
     # Same order as PrimarySale.openSale: a frozen or de-whitelisted seller cannot deliver.
     if _is_frozen(token, issuer.address):
         raise HTTPException(status_code=400, detail=revert_detail("SellerFrozen(address)"))
@@ -120,9 +123,11 @@ def open_sale(
     if balance < amount:
         raise HTTPException(
             status_code=400,
-            detail=f"Issuer token balance {balance} is below the offered {amount}. Mint first.",
+            detail=(
+                f"Ví phát hành chỉ có {fmt_tokens(balance, asset.symbol)}, ít hơn số mở bán "
+                f"{fmt_tokens(amount, asset.symbol)}. Hãy mint thêm trước."
+            ),
         )
-    sale = contract("PrimarySale")
     ensure_allowance(
         token=token,
         owner=issuer.address,
@@ -189,9 +194,9 @@ def buy_sale(
     token_addr = Web3.to_checksum_address(asset.token_address)
     seller, price, _receiver, inventory, is_open = sale.functions.sales(token_addr).call()
     if not is_open:
-        raise HTTPException(status_code=400, detail="Primary sale is closed")
+        raise HTTPException(status_code=400, detail="Đợt bán đã đóng")
     if amount > int(inventory):
-        raise HTTPException(status_code=400, detail=f"Amount exceeds inventory {inventory}")
+        raise HTTPException(status_code=400, detail=f"Đợt bán chỉ còn {fmt_tokens(inventory, asset.symbol)}")
     # Same order as PrimarySale.buy: name the frozen party before any payment check.
     token = asset_token(asset.token_address)
     if _is_frozen(token, seller):
@@ -204,7 +209,7 @@ def buy_sale(
     if usdc_bal < cost:
         raise HTTPException(
             status_code=400,
-            detail=f"Need {cost} mUSDC raw units, wallet has {usdc_bal}. Use the faucet first.",
+            detail=f"Cần {fmt_usdc(cost)}, ví chỉ có {fmt_usdc(usdc_bal)}. Hãy nhận thêm mUSDC trước.",
         )
     ensure_allowance(
         token=usdc,
@@ -254,7 +259,7 @@ def close_sale(
 ):
     asset = _require_asset(asset_id, db)
     if asset.issuer_id != issuer.id:
-        raise HTTPException(status_code=403, detail="Only the asset issuer can close this sale")
+        raise HTTPException(status_code=403, detail="Chỉ nhà phát hành của tài sản mới được đóng đợt bán")
     sale = contract("PrimarySale")
     tx_hash = send_address_tx(
         address=issuer.address,

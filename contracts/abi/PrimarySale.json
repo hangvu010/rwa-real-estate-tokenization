@@ -618,6 +618,11 @@
   },
   {
     "type": "error",
+    "name": "SaleAlreadyOpen",
+    "inputs": []
+  },
+  {
+    "type": "error",
     "name": "SaleClosedErr",
     "inputs": []
   },

@@ -28,6 +28,7 @@ REVERT_MESSAGES: dict[str, str] = {
     "SellerFrozen(address)": "Ví bên bán đang bị đóng băng với tài sản này, đợt bán tạm thời không giao dịch được",
     "SellerNotVerified(address)": "Ví bên bán chưa được KYC / whitelist, không thể mở đợt bán",
     "BuyerFrozen(address)": "Ví của bạn đang bị đóng băng với tài sản này",
+    "SaleAlreadyOpen()": "Tài sản này đang có đợt bán mở, hãy đóng đợt bán trước khi mở đợt mới",
 }
 REVERT_SELECTORS: dict[str, str] = {
     "0x" + Web3.keccak(text=sig)[:4].hex().removeprefix("0x"): text for sig, text in REVERT_MESSAGES.items()

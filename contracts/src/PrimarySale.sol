@@ -54,6 +54,7 @@ contract PrimarySale is SeparatedAccessControl, ReentrancyGuard {
     error SellerFrozen(address seller);
     error SellerNotVerified(address seller);
     error BuyerFrozen(address buyer);
+    error SaleAlreadyOpen();
 
     constructor(address admin, address issuer, address paymentToken_) {
         require(admin != address(0) && issuer != address(0) && paymentToken_ != address(0), "addr=0");
@@ -79,6 +80,8 @@ contract PrimarySale is SeparatedAccessControl, ReentrancyGuard {
         if (asset == address(0) || inventory == 0 || pricePerToken == 0 || proceedsReceiver == address(0)) {
             revert BadAmount();
         }
+        // Re-opening would silently replace price and inventory: close the running sale first.
+        if (sales[asset].open) revert SaleAlreadyOpen();
         // A frozen or de-whitelisted seller could never deliver; refuse the sale up front.
         AssetToken token = AssetToken(asset);
         if (token.isFrozen(msg.sender)) revert SellerFrozen(msg.sender);
