@@ -8,7 +8,9 @@ import {MockUSDC} from "../src/MockUSDC.sol";
 import {Marketplace} from "../src/Marketplace.sol";
 import {PrimarySale} from "../src/PrimarySale.sol";
 
-/// @notice Deploys lab stack to Anvil and writes ../deployments/local.json
+/// @notice Deploys the lab stack and writes the addresses to a deployments JSON.
+/// Anvil (default) -> ../deployments/local.json; Besu QBFT -> DEPLOY_OUT=../deployments/besu.json.
+/// The lab accounts are the same on both chains (prefunded in besu/genesis.json).
 contract Deploy is Script {
     // Anvil default mnemonic accounts 0–2
     address constant ADMIN = 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266;
@@ -32,10 +34,16 @@ contract Deploy is Script {
 
         vm.stopBroadcast();
 
+        string memory out = vm.envOr("DEPLOY_OUT", string("../deployments/local.json"));
+        string memory rpcUrl = vm.envOr("DEPLOY_RPC_URL", string("http://127.0.0.1:8545"));
         string memory json = string.concat(
             "{\n",
-            '  "chainId": 31337,\n',
-            '  "rpcUrl": "http://127.0.0.1:8545",\n',
+            '  "chainId": ',
+            vm.toString(block.chainid),
+            ',\n',
+            '  "rpcUrl": "',
+            rpcUrl,
+            '",\n',
             '  "IdentityRegistry": "',
             vm.toString(address(registry)),
             '",\n',
@@ -65,8 +73,8 @@ contract Deploy is Script {
             "}\n"
         );
 
-        vm.writeFile("../deployments/local.json", json);
-        console2.log("Wrote deployments/local.json");
+        vm.writeFile(out, json);
+        console2.log("Wrote", out);
         console2.log("IdentityRegistry", address(registry));
         console2.log("AssetFactory", address(factory));
         console2.log("MockUSDC", address(usdc));

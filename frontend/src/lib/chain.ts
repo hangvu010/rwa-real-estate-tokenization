@@ -1,6 +1,9 @@
 import { Contract, JsonRpcProvider, formatUnits } from "ethers";
 
-/** Anvil-only read provider — never window.ethereum / MetaMask. */
+/**
+ * Read provider for the lab chain (Anvil :8545 or Besu QBFT :8546, set by
+ * scripts/demo-up.sh from CHAIN) — never window.ethereum / MetaMask.
+ */
 export const ANVIL_RPC = process.env.NEXT_PUBLIC_ANVIL_RPC || "http://127.0.0.1:8545";
 
 const ERC20_ABI = [

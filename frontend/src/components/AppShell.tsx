@@ -18,6 +18,7 @@ const NAV: Record<Role, { href: string; label: string }[]> = {
     { href: "/dashboard", label: "KYC & whitelist" },
     { href: "/dashboard/rules", label: "Luật tuân thủ" },
     { href: "/dashboard/freeze", label: "Đóng băng" },
+    { href: "/dashboard/forced", label: "Chuyển cưỡng chế" },
   ],
   issuer: [
     { href: "/dashboard", label: "Tài sản" },

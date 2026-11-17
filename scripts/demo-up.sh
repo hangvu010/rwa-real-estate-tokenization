@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
-# Start Anvil (persistent state), deploy only if needed, migrate, seed, API, web.
+# Start the chain, deploy only if needed, migrate, seed, API, web.
+# CHAIN=anvil (default: Anvil with persistent state, localhost:8545, chainId 31337)
+# CHAIN=besu  (private 4-validator QBFT network via scripts/besu-up.sh, localhost:8546, chainId 2026)
+# Each chain keeps its own deployments file and SQLite DB, so switching never mixes addresses.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
@@ -7,8 +10,6 @@ export PATH="$HOME/.foundry/bin:$HOME/.local/bin:$PATH"
 
 RUN="$ROOT/scripts/.run"
 ANVIL_STATE="$RUN/anvil-state.json"
-DEPLOY_JSON="$ROOT/deployments/local.json"
-ANVIL_RPC="${ANVIL_RPC_URL:-http://127.0.0.1:8545}"
 
 # Fail before starting the chain if Python tooling is missing.
 if [[ -d "$ROOT/.venv" ]]; then
@@ -49,9 +50,42 @@ set -a
 source "$ROOT/.env"
 set +a
 
-export DATABASE_URL="${DATABASE_URL:-sqlite:///$ROOT/backend/data/lab.db}"
-export ANVIL_RPC_URL="${ANVIL_RPC_URL:-http://127.0.0.1:8545}"
-ANVIL_RPC="$ANVIL_RPC_URL"
+CHAIN="${CHAIN:-anvil}"
+case "$CHAIN" in
+  anvil)
+    export ANVIL_RPC_URL="${ANVIL_RPC_URL:-http://127.0.0.1:8545}"
+    CHAIN_RPC="$ANVIL_RPC_URL"
+    CHAIN_ID=31337
+    DEPLOY_JSON="$ROOT/deployments/local.json"
+    export DATABASE_URL="${DATABASE_URL:-sqlite:///$ROOT/backend/data/lab.db}"
+    ;;
+  besu)
+    CHAIN_RPC="${BESU_RPC_URL:-http://127.0.0.1:${BESU_RPC_PORT:-8546}}"
+    CHAIN_ID=2026
+    DEPLOY_JSON="$ROOT/deployments/besu.json"
+    export DATABASE_URL="sqlite:///$ROOT/backend/data/lab-besu.db"
+    ;;
+  *)
+    echo "error: CHAIN must be anvil or besu (got '$CHAIN')." >&2
+    exit 1
+    ;;
+esac
+# The backend reads these (env beats .env), see backend/app/core/config.py.
+export LAB_CHAIN="$CHAIN" CHAIN_ID CHAIN_RPC_URL="$CHAIN_RPC" DEPLOYMENTS_PATH="$DEPLOY_JSON"
+# Foundry treats an exported CHAIN as --chain (cast/forge would sign for the wrong chain id),
+# so keep CHAIN as a plain shell variable from here on.
+export -n CHAIN
+ANVIL_RPC="$CHAIN_RPC"
+
+# API and web are shared by both chains: refuse to mix a running stack with another chain.
+if [[ -f "$RUN/chain" && "$(cat "$RUN/chain")" != "$CHAIN" ]] \
+  && [[ -f "$RUN/api.pid" ]] && kill -0 "$(cat "$RUN/api.pid")" 2>/dev/null; then
+  echo "error: the lab is running on CHAIN=$(cat "$RUN/chain"). Stop it first:" >&2
+  echo "  make demo-down CHAIN=$(cat "$RUN/chain")   (or: CHAIN=$(cat "$RUN/chain") bash scripts/demo-down.sh)" >&2
+  exit 1
+fi
+echo "$CHAIN" >"$RUN/chain"
+echo "==> CHAIN=$CHAIN  RPC $CHAIN_RPC  chainId $CHAIN_ID  deployments ${DEPLOY_JSON#$ROOT/}"
 
 rpc_up() {
   curl -sf -m 2 -X POST -H 'content-type: application/json' \
@@ -74,6 +108,9 @@ anvil_state_pids() {
   done
 }
 
+if [[ "$CHAIN" == besu ]]; then
+  bash "$ROOT/scripts/besu-up.sh"
+else
 echo "==> Starting Anvil on 127.0.0.1:8545"
 echo "    state file: $ANVIL_STATE (dump on SIGTERM, interval 15s)"
 if rpc_up; then
@@ -110,6 +147,19 @@ else
     exit 1
   fi
 fi
+fi
+
+# A freshly restarted Besu node can answer eth_blockNumber before eth_call works:
+# retry a few times (only slows down a real failure).
+cast_retry() {
+  local i
+  for i in 1 2 3 4 5 6 7 8; do
+    cast "$@" >/dev/null 2>&1 && return 0
+    [[ "$CHAIN" == anvil ]] && return 1
+    sleep 2
+  done
+  return 1
+}
 
 # 0 = bytecode present, 1 = empty, 2 = cast failed.
 contract_has_code() {
@@ -145,7 +195,7 @@ if [[ -f "$DEPLOY_JSON" ]]; then
     && factory="$(json_addr "$DEPLOY_JSON" AssetFactory)"; then
     :
   else
-    echo "==> deployments/local.json is not readable; deploying fresh"
+    echo "==> ${DEPLOY_JSON#$ROOT/} is not readable; deploying fresh"
     registry=""
     factory=""
   fi
@@ -165,10 +215,10 @@ if [[ -f "$DEPLOY_JSON" ]]; then
       market="$(json_addr "$DEPLOY_JSON" Marketplace || true)"
       sale="$(json_addr "$DEPLOY_JSON" PrimarySale || true)"
       week2_ok=1
-      if [[ -z "${market:-}" ]] || ! cast call "$market" "nextListingId()(uint256)" --rpc-url "$ANVIL_RPC" >/dev/null 2>&1; then
+      if [[ -z "${market:-}" ]] || ! cast_retry call "$market" "nextListingId()(uint256)" --rpc-url "$ANVIL_RPC"; then
         week2_ok=0
       fi
-      if [[ -z "${sale:-}" ]] || ! cast call "$sale" "sales(address)(address,uint256,address,uint256,bool)" 0x0000000000000000000000000000000000000000 --rpc-url "$ANVIL_RPC" >/dev/null 2>&1; then
+      if [[ -z "${sale:-}" ]] || ! cast_retry call "$sale" "sales(address)(address,uint256,address,uint256,bool)" 0x0000000000000000000000000000000000000000 --rpc-url "$ANVIL_RPC"; then
         week2_ok=0
       fi
       if [[ "$week2_ok" != 1 ]]; then
@@ -178,23 +228,27 @@ if [[ -f "$DEPLOY_JSON" ]]; then
         exit 1
       fi
     else
-      echo "==> RUN deploy: local.json addresses have no code on chain"
+      echo "==> RUN deploy: ${DEPLOY_JSON#$ROOT/} addresses have no code on chain"
     fi
   elif [[ -f "$DEPLOY_JSON" && -z "$registry" ]]; then
-    echo "==> RUN deploy: deployments/local.json is missing contract addresses"
+    echo "==> RUN deploy: ${DEPLOY_JSON#$ROOT/} is missing contract addresses"
   fi
 else
-  echo "==> RUN deploy: deployments/local.json does not exist"
+  echo "==> RUN deploy: ${DEPLOY_JSON#$ROOT/} does not exist"
 fi
 
 if [[ "$need_deploy" == 1 ]]; then
   echo "==> forge build + deploy"
   cd "$ROOT/contracts"
   forge build
-  forge script script/Deploy.s.sol:Deploy \
+  extra=()
+  # Besu mines every ~2 s: send the deploy txs one by one and wait for each receipt.
+  [[ "$CHAIN" == besu ]] && extra+=(--slow)
+  DEPLOY_OUT="$DEPLOY_JSON" DEPLOY_RPC_URL="$CHAIN_RPC" forge script script/Deploy.s.sol:Deploy \
     --rpc-url "$ANVIL_RPC" \
     --broadcast \
     --non-interactive \
+    "${extra[@]}" \
     -vv
   cd "$ROOT"
 fi
@@ -275,7 +329,7 @@ else
   (
     cd "$ROOT/frontend"
     export NEXT_PUBLIC_API_URL="${NEXT_PUBLIC_API_URL:-http://127.0.0.1:8000}"
-    export NEXT_PUBLIC_ANVIL_RPC="${NEXT_PUBLIC_ANVIL_RPC:-http://127.0.0.1:8545}"
+    export NEXT_PUBLIC_ANVIL_RPC="$CHAIN_RPC"
     exec npm run dev -- --hostname 127.0.0.1 --port 3000
   ) >"$RUN/web.log" 2>&1 &
   echo $! >"$RUN/web.pid"
@@ -288,14 +342,14 @@ for _ in $(seq 1 60); do
   curl -fs -o /dev/null http://127.0.0.1:3000/login && break
   sleep 1
 done
-for page in /dashboard /dashboard/roles /dashboard/rules /dashboard/freeze /dashboard/mint /dashboard/sale /dashboard/market /dashboard/transfer; do
+for page in /dashboard /dashboard/roles /dashboard/rules /dashboard/freeze /dashboard/forced /dashboard/mint /dashboard/sale /dashboard/market /dashboard/transfer; do
   curl -fs -o /dev/null --max-time 120 "http://127.0.0.1:3000$page" || true
 done
 
 echo
 echo "Lab is up:"
-echo "  Anvil  $ANVIL_RPC"
-echo "  State  $ANVIL_STATE"
+echo "  Chain  $CHAIN ($CHAIN_RPC, chainId $CHAIN_ID)"
+if [[ "$CHAIN" == anvil ]]; then echo "  State  $ANVIL_STATE"; else echo "  Data   Besu volumes (make besu-down keeps them, make besu-reset wipes)"; fi
 echo "  IPFS   $IPFS_API   (repo $IPFS_PATH)"
 echo "  API    http://127.0.0.1:8000/health"
 echo "  Web    http://127.0.0.1:3000/login"

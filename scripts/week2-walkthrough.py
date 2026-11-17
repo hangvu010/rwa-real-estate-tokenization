@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Week-2 lab walkthrough against a running demo-up (Anvil + Kubo + API).
+"""Week-2 lab walkthrough against a running demo-up (Anvil or Besu + Kubo + API).
 
 issuer creates a property and uploads a document -> mint -> primary sale to
 investor A -> investor A lists on the marketplace -> investor B buys part,
@@ -7,8 +7,9 @@ then the rest -> balances and the on-chain sha256 check.
 
 Then the on-chain compliance rules: investor B is a foreign investor, so the
 foreign-ownership cap blocks a buy that would go over it; a lock-up blocks
-investor A from moving tokens just bought in the primary sale until Anvil's
-clock is moved past it.
+investor A from moving tokens just bought in the primary sale until it is over.
+On Anvil the clock is moved forward (evm_increaseTime). Besu has no cheat RPCs,
+so there the lock-up is short (20 s) and the script waits for real blocks.
 """
 
 from __future__ import annotations
@@ -17,13 +18,16 @@ import hashlib
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.request
 
 API = os.environ.get("API_URL", "http://127.0.0.1:8000")
-RPC = os.environ.get("RPC_URL", "http://127.0.0.1:8545")
+RPC = os.environ.get("RPC_URL", "")  # default: the RPC the API reports in /health
 TOKEN = 10**18
 USDC = 10**6
+CHAIN = "anvil"
+LOCKUP = 120
 
 
 def call(method: str, path: str, token: str | None = None, body=None, raw: bytes | None = None, content_type: str | None = None):
@@ -71,6 +75,22 @@ def anvil_advance(seconds: int) -> None:
             json.loads(response.read())
 
 
+def lab_chain() -> tuple[str, str]:
+    """(chain name, rpc) of the running lab, from the API."""
+    health = call("GET", "/health")
+    return os.environ.get("CHAIN") or health.get("chain") or "anvil", RPC or health.get("rpc") or "http://127.0.0.1:8545"
+
+
+def wait_lockup_over(asset_id: int, token: str, timeout: int = 90) -> None:
+    """Besu: no clock cheats, poll until block time passes the lock-up."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if call("GET", f"/assets/{asset_id}", token)["rules"]["mine"]["locked"] == "0":
+            return
+        time.sleep(2)
+    raise SystemExit("lock-up did not end in time")
+
+
 def login(username: str) -> str:
     return call("POST", "/auth/login", body={"username": username, "password": "lab"})["access_token"]
 
@@ -96,6 +116,10 @@ def multipart(fields: dict, files: list[tuple[str, str, bytes, str]]) -> tuple[b
 
 
 def main() -> None:
+    global CHAIN, RPC, LOCKUP
+    CHAIN, RPC = lab_chain()
+    LOCKUP = 120 if CHAIN == "anvil" else 20
+    print(f"chain {CHAIN} rpc {RPC}")
     print("==> health")
     health = call("GET", "/health")
     print(health)
@@ -265,12 +289,12 @@ def main() -> None:
     assert rules["holder_count"] == 3, rules  # issuer, A, B
     assert rules["foreign_held"] == str(40 * TOKEN), rules  # B is foreign
 
-    print("==> compliance sets cap 10%, max 50 holders, lock-up 120 s")
+    print(f"==> compliance sets cap 10%, max 50 holders, lock-up {LOCKUP} s")
     rules = call(
         "PUT",
         f"/rules/{asset_id}",
         compliance,
-        {"foreign_cap_bps": 1000, "max_holders": 50, "lockup_seconds": 120},
+        {"foreign_cap_bps": 1000, "max_holders": 50, "lockup_seconds": LOCKUP},
     )
     assert rules["foreign_cap"] == str(100 * TOKEN), rules
 
@@ -297,8 +321,12 @@ def main() -> None:
         {"asset_id": asset_id, "amount": str(70 * TOKEN), "price_per_token": str(60 * USDC)},
     )
 
-    print("==> Anvil clock +121 s: the lock-up is over")
-    anvil_advance(121)
+    if CHAIN == "anvil":
+        print(f"==> Anvil clock +{LOCKUP + 1} s: the lock-up is over")
+        anvil_advance(LOCKUP + 1)
+    else:
+        print(f"==> {CHAIN}: waiting for real blocks past the {LOCKUP} s lock-up")
+        wait_lockup_over(asset_id, investor_a)
     mine = call("GET", f"/assets/{asset_id}", investor_a)["rules"]["mine"]
     assert mine["locked"] == "0", mine
     call("POST", f"/assets/{asset_id}/transfer", investor_a, {"to": addr_issuer, "amount": str(10 * TOKEN)})

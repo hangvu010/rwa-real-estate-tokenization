@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Stop the lab. Anvil must get SIGTERM or SIGINT (never SIGKILL) so --state is flushed.
+# If the lab runs on Besu (CHAIN=besu, or scripts/.run/chain says so) the Besu nodes are
+# stopped too; their chain data is kept.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 RUN="$ROOT/scripts/.run"
@@ -151,6 +153,12 @@ if [[ ${#anvil_pids[@]} -gt 0 ]]; then
 fi
 
 rm -f "$RUN/web.pid" "$RUN/api.pid" "$RUN/anvil.pid" "$RUN/ipfs.pid"
+
+CHAIN="${CHAIN:-$(cat "$RUN/chain" 2>/dev/null || echo anvil)}"
+if [[ "$CHAIN" == besu ]]; then
+  bash "$ROOT/scripts/besu-down.sh"
+fi
+rm -f "$RUN/chain"
 
 if [[ -s "$ANVIL_STATE" ]]; then
   bytes="$(wc -c < "$ANVIL_STATE" | tr -d ' ')"

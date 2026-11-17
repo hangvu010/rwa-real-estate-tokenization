@@ -1,7 +1,7 @@
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import model_validator
+from pydantic import AliasChoices, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -15,9 +15,15 @@ class Settings(BaseSettings):
     jwt_secret: str = "lab-only-change-me"
     jwt_algorithm: str = "HS256"
     jwt_expire_minutes: int = 60 * 12
-    # RPC endpoint — Anvil tuần 1; đổi env sang Besu sau này, không hard-code trong code nghiệp vụ.
+    # Chain: CHAIN=anvil (localhost:8545, chainId 31337) | besu (QBFT, localhost:8546, chainId 2026).
+    # scripts/demo-up.sh exports LAB_CHAIN, CHAIN_RPC_URL, CHAIN_ID, DEPLOYMENTS_PATH and DATABASE_URL
+    # per chain; nothing in the business code is chain specific. (LAB_CHAIN, not CHAIN: Foundry
+    # reads an exported CHAIN as its --chain flag.)
+    chain: str = Field(default="anvil", validation_alias=AliasChoices("LAB_CHAIN", "CHAIN"))
     anvil_rpc_url: str = "http://127.0.0.1:8545"
     chain_rpc_url: str = ""  # optional alias; if set, overrides anvil_rpc_url
+    # Expected chain id. Empty = take it from the RPC. If set, signing refuses a different chain.
+    chain_id: int | None = None
 
     deployments_path: str = str(ROOT / "deployments" / "local.json")
     abi_dir: str = str(ROOT / "contracts" / "abi")

@@ -268,6 +268,10 @@ export const api = {
   freezes: (assetId: number) => request<FreezeRow[]>(`/kyc/freezes/${assetId}`),
   setFrozen: (body: { asset_id: number; user_id: number; frozen: boolean }) =>
     request<{ frozen: boolean; tx_hash: string }>("/kyc/freeze", { method: "POST", body: JSON.stringify(body) }),
+  forcedTransfer: (body: ForcedTransferBody) =>
+    request<ForcedTransferResult>("/compliance/forced-transfer", { method: "POST", body: JSON.stringify(body) }),
+  forcedTransfers: (assetId: number) =>
+    request<ForcedTransferLog[]>(`/compliance/forced-transfers?asset_id=${assetId}`),
   adminOverview: () => request<AdminOverview>("/admin/overview"),
   adminRoles: () => request<RoleRow[]>("/admin/roles"),
   grantRole: (userId: number, role: "issuer" | "compliance") =>
@@ -279,6 +283,38 @@ export const api = {
       `/admin/assets/${assetId}/${paused ? "pause" : "unpause"}`,
       { method: "POST" }
     ),
+};
+
+export type ForcedTransferBody = {
+  asset_id: number;
+  from_user_id: number;
+  to_user_id: number;
+  amount: string;
+  reason: string;
+};
+
+export type ForcedTransferResult = {
+  asset_id: number;
+  from: string;
+  to: string;
+  amount: string;
+  reason: string;
+  tx_hash: string;
+  from_balance: string;
+  to_balance: string;
+};
+
+export type ForcedTransferLog = {
+  id: number;
+  tx_hash: string;
+  created_at: string;
+  officer: string | null;
+  asset_id?: number;
+  symbol?: string;
+  from?: string;
+  to?: string;
+  amount?: string;
+  reason?: string;
 };
 
 export type FreezeRow = {

@@ -67,6 +67,8 @@ def chain_status():
         "connected": connected,
         "block": block,
         "chainId": chain_id,
+        "chain": get_settings().chain,
+        "expectedChainId": get_settings().chain_id,
         "rpc": get_settings().anvil_rpc_url,
         "deployments": deps,
     }
