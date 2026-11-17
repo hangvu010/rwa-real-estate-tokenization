@@ -25,6 +25,9 @@ REVERT_MESSAGES: dict[str, str] = {
     "MaxHoldersReached(uint256)": "Tài sản đã đủ số người nắm giữ tối đa",
     "TokensLocked(address,uint256)": "Token mua sơ cấp đang trong thời gian khóa, chưa được chuyển",
     "InvalidRule()": "Thông số luật không hợp lệ",
+    "SellerFrozen(address)": "Ví bên bán đang bị đóng băng với tài sản này, đợt bán tạm thời không giao dịch được",
+    "SellerNotVerified(address)": "Ví bên bán chưa được KYC / whitelist, không thể mở đợt bán",
+    "BuyerFrozen(address)": "Ví của bạn đang bị đóng băng với tài sản này",
 }
 REVERT_SELECTORS: dict[str, str] = {
     "0x" + Web3.keccak(text=sig)[:4].hex().removeprefix("0x"): text for sig, text in REVERT_MESSAGES.items()

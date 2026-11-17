@@ -80,6 +80,9 @@ const REVERTS: [string, string][] = [
   ["0xd370acbd", "Tài sản đã đủ số người nắm giữ tối đa"],
   ["0xac87f20a", "Token mua sơ cấp đang trong thời gian khóa, chưa được chuyển"],
   ["0x91c7d22b", "Thông số luật không hợp lệ"],
+  ["0xd9a8a00a", "Ví bên bán đang bị đóng băng với tài sản này, đợt bán tạm thời không giao dịch được"],
+  ["0xbc15cc62", "Ví bên bán chưa được KYC / whitelist, không thể mở đợt bán"],
+  ["0x56fb86b9", "Ví của bạn đang bị đóng băng với tài sản này"],
 ];
 
 export function friendlyError(err: unknown): string {

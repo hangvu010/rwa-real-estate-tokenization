@@ -372,6 +372,8 @@ export type PrimarySale = {
   inventory: string;
   open: boolean;
   tx_hash?: string;
+  /** The seller wallet is frozen on this token: buys are refused until compliance unfreezes it. */
+  seller_frozen?: boolean;
 };
 
 export type Listing = {

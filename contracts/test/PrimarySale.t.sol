@@ -79,9 +79,60 @@ contract PrimarySaleTest is Test {
         vm.startPrank(investorA);
         usdc.faucet(1_000e6);
         usdc.approve(address(sale), type(uint256).max);
-        vm.expectRevert(abi.encodeWithSelector(AssetToken.AccountFrozen.selector, investorA));
+        vm.expectRevert(abi.encodeWithSelector(PrimarySale.BuyerFrozen.selector, investorA));
         sale.buy(address(token), 1 ether);
         vm.stopPrank();
+    }
+
+    function test_frozenSellerCannotOpenSale() public {
+        vm.prank(compliance);
+        token.setFrozen(issuer, true);
+        vm.prank(issuer);
+        vm.expectRevert(abi.encodeWithSelector(PrimarySale.SellerFrozen.selector, issuer));
+        sale.openSale(address(token), 10 ether, PRICE, issuer);
+
+        vm.prank(compliance);
+        token.setFrozen(issuer, false);
+        vm.prank(issuer);
+        sale.openSale(address(token), 10 ether, PRICE, issuer);
+        (,,, uint256 inventory, bool open) = sale.sales(address(token));
+        assertEq(inventory, 10 ether);
+        assertTrue(open);
+    }
+
+    function test_unverifiedSellerCannotOpenSale() public {
+        vm.prank(compliance);
+        registry.removeFromWhitelist(issuer);
+        vm.prank(issuer);
+        vm.expectRevert(abi.encodeWithSelector(PrimarySale.SellerNotVerified.selector, issuer));
+        sale.openSale(address(token), 10 ether, PRICE, issuer);
+    }
+
+    function test_frozenSellerBlocksBuyBeforePayment() public {
+        vm.startPrank(investorA);
+        usdc.faucet(1_000e6);
+        usdc.approve(address(sale), type(uint256).max);
+        vm.stopPrank();
+
+        vm.prank(compliance);
+        token.setFrozen(issuer, true);
+
+        vm.prank(investorA);
+        vm.expectRevert(abi.encodeWithSelector(PrimarySale.SellerFrozen.selector, issuer));
+        sale.buy(address(token), 1 ether);
+        assertEq(usdc.balanceOf(investorA), 1_000e6);
+        assertEq(usdc.balanceOf(issuer), 0);
+        (,,, uint256 inventory,) = sale.sales(address(token));
+        assertEq(inventory, 200 ether);
+    }
+
+    function test_frozenBuyerCheckedBeforePayment() public {
+        vm.prank(compliance);
+        token.setFrozen(investorA, true);
+        // No USDC at all: the frozen error must win over InsufficientPayment.
+        vm.prank(investorA);
+        vm.expectRevert(abi.encodeWithSelector(PrimarySale.BuyerFrozen.selector, investorA));
+        sale.buy(address(token), 1 ether);
     }
 
     function test_insufficientPaymentAndAllowance() public {

@@ -8,7 +8,7 @@ from web3 import Web3
 from app.api.units import parse_positive_int
 from app.models.db import PrimarySaleRow, RealEstate, User, get_db
 from app.services.auth import get_current_user, require_role
-from app.services.chain import asset_token, contract, ensure_allowance, send_address_tx
+from app.services.chain import asset_token, contract, ensure_allowance, revert_detail, send_address_tx
 
 router = APIRouter(prefix="/sales", tags=["sales"])
 
@@ -30,7 +30,21 @@ def _require_asset(asset_id: int, db: Session) -> RealEstate:
     return row
 
 
-def _sale_payload(row: PrimarySaleRow, asset: RealEstate, seller_name: str | None) -> dict:
+def _is_frozen(token, address: str) -> bool:
+    return bool(token.functions.isFrozen(Web3.to_checksum_address(address)).call())
+
+
+def _seller_frozen(asset: RealEstate, seller: str) -> bool:
+    """Best effort for the sale list: a read failure must not hide the sale."""
+    try:
+        return _is_frozen(asset_token(asset.token_address), seller)
+    except Exception:
+        return False
+
+
+def _sale_payload(
+    row: PrimarySaleRow, asset: RealEstate, seller_name: str | None, seller_frozen: bool = False
+) -> dict:
     return {
         "id": row.id,
         "asset_id": asset.id,
@@ -45,6 +59,7 @@ def _sale_payload(row: PrimarySaleRow, asset: RealEstate, seller_name: str | Non
         "proceeds_receiver": row.proceeds_receiver,
         "open": row.open,
         "tx_hash": row.tx_hash,
+        "seller_frozen": seller_frozen,
     }
 
 
@@ -77,7 +92,8 @@ def list_sales(db: Session = Depends(get_db), _: User = Depends(get_current_user
             row.updated_at = datetime.utcnow()
         except Exception:
             pass
-        out.append(_sale_payload(row, asset, _name_for(db, row.seller_address)))
+        frozen = _seller_frozen(asset, row.seller_address) if row.open else False
+        out.append(_sale_payload(row, asset, _name_for(db, row.seller_address), frozen))
     db.commit()
     return out
 
@@ -94,6 +110,12 @@ def open_sale(
     amount = parse_positive_int(body.amount, "amount")
     price = parse_positive_int(body.price_per_token, "price_per_token")
     token = asset_token(asset.token_address)
+    # Same order as PrimarySale.openSale: a frozen or de-whitelisted seller cannot deliver.
+    if _is_frozen(token, issuer.address):
+        raise HTTPException(status_code=400, detail=revert_detail("SellerFrozen(address)"))
+    registry = contract("IdentityRegistry")
+    if not registry.functions.isVerified(Web3.to_checksum_address(issuer.address)).call():
+        raise HTTPException(status_code=400, detail=revert_detail("SellerNotVerified(address)"))
     balance = int(token.functions.balanceOf(Web3.to_checksum_address(issuer.address)).call())
     if balance < amount:
         raise HTTPException(
@@ -170,6 +192,12 @@ def buy_sale(
         raise HTTPException(status_code=400, detail="Primary sale is closed")
     if amount > int(inventory):
         raise HTTPException(status_code=400, detail=f"Amount exceeds inventory {inventory}")
+    # Same order as PrimarySale.buy: name the frozen party before any payment check.
+    token = asset_token(asset.token_address)
+    if _is_frozen(token, seller):
+        raise HTTPException(status_code=400, detail=revert_detail("SellerFrozen(address)"))
+    if _is_frozen(token, user.address):
+        raise HTTPException(status_code=400, detail=revert_detail("BuyerFrozen(address)"))
     cost = int(sale.functions.quote(amount, int(price)).call())
     usdc = contract("MockUSDC")
     usdc_bal = int(usdc.functions.balanceOf(Web3.to_checksum_address(user.address)).call())
@@ -207,7 +235,6 @@ def buy_sale(
         row.open = bool(is_open2)
         row.updated_at = datetime.utcnow()
         db.commit()
-    token = asset_token(asset.token_address)
     return {
         "asset_id": asset.id,
         "amount": str(amount),
