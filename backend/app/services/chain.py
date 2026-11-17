@@ -14,6 +14,38 @@ class ChainError(Exception):
     """A call would revert or reverted. The API maps this to HTTP 400."""
 
 
+# Custom errors of the lab contracts -> Vietnamese text. The selector stays in the
+# message so the frontend (friendlyError) can still match it.
+REVERT_MESSAGES: dict[str, str] = {
+    "NotVerified(address)": "Ví chưa được KYC / whitelist",
+    "AccountFrozen(address)": "Ví đang bị đóng băng",
+    "EnforcedPause()": "Token đang tạm dừng",
+    "NotCompliance(address)": "Chỉ ví tuân thủ được thực hiện",
+    "ForeignCapExceeded(uint256,uint256)": "Vượt trần sở hữu của người nước ngoài đối với tài sản này",
+    "MaxHoldersReached(uint256)": "Tài sản đã đủ số người nắm giữ tối đa",
+    "TokensLocked(address,uint256)": "Token mua sơ cấp đang trong thời gian khóa, chưa được chuyển",
+    "InvalidRule()": "Thông số luật không hợp lệ",
+}
+REVERT_SELECTORS: dict[str, str] = {
+    "0x" + Web3.keccak(text=sig)[:4].hex().removeprefix("0x"): text for sig, text in REVERT_MESSAGES.items()
+}
+
+
+def revert_detail(signature: str) -> str:
+    """Same text an on-chain revert of `signature` would produce, for API pre-checks."""
+    selector = "0x" + Web3.keccak(text=signature)[:4].hex().removeprefix("0x")
+    return f"{REVERT_MESSAGES[signature]} [{selector}]"
+
+
+def friendly_revert(text: str) -> str | None:
+    """Vietnamese label for the first known custom error selector found in `text`."""
+    lower = text.lower()
+    for selector, label in REVERT_SELECTORS.items():
+        if selector in lower:
+            return f"{label} [{selector}]"
+    return None
+
+
 def _revert_text(exc: Exception) -> str:
     message = getattr(exc, "message", None) or str(exc)
     text = str(message).replace("\n", " ").strip()
@@ -122,7 +154,8 @@ def send_signed_tx(
     try:
         estimated = fn.estimate_gas(base)
     except Exception as exc:
-        raise ChainError(f"Transaction would revert: {_revert_text(exc)}") from exc
+        text = _revert_text(exc)
+        raise ChainError(friendly_revert(text) or f"Transaction would revert: {text}") from exc
     gas = max(int(estimated * 1.3) + 50_000, 1_500_000)
     tx = fn.build_transaction({**base, "gas": gas})
 

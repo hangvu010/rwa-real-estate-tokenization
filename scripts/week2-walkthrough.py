@@ -4,6 +4,11 @@
 issuer creates a property and uploads a document -> mint -> primary sale to
 investor A -> investor A lists on the marketplace -> investor B buys part,
 then the rest -> balances and the on-chain sha256 check.
+
+Then the on-chain compliance rules: investor B is a foreign investor, so the
+foreign-ownership cap blocks a buy that would go over it; a lock-up blocks
+investor A from moving tokens just bought in the primary sale until Anvil's
+clock is moved past it.
 """
 
 from __future__ import annotations
@@ -16,6 +21,7 @@ import urllib.error
 import urllib.request
 
 API = os.environ.get("API_URL", "http://127.0.0.1:8000")
+RPC = os.environ.get("RPC_URL", "http://127.0.0.1:8545")
 TOKEN = 10**18
 USDC = 10**6
 
@@ -39,6 +45,30 @@ def call(method: str, path: str, token: str | None = None, body=None, raw: bytes
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode()
         raise SystemExit(f"{method} {path} -> {exc.code} {detail}") from exc
+
+
+def expect_error(selector: str, method: str, path: str, token: str, body=None) -> str:
+    """Call that must fail with HTTP 400 carrying the contract error `selector`."""
+    try:
+        call(method, path, token, body)
+    except SystemExit as exc:
+        text = str(exc)
+        if " 400 " not in text or selector not in text:
+            raise SystemExit(f"expected 400 with {selector}, got: {text}") from exc
+        return json.loads(text.split(" 400 ", 1)[1])["detail"]
+    raise SystemExit(f"{method} {path} should have been refused ({selector})")
+
+
+def anvil_advance(seconds: int) -> None:
+    """Move Anvil's clock forward and mine a block (lab only)."""
+    for method, params in (("evm_increaseTime", [seconds]), ("evm_mine", [])):
+        req = urllib.request.Request(
+            RPC,
+            data=json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode(),
+            headers={"content-type": "application/json"},
+        )
+        with urllib.request.urlopen(req) as response:
+            json.loads(response.read())
 
 
 def login(username: str) -> str:
@@ -81,10 +111,11 @@ def main() -> None:
     addr_a = accounts["investorA"]["address"]
     addr_b = accounts["investorB"]["address"]
 
-    print("==> whitelist issuer, investorA, investorB")
-    for username in ("issuer", "investorA", "investorB"):
-        res = call("POST", f"/kyc/whitelist/{accounts[username]['id']}", compliance)
-        print(username, res["verified"], res.get("tx_hash"))
+    print("==> whitelist issuer, investorA (Vietnamese) and investorB (foreign)")
+    for username, foreign in (("issuer", "false"), ("investorA", "false"), ("investorB", "true")):
+        res = call("POST", f"/kyc/whitelist/{accounts[username]['id']}?foreign={foreign}", compliance)
+        print(username, res["verified"], "foreign" if res["foreign"] else "vn")
+        assert res["foreign"] is (foreign == "true"), res
 
     print("==> issuer creates the property")
     asset = call(
@@ -222,6 +253,55 @@ def main() -> None:
         f"OK week2: asset #{asset_id} {asset['token_address']} "
         f"A={bal_a_after['balance']} B={bal_b['balance']} metadata={again['verification']['status']}"
     )
+
+    print("==> compliance rules: defaults")
+    rules = call("GET", f"/rules/{asset_id}", investor_a)
+    print({k: rules[k] for k in ("foreign_cap_bps", "max_holders", "lockup_seconds", "holder_count", "foreign_share_bps")})
+    assert rules["foreign_cap_bps"] == 3000 and rules["max_holders"] == 50 and rules["lockup_seconds"] == 0
+    assert rules["holder_count"] == 3, rules  # issuer, A, B
+    assert rules["foreign_held"] == str(40 * TOKEN), rules  # B is foreign
+
+    print("==> compliance sets cap 10%, max 50 holders, lock-up 120 s")
+    rules = call(
+        "PUT",
+        f"/rules/{asset_id}",
+        compliance,
+        {"foreign_cap_bps": 1000, "max_holders": 50, "lockup_seconds": 120},
+    )
+    assert rules["foreign_cap"] == str(100 * TOKEN), rules
+
+    print("==> foreign investor B: 40 + 61 > 100 is refused, 40 + 60 fits")
+    detail = expect_error("0xbe67f4f7", "POST", f"/sales/{asset_id}/buy", investor_b, {"amount": str(61 * TOKEN)})
+    print("refused:", detail)
+    call("POST", f"/sales/{asset_id}/buy", investor_b, {"amount": str(60 * TOKEN)})
+    rules = call("GET", f"/rules/{asset_id}", compliance)
+    assert rules["foreign_share_bps"] == 1000, rules
+
+    print("==> investor A buys 10 in the primary sale: those 10 are locked")
+    call("POST", f"/sales/{asset_id}/buy", investor_a, {"amount": str(10 * TOKEN)})
+    mine = call("GET", f"/assets/{asset_id}", investor_a)["rules"]["mine"]
+    assert mine["locked"] == str(10 * TOKEN) and mine["transferable"] == str(60 * TOKEN), mine
+    detail = expect_error(
+        "0xac87f20a", "POST", f"/assets/{asset_id}/transfer", investor_a, {"to": addr_issuer, "amount": str(61 * TOKEN)}
+    )
+    print("refused:", detail)
+    expect_error(
+        "0xac87f20a",
+        "POST",
+        "/market/listings",
+        investor_a,
+        {"asset_id": asset_id, "amount": str(70 * TOKEN), "price_per_token": str(60 * USDC)},
+    )
+
+    print("==> Anvil clock +121 s: the lock-up is over")
+    anvil_advance(121)
+    mine = call("GET", f"/assets/{asset_id}", investor_a)["rules"]["mine"]
+    assert mine["locked"] == "0", mine
+    call("POST", f"/assets/{asset_id}/transfer", investor_a, {"to": addr_issuer, "amount": str(10 * TOKEN)})
+
+    print("==> compliance restores the default rules")
+    call("PUT", f"/rules/{asset_id}", compliance, {"foreign_cap_bps": 3000, "max_holders": 50, "lockup_seconds": 0})
+    print(f"OK rules: foreign cap, lock-up and nationality enforced on {asset['token_address']}")
 
 
 if __name__ == "__main__":

@@ -94,11 +94,12 @@ export const api = {
         role_label: string;
         address: string;
         verified: boolean;
+        foreign: boolean;
         kyc_status: string | null;
         pending_kyc_id: number | null;
       }[]
     >("/kyc/lab-wallets"),
-  whitelistLabWallet: (userId: number) =>
+  whitelistLabWallet: (userId: number, foreign?: boolean) =>
     request<{
       user_id: number;
       username: string;
@@ -106,12 +107,21 @@ export const api = {
       verified: boolean;
       tx_hash: string | null;
       already_whitelisted: boolean;
-    }>(`/kyc/whitelist/${userId}`, { method: "POST" }),
-  approveKyc: (id: number) =>
+    }>(`/kyc/whitelist/${userId}${foreign == null ? "" : `?foreign=${foreign}`}`, { method: "POST" }),
+  approveKyc: (id: number, foreign?: boolean) =>
     request<{ id: number; status: string; tx_hash: string | null; address: string }>(
-      `/kyc/${id}/approve`,
+      `/kyc/${id}/approve${foreign == null ? "" : `?foreign=${foreign}`}`,
       { method: "POST" }
     ),
+  setNationality: (userId: number, foreign: boolean) =>
+    request<{ user_id: number; foreign: boolean }>("/kyc/nationality", {
+      method: "POST",
+      body: JSON.stringify({ user_id: userId, foreign }),
+    }),
+  listRules: () => request<AssetRules[]>("/rules"),
+  rules: (assetId: number) => request<AssetRules>(`/rules/${assetId}`),
+  setRules: (assetId: number, body: { foreign_cap_bps: number; max_holders: number; lockup_seconds: number }) =>
+    request<AssetRules>(`/rules/${assetId}`, { method: "PUT", body: JSON.stringify(body) }),
   listAssets: () =>
     request<
       {
@@ -294,6 +304,20 @@ export type Asset = Awaited<ReturnType<typeof api.listAssets>>[number];
 export type LabWallet = Awaited<ReturnType<typeof api.labWallets>>[number];
 export type PendingKyc = Awaited<ReturnType<typeof api.pendingKyc>>[number];
 
+export type RuleState = {
+  foreign_cap_bps: number;
+  max_holders: number;
+  lockup_seconds: number;
+  holder_count: number;
+  total_supply: string;
+  foreign_held: string;
+  foreign_cap: string;
+  foreign_share_bps: number;
+  mine?: { locked: string; locked_until: number; transferable: string };
+};
+
+export type AssetRules = RuleState & { asset_id: number; title: string; symbol: string; token_address: string };
+
 export type AssetDetail = {
   id: number;
   title: string;
@@ -315,6 +339,7 @@ export type AssetDetail = {
     content_type: string;
     size_bytes: number;
   }[];
+  rules: RuleState | null;
   verification: {
     status: string;
     error: string | null;

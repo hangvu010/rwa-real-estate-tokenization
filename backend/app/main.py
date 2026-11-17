@@ -2,7 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app.api import admin, assets, auth, kyc, market, sales, usdc
+from app.api import admin, assets, auth, kyc, market, rules, sales, usdc
 from app.core.config import get_settings
 from app.services.chain import ChainError
 from app.services.ipfs import IpfsError, IpfsUnavailable, is_up
@@ -28,6 +28,7 @@ app.include_router(usdc.router)
 app.include_router(sales.router)
 app.include_router(market.router)
 app.include_router(admin.router)
+app.include_router(rules.router)
 
 
 @app.exception_handler(ChainError)

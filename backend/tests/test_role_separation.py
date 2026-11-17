@@ -34,6 +34,9 @@ COMPLIANCE_ONLY = [
     ("POST", "/kyc/1/reject", None),
     ("GET", "/kyc/freezes/1", None),
     ("POST", "/kyc/freeze", {"asset_id": 1, "user_id": 4, "frozen": True}),
+    ("POST", "/kyc/nationality", {"user_id": 5, "foreign": True}),
+    ("GET", "/rules", None),
+    ("PUT", "/rules/1", {"foreign_cap_bps": 3000, "max_holders": 50, "lockup_seconds": 0}),
 ]
 TRADERS_ONLY = [
     ("POST", "/usdc/faucet", {"amount": "1000000"}),

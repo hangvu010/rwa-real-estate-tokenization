@@ -103,19 +103,80 @@ def my_status(user: User = Depends(get_current_user), db: Session = Depends(get_
     }
 
 
-def _whitelist_address(*, address: str, reviewer: User, db: Session, action: str = "addToWhitelist") -> str:
+def _on_chain_foreign(address: str) -> bool:
+    registry = contract("IdentityRegistry")
+    return bool(registry.functions.isForeign(Web3.to_checksum_address(address)).call())
+
+
+def _whitelist_address(
+    *, address: str, reviewer: User, db: Session, action: str = "addToWhitelist", foreign: bool | None = None
+) -> str:
+    """Whitelist on-chain. With `foreign` given, also record nationality (registerInvestor)."""
     registry = contract("IdentityRegistry")
     addr = Web3.to_checksum_address(address)
     if registry.functions.isVerified(addr).call():
         return ""  # already whitelisted; caller may treat as no-op
+    fn = registry.functions.addToWhitelist(addr) if foreign is None else registry.functions.registerInvestor(addr, foreign)
     return send_role_tx(
         role="compliance",
         user_id=reviewer.id,
-        action=action,
+        action=action if foreign is None else "registerInvestor",
         contract_name="IdentityRegistry",
-        fn=registry.functions.addToWhitelist(addr),
+        fn=fn,
         db=db,
     )
+
+
+def _set_nationality(*, address: str, foreign: bool, reviewer: User, db: Session) -> list[str]:
+    """Change nationality, then re-count the wallet on every token it holds."""
+    addr = Web3.to_checksum_address(address)
+    if _on_chain_foreign(addr) == foreign:
+        return []
+    registry = contract("IdentityRegistry")
+    hashes = [
+        send_role_tx(
+            role="compliance",
+            user_id=reviewer.id,
+            action="setForeign",
+            contract_name="IdentityRegistry",
+            fn=registry.functions.setForeign(addr, foreign),
+            db=db,
+        )
+    ]
+    for row in db.query(RealEstate).filter(RealEstate.token_address.isnot(None)).all():
+        token = asset_token(row.token_address)
+        if int(token.functions.balanceOf(addr).call()) == 0:
+            continue
+        hashes.append(
+            send_role_tx(
+                role="compliance",
+                user_id=reviewer.id,
+                action="syncForeignStatus",
+                contract_name="AssetToken",
+                fn=token.functions.syncForeignStatus(addr),
+                db=db,
+            )
+        )
+    return hashes
+
+
+class NationalityBody(BaseModel):
+    user_id: int
+    foreign: bool
+
+
+@router.post("/nationality")
+def set_nationality(
+    body: NationalityBody,
+    reviewer: User = Depends(require_role("compliance")),
+    db: Session = Depends(get_db),
+):
+    """Mark a lab wallet as foreign (người nước ngoài) or Vietnamese on-chain."""
+    target = db.get(User, body.user_id)
+    if not target:
+        raise HTTPException(status_code=404, detail="Lab user not found")
+    hashes = _set_nationality(address=target.address, foreign=body.foreign, reviewer=reviewer, db=db)
+    return {"user_id": target.id, "address": target.address, "foreign": body.foreign, "tx_hashes": hashes}
 
 
 @router.get("/lab-wallets")
@@ -151,6 +212,7 @@ def list_lab_wallets(
                 "role_label": u.role_label,
                 "address": u.address,
                 "verified": verified,
+                "foreign": _on_chain_foreign(u.address),
                 "kyc_status": latest.status if latest else None,
                 "pending_kyc_id": pending.id if pending else None,
             }
@@ -161,6 +223,7 @@ def list_lab_wallets(
 @router.post("/whitelist/{user_id}")
 def whitelist_lab_wallet(
     user_id: int,
+    foreign: bool | None = None,
     reviewer: User = Depends(require_role("compliance")),
     db: Session = Depends(get_db),
 ):
@@ -171,16 +234,19 @@ def whitelist_lab_wallet(
 
     addr = Web3.to_checksum_address(target.address)
     if _on_chain_verified(addr):
+        if foreign is not None:
+            _set_nationality(address=addr, foreign=foreign, reviewer=reviewer, db=db)
         return {
             "user_id": target.id,
             "username": target.username,
             "address": addr,
             "verified": True,
+            "foreign": _on_chain_foreign(addr),
             "tx_hash": None,
             "already_whitelisted": True,
         }
 
-    tx_hash = _whitelist_address(address=addr, reviewer=reviewer, db=db)
+    tx_hash = _whitelist_address(address=addr, reviewer=reviewer, db=db, foreign=foreign)
 
     # Mark any pending KYC apps for this user as approved so UI stays consistent.
     pending_rows = (
@@ -215,6 +281,7 @@ def whitelist_lab_wallet(
         "username": target.username,
         "address": addr,
         "verified": True,
+        "foreign": _on_chain_foreign(addr),
         "tx_hash": tx_hash,
         "already_whitelisted": False,
     }
@@ -223,6 +290,7 @@ def whitelist_lab_wallet(
 @router.post("/{kyc_id}/approve")
 def approve_kyc(
     kyc_id: int,
+    foreign: bool | None = None,
     reviewer: User = Depends(require_role("compliance")),
     db: Session = Depends(get_db),
 ):
@@ -238,15 +306,17 @@ def approve_kyc(
     addr = Web3.to_checksum_address(applicant.address)
     if _on_chain_verified(addr):
         tx_hash = None
+        if foreign is not None:
+            _set_nationality(address=addr, foreign=foreign, reviewer=reviewer, db=db)
     else:
-        tx_hash = _whitelist_address(address=addr, reviewer=reviewer, db=db)
+        tx_hash = _whitelist_address(address=addr, reviewer=reviewer, db=db, foreign=foreign)
 
     app.status = "approved"
     app.reviewed_at = datetime.utcnow()
     app.reviewer_id = reviewer.id
     app.tx_hash = tx_hash
     db.commit()
-    return {"id": app.id, "status": app.status, "tx_hash": tx_hash, "address": addr}
+    return {"id": app.id, "status": app.status, "tx_hash": tx_hash, "address": addr, "foreign": _on_chain_foreign(addr)}
 
 
 @router.post("/{kyc_id}/reject")

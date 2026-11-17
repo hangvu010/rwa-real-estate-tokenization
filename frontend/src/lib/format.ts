@@ -76,6 +76,10 @@ const REVERTS: [string, string][] = [
   ["0x24033fa7", "Đợt bán đã đóng"],
   ["0x749b5939", "Số lượng không hợp lệ"],
   ["0x521d4ec0", "Bên bán không đủ token"],
+  ["0xbe67f4f7", "Vượt trần sở hữu của người nước ngoài đối với tài sản này"],
+  ["0xd370acbd", "Tài sản đã đủ số người nắm giữ tối đa"],
+  ["0xac87f20a", "Token mua sơ cấp đang trong thời gian khóa, chưa được chuyển"],
+  ["0x91c7d22b", "Thông số luật không hợp lệ"],
 ];
 
 export function friendlyError(err: unknown): string {
@@ -86,4 +90,40 @@ export function friendlyError(err: unknown): string {
   if (lower.includes("requires role")) return "Vai trò của bạn không được phép thao tác này";
   if (lower.includes("failed to fetch")) return "Không kết nối được máy chủ";
   return text.length > 160 ? `${text.slice(0, 160)}…` : text;
+}
+
+/** Basis points to a Vietnamese percent: 3000 -> "30%", 1250 -> "12,5%". */
+export function pct(bps: number): string {
+  return `${(bps / 100).toLocaleString("vi-VN", { maximumFractionDigits: 2 })}%`;
+}
+
+/** Seconds to a short Vietnamese duration: 0 -> "Không khóa", 90000 -> "1 ngày 1 giờ". */
+export function duration(seconds: number): string {
+  if (!seconds) return "Không khóa";
+  const parts: string[] = [];
+  const units: [number, string][] = [
+    [86400, "ngày"],
+    [3600, "giờ"],
+    [60, "phút"],
+    [1, "giây"],
+  ];
+  let left = seconds;
+  for (const [size, label] of units) {
+    const n = Math.floor(left / size);
+    if (n > 0) parts.push(`${n} ${label}`);
+    left -= n * size;
+    if (parts.length === 2) break;
+  }
+  return parts.join(" ");
+}
+
+/** Unix seconds to dd/mm/yyyy hh:mm (local time). */
+export function dateTime(unix: number): string {
+  return new Date(unix * 1000).toLocaleString("vi-VN", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 }
