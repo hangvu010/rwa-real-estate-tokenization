@@ -171,9 +171,15 @@ def create_asset(
 def asset_detail(
     asset_id: int,
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
+    user: User = Depends(get_current_user),
 ):
-    row, _token = _token_for_asset(asset_id, db)
+    from app.api.rules import rule_state
+
+    row, token = _token_for_asset(asset_id, db)
+    try:
+        rules = rule_state(token, user.address)
+    except Exception:
+        rules = None
     docs = (
         db.query(PropertyDocument)
         .filter(PropertyDocument.real_estate_id == row.id)
@@ -207,6 +213,7 @@ def asset_detail(
             for doc in docs
         ],
         "verification": check,
+        "rules": rules,
     }
 
 

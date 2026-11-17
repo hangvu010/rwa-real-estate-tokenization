@@ -11,8 +11,12 @@ contract IdentityRegistry is SeparatedAccessControl {
     bytes32 public constant COMPLIANCE_ROLE = keccak256("COMPLIANCE_ROLE");
 
     mapping(address => bool) private _whitelisted;
+    /// @notice true = foreign investor (người nước ngoài), false = Vietnamese.
+    /// Used by AssetToken's foreign-ownership cap.
+    mapping(address => bool) private _foreign;
 
     event Whitelisted(address indexed account, bool status);
+    event InvestorNationality(address indexed account, bool foreign);
 
     constructor(address admin, address compliance) {
         require(admin != address(0), "admin=0");
@@ -34,10 +38,31 @@ contract IdentityRegistry is SeparatedAccessControl {
         return hasRole(COMPLIANCE_ROLE, account);
     }
 
+    function isForeign(address account) external view returns (bool) {
+        return _foreign[account];
+    }
+
     function addToWhitelist(address account) external onlyRole(COMPLIANCE_ROLE) {
         require(account != address(0), "account=0");
         _whitelisted[account] = true;
         emit Whitelisted(account, true);
+    }
+
+    /// @notice Whitelist and record nationality in one call (KYC approval).
+    function registerInvestor(address account, bool foreign) external onlyRole(COMPLIANCE_ROLE) {
+        require(account != address(0), "account=0");
+        _whitelisted[account] = true;
+        _foreign[account] = foreign;
+        emit Whitelisted(account, true);
+        emit InvestorNationality(account, foreign);
+    }
+
+    /// @notice Change nationality later. Tokens already held are re-counted per asset
+    /// on the holder's next transfer or by AssetToken.syncForeignStatus(account).
+    function setForeign(address account, bool foreign) external onlyRole(COMPLIANCE_ROLE) {
+        require(account != address(0), "account=0");
+        _foreign[account] = foreign;
+        emit InvestorNationality(account, foreign);
     }
 
     function removeFromWhitelist(address account) external onlyRole(COMPLIANCE_ROLE) {

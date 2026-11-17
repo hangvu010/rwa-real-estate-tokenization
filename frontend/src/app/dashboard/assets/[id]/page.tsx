@@ -7,7 +7,18 @@ import { AppShell, useShell } from "@/components/AppShell";
 import { Badge, Card, Empty, Field } from "@/components/ui";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { SUBTYPE_LABEL, TOKEN_DECIMALS, USDC_DECIMALS, toRaw, tokens, usdc, verifyLabel } from "@/lib/format";
+import {
+  SUBTYPE_LABEL,
+  TOKEN_DECIMALS,
+  USDC_DECIMALS,
+  dateTime,
+  duration,
+  pct,
+  toRaw,
+  tokens,
+  usdc,
+  verifyLabel,
+} from "@/lib/format";
 import { useBusy, useData } from "@/lib/useData";
 
 function tone(status: string | undefined) {
@@ -111,6 +122,8 @@ function AssetPage() {
 
   const status = asset.verification.status;
   const sale = d.sale;
+  const rules = asset.rules;
+  const locked = rules?.mine && BigInt(rules.mine.locked) > BigInt(0) ? rules.mine : null;
 
   return (
     <>
@@ -144,6 +157,11 @@ function AssetPage() {
               <div>
                 <dt className="label">Bạn đang giữ</dt>
                 <dd className="tabular-nums">{tokens(d.balance)}</dd>
+                {locked && (
+                  <dd className="text-xs text-[var(--muted)]">
+                    Khóa {tokens(locked.locked)} đến {dateTime(locked.locked_until)}
+                  </dd>
+                )}
               </div>
               <div className="col-span-2 sm:col-span-4">
                 <dt className="label">Địa chỉ</dt>
@@ -247,6 +265,29 @@ function AssetPage() {
               </form>
             )}
           </Card>
+
+          {rules && (
+            <Card title="Luật tuân thủ">
+              <dl className="grid gap-2 text-[13px]">
+                <div className="flex justify-between gap-3">
+                  <dt className="text-[var(--muted)]">Sở hữu nước ngoài</dt>
+                  <dd className="tabular-nums">
+                    {pct(rules.foreign_share_bps)} / trần {pct(rules.foreign_cap_bps)}
+                  </dd>
+                </div>
+                <div className="flex justify-between gap-3">
+                  <dt className="text-[var(--muted)]">Người nắm giữ</dt>
+                  <dd className="tabular-nums">
+                    {rules.holder_count} / {rules.max_holders || "∞"}
+                  </dd>
+                </div>
+                <div className="flex justify-between gap-3">
+                  <dt className="text-[var(--muted)]">Khóa sau mua sơ cấp</dt>
+                  <dd>{duration(rules.lockup_seconds)}</dd>
+                </div>
+              </dl>
+            </Card>
+          )}
 
           {isIssuer && (
             <Card title="Cập nhật hồ sơ">

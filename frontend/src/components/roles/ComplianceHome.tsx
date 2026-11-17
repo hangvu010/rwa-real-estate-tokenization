@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { useShell } from "@/components/AppShell";
 import { Badge, Card, Empty, PageHeader, Who } from "@/components/ui";
 import { api } from "@/lib/api";
@@ -11,6 +12,19 @@ export function ComplianceHome() {
   const pending = useData(api.pendingKyc, fail);
   const wallets = useData(api.labWallets, fail);
   const { busy, run } = useBusy();
+  // Nationality picked before approving / whitelisting (key: "k<kycId>" or "w<userId>").
+  const [foreign, setForeign] = useState<Record<string, boolean>>({});
+  const pick = (key: string) => (
+    <select
+      className="input h-8 w-[7.5rem] py-0 text-xs"
+      aria-label="Quốc tịch"
+      value={foreign[key] ? "1" : "0"}
+      onChange={(e) => setForeign((m) => ({ ...m, [key]: e.target.value === "1" }))}
+    >
+      <option value="0">Việt Nam</option>
+      <option value="1">Nước ngoài</option>
+    </select>
+  );
 
   const reloadAll = async () => {
     await Promise.all([pending.reload(), wallets.reload()]);
@@ -53,11 +67,14 @@ export function ComplianceHome() {
                       {k.user?.username} · CCCD {k.id_number}
                     </div>
                   </div>
-                  <div className="flex gap-2">
+                  <div className="flex items-center gap-2">
+                    {pick(`k${k.id}`)}
                     <button
                       className="btn btn-sm"
                       disabled={busy === `ok-${k.id}`}
-                      onClick={() => void act(`ok-${k.id}`, () => api.approveKyc(k.id), `Đã duyệt ${k.full_name}`)}
+                      onClick={() =>
+                        void act(`ok-${k.id}`, () => api.approveKyc(k.id, !!foreign[`k${k.id}`]), `Đã duyệt ${k.full_name}`)
+                      }
                     >
                       Duyệt
                     </button>
@@ -84,6 +101,7 @@ export function ComplianceHome() {
                 <tr>
                   <th>Ví</th>
                   <th>Vai trò</th>
+                  <th>Quốc tịch</th>
                   <th>Trạng thái</th>
                   <th />
                 </tr>
@@ -95,6 +113,7 @@ export function ComplianceHome() {
                       <Who name={w.display_name} address={w.address} />
                     </td>
                     <td>{ROLE_LABEL[w.role_label] ?? w.role_label}</td>
+                    <td>{w.verified ? (w.foreign ? <Badge tone="warn">Nước ngoài</Badge> : "Việt Nam") : pick(`w${w.id}`)}</td>
                     <td>{w.verified ? <Badge tone="ok">Đã whitelist</Badge> : <Badge>Chưa</Badge>}</td>
                     <td className="text-right">
                       {w.verified ? (
@@ -112,7 +131,7 @@ export function ComplianceHome() {
                           className="btn btn-sm"
                           disabled={busy === `wl-${w.id}`}
                           onClick={() =>
-                            void act(`wl-${w.id}`, () => api.whitelistLabWallet(w.id), `Đã whitelist ${w.display_name}`)
+                            void act(`wl-${w.id}`, () => api.whitelistLabWallet(w.id, !!foreign[`w${w.id}`]), `Đã whitelist ${w.display_name}`)
                           }
                         >
                           Whitelist

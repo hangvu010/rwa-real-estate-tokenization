@@ -92,9 +92,10 @@ Private key nằm trong `.env.example` — **chỉ dùng lab**.
 3. **Phát hành** → Mint: mint vào ví phát hành. → Bán sơ cấp: mở bán (số token, giá mUSDC / token). → Chuyển token nếu cần.
 4. **Investor A** → Danh mục: **Nhận 10.000 mUSDC** → Sơ cấp: mua → Thị trường: niêm yết.
 5. **Investor B** → Danh mục: gửi KYC → **Tuân thủ** duyệt → Investor B nhận mUSDC → Thị trường: mua một phần.
-6. **Tuân thủ** → Đóng băng: chọn tài sản, đóng băng / mở băng một ví (ví bị đóng băng chuyển token sẽ báo lỗi).
-7. **Quản trị** → Tổng quan: tạm dừng / mở lại token. → Vai trò: cấp / thu hồi quyền Phát hành, Tuân thủ. Quản trị không có số dư, không giao dịch, không whitelist.
-8. `make demo-down` rồi `make demo-up`: dữ liệu vẫn còn.
+6. **Tuân thủ** → Luật tuân thủ: chọn tài sản, đặt trần sở hữu nước ngoài, số người nắm giữ tối đa, thời gian khóa; đánh dấu quốc tịch nhà đầu tư (khi duyệt KYC / whitelist cũng chọn được Việt Nam / Nước ngoài). Nhà đầu tư vi phạm luật sẽ thấy lý do bị chặn bằng tiếng Việt.
+7. **Tuân thủ** → Đóng băng: chọn tài sản, đóng băng / mở băng một ví (ví bị đóng băng chuyển token sẽ báo lỗi).
+8. **Quản trị** → Tổng quan: tạm dừng / mở lại token. → Vai trò: cấp / thu hồi quyền Phát hành, Tuân thủ. Quản trị không có số dư, không giao dịch, không whitelist.
+9. `make demo-down` rồi `make demo-up`: dữ liệu vẫn còn.
 
 Giá trên API là đơn vị raw: `price_per_token` = mUSDC × 10^6 cho **1 token** (10^18 raw). `amount` = số token × 10^18. UI tự đổi.
 
@@ -133,6 +134,30 @@ Role: issuer tạo tài sản / mở bán / upload; investor (và issuer) mua v�
 On-chain: `SeparatedAccessControl` không cho một ví vừa giữ `DEFAULT_ADMIN_ROLE` vừa giữ vai trò nghiệp vụ (`ISSUER_ROLE`, `COMPLIANCE_ROLE`), nên admin không thể tự cấp quyền compliance để tự whitelist. `COMPLIANCE_ROLE` chỉ nằm ở `IdentityRegistry`; `AssetToken.setFrozen` / `forcedTransfer` hỏi registry, nên admin thu hồi / cấp compliance ở một chỗ là áp dụng cho mọi token.
 
 API mới: `GET /admin/overview`, `GET /admin/roles`, `POST /admin/roles/grant|revoke` `{user_id, role: issuer|compliance}`, `POST /admin/assets/{id}/pause|unpause`; `POST /kyc/unwhitelist/{user_id}`, `GET /kyc/freezes/{asset_id}`, `POST /kyc/freeze` `{asset_id, user_id, frozen}`.
+
+---
+
+## Luật tuân thủ on-chain (BĐS Việt Nam, mô hình giản lược)
+
+Mỗi `AssetToken` tự kiểm tra ba luật trong `_update`, nên mint, bán sơ cấp, thị trường thứ cấp và chuyển token đều đi qua cùng một cổng. Chỉ ví **Tuân thủ** đổi được thông số (`setComplianceRules`, phát sự kiện `ComplianceRulesUpdated`).
+
+| Luật | Mặc định | Lỗi khi vi phạm | Ghi chú |
+|---|---|---|---|
+| Trần sở hữu của người nước ngoài | 30% tổng cung (`foreignCapBps = 3000`) | `ForeignCapExceeded` | Quốc tịch lưu ở `IdentityRegistry` (`isForeign`), Tuân thủ đặt khi duyệt KYC / whitelist hoặc ở màn Luật tuân thủ |
+| Số người nắm giữ tối đa | 50 (`0` = không giới hạn) | `MaxHoldersReached` | Đếm mọi ví có số dư > 0, kể cả ví phát hành; ví về 0 thì giảm |
+| Khóa sau mua sơ cấp | 0 giây (không khóa) | `TokensLocked` | Token nhận từ mint hoặc từ ví phát hành (đợt bán sơ cấp) bị khóa trong thời gian này; token mua lại trên thị trường thứ cấp không bị khóa |
+
+**Căn cứ và phần giản lược.** Luật Nhà ở 2023 (Điều 19) cho phép tổ chức, cá nhân nước ngoài sở hữu không quá 30% số căn hộ của một tòa nhà chung cư (và giới hạn số nhà riêng lẻ theo khu vực). Lab coi mỗi token là một phần quyền lợi kinh tế của một tài sản và áp trần 30% lên **tổng cung token** thay vì số căn hộ, bỏ qua giới hạn theo phường / khu vực, thời hạn sở hữu 50 năm và các khu vực hạn chế quốc phòng, an ninh. Số người nắm giữ tối đa và thời gian khóa là luật sản phẩm (kiểu chào bán riêng lẻ), không trích từ một điều luật cụ thể. Đây là mô hình minh họa cho đồ án, không phải tư vấn pháp lý.
+
+**Các trường hợp biên đã chọn:**
+- Chỉ giao dịch làm **tăng** tổng sở hữu nước ngoài mới bị kiểm tra trần. Chuyển giữa hai người nước ngoài, hoặc bán lại cho người Việt Nam, luôn được phép.
+- Nếu tổng cung giảm (burn) hoặc Tuân thủ đổi quốc tịch làm tài sản vượt trần, trạng thái đó được giữ nguyên; chỉ các giao dịch mua mới của người nước ngoài bị chặn.
+- Đổi quốc tịch xong, API gọi `syncForeignStatus` trên mọi token ví đó đang giữ để đếm lại ngay (ai cũng gọi được hàm này; nếu không gọi thì token đếm lại ở giao dịch kế tiếp của ví).
+- Hạ số người nắm giữ tối đa xuống dưới số hiện tại chỉ chặn người mới, không ép ai bán.
+- Mua thêm sơ cấp khi đang khóa thì cộng dồn số token bị khóa và tính lại hạn khóa cho cả phần đó.
+- `forcedTransfer` của Tuân thủ (thu hồi ví mất, theo lệnh tòa…) bỏ qua cả ba luật để thao tác thu hồi luôn chạy được, nhưng vẫn cập nhật đúng số người nắm giữ và tổng sở hữu nước ngoài.
+
+API: `GET /rules` (Tuân thủ, mọi tài sản), `GET /rules/{asset_id}` (mọi người dùng; có thêm khối `mine` gồm số token đang khóa và hạn khóa của ví đăng nhập), `PUT /rules/{asset_id}` `{foreign_cap_bps, max_holders, lockup_seconds}` (Tuân thủ), `POST /kyc/nationality` `{user_id, foreign}`, và tham số `?foreign=true|false` cho `POST /kyc/whitelist/{user_id}` và `POST /kyc/{id}/approve`. `GET /assets/{id}` có thêm khối `rules`. `week2-walkthrough.py` đánh dấu Investor B là người nước ngoài, thử vượt trần, thử chuyển token đang khóa rồi tua đồng hồ Anvil 121 giây.
 
 ---
 

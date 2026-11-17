@@ -8,7 +8,7 @@ from web3 import Web3
 from app.api.units import parse_positive_int
 from app.models.db import MarketListing, RealEstate, User, get_db
 from app.services.auth import get_current_user, require_role
-from app.services.chain import asset_token, contract, ensure_allowance, send_address_tx
+from app.services.chain import asset_token, contract, ensure_allowance, revert_detail, send_address_tx
 
 router = APIRouter(prefix="/market", tags=["market"])
 
@@ -98,6 +98,10 @@ def create_listing(
     balance = int(token.functions.balanceOf(Web3.to_checksum_address(user.address)).call())
     if balance < amount:
         raise HTTPException(status_code=400, detail=f"Token balance {balance} is below listed {amount}")
+    # Lock-up: the token would only refuse at fill time; refuse the listing up front.
+    free = int(token.functions.transferableBalanceOf(Web3.to_checksum_address(user.address)).call())
+    if free < amount:
+        raise HTTPException(status_code=400, detail=revert_detail("TokensLocked(address,uint256)"))
     market = contract("Marketplace")
     ensure_allowance(
         token=token,
