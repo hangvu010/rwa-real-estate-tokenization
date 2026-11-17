@@ -34,7 +34,7 @@ function SalePage() {
         });
         notify("Đã mở đợt bán");
         form.reset();
-        await sales.reload();
+        await Promise.all([sales.reload(), holdings.reload()]);
       } catch (err) {
         fail(err);
       }
@@ -163,11 +163,16 @@ function SalePage() {
                 <option value="" disabled>
                   Chọn tài sản
                 </option>
-                {(holdings.data ?? []).map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.title} · có {tokens(a.balance)}
-                  </option>
-                ))}
+                {(holdings.data ?? []).map((a) => {
+                  // One running sale per asset: close it before opening a new one.
+                  const running = (sales.data ?? []).some((s) => s.asset_id === a.id && s.open);
+                  return (
+                    <option key={a.id} value={a.id} disabled={running}>
+                      {a.title} · có {tokens(a.balance)}
+                      {running ? " · đang mở bán" : ""}
+                    </option>
+                  );
+                })}
               </select>
             </Field>
             <div className="grid grid-cols-2 gap-3">

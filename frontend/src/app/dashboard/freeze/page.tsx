@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AppShell, useShell } from "@/components/AppShell";
 import { Badge, Card, Empty, PageHeader, Who } from "@/components/ui";
 import { api, type FreezeRow } from "@/lib/api";
@@ -13,27 +13,40 @@ function FreezePage() {
   const [assetId, setAssetId] = useState<number | null>(null);
   const [rows, setRows] = useState<FreezeRow[] | null>(null);
   const { busy, run } = useBusy();
+  // The asset on screen right now; late responses for another asset are dropped.
+  const current = useRef<number | null>(null);
+  current.current = assetId;
 
   useEffect(() => {
-    if (assetId == null && assets.data && assets.data.length > 0) setAssetId(assets.data[0].id);
-  }, [assets.data, assetId]);
+    const first = assets.data?.[0]?.id;
+    if (first != null) setAssetId((cur) => cur ?? first);
+  }, [assets.data]);
 
   useEffect(() => {
     if (assetId == null) return;
+    let live = true;
     setRows(null);
-    api.freezes(assetId).then(setRows).catch(fail);
+    api
+      .freezes(assetId)
+      .then((r) => live && setRows(r))
+      .catch((e) => live && fail(e));
+    return () => {
+      live = false;
+    };
   }, [assetId, fail]);
 
   const asset = assets.data?.find((a) => a.id === assetId);
   const holders = (rows ?? []).filter((r) => r.role_label === "issuer" || r.role_label === "investor");
 
-  const toggle = (r: FreezeRow) =>
+  // Bound to the asset the row was shown for, not whatever is selected when the tx returns.
+  const toggle = (target: number, r: FreezeRow) =>
     run(`f-${r.user_id}`, async () => {
-      if (assetId == null) return;
+      const symbol = assets.data?.find((a) => a.id === target)?.symbol ?? "";
       try {
-        await api.setFrozen({ asset_id: assetId, user_id: r.user_id, frozen: !r.frozen });
-        notify(`${r.frozen ? "Đã mở băng" : "Đã đóng băng"} ${r.display_name}`);
-        setRows(await api.freezes(assetId));
+        await api.setFrozen({ asset_id: target, user_id: r.user_id, frozen: !r.frozen });
+        notify(`${r.frozen ? "Đã mở băng" : "Đã đóng băng"} ${r.display_name} · ${symbol}`);
+        const fresh = await api.freezes(target);
+        if (current.current === target) setRows(fresh);
       } catch (e) {
         fail(e);
       }
@@ -48,6 +61,7 @@ function FreezePage() {
             className="input w-72"
             value={assetId ?? ""}
             onChange={(e) => setAssetId(Number(e.target.value))}
+            disabled={busy != null}
             aria-label="Tài sản"
           >
             {(assets.data ?? []).map((a) => (
@@ -87,7 +101,7 @@ function FreezePage() {
                     <button
                       className={r.frozen ? "btn btn-sm" : "btn btn-danger btn-sm"}
                       disabled={busy === `f-${r.user_id}`}
-                      onClick={() => void toggle(r)}
+                      onClick={() => assetId != null && void toggle(assetId, r)}
                     >
                       {busy === `f-${r.user_id}` ? "…" : r.frozen ? "Mở băng" : "Đóng băng"}
                     </button>

@@ -37,6 +37,8 @@ async function errorText(res: Response): Promise<string> {
   try {
     const body = JSON.parse(text) as { detail?: unknown };
     if (typeof body.detail === "string" && body.detail) return body.detail;
+    // FastAPI 422: a list of field errors. Never show the raw JSON.
+    if (Array.isArray(body.detail)) return "Dữ liệu gửi lên không hợp lệ";
   } catch {
     /* response was not JSON */
   }
@@ -68,6 +70,8 @@ export const api = {
       body: JSON.stringify({ username, password }),
     }),
   me: () => request<LabUser>("/auth/me"),
+  /** Revoke the session on the server and clear the cookie. */
+  logout: () => request<{ ok: boolean; revoked: boolean }>("/auth/logout", { method: "POST" }),
   submitKyc: (body: { full_name: string; id_number: string; note?: string }) =>
     request<{ id: number; status: string }>("/kyc/submit", {
       method: "POST",
@@ -83,6 +87,9 @@ export const api = {
         id_number: string;
         note: string;
         user: { id: number; username: string; address: string } | null;
+        /** Wallet already whitelisted: re-approval prefills this stored nationality. */
+        verified: boolean;
+        foreign: boolean | null;
       }[]
     >("/kyc/pending"),
   labWallets: () =>
@@ -150,7 +157,7 @@ export const api = {
       { method: "POST", body: JSON.stringify(body) }
     ),
   balance: (assetId: number, address: string) =>
-    request<{ token_address: string; address: string; balance: string }>(
+    request<{ token_address: string; address: string; balance: string; transferable: string }>(
       `/assets/${assetId}/balance/${address}`
     ),
   mint: (assetId: number, body: { to: string; amount: string }) =>
@@ -240,7 +247,18 @@ export const api = {
   cancelListing: (chainId: number) =>
     request<Listing>(`/market/listings/${chainId}/cancel`, { method: "POST" }),
   kycStatus: () =>
-    request<{ address: string; verified: boolean; kyc_status: string | null }>("/kyc/status"),
+    request<{
+      address: string;
+      verified: boolean;
+      foreign: boolean | null;
+      kyc_status: string | null;
+      /** Approved before, then removed from the whitelist by compliance. */
+      removed: boolean;
+    }>("/kyc/status"),
+  myFlags: () =>
+    request<{ asset_id: number; title: string; symbol: string; paused: boolean; frozen: boolean }[]>(
+      "/kyc/my-flags"
+    ),
   rejectKyc: (id: number) =>
     request<{ id: number; status: string }>(`/kyc/${id}/reject`, { method: "POST" }),
   unwhitelistLabWallet: (userId: number) =>
@@ -384,6 +402,7 @@ export type Listing = {
   symbol: string;
   seller: string;
   seller_username: string | null;
+  seller_display_name?: string | null;
   token_address: string;
   amount: string;
   remaining: string;

@@ -19,6 +19,14 @@ function MarketPage() {
   const me = user?.address.toLowerCase();
   const active = (listings.data ?? []).filter((l) => l.active);
   const owned = (holdings.data ?? []).filter((h) => BigInt(h.balance) > BigInt(0));
+  // What can still be listed: unlocked balance minus what my other active listings already promise.
+  const listable = (assetId: number, transferable: string) => {
+    const promised = active
+      .filter((l) => l.asset_id === assetId && l.seller.toLowerCase() === me)
+      .reduce((sum, l) => sum + BigInt(l.remaining), BigInt(0));
+    const left = BigInt(transferable) - promised;
+    return left > BigInt(0) ? left.toString() : "0";
+  };
 
   const reloadAll = () => Promise.all([listings.reload(), holdings.reload(), refreshUsdc()]);
 
@@ -102,7 +110,7 @@ function MarketPage() {
                           #{l.chain_id} · {l.symbol}
                         </div>
                       </td>
-                      <td>{mine ? "Bạn" : l.seller_username || l.seller.slice(0, 8)}</td>
+                      <td>{mine ? "Bạn" : l.seller_display_name || l.seller_username || l.seller.slice(0, 8)}</td>
                       <td className="text-right tabular-nums">{usdc(l.price_per_token)}</td>
                       <td className="text-right tabular-nums">{tokens(l.remaining)}</td>
                       <td className="text-right">
@@ -147,7 +155,8 @@ function MarketPage() {
                 </option>
                 {owned.map((a) => (
                   <option key={a.id} value={a.id}>
-                    {a.title} · có {tokens(a.balance)}
+                    {a.title} · bán được {tokens(listable(a.id, a.transferable))}
+                    {a.transferable !== a.balance ? ` (đang khóa ${tokens((BigInt(a.balance) - BigInt(a.transferable)).toString())})` : ""}
                   </option>
                 ))}
               </select>

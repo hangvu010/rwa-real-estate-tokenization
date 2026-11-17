@@ -15,7 +15,7 @@ type AuthState = {
   user: LabUser | null;
   loading: boolean;
   login: (username: string) => Promise<void>;
-  logout: () => void;
+  logout: () => Promise<void>;
   refresh: () => Promise<void>;
 };
 
@@ -47,13 +47,31 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     void refresh();
   }, [refresh]);
 
+  // Another tab logged in or out: follow it, so this tab never shows one user
+  // while its requests act as another (the token lives in shared localStorage).
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== "lab_token" && e.key !== null) return;
+      if (e.newValue) {
+        // A different user now: reload so every page refetches as that user.
+        window.location.assign("/dashboard");
+      } else {
+        void refresh(); // logged out elsewhere: AppShell sends this tab to /login
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [refresh]);
+
   const login = useCallback(async (username: string) => {
     const res = await api.login(username);
     localStorage.setItem("lab_token", res.access_token);
     setUser(res.user);
   }, []);
 
-  const logout = useCallback(() => {
+  const logout = useCallback(async () => {
+    // Revoke the session server-side first (it needs the token), then forget it locally.
+    await api.logout().catch(() => undefined);
     localStorage.removeItem("lab_token");
     setUser(null);
   }, []);

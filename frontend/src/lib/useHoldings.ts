@@ -4,7 +4,8 @@ import { api, type Asset } from "./api";
 import { useAuth } from "./auth";
 import { useData } from "./useData";
 
-export type Holding = Asset & { balance: string };
+/** balance: everything held; transferable: balance minus tokens still in the primary-sale lock-up. */
+export type Holding = Asset & { balance: string; transferable: string };
 
 /** Every tokenized property plus the logged-in wallet's balance of it. */
 export function useHoldings(onError?: (e: unknown) => void) {
@@ -14,7 +15,7 @@ export function useHoldings(onError?: (e: unknown) => void) {
     return Promise.all(
       assets.map(async (a) => {
         const bal = user ? await api.balance(a.id, user.address).catch(() => null) : null;
-        return { ...a, balance: bal?.balance ?? "0" };
+        return { ...a, balance: bal?.balance ?? "0", transferable: bal?.transferable ?? bal?.balance ?? "0" };
       })
     );
   }, onError);

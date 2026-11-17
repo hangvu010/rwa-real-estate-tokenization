@@ -92,6 +92,10 @@ export function friendlyError(err: unknown): string {
   if (lower.includes("is below listed") || lower.includes("insufficient")) return "Số dư không đủ";
   if (lower.includes("requires role")) return "Vai trò của bạn không được phép thao tác này";
   if (lower.includes("failed to fetch")) return "Không kết nối được máy chủ";
+  // ethers parseUnits on a bad number ("abc", "1..2", too many decimals).
+  if (lower.includes("invalid fixednumber") || lower.includes("invalid_argument") || lower.includes("numeric_fault"))
+    return "Số lượng không hợp lệ";
+  if (text.trim().startsWith("{") || text.trim().startsWith("[")) return "Máy chủ trả về lỗi không xác định";
   return text.length > 160 ? `${text.slice(0, 160)}…` : text;
 }
 

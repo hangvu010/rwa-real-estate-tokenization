@@ -130,8 +130,8 @@ export function AppShell({ allow, children }: { allow?: Role[]; children: ReactN
               </div>
               <button
                 className="btn btn-ghost btn-sm"
-                onClick={() => {
-                  logout();
+                onClick={async () => {
+                  await logout();
                   router.push("/login");
                 }}
               >
