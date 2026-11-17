@@ -1,4 +1,4 @@
-# ttcs-RWA — Lab tuần 1–2 (Anvil + Kubo local)
+# ttcs-RWA — Lab tuần 1–3 (Anvil hoặc Besu QBFT + Kubo local)
 
 Monorepo token hóa **bất động sản** cho đồ án sinh viên. Mọi thứ chạy trên máy nhóm: chuỗi giả lập (Anvil, sau này có thể đổi Besu) và IPFS local. Không MetaMask, không Sepolia, không Pinata.
 
@@ -51,7 +51,7 @@ make demo-up
 
 | Thành phần | URL |
 |---|---|
-| Anvil RPC | http://127.0.0.1:8545 |
+| Anvil RPC | http://127.0.0.1:8545 (Besu: http://127.0.0.1:8546, xem mục Besu QBFT) |
 | IPFS API | http://127.0.0.1:5001 |
 | API health | http://127.0.0.1:8000/health (`ipfs: true` khi daemon sống) |
 | Web login | http://127.0.0.1:3000/login |
@@ -157,7 +157,84 @@ Mỗi `AssetToken` tự kiểm tra ba luật trong `_update`, nên mint, bán s�
 - Mua thêm sơ cấp khi đang khóa thì cộng dồn số token bị khóa và tính lại hạn khóa cho cả phần đó.
 - `forcedTransfer` của Tuân thủ (thu hồi ví mất, theo lệnh tòa…) bỏ qua cả ba luật để thao tác thu hồi luôn chạy được, nhưng vẫn cập nhật đúng số người nắm giữ và tổng sở hữu nước ngoài.
 
-API: `GET /rules` (Tuân thủ, mọi tài sản), `GET /rules/{asset_id}` (mọi người dùng; có thêm khối `mine` gồm số token đang khóa và hạn khóa của ví đăng nhập), `PUT /rules/{asset_id}` `{foreign_cap_bps, max_holders, lockup_seconds}` (Tuân thủ), `POST /kyc/nationality` `{user_id, foreign}`, và tham số `?foreign=true|false` cho `POST /kyc/whitelist/{user_id}` và `POST /kyc/{id}/approve`. `GET /assets/{id}` có thêm khối `rules`. `week2-walkthrough.py` đánh dấu Investor B là người nước ngoài, thử vượt trần, thử chuyển token đang khóa rồi tua đồng hồ Anvil 121 giây.
+API: `GET /rules` (Tuân thủ, mọi tài sản), `GET /rules/{asset_id}` (mọi người dùng; có thêm khối `mine` gồm số token đang khóa và hạn khóa của ví đăng nhập), `PUT /rules/{asset_id}` `{foreign_cap_bps, max_holders, lockup_seconds}` (Tuân thủ), `POST /kyc/nationality` `{user_id, foreign}`, và tham số `?foreign=true|false` cho `POST /kyc/whitelist/{user_id}` và `POST /kyc/{id}/approve`. `GET /assets/{id}` có thêm khối `rules`. `week2-walkthrough.py` đánh dấu Investor B là người nước ngoài, thử vượt trần, thử chuyển token đang khóa rồi tua đồng hồ Anvil 121 giây (trên Besu: khóa 20 giây và chờ khối thật).
+
+---
+
+## Mạng Besu QBFT riêng (tuần 3)
+
+Ngoài Anvil (một node, đào khối tức thì, có lệnh "gian lận" như tua đồng hồ), lab chạy được trên một **mạng Hyperledger Besu riêng gồm 4 validator, đồng thuận QBFT**. Hợp đồng, backend và giao diện không đổi; chỉ chọn mạng bằng biến `CHAIN`.
+
+### Vì sao QBFT
+
+- **Chốt khối ngay (immediate finality).** QBFT là BFT: một khối chỉ được thêm khi hơn 2/3 validator ký, và đã thêm thì không bị đảo ngược (không có fork / reorg như PoW, PoS). Với chuyển nhượng quyền sở hữu BĐS, "giao dịch đã vào khối" phải đồng nghĩa với "đã chốt", không cần chờ thêm xác nhận.
+- **Validator được cấp phép (permissioned).** Chỉ các node có khóa nằm trong danh sách validator mới tạo khối; thêm / bớt validator bằng biểu quyết của chính các validator (`qbft_proposeValidatorVote`). Không có token phí, không ai lạ tham gia đồng thuận.
+- **Mô hình liên minh (consortium) phù hợp đề tài.** Trong thực tế, 4 validator có thể là: **ngân hàng** (giữ tiền, giải ngân), **văn phòng đăng ký đất đai / Sở TN&MT** (cơ quan ghi nhận quyền sở hữu), **tổ chức công chứng**, và **đơn vị phát hành / sàn**. Mạng chịu được `f = 1` node lỗi hoặc gian lận trong 4 node (cần `3f + 1`), nên không một bên nào tự sửa được sổ cái.
+- **Tương thích EVM.** Cùng bytecode Solidity, cùng JSON-RPC, cùng Foundry / web3.py — chuyển từ Anvil sang không phải sửa hợp đồng.
+
+### Thông số mạng lab
+
+| Mục | Giá trị |
+|---|---|
+| Image | `hyperledger/besu:26.11.0` (ghim phiên bản, đổi bằng `BESU_VERSION`) |
+| Validator | 4 node, `besu/nodes/validator1..4` (khóa **dev công khai, chỉ dùng cho lab**) |
+| chainId | `2026` (Anvil là `31337`) |
+| Thời gian khối | ~2 giây (`blockperiodseconds: 2`) |
+| Phí gas | `zeroBaseFee: true` + `--min-gas-price=0` → giao dịch miễn phí |
+| Ví nạp sẵn | 5 ví lab (admin, issuer, compliance, investorA, investorB) — cùng địa chỉ và khóa như Anvil, xem `besu/genesis.json` |
+| RPC | chỉ validator1 mở ra máy: `http://127.0.0.1:8546` (đổi bằng `BESU_RPC_PORT`), để Anvil vẫn dùng được 8545 |
+| Healthcheck | `/liveness` trên cổng RPC của từng node |
+| Deploy / DB | `deployments/besu.json`, `backend/data/lab-besu.db` (tách riêng với Anvil) |
+
+`besu/genesis.json` và các khóa node được sinh bằng `besu operator generate-blockchain-config --config-file=besu/qbftConfigFile.json` rồi commit, để ai clone cũng chạy được ngay một mạng giống hệt. Muốn sinh bộ khóa mới: chạy lại lệnh đó (cần Besu hoặc `docker run hyperledger/besu:26.11.0 operator ...`), chép `genesis.json` và `keys/*/key` vào `besu/`, rồi sửa enode của validator1 trong `besu/docker-compose.yml`.
+
+### Cách chạy (WSL)
+
+Cần **Docker** dùng được từ WSL: Docker Desktop (Settings → Resources → WSL integration → bật cho distro) hoặc `docker-ce` cài trong WSL. Kiểm tra: `docker info` và `docker compose version`. Bốn node dùng khoảng 2 GB RAM (mỗi node `-Xmx512m`).
+
+```bash
+make demo-down                 # nếu lab Anvil đang chạy (API / web dùng chung cổng 8000 / 3000)
+make demo-up CHAIN=besu        # bật Besu (docker compose), deploy, migrate, seed, API, web
+make smoke
+CHAIN=besu python scripts/week2-walkthrough.py
+make demo-down                 # dừng API / web / IPFS và cả 4 node Besu (giữ dữ liệu chuỗi)
+make demo-reset CHAIN=besu     # xóa dữ liệu Besu + lab-besu.db + deployments/besu.json (không đụng lab Anvil)
+```
+
+Lệnh riêng cho mạng: `make besu-up`, `make besu-down`, `make besu-reset`, `make besu-logs`. Kiểm tra nhanh:
+
+```bash
+curl -s -X POST -H 'content-type: application/json' \
+  --data '{"jsonrpc":"2.0","method":"qbft_getValidatorsByBlockNumber","params":["latest"],"id":1}' \
+  http://127.0.0.1:8546
+```
+
+Không có Docker nhưng có Besu cài sẵn (Java 25+): `BESU_MODE=native BESU_BIN=/đường/dẫn/besu make demo-up CHAIN=besu` chạy 4 tiến trình Besu cục bộ với cùng genesis và khóa (dữ liệu ở `scripts/.run/besu/`).
+
+### Chuyển qua lại giữa hai mạng
+
+- `CHAIN=anvil` (mặc định) hoặc `CHAIN=besu`, truyền vào `make demo-up` / `make demo-reset` hoặc `bash scripts/demo-up.sh`. `demo-down` tự biết lab đang chạy trên mạng nào (`scripts/.run/chain`).
+- Mỗi mạng có file deploy và SQLite riêng, nên đổi mạng không làm lẫn địa chỉ hợp đồng; lab Anvil vẫn giữ nguyên trạng thái khi quay lại.
+- `demo-up.sh` export cho backend: `LAB_CHAIN`, `CHAIN_RPC_URL`, `CHAIN_ID`, `DEPLOYMENTS_PATH`, `DATABASE_URL`. Backend từ chối ký nếu `CHAIN_ID` khác chainId của RPC. (Script dùng `LAB_CHAIN` thay vì `CHAIN` khi gọi Foundry, vì `cast` / `forge` hiểu biến `CHAIN` là cờ `--chain`.)
+- Phí gas: backend tự chọn theo khối mới nhất — base fee 0 (Besu) → giao dịch EIP-1559 phí 0; Anvil → EIP-1559 như cũ; chuỗi không có base fee → giao dịch legacy `gasPrice`.
+
+### Giới hạn đã biết
+
+- **Không có lệnh gian lận như Anvil** (`evm_increaseTime`, `evm_mine`, `anvil_*`). `week2-walkthrough.py` trên Besu đặt thời gian khóa 20 giây và chờ khối thật thay vì tua đồng hồ 121 giây. Forge test vẫn chạy trên EVM nội bộ của Foundry (`vm.warp`), không cần mạng.
+- Mỗi giao dịch chờ một khối (~2 giây), nên thao tác trên giao diện và walkthrough chậm hơn Anvil (walkthrough ~1,5 phút).
+- Bốn validator chạy trên một máy nên chỉ minh họa đồng thuận, không chịu lỗi thật. Mạng không bật permissioning theo node / tài khoản (`--permissions-*`) và RPC mở CORS `*` trên localhost — đủ cho lab, không dùng cho môi trường thật.
+- Khóa validator và khóa ví lab là khóa công khai; không dùng ngoài lab.
+- Docker là đường chạy chính. Trên máy của bot (không có Docker) mạng đã được kiểm tra bằng 4 tiến trình Besu 26.11.0 native với cùng genesis và khóa; file compose được kiểm tra bằng `docker compose config`.
+
+---
+
+## Chuyển giao cưỡng chế (Tuân thủ)
+
+Màn **Chuyển cưỡng chế** (`/dashboard/forced`, chỉ vai trò Tuân thủ) gọi `AssetToken.forcedTransfer` — chức năng "agent recovery" của ERC-3643, dùng khi nhà đầu tư mất khóa ví, có quyết định của tòa án hoặc thừa kế. Chọn tài sản, ví nguồn (kể cả ví đang bị đóng băng), ví nhận, số lượng và lý do.
+
+Vì hàm on-chain bỏ qua whitelist, đóng băng, tạm dừng và ba luật tuân thủ, backend kiểm tra trước: lý do bắt buộc (5–300 ký tự), ví nguồn khác ví nhận, đủ số dư, ví nhận đã KYC / whitelist và không bị đóng băng, chỉ chuyển cho ví nhà đầu tư / nhà phát hành. Mỗi lệnh ghi vào `audit_signs` (action `forced_transfer`, kèm lý do, ví, số lượng, tx hash) và hiện ở bảng nhật ký trên màn hình.
+
+API: `POST /compliance/forced-transfer` `{asset_id, from_user_id, to_user_id, amount, reason}`, `GET /compliance/forced-transfers?asset_id=` (nhật ký). Admin, phát hành, nhà đầu tư nhận 403.
 
 ---
 
@@ -167,8 +244,9 @@ API: `GET /rules` (Tuân thủ, mọi tài sản), `GET /rules/{asset_id}` (mọ
 contracts/   IdentityRegistry, AssetFactory, AssetToken, MockUSDC, PrimarySale, Marketplace
 backend/     FastAPI + Alembic + web3.py + Kubo HTTP API
 frontend/    Next.js — màn hình riêng cho quản trị, tuân thủ, phát hành, nhà đầu tư
-scripts/     demo-up.sh, demo-down.sh, demo-reset.sh, install-kubo.sh, week2-walkthrough.py
-deployments/ local.json (Deploy.s.sol)
+besu/        mạng Besu QBFT 4 validator: docker-compose.yml, genesis.json, khóa node dev
+scripts/     demo-up/down/reset.sh (CHAIN=anvil|besu), besu-up/down/reset.sh, install-kubo.sh, week2-walkthrough.py
+deployments/ local.json (Anvil), besu.json (Besu) — Deploy.s.sol
 ```
 
 ---
