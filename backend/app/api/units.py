@@ -39,3 +39,12 @@ def fmt_tokens(raw: int | str, symbol: str = "") -> str:
 
 def fmt_usdc(raw: int | str) -> str:
     return f"{human(raw, USDC_DECIMALS)} mUSDC"
+
+
+def parse_address(raw: str) -> str:
+    from web3 import Web3
+
+    try:
+        return Web3.to_checksum_address(str(raw).strip())
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Địa chỉ ví không hợp lệ") from exc

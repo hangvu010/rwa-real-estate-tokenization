@@ -46,7 +46,7 @@ def rule_state(token, address: str | None = None) -> dict:
 def _asset_or_404(asset_id: int, db: Session) -> RealEstate:
     row = db.get(RealEstate, asset_id)
     if not row or not row.token_address:
-        raise HTTPException(status_code=404, detail="Asset/token not found")
+        raise HTTPException(status_code=404, detail="Không tìm thấy tài sản hoặc token")
     return row
 
 

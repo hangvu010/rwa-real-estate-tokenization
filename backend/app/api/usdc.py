@@ -34,7 +34,7 @@ def balance_of(address: str, _: User = Depends(get_current_user)):
     try:
         checksum = Web3.to_checksum_address(address)
     except Exception as exc:
-        raise HTTPException(status_code=400, detail="Invalid address") from exc
+        raise HTTPException(status_code=400, detail="Địa chỉ ví không hợp lệ") from exc
     return {"address": checksum, "balance": str(_balance(checksum)), "decimals": 6}
 
 
@@ -47,7 +47,7 @@ def faucet(
     """Mint MockUSDC to the logged-in lab wallet. Signing stays server-side."""
     amount = parse_positive_int(body.amount, "amount")
     if amount > _FAUCET_CAP:
-        raise HTTPException(status_code=400, detail="Faucet amount exceeds 1,000,000 mUSDC")
+        raise HTTPException(status_code=400, detail="Mỗi lần nhận tối đa 1.000.000 mUSDC")
     usdc = contract("MockUSDC")
     tx_hash = send_address_tx(
         address=user.address,
