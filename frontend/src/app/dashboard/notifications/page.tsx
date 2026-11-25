@@ -1,0 +1,89 @@
+"use client";
+
+import { CheckCheck } from "lucide-react";
+import { AppShell, useShell } from "@/components/AppShell";
+import { Card, Empty, PageHeader } from "@/components/ui";
+import { formatNotifTime, notificationIcon, pingNotifications } from "@/components/ui/NotificationBell";
+import { useLanguage } from "@/context/LanguageContext";
+import { api } from "@/lib/api";
+import { shortAddr } from "@/lib/format";
+import { useData } from "@/lib/useData";
+
+function NotificationsPage() {
+  const { fail } = useShell();
+  const { lang } = useLanguage();
+  const list = useData(() => api.notifications(100), fail);
+  const d = list.data;
+
+  const markAll = async () => {
+    try {
+      await api.readAllNotifications();
+      pingNotifications();
+      await list.reload();
+    } catch (err) {
+      fail(err);
+    }
+  };
+
+  const markOne = async (id: number) => {
+    await api.readNotification(id).catch(() => undefined);
+    pingNotifications();
+    await list.reload();
+  };
+
+  return (
+    <>
+      <PageHeader
+        title="Thông báo"
+        subtitle="KYC, đóng băng, giao dịch, cổ tức và định giá liên quan tới tài khoản của bạn."
+        actions={
+          d && d.unread_count > 0 ? (
+            <button className="btn btn-ghost" onClick={() => void markAll()}>
+              <CheckCheck className="h-3.5 w-3.5" strokeWidth={1.75} /> Đánh dấu đã đọc ({d.unread_count})
+            </button>
+          ) : null
+        }
+      />
+      <Card flush>
+        {!d ? (
+          <Empty>Đang tải…</Empty>
+        ) : d.items.length === 0 ? (
+          <Empty>Chưa có thông báo nào cho tài khoản này.</Empty>
+        ) : (
+          <ul className="divide-y divide-[var(--line)]">
+            {d.items.map((n) => (
+              <li
+                key={n.id}
+                onClick={() => !n.is_read && void markOne(n.id)}
+                className={`flex cursor-pointer items-start gap-3 px-4 py-3 ${n.is_read ? "" : "bg-[#F8EFE2]/55"}`}
+              >
+                <div className="mt-0.5">{notificationIcon(n.category)}</div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-3">
+                    <span className={n.is_read ? "font-medium" : "font-semibold"}>{n.title}</span>
+                    <span className="shrink-0 text-xs text-[var(--muted)] tabular-nums">{formatNotifTime(n.created_at, lang)}</span>
+                  </div>
+                  <p className="mt-0.5 text-[13px] text-[#141413]/65">{n.message}</p>
+                  {n.tx_hash && (
+                    <div className="mono mt-1 text-[var(--muted)]" title={n.tx_hash}>
+                      tx {shortAddr(n.tx_hash)}
+                    </div>
+                  )}
+                </div>
+                {!n.is_read && <span className="mt-2 h-2 w-2 shrink-0 rounded-full bg-[#B8844A]" />}
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+    </>
+  );
+}
+
+export default function Page() {
+  return (
+    <AppShell>
+      <NotificationsPage />
+    </AppShell>
+  );
+}

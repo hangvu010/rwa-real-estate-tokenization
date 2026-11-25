@@ -9,6 +9,8 @@ from app.api.units import fmt_tokens, fmt_usdc, parse_positive_int
 from app.models.db import MarketListing, RealEstate, User, get_db
 from app.services.auth import get_current_user, require_role
 from app.services.chain import asset_token, contract, ensure_allowance, revert_detail, send_address_tx
+from app.services.notify import notify, notify_address
+from app.services.otp import check_otp, send_receipt
 
 router = APIRouter(prefix="/market", tags=["market"])
 
@@ -21,6 +23,8 @@ class ListBody(BaseModel):
 
 class BuyBody(BaseModel):
     amount: str
+    otp_id: str | None = None
+    otp_code: str | None = None
 
 
 def _user_for(db: Session, address: str) -> User | None:
@@ -219,6 +223,7 @@ def buy_listing(
             status_code=400,
             detail=f"Người bán hiện chỉ còn {fmt_tokens(seller_free, row_symbol)} có thể chuyển, không đủ cho lệnh này",
         )
+    check_otp(db, user, tx_type="MARKET_BUY", target_id=chain_id, amount=amount, otp_id=body.otp_id, otp_code=body.otp_code)
     ensure_allowance(
         token=usdc,
         owner=user.address,
@@ -243,6 +248,18 @@ def buy_listing(
     db.commit()
     asset = _asset_for_token(db, str(token_addr))
     token = asset_token(str(token_addr))
+    bought = f"{fmt_tokens(amount, row_symbol)} (lệnh #{chain_id}) với giá {fmt_usdc(cost)}"
+    notify(db, user.id, "trade", f"Mua thứ cấp {row_symbol} thành công", f"Bạn đã mua {bought}.", tx_hash=tx_hash,
+           link="/dashboard/market")
+    notify_address(db, str(seller), "trade", f"Lệnh bán {row_symbol} đã được khớp",
+                   f"{user.display_name} đã mua {bought}.", tx_hash=tx_hash, link="/dashboard/market")
+    send_receipt(
+        db,
+        user,
+        title=f"Mua thứ cấp {row_symbol}",
+        lines=[f"Lệnh niêm yết: #{chain_id}", f"Số lượng: {fmt_tokens(amount, row_symbol)}", f"Thanh toán: {fmt_usdc(cost)}"],
+        tx_hash=tx_hash,
+    )
     return {
         "chain_id": chain_id,
         "amount": str(amount),

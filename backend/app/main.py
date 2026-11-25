@@ -4,9 +4,25 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app.api import admin, assets, auth, forced, kyc, market, rules, sales, usdc
+from app.api import (
+    admin,
+    assets,
+    auth,
+    dividends,
+    export,
+    forced,
+    kyc,
+    market,
+    notifications,
+    payments,
+    rules,
+    sales,
+    system,
+    usdc,
+)
 from app.core.config import get_settings
-from app.services.chain import ChainError
+from app.services.chain import ChainError, get_web3, load_deployments
+from app.services.mailer import smtp_configured
 from app.services.ipfs import IpfsError, IpfsUnavailable, is_up
 
 settings = get_settings()
@@ -47,6 +63,11 @@ app.include_router(market.router)
 app.include_router(admin.router)
 app.include_router(rules.router)
 app.include_router(forced.router)
+app.include_router(notifications.router)
+app.include_router(dividends.router)
+app.include_router(payments.router)
+app.include_router(system.router)
+app.include_router(export.router)
 
 
 @app.exception_handler(ChainError)
@@ -71,5 +92,27 @@ def health():
         "chain": settings.chain,
         "chain_id": settings.chain_id,
         "rpc": settings.anvil_rpc_url,
+        "ipfs": is_up(),
+    }
+
+
+@app.get("/config")
+def public_config():
+    """What the UI needs to show the network: never hardcode chain id / RPC in the frontend."""
+    chain_id = settings.chain_id
+    if chain_id is None:
+        try:
+            chain_id = int(get_web3().eth.chain_id)
+        except Exception:  # noqa: BLE001
+            chain_id = None
+    deps = load_deployments()
+    return {
+        "chain": settings.chain,
+        "chain_id": chain_id,
+        "rpc_url": settings.anvil_rpc_url,
+        "network_name": "Hyperledger Besu QBFT (4 validator)" if settings.chain == "besu" else "Anvil (local EVM)",
+        "contracts": {k: v for k, v in deps.items() if isinstance(v, str) and v.startswith("0x")},
+        "payment_otp": settings.payment_otp,
+        "smtp": smtp_configured(),
         "ipfs": is_up(),
     }

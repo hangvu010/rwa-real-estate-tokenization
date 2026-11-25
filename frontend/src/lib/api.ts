@@ -6,7 +6,13 @@ export type LabUser = {
   display_name: string;
   role_label: string;
   address: string;
+  email?: string | null;
+  self_registered?: boolean;
+  full_name?: string | null;
+  cccd_masked?: string | null;
 };
+
+export const API_URL = API_BASE;
 
 /** RFC 6266: prefer filename*=UTF-8''<percent-encoded>, then the ASCII filename=. */
 export function filenameFromContentDisposition(header: string | null, fallback: string): string {
@@ -45,6 +51,15 @@ async function errorText(res: Response): Promise<string> {
   return text || res.statusText;
 }
 
+/** Error with the HTTP status, so callers can react to e.g. 428 (OTP needed). */
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers);
   const isForm = typeof FormData !== "undefined" && init?.body instanceof FormData;
@@ -58,12 +73,95 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     headers,
     credentials: "include",
   });
-  if (!res.ok) throw new Error(await errorText(res));
+  if (!res.ok) throw new ApiError(await errorText(res), res.status);
   return res.json() as Promise<T>;
+}
+
+/** Download a file from an authenticated GET endpoint (CSV export, documents). */
+export async function downloadAuthed(path: string, fallbackName: string): Promise<string> {
+  const headers = new Headers();
+  const auth = authHeaders();
+  if ("Authorization" in auth && auth.Authorization) headers.set("Authorization", String(auth.Authorization));
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, { headers, credentials: "include" });
+  } catch (err) {
+    if (err instanceof TypeError) throw new Error("API không trả về phản hồi (kiểm tra backend đang chạy).");
+    throw err;
+  }
+  if (!res.ok) throw new ApiError(await errorText(res), res.status);
+  const filename = filenameFromContentDisposition(res.headers.get("Content-Disposition"), fallbackName);
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(url);
+  return filename;
 }
 
 export const api = {
   accounts: () => request<LabUser[]>("/auth/accounts"),
+  config: () => request<PublicConfig>("/config"),
+  register: (body: RegisterBody) =>
+    request<{ access_token: string; user: LabUser }>("/auth/register", { method: "POST", body: JSON.stringify(body) }),
+  registerSlots: () => request<{ total: number; free: number }>("/auth/register/slots"),
+  updateProfile: (body: { email: string | null }) =>
+    request<LabUser>("/auth/me", { method: "PUT", body: JSON.stringify(body) }),
+  notifications: (limit = 30) =>
+    request<{ unread_count: number; items: NotificationItem[] }>(`/notifications?limit=${limit}`),
+  readNotification: (id: number) => request<{ ok: boolean }>(`/notifications/${id}/read`, { method: "POST" }),
+  readAllNotifications: () => request<{ ok: boolean; updated: number }>("/notifications/read-all", { method: "POST" }),
+  syncStatus: () => request<SyncReport>("/system/sync-status"),
+  reconcile: () =>
+    request<{ reconciled_records: number; before: SyncReport; sync_report: SyncReport }>("/system/reconcile", {
+      method: "POST",
+    }),
+  auditLog: (limit = 200) => request<AuditRow[]>(`/system/audit?limit=${limit}`),
+  createDraft: (body: AssetInput) =>
+    request<Asset>("/assets/drafts", { method: "POST", body: JSON.stringify(body) }),
+  updateDraft: (id: number, body: AssetInput) =>
+    request<Asset>(`/assets/drafts/${id}`, { method: "PUT", body: JSON.stringify(body) }),
+  tokenizeDraft: (id: number) =>
+    request<Asset & { tx_hash: string; valuation_tx_hash: string | null }>(`/assets/${id}/tokenize`, {
+      method: "POST",
+    }),
+  deleteDraft: (id: number) =>
+    request<{ ok: boolean; id: number; deleted_documents: number }>(`/assets/${id}`, { method: "DELETE" }),
+  updateValuation: (id: number, valuation: string) =>
+    request<{ old_valuation: string; valuation: string; tx_hash: string }>(`/assets/${id}/valuation`, {
+      method: "POST",
+      body: JSON.stringify({ valuation }),
+    }),
+  valuations: (id: number) => request<ValuationEvent[]>(`/assets/${id}/valuations`),
+  generateDeed: (id: number) =>
+    request<{ document: StoredDocument; tx_hash: string | null; metadata_sha256: string }>(
+      `/assets/${id}/documents/deed`,
+      { method: "POST" }
+    ),
+  previewDocument: (id: number, cid: string) =>
+    request<DocumentPreview>(`/assets/${id}/documents/${encodeURIComponent(cid)}/preview`),
+  dividendPreview: (assetId: number, totalAmount: string) =>
+    request<DividendPlan>(`/dividends/preview?asset_id=${assetId}&total_amount=${encodeURIComponent(totalAmount)}`),
+  distributeDividend: (body: { asset_id: number; total_amount: string; period_label: string; notes?: string }) =>
+    request<Distribution>("/dividends/distribute", { method: "POST", body: JSON.stringify(body) }),
+  distributions: (assetId?: number) =>
+    request<Distribution[]>(`/dividends${assetId != null ? `?asset_id=${assetId}` : ""}`),
+  distribution: (id: number) => request<Distribution>(`/dividends/${id}`),
+  myDividends: () => request<{ total_received: string; items: MyPayout[] }>("/dividends/mine"),
+  paymentConfig: () =>
+    request<{ otp_mode: string; otp_required: boolean; smtp: boolean; email_masked: string | null }>(
+      "/payments/config"
+    ),
+  requestOtp: (body: { tx_type: "PRIMARY_BUY" | "MARKET_BUY"; target_id: number; amount: string }) =>
+    request<OtpTicket>("/payments/otp", { method: "POST", body: JSON.stringify(body) }),
+  receipts: () =>
+    request<{ id: number; subject: string; tx_hash: string | null; delivery: string; status: string; recipient: string; created_at: string | null }[]>(
+      "/payments/receipts"
+    ),
+  revealIdentity: (kycId: number) =>
+    request<{ id: number; full_name: string; id_number: string; encrypted: boolean }>(`/kyc/${kycId}/identity`),
   login: (username: string, password = "lab") =>
     request<{ access_token: string; user: LabUser }>("/auth/login", {
       method: "POST",
@@ -84,7 +182,9 @@ export const api = {
       {
         id: number;
         full_name: string;
+        /** Masked (••••1234); the full CCCD is AES-256-GCM encrypted, see revealIdentity. */
         id_number: string;
+        id_encrypted?: boolean;
         note: string;
         user: { id: number; username: string; address: string } | null;
         /** Wallet already whitelisted: re-approval prefills this stored nationality. */
@@ -141,17 +241,15 @@ export const api = {
         token_address: string | null;
         symbol: string;
         create_tx_hash?: string;
+        status?: "draft" | "tokenized";
+        valuation?: string;
+        issuer_id?: number;
+        area_m2?: number | null;
+        legal_status?: string;
+        created_at?: string | null;
       }[]
     >("/assets"),
-  createAsset: (body: {
-    title: string;
-    subtype: string;
-    location: string;
-    description?: string;
-    symbol: string;
-    area_m2?: number | null;
-    legal_status?: string;
-  }) =>
+  createAsset: (body: AssetInput) =>
     request<{ id: number; token_address: string; metadata_uri: string; tx_hash: string }>(
       "/assets",
       { method: "POST", body: JSON.stringify(body) }
@@ -226,10 +324,10 @@ export const api = {
   listSales: () => request<PrimarySale[]>("/sales"),
   openSale: (body: { asset_id: number; amount: string; price_per_token: string }) =>
     request<PrimarySale>("/sales", { method: "POST", body: JSON.stringify(body) }),
-  buySale: (assetId: number, amount: string) =>
+  buySale: (assetId: number, amount: string, otp?: OtpAnswer) =>
     request<{ tx_hash: string; cost: string; token_balance: string; usdc_balance: string }>(
       `/sales/${assetId}/buy`,
-      { method: "POST", body: JSON.stringify({ amount }) }
+      { method: "POST", body: JSON.stringify({ amount, ...(otp ?? {}) }) }
     ),
   closeSale: (assetId: number) =>
     request<{ tx_hash: string }>(`/sales/${assetId}/close`, { method: "POST" }),
@@ -239,10 +337,10 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
-  buyListing: (chainId: number, amount: string) =>
+  buyListing: (chainId: number, amount: string, otp?: OtpAnswer) =>
     request<{ tx_hash: string; cost: string; remaining: string; active: boolean }>(
       `/market/listings/${chainId}/buy`,
-      { method: "POST", body: JSON.stringify({ amount }) }
+      { method: "POST", body: JSON.stringify({ amount, ...(otp ?? {}) }) }
     ),
   cancelListing: (chainId: number) =>
     request<Listing>(`/market/listings/${chainId}/cancel`, { method: "POST" }),
@@ -338,6 +436,8 @@ export type AdminOverview = {
     token_address: string | null;
     paused: boolean | null;
     total_supply: string | null;
+    status?: string;
+    valuation?: string;
   }[];
 };
 
@@ -394,7 +494,16 @@ export type AssetDetail = {
     size_bytes: number;
   }[];
   rules: RuleState | null;
-  verification: {
+  status?: "draft" | "tokenized";
+  valuation?: string;
+  issuer_id?: number;
+  chain: {
+    valuation: string;
+    valuation_updated_at: number;
+    valuation_per_token: string;
+    total_supply: string;
+  } | null;
+  verification: null | {
     status: string;
     error: string | null;
     onchain_uri: string;
@@ -446,3 +555,193 @@ export type Listing = {
   active: boolean;
   tx_hash?: string;
 };
+
+export type AssetInput = {
+  title: string;
+  subtype: string;
+  location: string;
+  description?: string;
+  symbol: string;
+  area_m2?: number | null;
+  legal_status?: string;
+  /** Raw mUSDC (6 decimals) for the whole property. */
+  valuation?: string | null;
+};
+
+export type RegisterBody = {
+  username: string;
+  password: string;
+  display_name: string;
+  email: string;
+  full_name: string;
+  cccd: string;
+  note?: string;
+};
+
+export type PublicConfig = {
+  chain: string;
+  chain_id: number | null;
+  rpc_url: string;
+  network_name: string;
+  contracts: Record<string, string>;
+  payment_otp: string;
+  smtp: boolean;
+  ipfs: boolean;
+};
+
+export type NotificationItem = {
+  id: number;
+  category: string;
+  title: string;
+  message: string;
+  tx_hash?: string | null;
+  link?: string | null;
+  is_read: boolean;
+  created_at?: string | null;
+};
+
+export type SyncDrift = {
+  type: string;
+  entity: string;
+  db_value: unknown;
+  onchain_value: unknown;
+  fixable: boolean;
+  real_estate_id?: number;
+  user_id?: number;
+};
+
+export type SyncReport = {
+  status: "SYNCED" | "DRIFT_DETECTED" | "OFFLINE";
+  chain: string;
+  rpc_url: string;
+  chain_id: number | null;
+  expected_chain_id: number | null;
+  rpc_connected: boolean;
+  block_number: number | null;
+  core_contracts: Record<string, { address: string | null; deployed: boolean }>;
+  drifts: SyncDrift[];
+  drift_count: number;
+  fixed: number;
+  checked_at: string;
+  error?: string;
+};
+
+export type AuditRow = {
+  id: number;
+  user_id: number | null;
+  username: string | null;
+  role_label: string;
+  action: string;
+  contract: string;
+  tx_hash: string;
+  payload: string;
+  created_at: string | null;
+};
+
+export type StoredDocument = {
+  id: number;
+  filename: string;
+  cid: string;
+  sha256: string;
+  content_type: string;
+  size_bytes: number;
+};
+
+export type DocumentPreview = {
+  asset_id: number;
+  title: string;
+  symbol: string;
+  filename: string;
+  cid: string;
+  content_type: string;
+  size_bytes: number;
+  sha256_recorded: string;
+  sha256_computed: string;
+  integrity: "verified" | "mismatch";
+  format: string;
+  html: string | null;
+  paragraph_count: number;
+  table_count: number;
+};
+
+export type ValuationEvent = {
+  old_valuation: string;
+  valuation: string;
+  issuer: string;
+  block: number;
+  timestamp: number;
+  tx_hash: string;
+};
+
+export type DividendPlan = {
+  asset_id: number;
+  symbol: string;
+  snapshot_block: number;
+  total_supply: string;
+  eligible_supply: string;
+  total_amount: string;
+  distributed_amount: string;
+  dust: string;
+  payouts: { address: string; user_id: number | null; display_name: string | null; balance: string; share_bps: number; amount: string }[];
+  excluded: { address: string; user_id: number | null; display_name: string | null; balance: string; reason: string }[];
+};
+
+export type Distribution = {
+  id: number;
+  asset_id: number;
+  title: string | null;
+  symbol: string | null;
+  token_address: string;
+  period_label: string;
+  notes: string;
+  total_amount: string;
+  distributed_amount: string;
+  snapshot_block: number;
+  eligible_supply: string;
+  recipients_count: number;
+  excluded: DividendPlan["excluded"];
+  status: string;
+  created_at: string | null;
+  payouts?: {
+    id: number;
+    investor_id: number | null;
+    display_name: string | null;
+    address: string;
+    balance: string;
+    share_bps: number;
+    amount: string;
+    tx_hash: string | null;
+    status: string;
+    error: string | null;
+  }[];
+};
+
+export type MyPayout = {
+  id: number;
+  distribution_id: number;
+  period_label: string | null;
+  asset_id: number | null;
+  title: string | null;
+  symbol: string | null;
+  snapshot_block: number | null;
+  balance: string;
+  share_bps: number;
+  amount: string;
+  tx_hash: string | null;
+  status: string;
+  created_at: string | null;
+};
+
+export type OtpTicket = {
+  otp_id: string;
+  expires_at: string;
+  ttl_seconds: number;
+  max_attempts: number;
+  delivery: "smtp" | "lab";
+  email_masked: string | null;
+  lab_code?: string;
+  summary: string;
+  cost: string;
+};
+
+export type OtpAnswer = { otp_id: string; otp_code: string };

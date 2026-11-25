@@ -46,7 +46,7 @@ function RolesPage() {
 
   return (
     <>
-      <PageHeader title="Quản lý vai trò" />
+      <PageHeader title="Quản lý vai trò" subtitle="Cấp / thu hồi vai trò on-chain (AccessControl). Đóng băng và chuyển cưỡng chế chỉ thuộc COMPLIANCE_ROLE, không thuộc Admin." />
       <Card flush>
         {!data ? (
           <Empty>Đang tải…</Empty>

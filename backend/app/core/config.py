@@ -35,6 +35,35 @@ class Settings(BaseSettings):
     investor_a_private_key: str = "0x7c852118294e51e653712a81e05800f419141751be58f605c371e15141b007a6"
     investor_b_private_key: str = "0x47e179ec197488593b187f80a00eb0da91f1b9d0b13f8733639f19c30a34926a"
 
+    # Anvil mnemonic accounts #5..#9 (same keys prefunded in besu/genesis.json). A self-registered
+    # investor gets the first free one. Lab only: the server signs for these wallets too.
+    extra_lab_keys: str = (
+        "0x8b3a350cf5c34c9194ca85829a2df0ec3153be0318b5e2d3348e872092edffba,"
+        "0x92db14e403b83dfe3df233f83dfa3a0d7096f21ca9b0d6d6b8d88b2b4ec1564e,"
+        "0x4bbbf85ce3377467afe5d46f804f221813b2bb87f24d81f60f1fcdbf7cbf4356,"
+        "0xdbda1821b80551c9d65939329250298aa3472ba22feea921c0cf5d620ea67b97,"
+        "0x2a871d0798f97d79848a013d4936a73bf4cc922c825d33c1cf7073dff6d409c6"
+    )
+
+    # AES-256-GCM key for CCCD numbers: 32 bytes as 64 hex chars or base64. Empty = derived from
+    # JWT_SECRET (HKDF-SHA256), fine for the lab, never for production.
+    pii_enc_key: str = ""
+
+    # Payment OTP (2FA before a purchase is signed): auto = only accounts with an email,
+    # always = every buyer (accounts without email get a lab-mode code), off = never.
+    payment_otp: str = "auto"
+    otp_ttl_seconds: int = 300
+    otp_max_attempts: int = 5
+    # SMTP for OTP and receipts. All empty = lab mode: the code / receipt is written to the
+    # backend log and the email_logs table, and the OTP is returned to the UI (lab_show_otp).
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from: str = ""
+    smtp_starttls: bool = True
+    lab_show_otp: bool = True
+
     pinata_jwt: str = ""  # unused — week 2 uses a local Kubo node, not Pinata
     # Kubo HTTP API. Must stay on loopback; the service rejects any other host.
     ipfs_api_url: str = "http://127.0.0.1:5001"

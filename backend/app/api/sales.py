@@ -9,6 +9,8 @@ from app.api.units import fmt_tokens, fmt_usdc, parse_positive_int
 from app.models.db import PrimarySaleRow, RealEstate, User, get_db
 from app.services.auth import get_current_user, require_role
 from app.services.chain import asset_token, contract, ensure_allowance, revert_detail, send_address_tx
+from app.services.notify import notify, notify_address
+from app.services.otp import check_otp, send_receipt
 
 router = APIRouter(prefix="/sales", tags=["sales"])
 
@@ -21,6 +23,9 @@ class OpenSaleBody(BaseModel):
 
 class BuySaleBody(BaseModel):
     amount: str
+    # Payment 2FA (see app.services.otp): required for accounts with an email by default.
+    otp_id: str | None = None
+    otp_code: str | None = None
 
 
 def _require_asset(asset_id: int, db: Session) -> RealEstate:
@@ -211,6 +216,9 @@ def buy_sale(
             status_code=400,
             detail=f"Cần {fmt_usdc(cost)}, ví chỉ có {fmt_usdc(usdc_bal)}. Hãy nhận thêm mUSDC trước.",
         )
+    check_otp(
+        db, user, tx_type="PRIMARY_BUY", target_id=asset.id, amount=amount, otp_id=body.otp_id, otp_code=body.otp_code
+    )
     ensure_allowance(
         token=usdc,
         owner=user.address,
@@ -240,6 +248,18 @@ def buy_sale(
         row.open = bool(is_open2)
         row.updated_at = datetime.utcnow()
         db.commit()
+    bought = f"{fmt_tokens(amount, asset.symbol)} của «{asset.title}» với giá {fmt_usdc(cost)}"
+    notify(db, user.id, "trade", f"Mua sơ cấp {asset.symbol} thành công", f"Bạn đã mua {bought}.", tx_hash=tx_hash,
+           link=f"/dashboard/assets/{asset.id}")
+    notify_address(db, seller, "trade", f"Đợt bán {asset.symbol} có giao dịch mới",
+                   f"{user.display_name} đã mua {bought}.", tx_hash=tx_hash, link="/dashboard/sale")
+    send_receipt(
+        db,
+        user,
+        title=f"Mua sơ cấp {asset.symbol}",
+        lines=[f"Tài sản: {asset.title}", f"Số lượng: {fmt_tokens(amount, asset.symbol)}", f"Thanh toán: {fmt_usdc(cost)}"],
+        tx_hash=tx_hash,
+    )
     return {
         "asset_id": asset.id,
         "amount": str(amount),

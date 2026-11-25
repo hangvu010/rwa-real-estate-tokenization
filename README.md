@@ -1,4 +1,4 @@
-# ttcs-RWA — Lab tuần 1–3 (Anvil hoặc Besu QBFT + Kubo local)
+# ttcs-RWA — Lab tuần 1–4 (Anvil hoặc Besu QBFT + Kubo local)
 
 Monorepo token hóa **bất động sản** cho đồ án sinh viên. Mọi thứ chạy trên máy nhóm: chuỗi giả lập (Anvil, sau này có thể đổi Besu) và IPFS local. Không MetaMask, không Sepolia, không Pinata.
 
@@ -181,7 +181,7 @@ Ngoài Anvil (một node, đào khối tức thì, có lệnh "gian lận" như 
 | chainId | `2026` (Anvil là `31337`) |
 | Thời gian khối | ~2 giây (`blockperiodseconds: 2`) |
 | Phí gas | `zeroBaseFee: true` + `--min-gas-price=0` → giao dịch miễn phí |
-| Ví nạp sẵn | 5 ví lab (admin, issuer, compliance, investorA, investorB) — cùng địa chỉ và khóa như Anvil, xem `besu/genesis.json` |
+| Ví nạp sẵn | 10 ví lab: admin, issuer, compliance, investorA, investorB (#0–#4) và 5 ví cho tài khoản tự đăng ký (#5–#9) — cùng địa chỉ và khóa như Anvil, xem `besu/genesis.json` |
 | RPC | chỉ validator1 mở ra máy: `http://127.0.0.1:8546` (đổi bằng `BESU_RPC_PORT`), để Anvil vẫn dùng được 8545 |
 | Healthcheck | `/liveness` trên cổng RPC của từng node |
 | Deploy / DB | `deployments/besu.json`, `backend/data/lab-besu.db` (tách riêng với Anvil) |
@@ -238,6 +238,41 @@ API: `POST /compliance/forced-transfer` `{asset_id, from_user_id, to_user_id, am
 
 ---
 
+## Tuần 4: giao diện và tính năng port từ repo nhóm
+
+Lấy giao diện và các tính năng còn thiếu từ repo nhóm (`rwa-real-estate-platform`), viết lại cho Next.js 15 / React 19 / Tailwind v4 và nối vào API, mô hình vai trò của repo này. Lõi không đổi: Besu QBFT / Anvil, `SeparatedAccessControl`, cổng kiểm tra trong `_update`, PrimarySale / Marketplace kiểu allowance, `createAssetWithHash` + SHA-256, Kubo local, Alembic.
+
+**Nâng cấp từ state cũ:** `AssetToken` có thêm định giá nên bytecode `AssetFactory` đổi, và `besu/genesis.json` thêm 5 ví nên genesis hash đổi. Chạy một lần:
+
+```bash
+make demo-reset                # lab Anvil
+make demo-reset CHAIN=besu     # lab Besu (besu-reset)
+pip install -r backend/requirements.txt   # thêm cryptography
+cd frontend && npm install && cd ..       # thêm lucide-react
+make demo-up                   # alembic upgrade head chạy migration 0003
+```
+
+| Tính năng | Ở đâu | Ghi chú |
+|---|---|---|
+| Giao diện | `frontend/src/components/AppShell.tsx` | Sidebar tối theo vai trò, breadcrumb, chip mUSDC + faucet, chuông thông báo, badge đồng bộ, mạng / chainId / RPC đọc từ `GET /config` |
+| VI / EN | `context/LanguageContext.tsx`, `i18n/*` | Dịch theo DOM; `i18n/en_ours.ts` cho chuỗi của repo này. Phần tử `data-no-i18n` (địa chỉ, CID, mã) giữ nguyên |
+| Định giá | `AssetToken.updateValuation` (chỉ `ISSUER_ROLE`), `POST /assets/{id}/valuation`, `GET /assets/{id}/valuations` | Raw mUSDC cho cả tài sản; `valuationPerToken()`; sự kiện `ValuationUpdated`; báo cho người nắm giữ |
+| Bản nháp BĐS | `POST /assets/drafts`, `PUT /assets/drafts/{id}`, `POST /assets/{id}/tokenize`, `DELETE /assets/{id}` | Xóa chỉ khi còn nháp (đã token hóa → 409), chỉ off-chain, ghi `audit_signs` (`deleteDraft`, bản chụp JSON) |
+| Cổ tức | `/dividends/preview`, `/dividends/distribute`, `/dividends`, `/dividends/mine` | Chia mUSDC theo số dư tại block snapshot (dựng lại từ log `Transfer`, đọc `balanceOf` tại block). Loại ví phát hành, ví bị đóng băng, ví mất KYC; làm tròn xuống, phần dư ở lại ví phát hành |
+| Thông báo | `GET /notifications`, `POST /notifications/{id}/read`, `/read-all` | KYC, đóng băng, chuyển cưỡng chế, mua bán, cổ tức, định giá |
+| Đồng bộ Chain–DB | `GET /system/sync-status`, `POST /system/reconcile`, màn `/dashboard/sync` | Chỉ ghi lại cache DB từ chain, không gửi giao dịch. Lệch KYC ↔ whitelist chỉ báo, người xử lý |
+| Nhật ký kiểm toán | `GET /system/audit`, `/dashboard/audit` | Admin, Tuân thủ |
+| Xuất CSV | `/export/assets.csv`, `audit.csv`, `my-activity.csv`, `sales.csv`, `listings.csv`, `holders/{id}.csv`, `dividends/{id}.csv`, `my-dividends.csv` | UTF-8 BOM (mở bằng Excel giữ dấu) |
+| Hồ sơ .docx | `POST /assets/{id}/documents/deed`, `GET /assets/{id}/documents/{cid}/preview` | Sinh .docx, pin vào Kubo, cập nhật metadata on-chain nếu đã token hóa; xem trang A4 kèm kiểm tra SHA-256 |
+| Tự đăng ký | `/register`, `POST /auth/register` | Nhận ví lab #5–#9 (hết ví → 409), mật khẩu PBKDF2, hồ sơ KYC chờ duyệt. CCCD mã hóa AES-256-GCM, chỉ hiện 4 số cuối; Tuân thủ xem bản đầy đủ qua `GET /kyc/{id}/identity` (có ghi nhật ký) |
+| OTP thanh toán | `POST /payments/otp`, `otp_id` / `otp_code` trong body mua | Mã 6 số gắn với (loại giao dịch, tài sản / lệnh, số lượng), dùng một lần, hết hạn 5 phút, tối đa 5 lần nhập. Biên nhận gửi email sau khi mua |
+
+**OTP và SMTP.** `PAYMENT_OTP=auto` (mặc định) chỉ hỏi OTP với tài khoản có email (tài khoản tự đăng ký, hoặc tài khoản lab tự thêm email ở màn **Hồ sơ**). Tài khoản lab mặc định không có email nên smoke, walkthrough và test cũ chạy như trước. Không cấu hình `SMTP_HOST` thì là **chế độ lab**: không gửi mail thật, mã OTP và biên nhận ghi vào log backend và bảng `email_logs`, và modal OTP hiện mã (tắt bằng `LAB_SHOW_OTP=false`). Muốn gửi thật: đặt `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` trong `.env`.
+
+**Test:** `backend/tests/test_teammate_port_unit.py` (không cần chain) và `backend/tests/test_teammate_port_live.py` (cần `make demo-up`, tự bỏ qua nếu lab tắt). Phần đăng ký dùng một ví #5–#9 mỗi lần chạy; hết ví thì test đó bỏ qua, `make demo-reset` để dùng lại.
+
+---
+
 ## Cấu trúc
 
 ```
@@ -265,3 +300,11 @@ git push -u origin main
 ```
 
 Nếu agent cloud chưa inject được `CURSOR_AUTH_TOKEN`, tạo repo trên https://cursor.com/codebase (New → Private) rồi push như trên.
+
+---
+
+## Ảnh minh họa trang chủ (`/`)
+
+Trang giới thiệu (`/`) lưu sẵn ảnh cục bộ trong `frontend/public/landing/` để chạy demo hoàn toàn offline:
+- `frontend/public/landing/hero-villa.jpg`: Unsplash (`photo-1600585154340-be6161a56a0c`)
+- `frontend/public/landing/manifesto-interior.jpg`: Unsplash (`photo-1513694203232-719a280e022f`)

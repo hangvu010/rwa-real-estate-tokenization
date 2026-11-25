@@ -73,6 +73,8 @@ def overview(_: User = Depends(require_role("admin")), db: Session = Depends(get
                 "token_address": row.token_address,
                 "paused": paused,
                 "total_supply": supply,
+                "status": row.status or ("tokenized" if row.token_address else "draft"),
+                "valuation": row.valuation or "",
             }
         )
     return {

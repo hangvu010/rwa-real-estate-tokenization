@@ -145,6 +145,15 @@ def private_key_for_role(role: str) -> str:
     return mapping[role]
 
 
+def extra_lab_keys() -> list[str]:
+    """Lab wallets #5..#9 handed out to self-registered investors (EXTRA_LAB_KEYS, comma separated)."""
+    return [k.strip() for k in get_settings().extra_lab_keys.split(",") if k.strip()]
+
+
+def extra_lab_addresses() -> list[str]:
+    return [Account.from_key(k).address for k in extra_lab_keys()]
+
+
 def key_for_address(address: str) -> str | None:
     s = get_settings()
     pairs = [
@@ -153,6 +162,7 @@ def key_for_address(address: str) -> str | None:
         s.compliance_private_key,
         s.investor_a_private_key,
         s.investor_b_private_key,
+        *extra_lab_keys(),
     ]
     target = Web3.to_checksum_address(address)
     for pk in pairs:

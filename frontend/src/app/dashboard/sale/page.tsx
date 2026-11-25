@@ -9,6 +9,8 @@ import { useAuth } from "@/lib/auth";
 import { TOKEN_DECIMALS, USDC_DECIMALS, toRaw, tokens, usdc } from "@/lib/format";
 import { useBusy, useData } from "@/lib/useData";
 import { useHoldings } from "@/lib/useHoldings";
+import { usePaymentOtp } from "@/components/ui/PaymentOtpModal";
+import { ExportCsvButton } from "@/components/ui/ExportCsvButton";
 
 function SalePage() {
   const { user } = useAuth();
@@ -16,6 +18,7 @@ function SalePage() {
   const sales = useData(api.listSales, fail);
   const holdings = useHoldings(fail);
   const { busy, run } = useBusy();
+  const otp = usePaymentOtp();
   const isIssuer = role === "issuer";
   const me = user?.address.toLowerCase();
 
@@ -47,10 +50,13 @@ function SalePage() {
     const qty = String(new FormData(form).get("amount") || "");
     void run(`buy-${s.asset_id}`, async () => {
       try {
-        const res = await api.buySale(s.asset_id, toRaw(qty, TOKEN_DECIMALS));
-        notify(`Đã mua ${qty} ${s.symbol} · ${usdc(res.cost)}`);
-        form.reset();
-        await Promise.all([sales.reload(), refreshUsdc()]);
+        const raw = toRaw(qty, TOKEN_DECIMALS);
+        await otp.guard({ tx_type: "PRIMARY_BUY", target_id: s.asset_id, amount: raw }, async (code) => {
+          const res = await api.buySale(s.asset_id, raw, code);
+          notify(`Đã mua ${qty} ${s.symbol} · ${usdc(res.cost)}`);
+          form.reset();
+          await Promise.all([sales.reload(), refreshUsdc()]);
+        });
       } catch (err) {
         fail(err);
       }
@@ -146,14 +152,19 @@ function SalePage() {
   if (!isIssuer)
     return (
       <>
-        <PageHeader title="Mua sơ cấp" />
+        <PageHeader title="Mua sơ cấp" subtitle="Mua token trực tiếp từ đơn vị phát hành bằng mUSDC (allowance, không escrow)." />
         {table}
+        {otp.modal}
       </>
     );
 
   return (
     <>
-      <PageHeader title="Bán sơ cấp" />
+      <PageHeader
+        title="Bán sơ cấp"
+        subtitle="Mở đợt bán: nhà đầu tư trả mUSDC, token chuyển thẳng từ ví phát hành."
+        actions={<ExportCsvButton path="/export/sales.csv" filename="sales.csv" onError={(m) => notify(m, "err")} />}
+      />
       <div className="grid items-start gap-5 lg:grid-cols-3">
         {table}
         <Card title="Mở đợt bán">
