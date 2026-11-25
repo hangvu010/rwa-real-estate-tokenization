@@ -1,5 +1,6 @@
 import { EN_SUPPLEMENT_MAP } from "./en_supplement";
 import { EN_OURS_MAP } from "./en_ours";
+import { EN_EIP712_MAP } from "./en_eip712";
 
 export type AppLang = "vi" | "en";
 
@@ -9,7 +10,7 @@ export type AppLang = "vi" | "en";
  * - EN: 100% Tiếng Anh chuẩn.
  * - VI: Việt hóa toàn bộ nhãn giao diện phổ thông, GIỮ NGUYÊN thuật ngữ chuyên ngành Web3/Blockchain
  *   (Token, ERC-20, Smart Contract, On-chain, Off-chain, Whitelist/Whitelisted, KYC, Escrow,
- *    MockUSDC/mUSDC, Faucet, IPFS, CID, Hash, Keccak-256, Freeze/Unfreeze/Frozen, Pause/Unpause,
+ *    MockUSDC/mUSDC, Faucet, IPFS, CID, Hash, SHA-256, EIP-712, Freeze/Unfreeze/Frozen, Pause/Unpause,
  *    Forced Transfer, Primary Sale, Marketplace, Audit Logs, RBAC, DEFAULT_ADMIN_ROLE...).
  */
 export const UI_STRINGS: Record<string, { vi: string; en: string }> = {
@@ -81,7 +82,7 @@ export const UI_STRINGS: Record<string, { vi: string; en: string }> = {
  * - Chỉ Việt hóa các nhãn giao diện phổ thông (navigation, nút bấm thông thường, tiêu đề bảng, bộ lọc, trạng thái chung).
  * - TUYỆT ĐỐI GIỮ NGUYÊN các thuật ngữ chuyên ngành Web3/Blockchain:
  *   Token, Tokenized, ERC-20, Smart Contract, On-chain, Off-chain, Whitelist, Whitelisted, KYC,
- *   Escrow, Primary Sale, Marketplace, MockUSDC, mUSDC, Faucet, IPFS, CID, Hash, Keccak-256,
+ *   Escrow, Primary Sale, Marketplace, MockUSDC, mUSDC, Faucet, IPFS, CID, Hash, SHA-256, EIP-712,
  *   Freeze, Unfreeze, Frozen, Pause, Unpause, Paused, Forced Transfer, Audit Logs, RBAC...
  */
 export const VI_LOCALIZE_UI_MAP: Array<[string, string]> = [
@@ -369,7 +370,7 @@ export const EN_FULL_PHRASE_MAP: Array<[string, string]> = [
   ["Giá bán / cổ phần:", "Price per Share:"],
   ["Tổng vốn huy động:", "Total Capital Raised:"],
   ["Tiến độ phân phối đợt mở bán sơ cấp:", "Primary Sale Distribution Progress:"],
-  ["Quản lý & Kiểm chứng Hồ sơ Pháp lý (`docCID` & `docHash`)", "IPFS Legal Document & Keccak-256 Verification (`docCID` & `docHash`)"],
+  ["Quản lý & Kiểm chứng Hồ sơ Pháp lý (`docCID` & `docHash`)", "IPFS Legal Document & SHA-256 Verification (`docCID` & `docHash`)"],
   ["CẢNH BÁO BẢO MẬT:", "SECURITY WARNING:"],
   ["Mã băm tài liệu pháp lý hiện tại không khớp với bản ghi bất biến", "Current legal document hash does not match the immutable"],
   ["trên hợp đồng", "recorded on contract"],
@@ -389,7 +390,7 @@ export const EN_FULL_PHRASE_MAP: Array<[string, string]> = [
   ["Tải (.docx)", "Download (.docx)"],
   ["Kiểm chứng lại tính toàn vẹn (On-chain Verify)", "Re-verify Integrity (On-chain Verify)"],
   ["Kiểm chứng Hash", "Verify Hash"],
-  ["Kết quả đối chiếu mật mã Keccak-256 trực tiếp:", "Live Keccak-256 Cryptographic Verification Result:"],
+  ["Kết quả đối chiếu mật mã SHA-256 trực tiếp:", "Live SHA-256 Cryptographic Verification Result:"],
   ["Hash lưu trong Database:", "Database Stored Hash:"],
   ["Hash đọc từ Smart Contract:", "Smart Contract `docHash`:"],
   ["Hash băm lại từ tệp IPFS:", "Recomputed IPFS File Hash:"],
@@ -750,7 +751,7 @@ export const EN_FULL_PHRASE_MAP: Array<[string, string]> = [
   ["Tổng định giá ban đầu (`valuation` mUSDC *):", "Initial Valuation (`valuation` mUSDC *):"],
   ["Tổng số cổ phần phát hành (`totalShares` *):", "Total Shares Issued (`totalShares` *):"],
   ["Nhóm 3: Hình ảnh Bất động sản (Ảnh đại diện & Ảnh mô tả)", "Group 3: Property Images (Cover & Gallery)"],
-  ["Nhóm 4: Hồ sơ Pháp lý IPFS (`docCID` & `docHash` Keccak-256)", "Group 4: IPFS Legal Document (`docCID` & Keccak-256 `docHash`)"],
+  ["Nhóm 4: Hồ sơ Pháp lý IPFS (`docCID` & `docHash` SHA-256)", "Group 4: IPFS Legal Document (`docCID` & SHA-256 `docHash`)"],
   ["Loại tài liệu pháp lý:", "Legal Document Type:"],
   ["Giấy chứng nhận QSDĐ & Hồ sơ Pháp lý (Legal Deed)", "Land Use Rights Certificate & Legal Deed"],
   ["Chứng thư Thẩm định giá Độc lập (Valuation Report)", "Independent Valuation Report"],
@@ -759,7 +760,7 @@ export const EN_FULL_PHRASE_MAP: Array<[string, string]> = [
   ["Tên file & Dung lượng:", "File Name & Size:"],
   ["Tự động tạo tệp Word (.docx) & CID nếu chưa chọn file", "Auto-generates Word (.docx) & CID if no file selected"],
   ["Trạng thái Upload IPFS:", "IPFS Upload Status:"],
-  ["Tự động băm Keccak-256 khi đăng ký", "Auto-computes Keccak-256 hash on registration"],
+  ["Tự động băm SHA-256 khi đăng ký", "Auto-computes SHA-256 hash on registration"],
   ["Bước 3: Xem trước Hồ sơ (Preview) & Đăng ký", "Step 3: Preview Dossier & Register"],
   ["Kiểm tra Dữ liệu Biểu mẫu (Validation)", "Form Validation Checklist"],
   ["Tên bất động sản hợp lệ", "Valid property name"],
@@ -771,7 +772,7 @@ export const EN_FULL_PHRASE_MAP: Array<[string, string]> = [
   ["Tổng cổ phần nguyên dương", "Positive integer total shares"],
   ["Danh sách Hồ sơ BĐS & Kích hoạt Token hóa (Bước 6)", "Registered Properties & Tokenization Trigger (Step 6)"],
   ["Quản lý & Kiểm chứng Hồ sơ Pháp lý Bất động sản (`docCID` & `docHash`)", "Property Legal Document Repository & Verification (`docCID` & `docHash`)"],
-  ["Tra cứu, tải xuống và kiểm chứng tính toàn vẹn mật mã Keccak-256 của toàn bộ tài liệu thuộc quyền quản lý của Issuer.", "Browse, preview inline, download (.docx), and verify Keccak-256 integrity across all Issuer legal documents."],
+  ["Tra cứu, tải xuống và kiểm chứng tính toàn vẹn mật mã SHA-256 của toàn bộ tài liệu thuộc quyền quản lý của Issuer.", "Browse, preview inline, download (.docx), and verify SHA-256 integrity across all Issuer legal documents."],
   ["Lọc theo tài sản: Tất cả", "Filter by Property: All"],
   ["TÀI LIỆU & TÀI SẢN", "DOCUMENT & PROPERTY"],
   ["PHIÊN BẢN", "VERSION"],
@@ -820,4 +821,9 @@ export const EN_FULL_PHRASE_MAP: Array<[string, string]> = [
 export const VI_PURE_MAP: Array<[string, string]> = [];
 export const TEAMMATE_VI_MAP = VI_LOCALIZE_UI_MAP;
 // Our own strings first, then the teammate maps (rules are applied longest phrase first anyway).
-export const EN_PHRASE_MAP: Array<[string, string]> = [...EN_OURS_MAP, ...EN_FULL_PHRASE_MAP, ...EN_SUPPLEMENT_MAP];
+export const EN_PHRASE_MAP: Array<[string, string]> = [
+  ...EN_EIP712_MAP,
+  ...EN_OURS_MAP,
+  ...EN_FULL_PHRASE_MAP,
+  ...EN_SUPPLEMENT_MAP,
+];
