@@ -105,7 +105,7 @@ export function IssuerHome() {
             <Card
               title={
                 <span className="inline-flex items-center gap-2">
-                  <FileClock className="h-4 w-4 text-amber-600" strokeWidth={1.75} /> Bản nháp
+                  <FileClock className="h-4 w-4 text-[#B8844A]" strokeWidth={1.75} /> Bản nháp
                 </span>
               }
               flush

@@ -225,7 +225,7 @@ function AssetPage() {
           ← Quay lại
         </Link>
         <div className="mt-1 flex flex-wrap items-center gap-3">
-          <h1 className="text-lg font-semibold tracking-tight text-slate-900">{asset.title}</h1>
+          <h1 className="text-xl font-bold tracking-tight text-[#141413]">{asset.title}</h1>
           <Badge>{SUBTYPE_LABEL[asset.subtype] ?? asset.subtype}</Badge>
           {isDraft ? (
             <StatusBadge variant="warning" dot>
@@ -249,7 +249,7 @@ function AssetPage() {
       )}
 
       {isDraft && isOwner && (
-        <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-[13px] text-amber-900">
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#B8844A]/35 bg-[#F8EFE2] px-4 py-3 text-[13px] text-[#8F622C]">
           <span>
             Bản nháp chưa có token. Hoàn thiện hồ sơ rồi token hóa (tạo AssetToken qua AssetFactory) hoặc xóa nếu không dùng.
           </span>
@@ -306,7 +306,7 @@ function AssetPage() {
             <Card
               title={
                 <span className="inline-flex items-center gap-2">
-                  <TrendingUp className="h-4 w-4 text-blue-600" strokeWidth={1.75} /> Định giá on-chain
+                  <TrendingUp className="h-4 w-4 text-[#B8844A]" strokeWidth={1.75} /> Định giá on-chain
                 </span>
               }
             >

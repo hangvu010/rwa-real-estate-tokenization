@@ -300,3 +300,11 @@ git push -u origin main
 ```
 
 Nếu agent cloud chưa inject được `CURSOR_AUTH_TOKEN`, tạo repo trên https://cursor.com/codebase (New → Private) rồi push như trên.
+
+---
+
+## Ảnh minh họa trang chủ (`/`)
+
+Trang giới thiệu (`/`) lưu sẵn ảnh cục bộ trong `frontend/public/landing/` để chạy demo hoàn toàn offline:
+- `frontend/public/landing/hero-villa.jpg`: Unsplash (`photo-1600585154340-be6161a56a0c`)
+- `frontend/public/landing/manifesto-interior.jpg`: Unsplash (`photo-1513694203232-719a280e022f`)

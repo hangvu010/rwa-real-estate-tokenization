@@ -188,7 +188,7 @@ function IssuerDividends() {
         <Card
           title={
             <span className="inline-flex items-center gap-2">
-              <Coins className="h-4 w-4 text-emerald-600" strokeWidth={1.75} /> Đợt chia mới
+              <Coins className="h-4 w-4 text-[#1E6B52]" strokeWidth={1.75} /> Đợt chia mới
             </span>
           }
         >

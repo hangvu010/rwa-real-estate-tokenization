@@ -24,13 +24,13 @@ export function pingNotifications() {
 
 export function notificationIcon(cat: string) {
   if (cat === "trade" || cat === "transfer")
-    return <ArrowLeftRight className="h-4 w-4 shrink-0 text-emerald-600" strokeWidth={1.75} />;
+    return <ArrowLeftRight className="h-4 w-4 shrink-0 text-[#1E6B52]" strokeWidth={1.75} />;
   if (cat === "kyc" || cat === "compliance")
-    return <ShieldCheck className="h-4 w-4 shrink-0 text-blue-600" strokeWidth={1.75} />;
-  if (cat === "freeze") return <AlertTriangle className="h-4 w-4 shrink-0 text-rose-600" strokeWidth={1.75} />;
-  if (cat === "dividend") return <Coins className="h-4 w-4 shrink-0 text-emerald-600" strokeWidth={1.75} />;
-  if (cat === "valuation") return <TrendingUp className="h-4 w-4 shrink-0 text-blue-600" strokeWidth={1.75} />;
-  return <Info className="h-4 w-4 shrink-0 text-slate-500" strokeWidth={1.75} />;
+    return <ShieldCheck className="h-4 w-4 shrink-0 text-[#1B2A24]" strokeWidth={1.75} />;
+  if (cat === "freeze") return <AlertTriangle className="h-4 w-4 shrink-0 text-[#A63A3A]" strokeWidth={1.75} />;
+  if (cat === "dividend") return <Coins className="h-4 w-4 shrink-0 text-[#B8844A]" strokeWidth={1.75} />;
+  if (cat === "valuation") return <TrendingUp className="h-4 w-4 shrink-0 text-[#B8844A]" strokeWidth={1.75} />;
+  return <Info className="h-4 w-4 shrink-0 text-[#141413]/50" strokeWidth={1.75} />;
 }
 
 export function formatNotifTime(iso: string | null | undefined, lang: string) {
@@ -40,7 +40,7 @@ export function formatNotifTime(iso: string | null | undefined, lang: string) {
   return isNaN(d.getTime()) ? iso : d.toLocaleString(lang === "en" ? "en-US" : "vi-VN");
 }
 
-/** Bell with unread count; ported from the teammate portal, wired to our /notifications API. */
+/** Bell with unread count; wired to our /notifications API. */
 export function NotificationBell() {
   const { lang, t } = useLanguage();
   const [open, setOpen] = useState(false);
@@ -118,27 +118,27 @@ export function NotificationBell() {
         }}
         title={t("notif.title")}
         aria-label={t("notif.title")}
-        className="relative inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 shadow-xs transition-colors hover:bg-slate-50"
+        className="relative inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[#1B2A24]/15 bg-white text-[#141413] shadow-xs transition-colors hover:border-[#B8844A]/60 hover:bg-[#FAF8F4] cursor-pointer"
       >
         <Bell className="h-4 w-4" strokeWidth={1.75} />
         {unread > 0 && (
-          <span className="absolute -top-1.5 -right-1.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-semibold text-white tabular-nums shadow-xs">
+          <span className="absolute -top-1.5 -right-1.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-[#A63A3A] px-1 text-[10px] font-semibold text-[#F4F1EA] tabular-nums shadow-xs">
             {unread > 99 ? "99+" : unread}
           </span>
         )}
       </button>
 
       {open && (
-        <div className="absolute right-0 z-50 mt-2 w-80 overflow-hidden rounded-xl border border-slate-200/80 bg-white shadow-lg sm:w-96">
-          <div className="flex items-center justify-between border-b border-slate-200/80 bg-slate-50/80 px-4 py-3">
-            <div className="text-xs font-semibold text-slate-900 tabular-nums">
+        <div className="absolute right-0 z-50 mt-2 w-80 overflow-hidden rounded-2xl border border-[#1B2A24]/15 bg-white shadow-[0_20px_50px_-18px_rgba(20,20,19,0.28)] sm:w-96">
+          <div className="flex items-center justify-between border-b border-[#1B2A24]/10 bg-[#F4F1EA]/90 px-4 py-3">
+            <div className="text-xs font-semibold text-[#141413] tabular-nums">
               {t("notif.header")} ({unread} {t("notif.unread")})
             </div>
             {unread > 0 && (
               <button
                 type="button"
                 onClick={markAllRead}
-                className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 transition-colors hover:text-blue-700"
+                className="inline-flex items-center gap-1 text-xs font-semibold text-[#B8844A] transition-colors hover:text-[#1B2A24]"
               >
                 <CheckCheck className="h-3.5 w-3.5" strokeWidth={1.75} />
                 <span>{t("notif.markAll")}</span>
@@ -146,28 +146,28 @@ export function NotificationBell() {
             )}
           </div>
 
-          <div className="max-h-80 divide-y divide-slate-100 overflow-y-auto">
+          <div className="max-h-80 divide-y divide-[#1B2A24]/8 overflow-y-auto">
             {items.length === 0 ? (
-              <div className="px-4 py-8 text-center text-xs text-slate-500">{t("notif.empty")}</div>
+              <div className="px-4 py-8 text-center text-xs text-[#141413]/55">{t("notif.empty")}</div>
             ) : (
               items.map((item) => (
                 <div
                   key={item.id}
                   onClick={() => !item.is_read && markRead(item.id)}
-                  className={`cursor-pointer px-4 py-3 text-xs transition-colors hover:bg-slate-50/80 ${
-                    !item.is_read ? "bg-blue-50/40" : "bg-white"
+                  className={`cursor-pointer px-4 py-3 text-xs transition-colors hover:bg-[#F4F1EA]/70 ${
+                    !item.is_read ? "bg-[#F8EFE2]/55" : "bg-white"
                   }`}
                 >
                   <div className="flex items-start gap-2.5">
                     <div className="mt-0.5">{notificationIcon(item.category)}</div>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-2">
-                        <p className={`text-slate-900 ${!item.is_read ? "font-semibold" : "font-medium"}`}>{item.title}</p>
-                        {!item.is_read && <span className="h-2 w-2 shrink-0 rounded-full bg-blue-600" />}
+                        <p className={`text-[#141413] ${!item.is_read ? "font-semibold" : "font-medium"}`}>{item.title}</p>
+                        {!item.is_read && <span className="h-2 w-2 shrink-0 rounded-full bg-[#B8844A]" />}
                       </div>
-                      <p className="mt-0.5 leading-relaxed text-slate-500">{item.message}</p>
+                      <p className="mt-0.5 leading-relaxed text-[#141413]/65">{item.message}</p>
                       <div className="mt-1.5 flex items-center justify-between gap-2">
-                        <span className="text-[11px] text-slate-400 tabular-nums">
+                        <span className="text-[11px] text-[#141413]/45 tabular-nums">
                           {formatNotifTime(item.created_at, lang)}
                         </span>
                         {item.tx_hash && (
@@ -179,10 +179,10 @@ export function NotificationBell() {
                               void copyTx(item.id, item.tx_hash!);
                             }}
                             title={item.tx_hash}
-                            className="inline-flex items-center gap-1 font-mono text-[11px] text-blue-600 hover:text-blue-700"
+                            className="inline-flex items-center gap-1 font-mono text-[11px] text-[#B8844A] hover:text-[#1B2A24]"
                           >
                             {copiedId === item.id ? (
-                              <Check className="h-3 w-3 text-emerald-600" strokeWidth={1.75} />
+                              <Check className="h-3 w-3 text-[#1E6B52]" strokeWidth={1.75} />
                             ) : (
                               <Copy className="h-3 w-3" strokeWidth={1.75} />
                             )}
@@ -199,7 +199,7 @@ export function NotificationBell() {
           <Link
             href="/dashboard/notifications"
             onClick={() => setOpen(false)}
-            className="block border-t border-slate-200/80 px-4 py-2.5 text-center text-xs font-medium text-blue-600 hover:bg-slate-50"
+            className="block border-t border-[#1B2A24]/10 bg-[#FAF8F4] px-4 py-2.5 text-center text-xs font-semibold text-[#1B2A24] hover:bg-[#EAE5DA]/60"
           >
             Xem tất cả thông báo
           </Link>
