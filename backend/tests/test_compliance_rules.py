@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 from app.main import app
 from app.services.auth import get_current_user
 from app.services.chain import REVERT_SELECTORS, friendly_revert, revert_detail
+from doc_signing_helpers import ack_and_buy, sign_deed
 
 TOKEN = 10**18
 USDC = 10**6
@@ -121,6 +122,7 @@ class LiveComplianceRules(unittest.TestCase):
             "POST", f"/assets/{cls.asset_id}/mint", {"to": issuer_addr, "amount": str(1000 * TOKEN)}, cls.t["issuer"]
         )
         assert status == 200, body
+        sign_deed(_call, cls.asset_id, cls.t["issuer"], cls.t["compliance"])
         status, body = _call(
             "POST",
             "/sales",
@@ -155,18 +157,18 @@ class LiveComplianceRules(unittest.TestCase):
         self.assertFalse(by_name["investorA"]["foreign"])
 
     def test_2_foreign_cap_blocks_primary_buy(self):
-        status, body = _call("POST", f"/sales/{self.asset_id}/buy", {"amount": str(101 * TOKEN)}, self.t["investorB"])
+        status, body = ack_and_buy(_call, self.asset_id, {"amount": str(101 * TOKEN)}, self.t["investorB"])
         self.assertEqual(status, 400, body)
         self.assertIn(SEL_CAP, body["detail"])
         self.assertIn("nước ngoài", body["detail"])
-        status, body = _call("POST", f"/sales/{self.asset_id}/buy", {"amount": str(100 * TOKEN)}, self.t["investorB"])
+        status, body = ack_and_buy(_call, self.asset_id, {"amount": str(100 * TOKEN)}, self.t["investorB"])
         self.assertEqual(status, 200, body)
         _, rules = _call("GET", f"/rules/{self.asset_id}", token=self.t["investorB"])
         self.assertEqual(rules["foreign_held"], str(100 * TOKEN))
         self.assertEqual(rules["foreign_share_bps"], 1000)
 
     def test_3_lockup_blocks_resale(self):
-        status, body = _call("POST", f"/sales/{self.asset_id}/buy", {"amount": str(10 * TOKEN)}, self.t["investorA"])
+        status, body = ack_and_buy(_call, self.asset_id, {"amount": str(10 * TOKEN)}, self.t["investorA"])
         self.assertEqual(status, 200, body)
         status, detail = _call("GET", f"/assets/{self.asset_id}", token=self.t["investorA"])
         self.assertEqual(status, 200, detail)
@@ -199,7 +201,7 @@ class LiveComplianceRules(unittest.TestCase):
             self.t["compliance"],
         )
         self.assertEqual(status, 200, body)
-        status, body = _call("POST", f"/sales/{self.asset_id}/buy", {"amount": str(TOKEN)}, self.t["investorA"])
+        status, body = ack_and_buy(_call, self.asset_id, {"amount": str(TOKEN)}, self.t["investorA"])
         self.assertEqual(status, 200, body)  # existing holder may still buy
 
     def test_5_nationality_change_resyncs(self):

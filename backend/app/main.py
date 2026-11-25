@@ -17,6 +17,7 @@ from app.api import (
     payments,
     rules,
     sales,
+    signatures,
     system,
     usdc,
 )
@@ -68,6 +69,7 @@ app.include_router(dividends.router)
 app.include_router(payments.router)
 app.include_router(system.router)
 app.include_router(export.router)
+app.include_router(signatures.router)
 
 
 @app.exception_handler(ChainError)

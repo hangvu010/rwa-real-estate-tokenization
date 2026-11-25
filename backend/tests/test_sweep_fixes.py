@@ -19,6 +19,7 @@ from app.api.units import fmt_tokens, fmt_usdc, parse_positive_int
 from app.main import app
 from app.services.auth import get_current_user
 from app.services.chain import REVERT_SELECTORS
+from doc_signing_helpers import sign_deed
 from test_compliance_rules import API, TOKEN, USDC, _call
 
 SEL_SALE_OPEN = "0x96ebe029"
@@ -126,6 +127,7 @@ class LiveSweepFixes(unittest.TestCase):
             cls.t["issuer"],
         )
         assert status == 200, body
+        sign_deed(_call, cls.asset_id, cls.t["issuer"], comp)
         for name in ("investorA", "investorB"):
             _call("POST", "/usdc/faucet", {"amount": str(5000 * USDC)}, cls.t[name])
 

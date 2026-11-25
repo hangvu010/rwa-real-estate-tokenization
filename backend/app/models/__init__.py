@@ -3,6 +3,7 @@ from app.models.db import (
     Base,
     DividendDistribution,
     DividendPayout,
+    DocumentSignature,
     EmailLog,
     KycApplication,
     Notification,
@@ -22,6 +23,7 @@ __all__ = [
     "Notification",
     "DividendDistribution",
     "DividendPayout",
+    "DocumentSignature",
     "EmailLog",
     "PaymentOtp",
 ]
