@@ -8,6 +8,8 @@ from web3 import Web3
 from app.models.db import KycApplication, RealEstate, User, get_db
 from app.services.auth import get_current_user, require_role
 from app.services.chain import asset_token, contract, send_role_tx
+from app.services.crypto import decrypt_pii, encrypt_pii, mask_tail
+from app.services.notify import notify, notify_role
 
 router = APIRouter(prefix="/kyc", tags=["kyc"])
 
@@ -41,13 +43,17 @@ def submit_kyc(
     app = KycApplication(
         user_id=user.id,
         full_name=body.full_name,
-        id_number=body.id_number,
+        # CCCD stays off-chain and is stored encrypted (AES-256-GCM); only the tail is shown.
+        id_number=mask_tail(body.id_number),
+        id_number_enc=encrypt_pii(body.id_number.strip()),
         note=body.note,
         status="pending",
     )
     db.add(app)
     db.commit()
     db.refresh(app)
+    notify_role(db, "compliance", "kyc", "Hồ sơ KYC mới chờ duyệt",
+                f"{user.display_name} ({user.username}) vừa nộp hồ sơ KYC.", link="/dashboard")
     return {"id": app.id, "status": app.status}
 
 
@@ -67,6 +73,7 @@ def list_pending(
                 "id": r.id,
                 "full_name": r.full_name,
                 "id_number": r.id_number,
+                "id_encrypted": bool(r.id_number_enc),
                 "note": r.note,
                 "status": r.status,
                 "user": {"id": u.id, "username": u.username, "address": u.address} if u else None,
@@ -77,6 +84,39 @@ def list_pending(
             }
         )
     return out
+
+
+@router.get("/{kyc_id}/identity")
+def reveal_identity(
+    kyc_id: int,
+    reviewer: User = Depends(require_role("compliance")),
+    db: Session = Depends(get_db),
+):
+    """Decrypt the CCCD of one application for review. Every reveal is written to the audit log."""
+    from app.models.db import AuditSign
+
+    app = db.get(KycApplication, kyc_id)
+    if not app:
+        raise HTTPException(status_code=404, detail="Không tìm thấy hồ sơ KYC")
+    if app.id_number_enc:
+        try:
+            number = decrypt_pii(app.id_number_enc)
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(status_code=500, detail="Không giải mã được CCCD (sai PII_ENC_KEY?)") from exc
+    else:
+        number = app.id_number  # legacy row from before encryption
+    db.add(
+        AuditSign(
+            user_id=reviewer.id,
+            role_label=reviewer.role_label,
+            action="revealCccd",
+            contract="off-chain",
+            tx_hash="",
+            payload=f"kyc_id={app.id} user_id={app.user_id}",
+        )
+    )
+    db.commit()
+    return {"id": app.id, "full_name": app.full_name, "id_number": number, "encrypted": bool(app.id_number_enc)}
 
 
 @router.get("/mine")
@@ -356,6 +396,8 @@ def approve_kyc(
     app.reviewer_id = reviewer.id
     app.tx_hash = tx_hash
     db.commit()
+    notify(db, applicant.id, "kyc", "Hồ sơ KYC đã được duyệt",
+           "Ví của bạn đã vào whitelist on-chain, bạn có thể mua và nhận token.", tx_hash=tx_hash, link="/dashboard")
     return {"id": app.id, "status": app.status, "tx_hash": tx_hash, "address": addr, "foreign": _on_chain_foreign(addr)}
 
 
@@ -374,6 +416,8 @@ def reject_kyc(
     app.reviewed_at = datetime.utcnow()
     app.reviewer_id = reviewer.id
     db.commit()
+    notify(db, app.user_id, "kyc", "Hồ sơ KYC bị từ chối",
+           "Bộ phận tuân thủ đã từ chối hồ sơ. Hãy kiểm tra thông tin và nộp lại.", link="/dashboard")
     return {"id": app.id, "status": app.status}
 
 
@@ -412,6 +456,8 @@ def unwhitelist_lab_wallet(
         )
     )
     db.commit()
+    notify(db, target.id, "kyc", "Ví đã bị gỡ khỏi whitelist",
+           "Bộ phận tuân thủ đã gỡ ví của bạn khỏi whitelist; bạn tạm thời không giao dịch được.", tx_hash=tx_hash)
     return {"user_id": target.id, "address": addr, "verified": False, "tx_hash": tx_hash}
 
 
@@ -474,4 +520,10 @@ def set_frozen(
         fn=token.functions.setFrozen(addr, body.frozen),
         db=db,
     )
+    if body.frozen:
+        notify(db, target.id, "freeze", f"Ví bị đóng băng với {row.symbol}",
+               f"Bộ phận tuân thủ đã đóng băng ví của bạn với tài sản «{row.title}».", tx_hash=tx_hash)
+    else:
+        notify(db, target.id, "freeze", f"Ví được mở băng với {row.symbol}",
+               f"Ví của bạn đã giao dịch lại được với tài sản «{row.title}».", tx_hash=tx_hash)
     return {"asset_id": row.id, "user_id": target.id, "address": addr, "frozen": body.frozen, "tx_hash": tx_hash}

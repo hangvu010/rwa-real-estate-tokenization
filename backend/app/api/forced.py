@@ -19,6 +19,7 @@ from app.api.units import fmt_tokens, parse_positive_int
 from app.models.db import AuditSign, User, get_db
 from app.services.auth import require_role
 from app.services.chain import asset_token, send_role_tx
+from app.services.notify import notify
 
 router = APIRouter(prefix="/compliance", tags=["compliance"])
 
@@ -95,6 +96,11 @@ def forced_transfer(
         db=db,
         note=note,
     )
+    moved = fmt_tokens(amount, row.symbol or "")
+    notify(db, src.id, "freeze", f"Chuyển giao cưỡng chế {row.symbol}",
+           f"Bộ phận tuân thủ đã chuyển {moved} khỏi ví của bạn. Lý do: {reason}", tx_hash=tx_hash)
+    notify(db, dst.id, "freeze", f"Nhận chuyển giao cưỡng chế {row.symbol}",
+           f"Ví của bạn nhận {moved} theo quyết định của bộ phận tuân thủ. Lý do: {reason}", tx_hash=tx_hash)
     return {
         "asset_id": row.id,
         "from": src_addr,

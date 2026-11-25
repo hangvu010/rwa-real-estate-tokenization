@@ -19,6 +19,14 @@ class User(Base):
     role_label: Mapped[str] = mapped_column(String(32))  # admin|issuer|compliance|investor
     address: Mapped[str] = mapped_column(String(42), unique=True)
     password: Mapped[str] = mapped_column(String(128), default="lab")  # lab plaintext ok week1
+    # Self-registered accounts (lab wallets #5..#9): salted PBKDF2 hash instead of the plaintext
+    # lab password, an email for payment OTP / receipts, and the CCCD encrypted with AES-256-GCM.
+    password_hash: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    email: Mapped[str | None] = mapped_column(String(255), nullable=True, unique=True, index=True)
+    full_name: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    cccd_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
+    cccd_last4: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    self_registered: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
     sessions: Mapped[list["Session"]] = relationship(back_populates="user")
@@ -44,7 +52,10 @@ class KycApplication(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     full_name: Mapped[str] = mapped_column(String(256))
+    # Masked for display (••••••••1234). The full number is only in id_number_enc (AES-256-GCM);
+    # rows from before migration 0003 still hold the plain number here.
     id_number: Mapped[str] = mapped_column(String(64))
+    id_number_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
     note: Mapped[str] = mapped_column(Text, default="")
     status: Mapped[str] = mapped_column(String(32), default="pending")  # pending|approved|rejected
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
@@ -72,6 +83,10 @@ class RealEstate(Base):
     symbol: Mapped[str] = mapped_column(String(16))
     issuer_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     create_tx_hash: Mapped[str | None] = mapped_column(String(66), nullable=True)
+    # draft (off-chain only, may be deleted) | tokenized (AssetToken deployed)
+    status: Mapped[str] = mapped_column(String(32), default="tokenized")
+    # Cache of AssetToken.valuation (raw mUSDC, 6 decimals); "" = not valued. The chain is the source.
+    valuation: Mapped[str] = mapped_column(String(80), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
@@ -130,6 +145,87 @@ class AuditSign(Base):
     contract: Mapped[str] = mapped_column(String(64))
     tx_hash: Mapped[str] = mapped_column(String(66))
     payload: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class Notification(Base):
+    __tablename__ = "notifications"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    category: Mapped[str] = mapped_column(String(32), default="system")  # kyc|freeze|trade|dividend|asset|system
+    title: Mapped[str] = mapped_column(String(160))
+    message: Mapped[str] = mapped_column(Text, default="")
+    tx_hash: Mapped[str | None] = mapped_column(String(66), nullable=True)
+    link: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    is_read: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class DividendDistribution(Base):
+    __tablename__ = "dividend_distributions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    real_estate_id: Mapped[int] = mapped_column(ForeignKey("real_estates.id"), index=True)
+    token_address: Mapped[str] = mapped_column(String(42))
+    period_label: Mapped[str] = mapped_column(String(120))
+    notes: Mapped[str] = mapped_column(Text, default="")
+    total_amount: Mapped[str] = mapped_column(String(80))  # raw mUSDC requested
+    distributed_amount: Mapped[str] = mapped_column(String(80), default="0")  # sum of payouts (floor)
+    snapshot_block: Mapped[int] = mapped_column(Integer)
+    eligible_supply: Mapped[str] = mapped_column(String(80))  # raw token units held by paid holders
+    recipients_count: Mapped[int] = mapped_column(Integer, default=0)
+    excluded_json: Mapped[str] = mapped_column(Text, default="[]")
+    status: Mapped[str] = mapped_column(String(20), default="pending")  # pending|done|partial
+    distributed_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class DividendPayout(Base):
+    __tablename__ = "dividend_payouts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    distribution_id: Mapped[int] = mapped_column(ForeignKey("dividend_distributions.id"), index=True)
+    investor_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    investor_address: Mapped[str] = mapped_column(String(42), index=True)
+    balance: Mapped[str] = mapped_column(String(80))  # raw token units at the snapshot block
+    share_bps: Mapped[int] = mapped_column(Integer, default=0)  # share of eligible supply, 1/10000
+    amount: Mapped[str] = mapped_column(String(80))  # raw mUSDC
+    tx_hash: Mapped[str | None] = mapped_column(String(66), nullable=True)
+    status: Mapped[str] = mapped_column(String(20), default="pending")  # pending|paid|failed
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class EmailLog(Base):
+    __tablename__ = "email_logs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    recipient: Mapped[str] = mapped_column(String(255))
+    kind: Mapped[str] = mapped_column(String(32))  # otp|receipt
+    subject: Mapped[str] = mapped_column(String(255))
+    tx_hash: Mapped[str | None] = mapped_column(String(66), nullable=True)
+    delivery: Mapped[str] = mapped_column(String(16))  # smtp|lab
+    status: Mapped[str] = mapped_column(String(16), default="sent")  # sent|failed
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class PaymentOtp(Base):
+    __tablename__ = "payment_otps"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    public_id: Mapped[str] = mapped_column(String(36), unique=True, index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    tx_type: Mapped[str] = mapped_column(String(20))  # PRIMARY_BUY|MARKET_BUY
+    target_id: Mapped[int] = mapped_column(Integer)  # asset id (primary) or listing chain id (market)
+    amount: Mapped[str] = mapped_column(String(80))
+    code_hash: Mapped[str] = mapped_column(String(64))  # sha256(salt + code); never the code itself
+    salt: Mapped[str] = mapped_column(String(32))
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(16), default="pending")  # pending|used|expired|locked
+    expires_at: Mapped[datetime] = mapped_column(DateTime)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
