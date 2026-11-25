@@ -239,8 +239,9 @@ export function AppShell({ allow, children }: { allow?: Role[]; children: ReactN
         <aside
           className={`${
             collapsed ? "w-[68px]" : "w-[260px]"
-          } sticky top-0 flex h-screen shrink-0 flex-col border-r border-slate-800 bg-slate-900 text-slate-400 transition-all duration-200 select-none`}
+          } shrink-0 border-r border-slate-800 bg-slate-900 text-slate-400 transition-all duration-200 select-none`}
         >
+          <div className="sticky top-0 flex h-screen flex-col">
           <div className="flex items-center justify-between gap-2 border-b border-slate-800 bg-slate-950/40 px-3.5 py-3.5">
             <Link href="/dashboard" className="flex items-center gap-2.5 overflow-hidden">
               <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-xs font-bold text-white shadow-xs">
@@ -321,6 +322,7 @@ export function AppShell({ allow, children }: { allow?: Role[]; children: ReactN
               <span className={`h-2 w-2 shrink-0 rounded-full ${config ? "animate-pulse bg-emerald-400" : "bg-slate-500"}`} />
               {!collapsed && <span className="truncate">{networkLabel}</span>}
             </div>
+          </div>
           </div>
         </aside>
 

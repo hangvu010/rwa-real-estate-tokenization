@@ -51,6 +51,20 @@ export function SyncHealthBadge({ compact = false, role }: { compact?: boolean; 
     );
   }
 
+  if (report.status === "DRIFT_DETECTED" && !report.drifts.some((d) => d.fixable)) {
+    // Only report-only drifts (e.g. KYC vs whitelist): reconcile cannot fix them, a person must.
+    return (
+      <Link
+        href="/dashboard/sync"
+        title={`${report.drift_count} sai lệch cần người xử lý`}
+        className="flex w-full items-center gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/15 px-2.5 py-1.5 text-[11px] font-medium text-amber-300 transition-colors hover:bg-amber-500/25"
+      >
+        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400" />
+        {!compact && <span className="truncate">Cần xem ({report.drift_count})</span>}
+      </Link>
+    );
+  }
+
   if (report.status === "DRIFT_DETECTED") {
     return (
       <button

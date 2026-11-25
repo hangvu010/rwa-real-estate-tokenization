@@ -18,7 +18,7 @@ const DRIFT_LABEL: Record<string, string> = {
   sale_cache_mismatch: "Cache đợt bán lệch",
   listing_cache_mismatch: "Cache lệnh thị trường lệch",
   kyc_not_whitelisted: "KYC duyệt nhưng chưa whitelist",
-  whitelisted_without_kyc: "Whitelist nhưng không có KYC",
+  whitelisted_without_kyc: "Whitelist nhưng KYC không còn hiệu lực",
 };
 
 function show(v: unknown): string {
