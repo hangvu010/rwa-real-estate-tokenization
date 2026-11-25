@@ -36,7 +36,7 @@ function MintPage() {
 
   return (
     <>
-      <PageHeader title="Mint token" />
+      <PageHeader title="Mint token" subtitle="Phát hành thêm token về ví đơn vị phát hành (chỉ ISSUER_ROLE)." />
       <div className="grid items-start gap-5 lg:grid-cols-3">
         <Card title="Phát hành thêm" className="lg:col-span-1">
           <form className="grid gap-3" onSubmit={onMint}>

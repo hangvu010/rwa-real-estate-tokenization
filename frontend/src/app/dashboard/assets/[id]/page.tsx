@@ -21,6 +21,15 @@ import {
   verifyLabel,
 } from "@/lib/format";
 import { useBusy, useData } from "@/lib/useData";
+import { useRouter } from "next/navigation";
+import { Eye, FilePlus2, TrendingUp } from "lucide-react";
+import { DocxViewerModal } from "@/components/ui/DocxViewerModal";
+import { usePaymentOtp } from "@/components/ui/PaymentOtpModal";
+import { StatusBadge } from "@/components/ui/StatusBadge";
+import { ExportCsvButton } from "@/components/ui/ExportCsvButton";
+
+const isDocx = (filename: string, contentType: string) =>
+  filename.toLowerCase().endsWith(".docx") || contentType.includes("wordprocessingml");
 
 function tone(status: string | undefined) {
   return status === "verified" ? "ok" : status === "mismatch" ? "bad" : "warn";
@@ -38,18 +47,28 @@ function AssetPage() {
   const { user } = useAuth();
   const { role, notify, fail, refreshUsdc } = useShell();
   const { busy, run } = useBusy();
+  const otp = usePaymentOtp();
+  const router = useRouter();
   const isIssuer = role === "issuer";
+  const [viewing, setViewing] = useState<{ cid: string; filename: string } | null>(null);
 
   const [loadError, setLoadError] = useState<string | null>(null);
   const detail = useData(async () => {
     if (!Number.isInteger(assetId) || assetId <= 0) throw new Error("Mã tài sản không hợp lệ");
-    const [asset, sales, bal] = await Promise.all([
-      api.assetDetail(assetId),
-      api.listSales(),
-      user ? api.balance(assetId, user.address).catch(() => null) : Promise.resolve(null),
+    const asset = await api.assetDetail(assetId);
+    const tokenized = asset.status !== "draft";
+    const [sales, bal, valuations] = await Promise.all([
+      tokenized ? api.listSales() : Promise.resolve([]),
+      user && tokenized ? api.balance(assetId, user.address).catch(() => null) : Promise.resolve(null),
+      tokenized ? api.valuations(assetId).catch(() => []) : Promise.resolve([]),
     ]);
     setLoadError(null);
-    return { asset, sale: sales.find((s) => s.asset_id === assetId) ?? null, balance: bal?.balance ?? "0" };
+    return {
+      asset,
+      sale: sales.find((s) => s.asset_id === assetId) ?? null,
+      balance: bal?.balance ?? "0",
+      valuations,
+    };
   }, (err) => setLoadError(friendlyError(err)));
 
   const d = detail.data;
@@ -101,15 +120,70 @@ function AssetPage() {
     const qty = String(new FormData(form).get("amount") || "");
     void run("buy", async () => {
       try {
-        const res = await api.buySale(assetId, toRaw(qty, TOKEN_DECIMALS));
-        notify(`Đã mua ${qty} ${asset?.symbol ?? ""} · ${usdc(res.cost)}`);
-        form.reset();
-        await Promise.all([detail.reload(), refreshUsdc()]);
+        const raw = toRaw(qty, TOKEN_DECIMALS);
+        await otp.guard({ tx_type: "PRIMARY_BUY", target_id: assetId, amount: raw }, async (code) => {
+          const res = await api.buySale(assetId, raw, code);
+          notify(`Đã mua ${qty} ${asset?.symbol ?? ""} · ${usdc(res.cost)}`);
+          form.reset();
+          await Promise.all([detail.reload(), refreshUsdc()]);
+        });
       } catch (err) {
         fail(err);
       }
     });
   }
+
+  function onValuation(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const value = String(new FormData(form).get("valuation") || "");
+    void run("valuation", async () => {
+      try {
+        const res = await api.updateValuation(assetId, toRaw(value, USDC_DECIMALS));
+        notify(`Đã cập nhật định giá on-chain: ${usdc(res.valuation)}`);
+        form.reset();
+        await detail.reload();
+      } catch (err) {
+        fail(err);
+      }
+    });
+  }
+
+  const generateDeed = () =>
+    run("deed", async () => {
+      try {
+        const res = await api.generateDeed(assetId);
+        notify(res.tx_hash ? "Đã lập hồ sơ .docx và cập nhật metadata on-chain" : "Đã lập hồ sơ .docx (bản nháp)");
+        await detail.reload();
+        setViewing({ cid: res.document.cid, filename: res.document.filename });
+      } catch (err) {
+        fail(err);
+      }
+    });
+
+  const tokenize = () =>
+    run("tokenize", async () => {
+      try {
+        const res = await api.tokenizeDraft(assetId);
+        notify(`Đã token hóa ${res.symbol}`);
+        await detail.reload();
+      } catch (err) {
+        fail(err);
+      }
+    });
+
+  const removeDraft = () => {
+    if (!window.confirm("Xóa bản nháp này? Thao tác chỉ xóa dữ liệu off-chain và được ghi nhật ký kiểm toán.")) return;
+    void run("delete", async () => {
+      try {
+        await api.deleteDraft(assetId);
+        notify("Đã xóa bản nháp");
+        router.push("/dashboard");
+      } catch (err) {
+        fail(err);
+      }
+    });
+  };
 
   const download = (cid: string, filename: string) =>
     run(`dl-${cid}`, async () => {
@@ -136,7 +210,10 @@ function AssetPage() {
     return <Empty>Đang tải…</Empty>;
   }
 
-  const status = asset.verification.status;
+  const isDraft = asset.status === "draft";
+  const isOwner = isIssuer && asset.issuer_id === user?.id;
+  const status = isDraft ? "draft" : (asset.verification?.status ?? "unavailable");
+  const chain = asset.chain;
   const sale = d.sale;
   const rules = asset.rules;
   const locked = rules?.mine && BigInt(rules.mine.locked) > BigInt(0) ? rules.mine : null;
@@ -148,11 +225,44 @@ function AssetPage() {
           ← Quay lại
         </Link>
         <div className="mt-1 flex flex-wrap items-center gap-3">
-          <h1 className="text-xl font-semibold tracking-tight">{asset.title}</h1>
+          <h1 className="text-lg font-semibold tracking-tight text-slate-900">{asset.title}</h1>
           <Badge>{SUBTYPE_LABEL[asset.subtype] ?? asset.subtype}</Badge>
-          <Badge tone={tone(status)}>{verifyLabel(status)}</Badge>
+          {isDraft ? (
+            <StatusBadge variant="warning" dot>
+              Bản nháp (off-chain)
+            </StatusBadge>
+          ) : (
+            <Badge tone={tone(status)}>{verifyLabel(status)}</Badge>
+          )}
         </div>
       </div>
+
+      {!isDraft && isOwner && (
+        <div className="-mt-3 mb-5 flex justify-end">
+          <ExportCsvButton
+            path={`/export/holders/${assetId}.csv`}
+            filename={`holders-${asset.symbol}.csv`}
+            label="Xuất danh sách người nắm giữ"
+            onError={(m) => notify(m, "err")}
+          />
+        </div>
+      )}
+
+      {isDraft && isOwner && (
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-[13px] text-amber-900">
+          <span>
+            Bản nháp chưa có token. Hoàn thiện hồ sơ rồi token hóa (tạo AssetToken qua AssetFactory) hoặc xóa nếu không dùng.
+          </span>
+          <span className="flex gap-2">
+            <button className="btn btn-danger btn-sm" disabled={!!busy} onClick={removeDraft}>
+              {busy === "delete" ? "Đang xóa…" : "Xóa bản nháp"}
+            </button>
+            <button className="btn btn-sm" disabled={!!busy} onClick={() => void tokenize()}>
+              {busy === "tokenize" ? "Đang token hóa…" : "Token hóa"}
+            </button>
+          </span>
+        </div>
+      )}
 
       <div className="grid items-start gap-5 lg:grid-cols-3">
         <div className="space-y-5 lg:col-span-2">
@@ -192,7 +302,87 @@ function AssetPage() {
             </dl>
           </Card>
 
-          <Card title="Hồ sơ pháp lý" flush>
+          {!isDraft && (
+            <Card
+              title={
+                <span className="inline-flex items-center gap-2">
+                  <TrendingUp className="h-4 w-4 text-blue-600" strokeWidth={1.75} /> Định giá on-chain
+                </span>
+              }
+            >
+              <div className="grid gap-4 sm:grid-cols-3">
+                <div>
+                  <div className="label">Định giá toàn tài sản</div>
+                  <div className="text-lg font-semibold tabular-nums">
+                    {chain && chain.valuation !== "0" ? usdc(chain.valuation) : "Chưa định giá"}
+                  </div>
+                  {chain && chain.valuation_updated_at > 0 && (
+                    <div className="text-xs text-[var(--muted)]">Cập nhật {dateTime(chain.valuation_updated_at)}</div>
+                  )}
+                </div>
+                <div>
+                  <div className="label">Giá trị / token</div>
+                  <div className="text-lg font-semibold tabular-nums">
+                    {chain && chain.valuation !== "0" ? usdc(chain.valuation_per_token) : "—"}
+                  </div>
+                </div>
+                <div>
+                  <div className="label">Tổng cung</div>
+                  <div className="text-lg font-semibold tabular-nums">{chain ? tokens(chain.total_supply) : "—"}</div>
+                </div>
+              </div>
+              {d.valuations.length > 0 && (
+                <table className="table mt-4">
+                  <thead>
+                    <tr>
+                      <th>Thời điểm</th>
+                      <th>Cũ</th>
+                      <th>Mới</th>
+                      <th>Block</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {d.valuations.map((v) => (
+                      <tr key={v.tx_hash}>
+                        <td>{dateTime(v.timestamp)}</td>
+                        <td className="tabular-nums text-[var(--muted)]">{v.old_valuation === "0" ? "—" : usdc(v.old_valuation)}</td>
+                        <td className="font-medium tabular-nums">{usdc(v.valuation)}</td>
+                        <td className="mono" title={v.tx_hash}>
+                          #{v.block}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+              {isOwner && (
+                <form className="mt-4 flex flex-wrap items-end gap-2 border-t border-[var(--line)] pt-4" onSubmit={onValuation}>
+                  <Field label="Định giá mới (mUSDC, cả tài sản)" className="min-w-[220px] flex-1">
+                    <input className="input" name="valuation" required inputMode="decimal" placeholder="5000000" />
+                  </Field>
+                  <button className="btn" type="submit" disabled={busy === "valuation"}>
+                    {busy === "valuation" ? "Đang ghi on-chain…" : "Cập nhật định giá"}
+                  </button>
+                  <p className="w-full text-xs text-[var(--muted)]">
+                    Gọi AssetToken.updateValuation (chỉ ISSUER_ROLE), phát sự kiện ValuationUpdated và báo cho người nắm giữ.
+                  </p>
+                </form>
+              )}
+            </Card>
+          )}
+
+          <Card
+            title="Hồ sơ pháp lý"
+            flush
+            actions={
+              isOwner ? (
+                <button className="btn btn-ghost btn-sm" disabled={busy === "deed"} onClick={() => void generateDeed()}>
+                  <FilePlus2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  {busy === "deed" ? "Đang lập…" : "Lập hồ sơ .docx"}
+                </button>
+              ) : undefined
+            }
+          >
             {asset.stored_documents.length === 0 ? (
               <Empty>Chưa có tệp</Empty>
             ) : (
@@ -207,17 +397,29 @@ function AssetPage() {
                 </thead>
                 <tbody>
                   {asset.stored_documents.map((doc) => {
-                    const checked = asset.verification.documents.find((x) => x.cid === doc.cid);
+                    const checked = asset.verification?.documents.find((x) => x.cid === doc.cid);
                     return (
                       <tr key={doc.id}>
                         <td className="font-medium">{doc.filename}</td>
                         <td className="text-[var(--muted)]">{sizeLabel(doc.size_bytes)}</td>
                         <td>
                           <span title={`sha256 ${doc.sha256}`}>
-                            <Badge tone={tone(checked?.status)}>{verifyLabel(checked?.status || "missing")}</Badge>
+                            {isDraft ? (
+                              <Badge>Chưa công bố</Badge>
+                            ) : (
+                              <Badge tone={tone(checked?.status)}>{verifyLabel(checked?.status || "missing")}</Badge>
+                            )}
                           </span>
                         </td>
-                        <td className="text-right">
+                        <td className="space-x-2 text-right whitespace-nowrap">
+                          {isDocx(doc.filename, doc.content_type ?? "") && (
+                            <button
+                              className="btn btn-ghost btn-sm"
+                              onClick={() => setViewing({ cid: doc.cid, filename: doc.filename })}
+                            >
+                              <Eye className="h-3.5 w-3.5" strokeWidth={1.75} /> Xem
+                            </button>
+                          )}
                           <button
                             className="btn btn-ghost btn-sm"
                             disabled={busy === `dl-${doc.cid}`}
@@ -235,15 +437,16 @@ function AssetPage() {
             <details className="border-t border-[var(--line)] px-4 py-3 text-xs text-[var(--muted)]">
               <summary className="cursor-pointer select-none">Chi tiết xác minh</summary>
               <div className="mono mt-2 space-y-1 break-all">
-                <div>CID: {asset.verification.metadata_cid || asset.metadata_cid || "—"}</div>
-                <div>On-chain: {asset.verification.onchain_sha256 || "—"}</div>
-                <div>IPFS: {asset.verification.computed_sha256 || "—"}</div>
+                <div>CID: {asset.verification?.metadata_cid || asset.metadata_cid || "—"}</div>
+                <div>On-chain: {asset.verification?.onchain_sha256 || "—"}</div>
+                <div>IPFS: {asset.verification?.computed_sha256 || "—"}</div>
               </div>
             </details>
           </Card>
         </div>
 
         <div className="space-y-5">
+          {!isDraft && (
           <Card title="Bán sơ cấp">
             {sale && sale.open ? (
               <div className="mb-3 grid grid-cols-2 gap-3">
@@ -281,6 +484,7 @@ function AssetPage() {
               </form>
             )}
           </Card>
+          )}
 
           {rules && (
             <Card title="Luật tuân thủ">
@@ -305,10 +509,10 @@ function AssetPage() {
             </Card>
           )}
 
-          {isIssuer && (
+          {isOwner && (
             <Card title="Cập nhật hồ sơ">
               <form className="grid gap-3" onSubmit={onUpload}>
-                <Field label="Tệp (PDF, ảnh)">
+                <Field label="Tệp (PDF, ảnh, .docx)">
                   <input className="input" name="files" type="file" multiple />
                 </Field>
                 <div className="grid grid-cols-2 gap-3">
@@ -327,6 +531,10 @@ function AssetPage() {
           )}
         </div>
       </div>
+      {otp.modal}
+      {viewing && (
+        <DocxViewerModal assetId={assetId} cid={viewing.cid} filename={viewing.filename} onClose={() => setViewing(null)} />
+      )}
     </>
   );
 }

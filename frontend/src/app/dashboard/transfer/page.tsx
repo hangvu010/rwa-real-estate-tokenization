@@ -44,7 +44,7 @@ function TransferPage() {
 
   return (
     <>
-      <PageHeader title="Chuyển token" />
+      <PageHeader title="Chuyển token" subtitle="Chuyển P2P; token kiểm tra KYC, đóng băng, trần nước ngoài, số người nắm giữ và khóa sau mua." />
       <Card className="max-w-lg">
         <form className="grid gap-3" onSubmit={onSend}>
           <Field label="Tài sản">

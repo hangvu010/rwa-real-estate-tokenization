@@ -14,7 +14,9 @@ import { api, type LabUser } from "./api";
 type AuthState = {
   user: LabUser | null;
   loading: boolean;
-  login: (username: string) => Promise<void>;
+  login: (username: string, password?: string) => Promise<void>;
+  /** Store a token issued elsewhere (self-registration) and load the user. */
+  adopt: (token: string, user: LabUser) => void;
   logout: () => Promise<void>;
   refresh: () => Promise<void>;
 };
@@ -63,10 +65,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("storage", onStorage);
   }, [refresh]);
 
-  const login = useCallback(async (username: string) => {
-    const res = await api.login(username);
+  const login = useCallback(async (username: string, password?: string) => {
+    const res = await api.login(username, password);
     localStorage.setItem("lab_token", res.access_token);
     setUser(res.user);
+  }, []);
+
+  const adopt = useCallback((token: string, next: LabUser) => {
+    localStorage.setItem("lab_token", token);
+    setUser(next);
   }, []);
 
   const logout = useCallback(async () => {
@@ -77,8 +84,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo(
-    () => ({ user, loading, login, logout, refresh }),
-    [user, loading, login, logout, refresh]
+    () => ({ user, loading, login, adopt, logout, refresh }),
+    [user, loading, login, adopt, logout, refresh]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

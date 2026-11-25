@@ -9,6 +9,8 @@ import { useAuth } from "@/lib/auth";
 import { TOKEN_DECIMALS, USDC_DECIMALS, toRaw, tokens, usdc } from "@/lib/format";
 import { useBusy, useData } from "@/lib/useData";
 import { useHoldings } from "@/lib/useHoldings";
+import { usePaymentOtp } from "@/components/ui/PaymentOtpModal";
+import { ExportCsvButton } from "@/components/ui/ExportCsvButton";
 
 function MarketPage() {
   const { user } = useAuth();
@@ -16,6 +18,7 @@ function MarketPage() {
   const listings = useData(api.listListings, fail);
   const holdings = useHoldings(fail);
   const { busy, run } = useBusy();
+  const otp = usePaymentOtp();
   const me = user?.address.toLowerCase();
   const active = (listings.data ?? []).filter((l) => l.active);
   const owned = (holdings.data ?? []).filter((h) => BigInt(h.balance) > BigInt(0));
@@ -56,10 +59,13 @@ function MarketPage() {
     const qty = String(new FormData(form).get("amount") || "");
     void run(`buy-${l.chain_id}`, async () => {
       try {
-        const res = await api.buyListing(l.chain_id, toRaw(qty, TOKEN_DECIMALS));
-        notify(`Đã mua ${qty} ${l.symbol} · ${usdc(res.cost)}`);
-        form.reset();
-        await reloadAll();
+        const raw = toRaw(qty, TOKEN_DECIMALS);
+        await otp.guard({ tx_type: "MARKET_BUY", target_id: l.chain_id, amount: raw }, async (code) => {
+          const res = await api.buyListing(l.chain_id, raw, code);
+          notify(`Đã mua ${qty} ${l.symbol} · ${usdc(res.cost)}`);
+          form.reset();
+          await reloadAll();
+        });
       } catch (err) {
         fail(err);
       }
@@ -79,7 +85,12 @@ function MarketPage() {
 
   return (
     <>
-      <PageHeader title="Thị trường thứ cấp" />
+      <PageHeader
+        title="Thị trường thứ cấp"
+        subtitle="Niêm yết P2P: token vẫn ở ví người bán tới khi khớp lệnh (allowance, không escrow)."
+        actions={<ExportCsvButton path="/export/listings.csv" filename="listings.csv" onError={(m) => notify(m, "err")} />}
+      />
+      {otp.modal}
       <div className="grid items-start gap-5 lg:grid-cols-3">
         <Card title="Lệnh đang bán" className="lg:col-span-2" flush>
           {!listings.data ? (

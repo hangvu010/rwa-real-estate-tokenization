@@ -134,3 +134,13 @@ export function dateTime(unix: number): string {
     minute: "2-digit",
   });
 }
+
+/** ISO timestamp from the API (UTC, with or without Z) shown in the user's locale. */
+export function isoTime(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const normalized = /[zZ]|[+-]\d{2}:\d{2}$/.test(iso) ? iso : `${iso}Z`;
+  const d = new Date(normalized);
+  if (isNaN(d.getTime())) return iso;
+  return d.toLocaleString("vi-VN", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+

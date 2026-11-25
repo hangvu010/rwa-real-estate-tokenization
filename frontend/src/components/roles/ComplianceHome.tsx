@@ -16,6 +16,17 @@ export function ComplianceHome() {
   // No silent default: compliance must choose, except when a wallet that is already
   // whitelisted is re-approved, where the stored on-chain nationality is prefilled.
   const [foreign, setForeign] = useState<Record<string, boolean>>({});
+  // Full CCCD, decrypted on demand by the backend (audited as revealCccd).
+  const [revealed, setRevealed] = useState<Record<number, string>>({});
+  const reveal = (id: number) =>
+    run(`id-${id}`, async () => {
+      try {
+        const res = await api.revealIdentity(id);
+        setRevealed((prev) => ({ ...prev, [id]: res.id_number }));
+      } catch (err) {
+        fail(err);
+      }
+    });
   const chosen = (key: string, stored?: boolean | null): boolean | undefined =>
     key in foreign ? foreign[key] : (stored ?? undefined);
   const pick = (key: string, stored?: boolean | null) => {
@@ -55,7 +66,10 @@ export function ComplianceHome() {
 
   return (
     <>
-      <PageHeader title="KYC & whitelist" />
+      <PageHeader
+        title="KYC & whitelist"
+        subtitle="Duyệt hồ sơ, whitelist ví on-chain. PII (CCCD) chỉ lưu off-chain và được mã hóa AES-256-GCM."
+      />
       <div className="grid items-start gap-5 lg:grid-cols-5">
         <Card
           className="lg:col-span-2"
@@ -74,7 +88,21 @@ export function ComplianceHome() {
                   <div className="min-w-0">
                     <div className="truncate font-medium">{k.full_name}</div>
                     <div className="text-xs text-[var(--muted)]">
-                      {k.user?.username} · CCCD {k.id_number}
+                      {k.user?.username} · CCCD{" "}
+                      <span className="mono" data-no-i18n="true">
+                        {revealed[k.id] ?? k.id_number}
+                      </span>
+                      {!revealed[k.id] && (
+                        <button
+                          type="button"
+                          className="ml-1.5 font-medium text-[var(--accent)] hover:underline"
+                          disabled={busy === `id-${k.id}`}
+                          onClick={() => void reveal(k.id)}
+                          title="Giải mã CCCD (AES-256-GCM); thao tác được ghi nhật ký kiểm toán"
+                        >
+                          {busy === `id-${k.id}` ? "…" : "Xem CCCD"}
+                        </button>
+                      )}
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
