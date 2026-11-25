@@ -13,6 +13,7 @@ from app.core.config import get_settings
 from app.models.db import AuditSign, MarketListing, PrimarySaleRow, PropertyDocument, RealEstate, User, get_db
 from app.services.auth import get_current_user, require_role
 from app.services.chain import (
+    asset_token,
     contract,
     get_web3,
     load_abi,
@@ -36,7 +37,7 @@ from app.services.docx_service import (
     generate_legal_deed_docx,
 )
 from app.services.ipfs import IpfsError, IpfsUnavailable, add_bytes, cat
-from app.services.notify import notify, user_by_address
+from app.services.notify import notify
 
 router = APIRouter(prefix="/assets", tags=["assets"])
 
