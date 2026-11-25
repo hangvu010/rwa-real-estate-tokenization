@@ -45,6 +45,10 @@ contract AssetToken is ERC20, SeparatedAccessControl, Pausable {
     uint32 public maxHolders = 50;
     uint64 public lockupPeriod;
 
+    /// @notice Appraised value of the whole property in raw mUSDC (6 decimals). 0 = not valued yet.
+    uint256 public valuation;
+    uint64 public valuationUpdatedAt;
+
     uint256 public holderCount;
     uint256 public foreignHeld;
     /// @dev Nationality last used to count this holder's balance in `foreignHeld`.
@@ -59,6 +63,7 @@ contract AssetToken is ERC20, SeparatedAccessControl, Pausable {
     event ComplianceRulesUpdated(uint16 foreignCapBps, uint32 maxHolders, uint64 lockupPeriod);
     event TokensLockedUntil(address indexed holder, uint256 lockedAmount, uint64 until);
     event ForeignStatusSynced(address indexed holder, bool foreign);
+    event ValuationUpdated(uint256 oldValuation, uint256 newValuation, address indexed issuer);
 
     error NotVerified(address account);
     error AccountFrozen(address account);
@@ -67,6 +72,7 @@ contract AssetToken is ERC20, SeparatedAccessControl, Pausable {
     error MaxHoldersReached(uint256 maxHolders);
     error TokensLocked(address holder, uint256 lockedUntil);
     error InvalidRule();
+    error InvalidValuation();
 
     constructor(
         string memory name_,
@@ -109,6 +115,22 @@ contract AssetToken is ERC20, SeparatedAccessControl, Pausable {
         metadataHash = contentHash;
         emit MetadataURIUpdated(uri);
         emit MetadataUpdated(uri, contentHash);
+    }
+
+    /// @notice Issuer records a new appraisal of the whole property (raw mUSDC). Only the
+    /// figure lives on-chain; the appraisal report itself is a document pinned to IPFS.
+    function updateValuation(uint256 newValuation) external onlyRole(ISSUER_ROLE) {
+        if (newValuation == 0) revert InvalidValuation();
+        uint256 old = valuation;
+        valuation = newValuation;
+        valuationUpdatedAt = uint64(block.timestamp);
+        emit ValuationUpdated(old, newValuation, msg.sender);
+    }
+
+    /// @notice Valuation per whole token (raw mUSDC per 1e18 units); 0 before valuation or mint.
+    function valuationPerToken() external view returns (uint256) {
+        uint256 supply = totalSupply();
+        return supply == 0 ? 0 : (valuation * 1e18) / supply;
     }
 
     function mint(address to, uint256 amount) external onlyRole(ISSUER_ROLE) {
