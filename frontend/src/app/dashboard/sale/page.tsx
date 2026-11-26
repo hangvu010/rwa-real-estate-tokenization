@@ -10,6 +10,7 @@ import { TOKEN_DECIMALS, USDC_DECIMALS, toRaw, tokens, usdc } from "@/lib/format
 import { useBusy, useData } from "@/lib/useData";
 import { useHoldings } from "@/lib/useHoldings";
 import { usePaymentOtp } from "@/components/ui/PaymentOtpModal";
+import { usePurchaseAck } from "@/components/ui/PurchaseAckModal";
 import { ExportCsvButton } from "@/components/ui/ExportCsvButton";
 
 function SalePage() {
@@ -19,6 +20,7 @@ function SalePage() {
   const holdings = useHoldings(fail);
   const { busy, run } = useBusy();
   const otp = usePaymentOtp();
+  const ack = usePurchaseAck();
   const isIssuer = role === "issuer";
   const me = user?.address.toLowerCase();
 
@@ -48,19 +50,28 @@ function SalePage() {
     e.preventDefault();
     const form = e.currentTarget;
     const qty = String(new FormData(form).get("amount") || "");
-    void run(`buy-${s.asset_id}`, async () => {
-      try {
-        const raw = toRaw(qty, TOKEN_DECIMALS);
-        await otp.guard({ tx_type: "PRIMARY_BUY", target_id: s.asset_id, amount: raw }, async (code) => {
-          const res = await api.buySale(s.asset_id, raw, code);
-          notify(`Đã mua ${qty} ${s.symbol} · ${usdc(res.cost)}`);
-          form.reset();
-          await Promise.all([sales.reload(), refreshUsdc()]);
-        });
-      } catch (err) {
-        fail(err);
-      }
-    });
+    let raw: string;
+    try {
+      raw = toRaw(qty, TOKEN_DECIMALS);
+    } catch (err) {
+      fail(err);
+      return;
+    }
+    // Step 1: EIP-712 PurchaseAck (read the signed deed). Step 2: OTP + payment.
+    ack.guard({ assetId: s.asset_id, amount: raw, symbol: s.symbol }, () =>
+      run(`buy-${s.asset_id}`, async () => {
+        try {
+          await otp.guard({ tx_type: "PRIMARY_BUY", target_id: s.asset_id, amount: raw }, async (code) => {
+            const res = await api.buySale(s.asset_id, raw, code);
+            notify(`Đã mua ${qty} ${s.symbol} · ${usdc(res.cost)}`);
+            form.reset();
+            await Promise.all([sales.reload(), refreshUsdc()]);
+          });
+        } catch (err) {
+          fail(err);
+        }
+      })
+    );
   }
 
   const close = (s: PrimarySale) =>
@@ -154,6 +165,7 @@ function SalePage() {
       <>
         <PageHeader title="Mua sơ cấp" subtitle="Mua token trực tiếp từ đơn vị phát hành bằng mUSDC (allowance, không escrow)." />
         {table}
+        {ack.modal}
         {otp.modal}
       </>
     );

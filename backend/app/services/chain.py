@@ -34,6 +34,16 @@ REVERT_MESSAGES: dict[str, str] = {
     "SellerNotVerified(address)": "Ví bên bán chưa được KYC / whitelist, không thể mở đợt bán",
     "BuyerFrozen(address)": "Ví của bạn đang bị đóng băng với tài sản này",
     "SaleAlreadyOpen()": "Tài sản này đang có đợt bán mở, hãy đóng đợt bán trước khi mở đợt mới",
+    # DocumentRegistry (EIP-712 chữ ký hồ sơ)
+    "SignatureExpired(uint256)": "Chữ ký EIP-712 đã hết hạn (deadline), hãy ký lại",
+    "InvalidPurpose(bytes32)": "Mục đích chữ ký không hợp lệ",
+    "EmptyDocumentHash()": "Thiếu mã băm SHA-256 của tài liệu",
+    "NotIssuer(address,address)": "Người ký không giữ ISSUER_ROLE của tài sản này",
+    "ZeroAmount()": "Số lượng xác nhận mua phải lớn hơn 0",
+    "InvalidAccountNonce(address,uint256)": "Nonce chữ ký không khớp (chữ ký cũ hoặc bị phát lại)",
+    "ECDSAInvalidSignature()": "Chữ ký ECDSA không hợp lệ",
+    "ECDSAInvalidSignatureLength(uint256)": "Chữ ký ECDSA sai độ dài",
+    "ECDSAInvalidSignatureS(bytes32)": "Chữ ký ECDSA có s không hợp lệ (malleable)",
 }
 REVERT_SELECTORS: dict[str, str] = {
     "0x" + Web3.keccak(text=sig)[:4].hex().removeprefix("0x"): text for sig, text in REVERT_MESSAGES.items()

@@ -6,6 +6,7 @@ import { api, type DocumentPreview } from "@/lib/api";
 import { friendlyError } from "@/lib/format";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { StatusBadge } from "@/components/ui/StatusBadge";
+import { SignatureList } from "@/components/ui/DocSignatures";
 
 /**
  * A4 viewer for a .docx stored on our Kubo node.
@@ -125,6 +126,11 @@ export function DocxViewerModal({
                 Định dạng {doc.format} không xem trước được; bấm “Tải tài liệu” để mở bằng ứng dụng khác.
               </div>
             ))}
+          {doc?.signatures && (
+            <div className="mx-auto mt-4 max-w-[820px]">
+              <SignatureList sigs={doc.signatures} />
+            </div>
+          )}
         </div>
 
         {doc && (

@@ -11,6 +11,7 @@ import unittest
 import urllib.error
 import urllib.request
 
+from doc_signing_helpers import ack, sign_deed
 from tests.test_compliance_rules import API, TOKEN, USDC, _call
 
 
@@ -227,6 +228,7 @@ class LiveTeammatePort(unittest.TestCase):
         self.assertEqual(status, 200, body)
 
         aid, iss = self.asset_id, self.t["issuer"]
+        sign_deed(_call, aid, iss, comp)
         status, body = _call("POST", "/sales", {"asset_id": aid, "amount": str(100 * TOKEN), "price_per_token": str(USDC)}, iss)
         self.assertEqual(status, 200, body)
         _call("POST", "/usdc/faucet", {"amount": str(1000 * USDC)}, me_token)
@@ -234,6 +236,7 @@ class LiveTeammatePort(unittest.TestCase):
         self.assertTrue(pc["otp_required"])
 
         amount = str(5 * TOKEN)
+        ack(_call, aid, amount, me_token)  # EIP-712 PurchaseAck comes before OTP
         status, body = _call("POST", f"/sales/{aid}/buy", {"amount": amount}, me_token)
         self.assertEqual(status, 428, body)
         status, otp = _call("POST", "/payments/otp", {"tx_type": "PRIMARY_BUY", "target_id": aid, "amount": amount}, me_token)
@@ -252,10 +255,12 @@ class LiveTeammatePort(unittest.TestCase):
             "POST", f"/sales/{aid}/buy", {"amount": amount, "otp_id": otp["otp_id"], "otp_code": otp["lab_code"]}, me_token
         )
         self.assertEqual(status, 200, body)
+        ack(_call, aid, amount, me_token)  # fresh PurchaseAck, so the 400 below is the spent OTP
         status, body = _call(
             "POST", f"/sales/{aid}/buy", {"amount": amount, "otp_id": otp["otp_id"], "otp_code": otp["lab_code"]}, me_token
         )
         self.assertEqual(status, 400, body)  # single use
+        self.assertIn("OTP", body["detail"])
         _, receipts = _call("GET", "/payments/receipts", token=me_token)
         self.assertTrue(receipts and receipts[0]["tx_hash"])
 

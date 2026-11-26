@@ -253,6 +253,38 @@ if [[ "$need_deploy" == 1 ]]; then
   cd "$ROOT"
 fi
 
+# EIP-712 document signing (added after week 2): a lab deployed earlier keeps all its contracts
+# and data; only DocumentRegistry is added next to the existing IdentityRegistry.
+docreg="$(json_addr "$DEPLOY_JSON" DocumentRegistry || true)"
+docreg_rc=1
+if [[ -n "$docreg" ]]; then
+  contract_has_code "$docreg" && docreg_rc=0 || docreg_rc=$?
+  [[ "$docreg_rc" -eq 2 ]] && exit 1
+fi
+if [[ "$docreg_rc" -ne 0 ]]; then
+  echo "==> deploy DocumentRegistry (EIP-712 document signatures)"
+  registry="$(json_addr "$DEPLOY_JSON" IdentityRegistry)"
+  cd "$ROOT/contracts"
+  forge build
+  extra=()
+  [[ "$CHAIN" == besu ]] && extra+=(--slow)
+  docreg_out="$ROOT/deployments/.docreg-$CHAIN.txt"
+  IDENTITY_REGISTRY="$registry" DOCREG_OUT="$docreg_out" \
+    forge script script/DeployDocumentRegistry.s.sol:DeployDocumentRegistry \
+    --rpc-url "$ANVIL_RPC" --broadcast --non-interactive "${extra[@]}" -vv
+  cd "$ROOT"
+  "$PY" -c 'import json, sys
+path, addr_file = sys.argv[1], sys.argv[2]
+data = json.load(open(path))
+data["DocumentRegistry"] = open(addr_file).read().strip()
+json.dump(data, open(path, "w"), indent=2)
+open(path, "a").write("\n")
+print("    DocumentRegistry", data["DocumentRegistry"])' "$DEPLOY_JSON" "$docreg_out"
+  rm -f "$docreg_out"
+else
+  echo "==> SKIP DocumentRegistry: $docreg has code"
+fi
+
 IPFS_API="${IPFS_API_URL:-http://127.0.0.1:5001}"
 IPFS_BIN=""
 if [[ -x "$RUN/bin/ipfs" ]]; then

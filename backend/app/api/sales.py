@@ -11,6 +11,7 @@ from app.services.auth import get_current_user, require_role
 from app.services.chain import asset_token, contract, ensure_allowance, revert_detail, send_address_tx
 from app.services.notify import notify, notify_address
 from app.services.otp import check_otp, send_receipt
+from app.api.signatures import consume_purchase_ack, require_signed_deed_for_sale
 
 router = APIRouter(prefix="/sales", tags=["sales"])
 
@@ -112,6 +113,8 @@ def open_sale(
     asset = _require_asset(body.asset_id, db)
     if asset.issuer_id != issuer.id:
         raise HTTPException(status_code=403, detail="Chỉ nhà phát hành của tài sản mới được mở bán")
+    # EIP-712: the current legal deed must carry Issuer + Compliance signatures on DocumentRegistry.
+    require_signed_deed_for_sale(asset, db)
     amount = parse_positive_int(body.amount, "amount")
     price = parse_positive_int(body.price_per_token, "price_per_token")
     token = asset_token(asset.token_address)
@@ -216,6 +219,8 @@ def buy_sale(
             status_code=400,
             detail=f"Cần {fmt_usdc(cost)}, ví chỉ có {fmt_usdc(usdc_bal)}. Hãy nhận thêm mUSDC trước.",
         )
+    # EIP-712 PurchaseAck (read the signed deed, this amount, this price) before OTP and payment.
+    ack = consume_purchase_ack(asset, user, amount, int(price), db)
     check_otp(
         db, user, tx_type="PRIMARY_BUY", target_id=asset.id, amount=amount, otp_id=body.otp_id, otp_code=body.otp_code
     )
@@ -239,6 +244,9 @@ def buy_sale(
         fn=sale.functions.buy(token_addr, amount),
         db=db,
     )
+    if ack is not None:
+        ack.status = "used"  # one PurchaseAck pays for one buy
+        db.commit()
     row = db.query(PrimarySaleRow).filter(PrimarySaleRow.real_estate_id == asset.id).one_or_none()
     if row is not None:
         _seller, price2, receiver, inventory2, is_open2 = sale.functions.sales(token_addr).call()
@@ -268,6 +276,8 @@ def buy_sale(
         "token_balance": str(token.functions.balanceOf(Web3.to_checksum_address(user.address)).call()),
         "usdc_balance": str(usdc.functions.balanceOf(Web3.to_checksum_address(user.address)).call()),
         "seller": seller,
+        "ack_digest": ack.digest if ack is not None else None,
+        "ack_tx_hash": ack.tx_hash if ack is not None else None,
     }
 
 

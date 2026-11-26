@@ -38,6 +38,7 @@ from app.services.docx_service import (
 )
 from app.services.ipfs import IpfsError, IpfsUnavailable, add_bytes, cat
 from app.services.notify import notify
+from app.api.signatures import current_deed, document_signatures
 
 router = APIRouter(prefix="/assets", tags=["assets"])
 
@@ -343,6 +344,7 @@ def asset_detail(
         if draft.issuer_id != user.id:
             raise HTTPException(status_code=404, detail="Không tìm thấy tài sản hoặc token")
         return {**_asset_dict(draft), "stored_documents": _stored_docs(draft, db), "verification": None,
+                "doc_signing": None,
                 "rules": None, "chain": None}
     row, token = _token_for_asset(asset_id, db)
     chain_info = _valuation_state(row, token)
@@ -370,9 +372,19 @@ def asset_detail(
             "documents": [],
         }
     db.commit()  # valuation cache refreshed from the chain
+    stored = [{**_doc_dict(doc), "signatures": document_signatures(row, doc, db)} for doc in docs]
+    deed = current_deed(row, db)
+    deed_sigs = next((d["signatures"] for d in stored if deed is not None and d["id"] == deed.id), None)
     return {
         **_asset_dict(row),
-        "stored_documents": [_doc_dict(doc) for doc in docs],
+        "stored_documents": stored,
+        "doc_signing": {
+            "gate": get_settings().doc_signing_gate,
+            "deed_id": deed.id if deed else None,
+            "deed_cid": deed.cid if deed else None,
+            "deed_signed": bool(deed_sigs and deed_sigs["complete"]),
+            "registry": (deed_sigs or {}).get("registry"),
+        },
         "verification": check,
         "rules": rules,
         "chain": chain_info,
@@ -387,6 +399,7 @@ def _doc_dict(doc: PropertyDocument) -> dict:
         "sha256": doc.sha256,
         "content_type": doc.content_type,
         "size_bytes": doc.size_bytes,
+        "doc_type": doc.doc_type or "supporting",
     }
 
 
@@ -648,6 +661,7 @@ def generate_deed(
         sha256=hashlib.sha256(data).hexdigest(),
         content_type=DOCX_MIME_TYPE,
         size_bytes=len(data),
+        doc_type="legal_deed",
     )
     db.add(doc)
     db.flush()
@@ -699,6 +713,8 @@ def preview_document(
         "html": None,
         "paragraph_count": 0,
         "table_count": 0,
+        "doc_type": doc.doc_type or "supporting",
+        "signatures": document_signatures(row, doc, db) if row.token_address else None,
     }
     if detected["format"] == "docx":
         try:

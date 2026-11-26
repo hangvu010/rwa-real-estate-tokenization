@@ -881,7 +881,7 @@ export const EN_SUPPLEMENT_MAP: Array<[string, string]> = [
   ["Tạm dừng hợp đồng (AssetToken)", "Pause Contract (AssetToken)"],
   ["Khôi phục", "Unpause"],
   ["Lỗi kết nối", "Connection Error"],
-  ["Nhóm 4: Hồ sơ Pháp lý IPFS (docCID & docHash Keccak-256)", "Section 4: IPFS Legal Documents (docCID & Keccak-256 docHash)"],
+  ["Nhóm 4: Hồ sơ Pháp lý IPFS (docCID & docHash SHA-256)", "Section 4: IPFS Legal Documents (docCID & SHA-256 docHash)"],
   ["Phân biệt Đang xử lý · Thành công · Thất bại", "Distinguishing Pending · Success · Failed"],
   ["Quản lý & Kiểm chứng Hồ sơ Pháp lý (IPFS)", "Manage & Verify Legal Documents (IPFS)"],
   ["Sao chép địa chỉ hợp đồng", "Copy contract address"],

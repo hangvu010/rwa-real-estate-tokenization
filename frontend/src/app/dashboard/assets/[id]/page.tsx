@@ -5,7 +5,7 @@ import { FormEvent, useState } from "react";
 import { useParams } from "next/navigation";
 import { AppShell, useShell } from "@/components/AppShell";
 import { Badge, Card, Empty, Field } from "@/components/ui";
-import { api } from "@/lib/api";
+import { api, type SignPurpose } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import {
   SUBTYPE_LABEL,
@@ -22,9 +22,11 @@ import {
 } from "@/lib/format";
 import { useBusy, useData } from "@/lib/useData";
 import { useRouter } from "next/navigation";
-import { Eye, FilePlus2, TrendingUp } from "lucide-react";
+import { Eye, FilePlus2, FileSignature, TrendingUp } from "lucide-react";
 import { DocxViewerModal } from "@/components/ui/DocxViewerModal";
 import { usePaymentOtp } from "@/components/ui/PaymentOtpModal";
+import { usePurchaseAck } from "@/components/ui/PurchaseAckModal";
+import { SignatureBadges } from "@/components/ui/DocSignatures";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { ExportCsvButton } from "@/components/ui/ExportCsvButton";
 
@@ -48,6 +50,7 @@ function AssetPage() {
   const { role, notify, fail, refreshUsdc } = useShell();
   const { busy, run } = useBusy();
   const otp = usePaymentOtp();
+  const ack = usePurchaseAck();
   const router = useRouter();
   const isIssuer = role === "issuer";
   const [viewing, setViewing] = useState<{ cid: string; filename: string } | null>(null);
@@ -118,19 +121,28 @@ function AssetPage() {
     e.preventDefault();
     const form = e.currentTarget;
     const qty = String(new FormData(form).get("amount") || "");
-    void run("buy", async () => {
-      try {
-        const raw = toRaw(qty, TOKEN_DECIMALS);
-        await otp.guard({ tx_type: "PRIMARY_BUY", target_id: assetId, amount: raw }, async (code) => {
-          const res = await api.buySale(assetId, raw, code);
-          notify(`Đã mua ${qty} ${asset?.symbol ?? ""} · ${usdc(res.cost)}`);
-          form.reset();
-          await Promise.all([detail.reload(), refreshUsdc()]);
-        });
-      } catch (err) {
-        fail(err);
-      }
-    });
+    let raw: string;
+    try {
+      raw = toRaw(qty, TOKEN_DECIMALS);
+    } catch (err) {
+      fail(err);
+      return;
+    }
+    // Step 1: EIP-712 PurchaseAck (read the signed deed). Step 2: OTP + payment.
+    ack.guard({ assetId, amount: raw, symbol: asset?.symbol ?? "" }, () =>
+      run("buy", async () => {
+        try {
+          await otp.guard({ tx_type: "PRIMARY_BUY", target_id: assetId, amount: raw }, async (code) => {
+            const res = await api.buySale(assetId, raw, code);
+            notify(`Đã mua ${qty} ${asset?.symbol ?? ""} · ${usdc(res.cost)}`);
+            form.reset();
+            await Promise.all([detail.reload(), refreshUsdc()]);
+          });
+        } catch (err) {
+          fail(err);
+        }
+      })
+    );
   }
 
   function onValuation(e: FormEvent<HTMLFormElement>) {
@@ -185,6 +197,23 @@ function AssetPage() {
     });
   };
 
+  const signDoc = (cid: string, purpose: SignPurpose) =>
+    run(`sign-${purpose}-${cid}`, async () => {
+      try {
+        const res = await api.signDocument(assetId, cid, purpose);
+        notify(
+          purpose === "issuer_attest"
+            ? "Đã ký EIP-712 xác nhận hồ sơ và ghi lên DocumentRegistry"
+            : res.signatures.complete
+              ? "Đã ký thẩm định: hồ sơ đủ chữ ký Issuer + Compliance"
+              : "Đã ký thẩm định EIP-712"
+        );
+        await detail.reload();
+      } catch (err) {
+        fail(err);
+      }
+    });
+
   const download = (cid: string, filename: string) =>
     run(`dl-${cid}`, async () => {
       try {
@@ -217,6 +246,8 @@ function AssetPage() {
   const sale = d.sale;
   const rules = asset.rules;
   const locked = rules?.mine && BigInt(rules.mine.locked) > BigInt(0) ? rules.mine : null;
+  const signing = asset.doc_signing;
+  const saleBlocked = !!signing?.gate && !signing.deed_signed;
 
   return (
     <>
@@ -392,6 +423,7 @@ function AssetPage() {
                     <th>Tệp</th>
                     <th>Kích thước</th>
                     <th>Xác minh</th>
+                    {!isDraft && <th>Chữ ký EIP-712</th>}
                     <th />
                   </tr>
                 </thead>
@@ -400,7 +432,12 @@ function AssetPage() {
                     const checked = asset.verification?.documents.find((x) => x.cid === doc.cid);
                     return (
                       <tr key={doc.id}>
-                        <td className="font-medium">{doc.filename}</td>
+                        <td className="font-medium">
+                          {doc.filename}
+                          {doc.doc_type === "legal_deed" && (
+                            <div className="text-[11px] font-normal text-[#8F622C]">Hồ sơ pháp lý chính (.docx)</div>
+                          )}
+                        </td>
                         <td className="text-[var(--muted)]">{sizeLabel(doc.size_bytes)}</td>
                         <td>
                           <span title={`sha256 ${doc.sha256}`}>
@@ -411,7 +448,35 @@ function AssetPage() {
                             )}
                           </span>
                         </td>
+                        {!isDraft && (
+                          <td>
+                            <SignatureBadges sigs={doc.signatures} />
+                          </td>
+                        )}
                         <td className="space-x-2 text-right whitespace-nowrap">
+                          {!isDraft && isOwner && doc.signatures && !doc.signatures.error && !doc.signatures.issuer && (
+                            <button
+                              className="btn btn-sm"
+                              disabled={!!busy}
+                              onClick={() => void signDoc(doc.cid, "issuer_attest")}
+                            >
+                              <FileSignature className="h-3.5 w-3.5" strokeWidth={1.75} />
+                              {busy === `sign-issuer_attest-${doc.cid}` ? "Đang ký…" : "Ký xác nhận"}
+                            </button>
+                          )}
+                          {!isDraft &&
+                            role === "compliance" &&
+                            doc.signatures?.issuer &&
+                            !doc.signatures.compliance && (
+                              <button
+                                className="btn btn-sm"
+                                disabled={!!busy}
+                                onClick={() => void signDoc(doc.cid, "compliance_review")}
+                              >
+                                <FileSignature className="h-3.5 w-3.5" strokeWidth={1.75} />
+                                {busy === `sign-compliance_review-${doc.cid}` ? "Đang ký…" : "Ký thẩm định"}
+                              </button>
+                            )}
                           {isDocx(doc.filename, doc.content_type ?? "") && (
                             <button
                               className="btn btn-ghost btn-sm"
@@ -440,6 +505,7 @@ function AssetPage() {
                 <div>CID: {asset.verification?.metadata_cid || asset.metadata_cid || "—"}</div>
                 <div>On-chain: {asset.verification?.onchain_sha256 || "—"}</div>
                 <div>IPFS: {asset.verification?.computed_sha256 || "—"}</div>
+                {signing?.registry && <div>DocumentRegistry (EIP-712): {signing.registry}</div>}
               </div>
             </details>
           </Card>
@@ -462,6 +528,13 @@ function AssetPage() {
             ) : (
               <p className="mb-3 text-[13px] text-[var(--muted)]">{sale ? "Đợt bán đã đóng" : "Chưa mở bán"}</p>
             )}
+            {isIssuer && !(sale && sale.open) && saleBlocked && (
+              <p className="mb-3 rounded-xl border border-[#B8844A]/35 bg-[#F8EFE2] px-3 py-2 text-xs text-[#8F622C]">
+                {signing?.deed_id
+                  ? "Hồ sơ pháp lý (.docx) cần đủ chữ ký EIP-712 của Issuer và Compliance trước khi mở bán."
+                  : "Hãy lập hồ sơ .docx, ký xác nhận và chờ Compliance thẩm định trước khi mở bán."}
+              </p>
+            )}
             {isIssuer && !(sale && sale.open) && (
               <form className="grid grid-cols-2 gap-3" onSubmit={onOpenSale}>
                 <Field label="Số token">
@@ -470,7 +543,7 @@ function AssetPage() {
                 <Field label="Giá (mUSDC)">
                   <input className="input" name="price" required inputMode="decimal" placeholder="50" />
                 </Field>
-                <button className="btn col-span-2" type="submit" disabled={busy === "sale"}>
+                <button className="btn col-span-2" type="submit" disabled={busy === "sale" || saleBlocked}>
                   Mở bán
                 </button>
               </form>
@@ -531,6 +604,7 @@ function AssetPage() {
           )}
         </div>
       </div>
+      {ack.modal}
       {otp.modal}
       {viewing && (
         <DocxViewerModal assetId={assetId} cid={viewing.cid} filename={viewing.filename} onClose={() => setViewing(null)} />
@@ -541,7 +615,7 @@ function AssetPage() {
 
 export default function Page() {
   return (
-    <AppShell allow={["issuer", "investor"]}>
+    <AppShell allow={["issuer", "investor", "compliance"]}>
       <AssetPage />
     </AppShell>
   );

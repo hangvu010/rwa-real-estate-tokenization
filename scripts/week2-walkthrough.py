@@ -204,6 +204,17 @@ def main() -> None:
     bal_issuer = call("GET", f"/assets/{asset_id}/balance/{addr_issuer}")
     assert bal_issuer["balance"] == raw_1000, bal_issuer
 
+    print("==> EIP-712: issuer generates the .docx deed, issuer attests, compliance countersigns")
+    deed = call("POST", f"/assets/{asset_id}/documents/deed", issuer)["document"]
+    signed = call("POST", f"/assets/{asset_id}/documents/{deed['cid']}/sign", issuer, {"purpose": "issuer_attest"})
+    print("issuer digest", signed["digest"], "tx", signed["tx_hash"])
+    signed = call("POST", f"/assets/{asset_id}/documents/{deed['cid']}/sign", compliance, {"purpose": "compliance_review"})
+    assert signed["signatures"]["complete"], signed["signatures"]
+
+    def ack(token, amount):
+        """Investor signs PurchaseAck (read the deed, this amount, this price) before paying."""
+        return call("POST", f"/sales/{asset_id}/ack", token, {"amount": str(amount)})
+
     print("==> issuer opens primary sale: 1000 SUN at 50 mUSDC")
     sale = call(
         "POST",
@@ -218,6 +229,7 @@ def main() -> None:
     usdc_issuer_0 = int(call("GET", "/usdc/balance/" + addr_issuer, issuer)["balance"])
     call("POST", "/usdc/faucet", investor_a, {"amount": str(20_000 * USDC)})
     usdc_a_0 = int(call("GET", "/usdc/me", investor_a)["balance"])
+    ack(investor_a, 100 * TOKEN)
     bought = call("POST", f"/sales/{asset_id}/buy", investor_a, {"amount": str(100 * TOKEN)})
     print("buy cost", bought["cost"], "token_balance", bought["token_balance"])
     assert bought["cost"] == str(100 * 50 * USDC)
@@ -299,13 +311,16 @@ def main() -> None:
     assert rules["foreign_cap"] == str(100 * TOKEN), rules
 
     print("==> foreign investor B: 40 + 61 > 100 is refused, 40 + 60 fits")
+    ack(investor_b, 61 * TOKEN)
     detail = expect_error("0xbe67f4f7", "POST", f"/sales/{asset_id}/buy", investor_b, {"amount": str(61 * TOKEN)})
     print("refused:", detail)
+    ack(investor_b, 60 * TOKEN)
     call("POST", f"/sales/{asset_id}/buy", investor_b, {"amount": str(60 * TOKEN)})
     rules = call("GET", f"/rules/{asset_id}", compliance)
     assert rules["foreign_share_bps"] == 1000, rules
 
     print("==> investor A buys 10 in the primary sale: those 10 are locked")
+    ack(investor_a, 10 * TOKEN)
     call("POST", f"/sales/{asset_id}/buy", investor_a, {"amount": str(10 * TOKEN)})
     mine = call("GET", f"/assets/{asset_id}", investor_a)["rules"]["mine"]
     assert mine["locked"] == str(10 * TOKEN) and mine["transferable"] == str(60 * TOKEN), mine

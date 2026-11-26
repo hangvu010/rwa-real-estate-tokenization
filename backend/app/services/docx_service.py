@@ -303,7 +303,7 @@ def generate_legal_deed_docx(estate_info: Dict[str, Any]) -> bytes:
             space_after=80,
         ),
         _w_paragraph(
-            "2. Bảo chứng tính toàn vẹn mật mã (IPFS + Keccak-256): Nội dung tệp Word (.docx) này được lưu trữ trên kho IPFS với định danh docCID và đối chiếu mã băm mật mã Keccak-256 (docHash) bất biến trên Smart Contract AssetToken. Bất kỳ sự chỉnh sửa trái phép nào đối với tệp tài liệu đều bị phát hiện ngay lập tức qua chức năng On-chain Verify.",
+            "2. Bảo chứng tính toàn vẹn mật mã (IPFS + SHA-256 + EIP-712): Tệp Word (.docx) này được lưu trên kho IPFS (định danh CID). Mã băm SHA-256 của đúng các byte tệp được ghi trong metadata JSON, và SHA-256 của metadata đó (metadataHash) được ghi bất biến trên Smart Contract AssetToken. Issuer và Compliance ký số chuẩn EIP-712 lên chính mã băm SHA-256 của tệp tại hợp đồng DocumentRegistry. Bất kỳ chỉnh sửa nào đối với tệp đều làm đổi SHA-256 và bị phát hiện ngay qua chức năng xác minh on-chain.",
             size_half_pt=21,
             color_hex="1E293B",
             align="both",
@@ -327,7 +327,7 @@ def generate_legal_deed_docx(estate_info: Dict[str, Any]) -> bytes:
             space_after=80,
         ),
         _w_paragraph(
-            "LƯU Ý PHÁP LÝ (RWA LAB DEMO): Đây là tài liệu hồ sơ pháp lý mô phỏng phục vụ đồ án nghiên cứu & thử nghiệm hệ thống Token hóa Bất động sản trên mạng Blockchain cục bộ Anvil. Token và tài liệu này không có giá trị pháp lý thay thế Giấy chứng nhận quyền sử dụng đất, quyền sở hữu nhà ở và tài sản khác gắn liền với đất do cơ quan nhà nước có thẩm quyền cấp.",
+            f"LƯU Ý PHÁP LÝ (RWA LAB DEMO): Đây là tài liệu hồ sơ pháp lý mô phỏng phục vụ đồ án nghiên cứu & thử nghiệm hệ thống Token hóa Bất động sản trên mạng blockchain lab ({network_label}). Token và tài liệu này không có giá trị pháp lý thay thế Giấy chứng nhận quyền sử dụng đất, quyền sở hữu nhà ở và tài sản khác gắn liền với đất do cơ quan nhà nước có thẩm quyền cấp.",
             italic=True,
             size_half_pt=20,
             color_hex="B45309",
@@ -338,11 +338,20 @@ def generate_legal_deed_docx(estate_info: Dict[str, Any]) -> bytes:
             ["ĐẠI DIỆN ĐƠN VỊ PHÁT HÀNH (ISSUER)", "BỘ PHẬN TUÂN THỦ & THẨM ĐỊNH (COMPLIANCE)"],
             [
                 [
-                    f"{issuer_name} — Đã ký xác thực hồ sơ gốc IPFS (CID: {doc_cid})",
-                    "Compliance Officer (COMPLIANCE_ROLE) — Đã kiểm duyệt điều kiện tuân thủ KYC/AML",
+                    f"{issuer_name} ({issuer_address}) — Ký số EIP-712 (DocumentAttestation, ISSUER_ATTEST) lên SHA-256 của tệp này tại DocumentRegistry",
+                    "Compliance Officer (COMPLIANCE_ROLE) — Ký số EIP-712 (DocumentAttestation, COMPLIANCE_REVIEW) sau khi thẩm định KYC/AML",
                 ]
             ],
             col_widths_dxa=[4680, 4680],
+        ),
+        _w_paragraph(
+            "Chữ ký số không nằm trong tệp (thêm vào sẽ làm đổi SHA-256 của chính tệp được ký). "
+            "Xem danh sách người ký, chữ ký (r, s, v) và giao dịch on-chain ở mục Hồ sơ pháp lý của tài sản.",
+            italic=True,
+            size_half_pt=18,
+            color_hex="475569",
+            align="both",
+            space_before=120,
         ),
     ]
 

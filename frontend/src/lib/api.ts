@@ -142,6 +142,20 @@ export const api = {
     ),
   previewDocument: (id: number, cid: string) =>
     request<DocumentPreview>(`/assets/${id}/documents/${encodeURIComponent(cid)}/preview`),
+  /** EIP-712: Issuer attests / Compliance countersigns a document (lab key signs on the server). */
+  signDocument: (id: number, cid: string, purpose: SignPurpose) =>
+    request<SignResult>(`/assets/${id}/documents/${encodeURIComponent(cid)}/sign`, {
+      method: "POST",
+      body: JSON.stringify({ purpose }),
+    }),
+  documentSignatures: (id: number, cid: string) =>
+    request<DocSignatures>(`/assets/${id}/documents/${encodeURIComponent(cid)}/signatures`),
+  pendingReview: () => request<PendingReview[]>("/documents/pending-review"),
+  ackTypedData: (assetId: number, amount: string) =>
+    request<AckTypedData>(`/sales/${assetId}/ack-typed-data?amount=${encodeURIComponent(amount)}`),
+  /** EIP-712 PurchaseAck: "I have read the signed deed, buying this amount at this price". */
+  acknowledgePurchase: (assetId: number, amount: string) =>
+    request<AckResult>(`/sales/${assetId}/ack`, { method: "POST", body: JSON.stringify({ amount }) }),
   dividendPreview: (assetId: number, totalAmount: string) =>
     request<DividendPlan>(`/dividends/preview?asset_id=${assetId}&total_amount=${encodeURIComponent(totalAmount)}`),
   distributeDividend: (body: { asset_id: number; total_amount: string; period_label: string; notes?: string }) =>
@@ -485,14 +499,15 @@ export type AssetDetail = {
   metadata_sha256: string;
   token_address: string | null;
   symbol: string;
-  stored_documents: {
-    id: number;
-    filename: string;
-    cid: string;
-    sha256: string;
-    content_type: string;
-    size_bytes: number;
-  }[];
+  stored_documents: (StoredDocument & { signatures?: DocSignatures })[];
+  /** EIP-712 gate: a primary sale needs the current deed signed by Issuer + Compliance. */
+  doc_signing?: {
+    gate: boolean;
+    deed_id: number | null;
+    deed_cid: string | null;
+    deed_signed: boolean;
+    registry: string | null;
+  } | null;
   rules: RuleState | null;
   status?: "draft" | "tokenized";
   valuation?: string;
@@ -645,6 +660,86 @@ export type StoredDocument = {
   sha256: string;
   content_type: string;
   size_bytes: number;
+  /** legal_deed = generated .docx deed (needs EIP-712 signatures before a sale); supporting = upload */
+  doc_type?: "legal_deed" | "supporting";
+};
+
+export type SignPurpose = "issuer_attest" | "compliance_review";
+
+export type PendingReview = {
+  asset_id: number;
+  title: string;
+  symbol: string;
+  document_id: number;
+  filename: string;
+  cid: string;
+  doc_type: string;
+  issuer_signed_at: string | null;
+  issuer_tx_hash: string | null;
+};
+
+export type DocSignature = {
+  id: number;
+  purpose: SignPurpose | "purchase_ack";
+  purpose_label: string;
+  signer_address: string;
+  signer_name: string | null;
+  signer_role: string | null;
+  document_hash: string;
+  cid: string;
+  digest: string;
+  signature: string;
+  nonce: number;
+  deadline: number;
+  signed_via: "lab" | "wallet";
+  status: string;
+  tx_hash: string | null;
+  amount: string | null;
+  created_at: string | null;
+};
+
+export type DocSignatures = {
+  items: DocSignature[];
+  issuer: { signer: string; signed_at: number } | null;
+  compliance: { signer: string; signed_at: number } | null;
+  complete: boolean;
+  registry: string | null;
+  error: string | null;
+};
+
+export type Eip712Parts = {
+  type_string: string;
+  type_hash: string;
+  domain_separator: string;
+  struct_hash: string;
+  digest: string;
+};
+
+export type TypedData = {
+  types: Record<string, { name: string; type: string }[]>;
+  primaryType: string;
+  domain: { name: string; version: string; chainId: number; verifyingContract: string };
+  message: Record<string, string | number>;
+};
+
+export type SignResult = Eip712Parts & {
+  signature: DocSignature;
+  typed_data: TypedData;
+  tx_hash: string;
+  signatures: DocSignatures;
+};
+
+export type AckTypedData = Eip712Parts & {
+  typed_data: TypedData;
+  signer: string;
+  deed: { filename: string; cid: string; sha256: string };
+};
+
+export type AckResult = Eip712Parts & {
+  ack: DocSignature;
+  typed_data: TypedData;
+  tx_hash: string;
+  summary: string;
 };
 
 export type DocumentPreview = {
@@ -662,6 +757,8 @@ export type DocumentPreview = {
   html: string | null;
   paragraph_count: number;
   table_count: number;
+  doc_type?: "legal_deed" | "supporting";
+  signatures?: DocSignatures | null;
 };
 
 export type ValuationEvent = {

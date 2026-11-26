@@ -63,6 +63,10 @@ class Settings(BaseSettings):
     smtp_from: str = ""
     smtp_starttls: bool = True
     lab_show_otp: bool = True
+    # EIP-712 legal document signing (DocumentRegistry): a primary sale opens only when the
+    # current .docx deed has Issuer + Compliance signatures, and a buy needs the investor's
+    # PurchaseAck. false = no gate (signatures still work), e.g. for an old lab.
+    doc_signing_gate: bool = True
 
     pinata_jwt: str = ""  # unused — week 2 uses a local Kubo node, not Pinata
     # Kubo HTTP API. Must stay on loopback; the service rejects any other host.

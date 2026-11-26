@@ -7,6 +7,7 @@ import {AssetFactory} from "../src/AssetFactory.sol";
 import {MockUSDC} from "../src/MockUSDC.sol";
 import {Marketplace} from "../src/Marketplace.sol";
 import {PrimarySale} from "../src/PrimarySale.sol";
+import {DocumentRegistry} from "../src/DocumentRegistry.sol";
 
 /// @notice Deploys the lab stack and writes the addresses to a deployments JSON.
 /// Anvil (default) -> ../deployments/local.json; Besu QBFT -> DEPLOY_OUT=../deployments/besu.json.
@@ -31,6 +32,8 @@ contract Deploy is Script {
         Marketplace market = new Marketplace(address(usdc), address(registry));
         // One PrimarySale for every property. Issuer opens a sale per asset later.
         PrimarySale sale = new PrimarySale(ADMIN, ISSUER, address(usdc));
+        // EIP-712 signatures on legal documents (issuer attest, compliance review, purchase ack).
+        DocumentRegistry documents = new DocumentRegistry(address(registry));
 
         vm.stopBroadcast();
 
@@ -59,6 +62,9 @@ contract Deploy is Script {
             '  "PrimarySale": "',
             vm.toString(address(sale)),
             '",\n',
+            '  "DocumentRegistry": "',
+            vm.toString(address(documents)),
+            '",\n',
             '  "accounts": {\n',
             '    "admin": "',
             vm.toString(ADMIN),
@@ -80,5 +86,6 @@ contract Deploy is Script {
         console2.log("MockUSDC", address(usdc));
         console2.log("Marketplace", address(market));
         console2.log("PrimarySale", address(sale));
+        console2.log("DocumentRegistry", address(documents));
     }
 }

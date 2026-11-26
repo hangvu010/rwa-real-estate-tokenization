@@ -9,6 +9,7 @@ from __future__ import annotations
 import unittest
 
 from app.services.chain import REVERT_SELECTORS, revert_detail
+from doc_signing_helpers import ack_and_buy, sign_deed
 from test_compliance_rules import TOKEN, USDC, _call
 
 SEL_SELLER_FROZEN = "0xd9a8a00a"
@@ -62,6 +63,7 @@ class LiveFrozenSeller(unittest.TestCase):
             cls.t["issuer"],
         )
         assert status == 200, body
+        sign_deed(_call, cls.asset_id, cls.t["issuer"], cls.t["compliance"])
         _call("POST", "/usdc/faucet", {"amount": str(1000 * USDC)}, cls.t["investorA"])
 
     def _freeze(self, name: str, frozen: bool):
@@ -82,7 +84,7 @@ class LiveFrozenSeller(unittest.TestCase):
         )
 
     def _buy(self):
-        return _call("POST", f"/sales/{self.asset_id}/buy", {"amount": str(TOKEN)}, self.t["investorA"])
+        return ack_and_buy(_call, self.asset_id, {"amount": str(TOKEN)}, self.t["investorA"])
 
     def test_frozen_seller_open_and_buy(self):
         self._freeze("issuer", True)

@@ -1,6 +1,8 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
+import { FileSignature } from "lucide-react";
 import { useShell } from "@/components/AppShell";
 import { Badge, Card, Empty, PageHeader, Who } from "@/components/ui";
 import { api } from "@/lib/api";
@@ -11,6 +13,8 @@ export function ComplianceHome() {
   const { notify, fail } = useShell();
   const pending = useData(api.pendingKyc, fail);
   const wallets = useData(api.labWallets, fail);
+  // Documents the issuer signed (EIP-712) that still wait for the compliance countersignature.
+  const reviews = useData(api.pendingReview, fail);
   const { busy, run } = useBusy();
   // Nationality picked before approving / whitelisting (key: "k<kycId>" or "w<userId>").
   // No silent default: compliance must choose, except when a wallet that is already
@@ -181,6 +185,51 @@ export function ComplianceHome() {
                           Whitelist
                         </button>
                       )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </Card>
+        <Card
+          className="lg:col-span-5"
+          title={
+            <span className="inline-flex items-center gap-2">
+              <FileSignature className="h-4 w-4 text-[#B8844A]" strokeWidth={1.75} /> Hồ sơ pháp lý chờ thẩm định (EIP-712)
+            </span>
+          }
+          actions={reviews.data && reviews.data.length > 0 ? <Badge tone="warn">{reviews.data.length}</Badge> : null}
+          flush
+        >
+          {!reviews.data ? (
+            <Empty>Đang tải…</Empty>
+          ) : reviews.data.length === 0 ? (
+            <Empty>Không có hồ sơ nào chờ ký thẩm định</Empty>
+          ) : (
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Tài sản</th>
+                  <th>Tệp</th>
+                  <th>Issuer đã ký</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {reviews.data.map((r) => (
+                  <tr key={r.document_id}>
+                    <td className="font-medium">
+                      {r.title} <span className="mono text-xs text-[var(--muted)]">{r.symbol}</span>
+                    </td>
+                    <td>{r.filename}</td>
+                    <td className="text-xs text-[var(--muted)]">
+                      {r.issuer_signed_at ? new Date(r.issuer_signed_at).toLocaleString() : "—"}
+                    </td>
+                    <td className="text-right">
+                      <Link className="btn btn-sm" href={`/dashboard/assets/${r.asset_id}`}>
+                        Xem & ký thẩm định
+                      </Link>
                     </td>
                   </tr>
                 ))}
