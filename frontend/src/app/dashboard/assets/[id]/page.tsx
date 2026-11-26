@@ -5,7 +5,7 @@ import { FormEvent, useState } from "react";
 import { useParams } from "next/navigation";
 import { AppShell, useShell } from "@/components/AppShell";
 import { Badge, Card, Empty, Field } from "@/components/ui";
-import { api, type SignPurpose } from "@/lib/api";
+import { api, type OcrExtraction, type SignPurpose } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import {
   SUBTYPE_LABEL,
@@ -54,6 +54,7 @@ function AssetPage() {
   const router = useRouter();
   const isIssuer = role === "issuer";
   const [viewing, setViewing] = useState<{ cid: string; filename: string } | null>(null);
+  const [ocr, setOcr] = useState<OcrExtraction | null>(null);
 
   const [loadError, setLoadError] = useState<string | null>(null);
   const detail = useData(async () => {
@@ -76,6 +77,19 @@ function AssetPage() {
 
   const d = detail.data;
   const asset = d?.asset;
+  const canOcr = role === "issuer" || role === "compliance" || role === "admin";
+  const runOcr = (documentId: number) =>
+    void run(`ocr-${documentId}`, async () => {
+      try {
+        const fd = new FormData();
+        fd.append("document_id", String(documentId));
+        const res = await api.ocrAssetDocument(assetId, fd);
+        setOcr(res);
+        notify(res.warnings?.length ? `OCR xong — ${res.warnings.length} cảnh báo lệch` : "OCR xong, không thấy lệch so với form");
+      } catch (err) {
+        fail(err);
+      }
+    });
 
   function onUpload(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -477,6 +491,15 @@ function AssetPage() {
                                 {busy === `sign-compliance_review-${doc.cid}` ? "Đang ký…" : "Ký thẩm định"}
                               </button>
                             )}
+                          {canOcr && (
+                            <button
+                              className="btn btn-ghost btn-sm"
+                              disabled={!!busy}
+                              onClick={() => runOcr(doc.id)}
+                            >
+                              {busy === `ocr-${doc.id}` ? "Đang OCR…" : "OCR"}
+                            </button>
+                          )}
                           {isDocx(doc.filename, doc.content_type ?? "") && (
                             <button
                               className="btn btn-ghost btn-sm"
@@ -498,6 +521,34 @@ function AssetPage() {
                   })}
                 </tbody>
               </table>
+            )}
+            {ocr && (
+              <div className="border-t border-[var(--line)] px-4 py-3 text-[13px]">
+                <div className="mb-1 font-medium">Kết quả OCR hồ sơ pháp lý (chỉ gợi ý)</div>
+                <div className="text-[12px] text-[var(--muted)]">
+                  {ocr.engine} · tin cậy {ocr.confidence.toFixed(0)}%
+                  {ocr.fields_hash && <span className="mono"> · {ocr.fields_hash.slice(0, 18)}…</span>}
+                </div>
+                <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-[12px]">
+                  {Object.entries(ocr.fields || {}).map(([key, val]) =>
+                    val == null || val === "" ? null : (
+                      <div key={key}>
+                        <dt className="text-[var(--muted)]">{key}</dt>
+                        <dd className="break-all">{String(val)}</dd>
+                      </div>
+                    )
+                  )}
+                </dl>
+                {(ocr.warnings || []).length > 0 ? (
+                  <ul className="mt-2 list-disc pl-5 text-[12px] text-[#9b2c2c]">
+                    {ocr.warnings.map((w) => (
+                      <li key={w.code}>{w.message}</li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="mt-2 text-[12px] text-[#2f6b3a]">Không có lệch so với form tài sản / tên chủ / metadataHash.</p>
+                )}
+              </div>
             )}
             <details className="border-t border-[var(--line)] px-4 py-3 text-xs text-[var(--muted)]">
               <summary className="cursor-pointer select-none">Chi tiết xác minh</summary>

@@ -1,0 +1,15 @@
+export const EN_OCR_MAP: Array<[string, string]> = [
+  ["Tải ảnh hai mặt CCCD để OCR điền sẵn (chỉ gợi ý). Ảnh không lên IPFS hay blockchain; sau khi trích xuất mặc định bị xóa, chỉ lưu SHA-256 và trường đã mã hóa.", "Upload both sides of the ID card for OCR prefill (suggestions only). Images never go to IPFS or the chain; they are discarded after extraction by default, leaving only the SHA-256 and encrypted fields."],
+  ["Mặt trước CCCD", "ID card front"],
+  ["Mặt sau (MRZ)", "Back (MRZ)"],
+  ["Đọc OCR & điền sẵn", "Run OCR & prefill"],
+  ["Đang đọc…", "Reading…"],
+  ["Hãy chọn ảnh mặt trước CCCD", "Please choose a front-side ID photo"],
+  ["Duyệt hồ sơ, whitelist ví on-chain. OCR chỉ gợi ý — bạn quyết định. PII (CCCD) chỉ lưu off-chain, mã hóa AES-256-GCM, không lên IPFS/chain.", "Review applications and whitelist wallets on-chain. OCR only suggests — you decide. Citizen ID PII stays off-chain, encrypted with AES-256-GCM, and never goes to IPFS or the chain."],
+  ["Không có lệch mặt trước / MRZ", "No front / MRZ mismatches"],
+  ["Kết quả OCR hồ sơ pháp lý (chỉ gợi ý)", "Legal-document OCR result (suggestion only)"],
+  ["Không có lệch so với form tài sản / tên chủ / metadataHash.", "No mismatches against the asset form, owner name, or metadataHash."],
+  ["Đang OCR…", "Running OCR…"],
+  ["Xác minh danh tính", "Identity verification"],
+  ["Hồ sơ KYC đã gửi, đang chờ bộ phận tuân thủ xét duyệt. OCR chỉ là gợi ý — Compliance quyết định, không tự whitelist.", "The KYC application has been submitted and is waiting for Compliance review. OCR is only a suggestion — Compliance decides; there is no auto-whitelist."],
+];

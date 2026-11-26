@@ -72,7 +72,7 @@ export function ComplianceHome() {
     <>
       <PageHeader
         title="KYC & whitelist"
-        subtitle="Duyệt hồ sơ, whitelist ví on-chain. PII (CCCD) chỉ lưu off-chain và được mã hóa AES-256-GCM."
+        subtitle="Duyệt hồ sơ, whitelist ví on-chain. OCR chỉ gợi ý — bạn quyết định. PII (CCCD) chỉ lưu off-chain, mã hóa AES-256-GCM, không lên IPFS/chain."
       />
       <div className="grid items-start gap-5 lg:grid-cols-5">
         <Card
@@ -88,8 +88,8 @@ export function ComplianceHome() {
           ) : (
             <ul className="divide-y divide-[var(--line)]">
               {pending.data.map((k) => (
-                <li key={k.id} className="flex items-center justify-between gap-3 px-4 py-3">
-                  <div className="min-w-0">
+                <li key={k.id} className="flex flex-col gap-2 px-4 py-3">
+                  <div className="min-w-0 break-words">
                     <div className="truncate font-medium">{k.full_name}</div>
                     <div className="text-xs text-[var(--muted)]">
                       {k.user?.username} · CCCD{" "}
@@ -108,8 +108,29 @@ export function ComplianceHome() {
                         </button>
                       )}
                     </div>
+                    {k.ocr && (
+                      <div className="mt-1 text-[11px]">
+                        <span className="text-[var(--muted)]">
+                          OCR {k.ocr.engine} · tin cậy {k.ocr.confidence.toFixed(0)}%
+                        </span>
+                        {(k.ocr.warnings || []).length > 0 ? (
+                          <ul className="mt-0.5 list-disc pl-4 break-words text-[#9b2c2c]">
+                            {k.ocr.warnings.map((w) => (
+                              <li key={w.code}>{w.message}</li>
+                            ))}
+                          </ul>
+                        ) : (
+                          <div className="text-[#2f6b3a]">Không có lệch mặt trước / MRZ</div>
+                        )}
+                        {k.ocr.fields_hash && (
+                          <div className="mono mt-0.5 break-all text-[var(--muted)]" data-no-i18n="true">
+                            fieldsHash {k.ocr.fields_hash}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     {pick(`k${k.id}`, k.verified ? k.foreign : undefined)}
                     <button
                       className="btn btn-sm"
