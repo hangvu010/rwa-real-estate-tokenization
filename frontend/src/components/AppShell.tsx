@@ -68,6 +68,7 @@ const NAV: Record<Role, NavGroup[]> = {
         { href: "/dashboard/rules", label: "Luật tuân thủ", icon: Scale },
         { href: "/dashboard/freeze", label: "Đóng băng", icon: Snowflake },
         { href: "/dashboard/forced", label: "Chuyển cưỡng chế", icon: Gavel },
+        { href: "/dashboard/aml", label: "Cảnh báo AML", icon: ShieldAlert },
       ],
     },
     {

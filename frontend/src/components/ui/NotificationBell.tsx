@@ -27,7 +27,7 @@ export function notificationIcon(cat: string) {
     return <ArrowLeftRight className="h-4 w-4 shrink-0 text-[#1E6B52]" strokeWidth={1.75} />;
   if (cat === "kyc" || cat === "compliance")
     return <ShieldCheck className="h-4 w-4 shrink-0 text-[#1B2A24]" strokeWidth={1.75} />;
-  if (cat === "freeze") return <AlertTriangle className="h-4 w-4 shrink-0 text-[#A63A3A]" strokeWidth={1.75} />;
+  if (cat === "freeze" || cat === "aml") return <AlertTriangle className="h-4 w-4 shrink-0 text-[#A63A3A]" strokeWidth={1.75} />;
   if (cat === "dividend") return <Coins className="h-4 w-4 shrink-0 text-[#B8844A]" strokeWidth={1.75} />;
   if (cat === "valuation") return <TrendingUp className="h-4 w-4 shrink-0 text-[#B8844A]" strokeWidth={1.75} />;
   return <Info className="h-4 w-4 shrink-0 text-[#141413]/50" strokeWidth={1.75} />;
