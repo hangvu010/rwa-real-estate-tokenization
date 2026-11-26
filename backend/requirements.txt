@@ -13,3 +13,9 @@ pytest>=8.0.0
 scikit-learn>=1.5.0
 joblib>=1.4.0
 networkx>=3.0
+
+# Offline OCR (Tesseract + vie must be installed on the OS: apt install tesseract-ocr tesseract-ocr-vie)
+pytesseract>=0.3.13
+Pillow>=10.0.0
+opencv-python-headless>=4.8.0
+pypdfium2>=4.30.0
