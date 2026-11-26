@@ -1,0 +1,286 @@
+{
+  "engine": "qr+tesseract-vie",
+  "notes": "After improvements (CCCD QR as primary source, checksum-guided MRZ repair, card flatten + ROI crops, nationality from MRZ/QR, address fuzzy-match, GCN metadata QR). Synthetic templates with an embedded QR + mild/harsh rotation-blur-noise. This still inflates accuracy versus real phone photos (glare on plastic, worn QR, skewed stamps). `before` is the published 26/11/2026 baseline (same seeds, no QR/repair/ROI). mrz_checksum_pass_rate_raw is the rate before checksum-guided correction; mrz_checksum_pass_rate is after. qr_decode_rate is measured on these synthetic cards/scans.",
+  "before": {
+    "engine": "tesseract-vie",
+    "date": "2026-11-26",
+    "cccd_mild": {
+      "n": 16,
+      "per_field": {
+        "id_number": {
+          "accuracy": 1.0
+        },
+        "full_name": {
+          "accuracy": 0.9375
+        },
+        "birth_date": {
+          "accuracy": 1.0
+        },
+        "sex": {
+          "accuracy": 0.9375
+        },
+        "nationality": {
+          "accuracy": 0.375
+        },
+        "residence": {
+          "accuracy": 0.8125
+        }
+      },
+      "mean_cer": 0.16617549117549119,
+      "mrz_checksum_pass_rate": 0.0625,
+      "mean_cer_folded_name": 0.0625
+    },
+    "cccd_harsh": {
+      "n": 8,
+      "per_field": {
+        "id_number": {
+          "accuracy": 1.0
+        },
+        "full_name": {
+          "accuracy": 0.5
+        },
+        "birth_date": {
+          "accuracy": 0.375
+        },
+        "sex": {
+          "accuracy": 0.5
+        },
+        "nationality": {
+          "accuracy": 0.0
+        },
+        "residence": {
+          "accuracy": 0.0
+        }
+      },
+      "mean_cer": 0.6001602564102564,
+      "mrz_checksum_pass_rate": 0.25,
+      "mean_cer_folded_name": 0.5
+    },
+    "legal_mild": {
+      "n": 10,
+      "per_field": {
+        "serial": {
+          "accuracy": 1.0
+        },
+        "parcel_number": {
+          "accuracy": 0.8
+        },
+        "map_sheet": {
+          "accuracy": 0.9
+        },
+        "area_m2": {
+          "accuracy": 1.0
+        },
+        "address": {
+          "accuracy": 0.8
+        },
+        "owner": {
+          "accuracy": 0.8
+        },
+        "metadata_sha256": {
+          "accuracy": 0.0
+        }
+      },
+      "mean_cer": 0.46649505886136017
+    },
+    "legal_harsh": {
+      "n": 5,
+      "per_field": {
+        "serial": {
+          "accuracy": 1.0
+        },
+        "parcel_number": {
+          "accuracy": 0.0
+        },
+        "map_sheet": {
+          "accuracy": 0.2
+        },
+        "area_m2": {
+          "accuracy": 1.0
+        },
+        "address": {
+          "accuracy": 0.2
+        },
+        "owner": {
+          "accuracy": 0.4
+        },
+        "metadata_sha256": {
+          "accuracy": 0.0
+        }
+      },
+      "mean_cer": 0.6840068887747468
+    }
+  },
+  "cccd_mild": {
+    "n": 16,
+    "per_field": {
+      "id_number": {
+        "n": 16,
+        "correct": 15,
+        "accuracy": 0.9375
+      },
+      "full_name": {
+        "n": 16,
+        "correct": 15,
+        "accuracy": 0.9375
+      },
+      "birth_date": {
+        "n": 16,
+        "correct": 16,
+        "accuracy": 1.0
+      },
+      "sex": {
+        "n": 16,
+        "correct": 16,
+        "accuracy": 1.0
+      },
+      "nationality": {
+        "n": 16,
+        "correct": 16,
+        "accuracy": 1.0
+      },
+      "residence": {
+        "n": 16,
+        "correct": 16,
+        "accuracy": 1.0
+      }
+    },
+    "mean_cer": 0.0625,
+    "median_cer": 0.0,
+    "mrz_checksum_pass_rate": 0.9375,
+    "mrz_checksum_pass_rate_raw": 0.25,
+    "qr_decode_rate": 0.9375,
+    "mean_cer_folded_name": 0.0625,
+    "level": "mild"
+  },
+  "cccd_harsh": {
+    "n": 8,
+    "per_field": {
+      "id_number": {
+        "n": 8,
+        "correct": 8,
+        "accuracy": 1.0
+      },
+      "full_name": {
+        "n": 8,
+        "correct": 7,
+        "accuracy": 0.875
+      },
+      "birth_date": {
+        "n": 8,
+        "correct": 6,
+        "accuracy": 0.75
+      },
+      "sex": {
+        "n": 8,
+        "correct": 6,
+        "accuracy": 0.75
+      },
+      "nationality": {
+        "n": 8,
+        "correct": 6,
+        "accuracy": 0.75
+      },
+      "residence": {
+        "n": 8,
+        "correct": 4,
+        "accuracy": 0.5
+      }
+    },
+    "mean_cer": 0.1506118881118881,
+    "median_cer": 0.0,
+    "mrz_checksum_pass_rate": 0.75,
+    "mrz_checksum_pass_rate_raw": 0.0,
+    "qr_decode_rate": 0.375,
+    "mean_cer_folded_name": 0.11538461538461539,
+    "level": "harsh"
+  },
+  "legal_mild": {
+    "n": 10,
+    "per_field": {
+      "serial": {
+        "n": 10,
+        "correct": 10,
+        "accuracy": 1.0
+      },
+      "parcel_number": {
+        "n": 10,
+        "correct": 10,
+        "accuracy": 1.0
+      },
+      "map_sheet": {
+        "n": 10,
+        "correct": 10,
+        "accuracy": 1.0
+      },
+      "area_m2": {
+        "n": 10,
+        "correct": 10,
+        "accuracy": 1.0
+      },
+      "address": {
+        "n": 10,
+        "correct": 10,
+        "accuracy": 1.0
+      },
+      "owner": {
+        "n": 10,
+        "correct": 10,
+        "accuracy": 1.0
+      },
+      "metadata_sha256": {
+        "n": 10,
+        "correct": 10,
+        "accuracy": 1.0
+      }
+    },
+    "mean_cer": 0.07189717980838539,
+    "median_cer": 0.07232620320855615,
+    "qr_decode_rate": 1.0,
+    "level": "mild"
+  },
+  "legal_harsh": {
+    "n": 5,
+    "per_field": {
+      "serial": {
+        "n": 5,
+        "correct": 5,
+        "accuracy": 1.0
+      },
+      "parcel_number": {
+        "n": 5,
+        "correct": 3,
+        "accuracy": 0.6
+      },
+      "map_sheet": {
+        "n": 5,
+        "correct": 3,
+        "accuracy": 0.6
+      },
+      "area_m2": {
+        "n": 5,
+        "correct": 4,
+        "accuracy": 0.8
+      },
+      "address": {
+        "n": 5,
+        "correct": 3,
+        "accuracy": 0.6
+      },
+      "owner": {
+        "n": 5,
+        "correct": 4,
+        "accuracy": 0.8
+      },
+      "metadata_sha256": {
+        "n": 5,
+        "correct": 4,
+        "accuracy": 0.8
+      }
+    },
+    "mean_cer": 0.29095420241835435,
+    "median_cer": 0.15254237288135594,
+    "qr_decode_rate": 0.8,
+    "level": "harsh"
+  }
+}

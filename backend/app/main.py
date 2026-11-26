@@ -15,6 +15,7 @@ from app.api import (
     kyc,
     market,
     notifications,
+    ocr,
     payments,
     rules,
     sales,
@@ -58,6 +59,7 @@ app.add_middleware(
 
 app.include_router(auth.router)
 app.include_router(kyc.router)
+app.include_router(ocr.router)
 app.include_router(assets.router)
 app.include_router(usdc.router)
 app.include_router(sales.router)

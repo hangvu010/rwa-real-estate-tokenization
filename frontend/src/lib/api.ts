@@ -12,6 +12,44 @@ export type LabUser = {
   cccd_masked?: string | null;
 };
 
+
+export type OcrWarning = {
+  code: string;
+  field: string;
+  message: string;
+  front?: string | null;
+  mrz?: string | null;
+  extracted?: unknown;
+  expected?: unknown;
+};
+
+export type OcrExtraction = {
+  id: number;
+  kind: "cccd" | "legal" | string;
+  fields: Record<string, unknown>;
+  warnings: OcrWarning[];
+  confidence: number;
+  fields_hash: string | null;
+  engine: string;
+  status: string;
+  qr_ok?: boolean;
+  mrz_ok?: boolean;
+  sources?: Record<string, string>;
+  image_sha256: string;
+  back_image_sha256?: string | null;
+  image_kept?: boolean;
+  message?: string;
+  created_at?: string | null;
+  asset?: {
+    id: number;
+    title: string;
+    location: string;
+    area_m2: number | null;
+    legal_status: string;
+    metadata_sha256: string;
+  };
+};
+
 export const API_URL = API_BASE;
 
 /** RFC 6266: prefer filename*=UTF-8''<percent-encoded>, then the ASCII filename=. */
@@ -184,11 +222,22 @@ export const api = {
   me: () => request<LabUser>("/auth/me"),
   /** Revoke the session on the server and clear the cookie. */
   logout: () => request<{ ok: boolean; revoked: boolean }>("/auth/logout", { method: "POST" }),
-  submitKyc: (body: { full_name: string; id_number: string; note?: string }) =>
+  submitKyc: (body: { full_name: string; id_number: string; note?: string; ocr_extraction_id?: number }) =>
     request<{ id: number; status: string }>("/kyc/submit", {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  ocrStatus: () => request<{ available: boolean; engine: string }>("/kyc/ocr/status"),
+  ocrKyc: (front: File, back?: File | null, keepImage = false) => {
+    const fd = new FormData();
+    fd.append("front", front);
+    if (back) fd.append("back", back);
+    fd.append("keep_image", keepImage ? "true" : "false");
+    return request<OcrExtraction>("/kyc/ocr", { method: "POST", body: fd });
+  },
+  ocrAssetDocument: (assetId: number, body: FormData) =>
+    request<OcrExtraction>(`/assets/${assetId}/documents/ocr`, { method: "POST", body }),
+  listAssetOcr: (assetId: number) => request<OcrExtraction[]>(`/assets/${assetId}/documents/ocr`),
   myKyc: () =>
     request<{ id: number; full_name: string; status: string; tx_hash?: string }[]>("/kyc/mine"),
   pendingKyc: () =>
@@ -204,6 +253,17 @@ export const api = {
         /** Wallet already whitelisted: re-approval prefills this stored nationality. */
         verified: boolean;
         foreign: boolean | null;
+        ocr?: {
+          id: number;
+          confidence: number;
+          warnings: OcrWarning[];
+          fields: Record<string, unknown>;
+          fields_hash: string | null;
+          status: string;
+          engine: string;
+          qr_ok?: boolean;
+          mrz_ok?: boolean;
+        } | null;
       }[]
     >("/kyc/pending"),
   labWallets: () =>

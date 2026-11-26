@@ -69,3 +69,20 @@ def decrypt_pii(token: str) -> str:
 def mask_tail(value: str, keep: int = 4) -> str:
     value = value.strip()
     return "•" * max(len(value) - keep, 0) + value[-keep:]
+
+
+_AAD_BLOB = b"ttcs-rwa:blob:v1"
+
+
+def encrypt_bytes(data: bytes, *, aad: bytes = _AAD_BLOB) -> str:
+    """AES-256-GCM over raw bytes (optional at-rest image). Same key as CCCD numbers."""
+    nonce = os.urandom(12)
+    ct = AESGCM(_key()).encrypt(nonce, data, aad)
+    return "v1:" + base64.b64encode(nonce + ct).decode("ascii")
+
+
+def decrypt_bytes(token: str, *, aad: bytes = _AAD_BLOB) -> bytes:
+    if not token.startswith("v1:"):
+        raise ValueError("unknown PII format")
+    blob = base64.b64decode(token[3:])
+    return AESGCM(_key()).decrypt(blob[:12], blob[12:], aad)

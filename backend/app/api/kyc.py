@@ -17,10 +17,34 @@ router = APIRouter(prefix="/kyc", tags=["kyc"])
 # Admin manages roles (see app.api.admin) and is refused here, on-chain too.
 
 
+def _ocr_summary(app: KycApplication, db: Session) -> dict | None:
+    if not app.ocr_extraction_id:
+        return None
+    from app.models.db import OcrExtraction
+    from app.services.ocr.pipeline import extraction_payload
+
+    row = db.get(OcrExtraction, app.ocr_extraction_id)
+    if not row:
+        return None
+    payload = extraction_payload(row, reveal=False)
+    return {
+        "id": payload["id"],
+        "confidence": payload["confidence"],
+        "warnings": payload["warnings"],
+        "fields": payload["fields"],
+        "fields_hash": payload["fields_hash"],
+        "status": payload["status"],
+        "engine": payload["engine"],
+        "qr_ok": payload.get("qr_ok"),
+        "mrz_ok": payload.get("mrz_ok"),
+    }
+
+
 class SubmitKyc(BaseModel):
     full_name: str
     id_number: str
     note: str = ""
+    ocr_extraction_id: int | None = None
 
 
 @router.post("/submit")
@@ -40,6 +64,13 @@ def submit_kyc(
         raise HTTPException(status_code=409, detail="Bạn đã có hồ sơ KYC đang chờ duyệt")
     if _on_chain_verified(user.address):
         raise HTTPException(status_code=409, detail="Ví của bạn đã được xác minh, không cần gửi lại hồ sơ")
+    extraction = None
+    if body.ocr_extraction_id:
+        from app.models.db import OcrExtraction
+
+        extraction = db.get(OcrExtraction, body.ocr_extraction_id)
+        if not extraction or extraction.kind != "cccd" or extraction.user_id not in {user.id, None}:
+            raise HTTPException(status_code=400, detail="Kết quả OCR không hợp lệ hoặc không thuộc về bạn")
     app = KycApplication(
         user_id=user.id,
         full_name=body.full_name,
@@ -48,10 +79,15 @@ def submit_kyc(
         id_number_enc=encrypt_pii(body.id_number.strip()),
         note=body.note,
         status="pending",
+        ocr_extraction_id=extraction.id if extraction else None,
+        ocr_fields_hash=extraction.fields_hash if extraction else None,
     )
     db.add(app)
     db.commit()
     db.refresh(app)
+    if extraction:
+        extraction.kyc_application_id = app.id
+        db.commit()
     notify_role(db, "compliance", "kyc", "Hồ sơ KYC mới chờ duyệt",
                 f"{user.display_name} ({user.username}) vừa nộp hồ sơ KYC.", link="/dashboard")
     return {"id": app.id, "status": app.status}
@@ -81,6 +117,7 @@ def list_pending(
                 # nationality instead of a default, so approving never flips it silently.
                 "verified": verified,
                 "foreign": foreign,
+                "ocr": _ocr_summary(r, db),
             }
         )
     return out
@@ -395,10 +432,69 @@ def approve_kyc(
     app.reviewed_at = datetime.utcnow()
     app.reviewer_id = reviewer.id
     app.tx_hash = tx_hash
+    # Confirmed fields hash (submitted name + CCCD, and OCR hash if present) + optional
+    # off-chain EIP-712 KycFieldsAttestation. DocumentAttestation is not modified.
+    try:
+        from app.services.ocr.fields_hash import hash_fields
+        from app.services.crypto import decrypt_pii as _dec
+
+        number = _dec(app.id_number_enc) if app.id_number_enc else app.id_number
+        confirmed = {
+            "id_number": number,
+            "full_name": app.full_name,
+            "birth_date": "",
+            "sex": "",
+            "nationality": "Nước ngoài" if foreign else "Việt Nam",
+            "residence": "",
+        }
+        if app.ocr_extraction_id:
+            from app.models.db import OcrExtraction
+            import json as _json
+
+            ext = db.get(OcrExtraction, app.ocr_extraction_id)
+            if ext:
+                try:
+                    raw = _json.loads(_dec(ext.extracted_enc)) if ext.extracted_enc else _json.loads(ext.extracted_json or "{}")
+                except Exception:
+                    raw = {}
+                for key in ("birth_date", "sex", "nationality", "residence"):
+                    if raw.get(key):
+                        confirmed[key] = raw[key]
+                ext.status = "confirmed"
+                ext.confirmed_by = reviewer.id
+                ext.confirmed_at = datetime.utcnow()
+        app.ocr_fields_hash = hash_fields(confirmed, kind="cccd")
+        try:
+            from app.services import eip712
+            from app.services.chain import private_key_for_role
+
+            typed = eip712.kyc_fields_typed_data(
+                eip712.domain(),
+                account=addr,
+                fields_hash=app.ocr_fields_hash,
+                nonce=app.id,
+                deadline=eip712.default_deadline(24 * 3600),
+            )
+            sig = eip712.sign(typed, private_key_for_role("compliance"))
+            app.ocr_attestation_json = __import__("json").dumps(typed, sort_keys=True)
+            app.ocr_attestation_sig = sig
+            app.ocr_attestation_digest = eip712.digest_of(typed)
+        except Exception:
+            pass  # lab without DocumentRegistry: still keep the hash on the approval record
+    except Exception:
+        pass
     db.commit()
     notify(db, applicant.id, "kyc", "Hồ sơ KYC đã được duyệt",
            "Ví của bạn đã vào whitelist on-chain, bạn có thể mua và nhận token.", tx_hash=tx_hash, link="/dashboard")
-    return {"id": app.id, "status": app.status, "tx_hash": tx_hash, "address": addr, "foreign": _on_chain_foreign(addr)}
+    return {
+        "id": app.id,
+        "status": app.status,
+        "tx_hash": tx_hash,
+        "address": addr,
+        "foreign": _on_chain_foreign(addr),
+        "ocr_fields_hash": app.ocr_fields_hash,
+        "ocr_attestation_digest": app.ocr_attestation_digest,
+    }
 
 
 @router.post("/{kyc_id}/reject")

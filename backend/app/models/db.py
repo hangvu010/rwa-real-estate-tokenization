@@ -62,6 +62,12 @@ class KycApplication(Base):
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     reviewer_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     tx_hash: Mapped[str | None] = mapped_column(String(66), nullable=True)
+    # Linked OCR extraction (CCCD front/back). Images themselves are not stored (or optional AES).
+    ocr_extraction_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    ocr_fields_hash: Mapped[str | None] = mapped_column(String(66), nullable=True)
+    ocr_attestation_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    ocr_attestation_sig: Mapped[str | None] = mapped_column(String(132), nullable=True)
+    ocr_attestation_digest: Mapped[str | None] = mapped_column(String(66), nullable=True)
 
     user: Mapped[User] = relationship(back_populates="kyc_applications")
 
@@ -132,6 +138,9 @@ class DocumentSignature(Base):
     # verified (checked off-chain) | onchain (DocumentRegistry tx mined) | used (ack spent by a buy)
     status: Mapped[str] = mapped_column(String(16), default="verified")
     tx_hash: Mapped[str | None] = mapped_column(String(66), nullable=True)
+    # Hash of confirmed OCR fields recorded alongside COMPLIANCE_REVIEW (off-chain column;
+    # the on-chain DocumentAttestation struct is unchanged).
+    ocr_fields_hash: Mapped[str | None] = mapped_column(String(66), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
@@ -339,6 +348,40 @@ class AmlModelRun(Base):
     metrics_json: Mapped[str] = mapped_column(Text, default="{}")
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     trained_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+
+class OcrExtraction(Base):
+    """One OCR run on a CCCD image pair or a legal document.
+
+    CCCD image bytes never go to IPFS or the chain. By default they are discarded after
+    extraction; only SHA-256 of the file and the extracted fields (PII encrypted) remain.
+    """
+
+    __tablename__ = "ocr_extractions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(32))  # cccd | legal
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
+    kyc_application_id: Mapped[int | None] = mapped_column(ForeignKey("kyc_applications.id"), nullable=True, index=True)
+    real_estate_id: Mapped[int | None] = mapped_column(ForeignKey("real_estates.id"), nullable=True, index=True)
+    property_document_id: Mapped[int | None] = mapped_column(ForeignKey("property_documents.id"), nullable=True, index=True)
+    image_sha256: Mapped[str] = mapped_column(String(80), default="")
+    back_image_sha256: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    # Optional AES-256-GCM of the original image(s); empty when discarded after extraction.
+    image_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
+    back_image_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
+    extracted_json: Mapped[str] = mapped_column(Text, default="{}")
+    extracted_enc: Mapped[str | None] = mapped_column(Text, nullable=True)  # full PII JSON
+    warnings_json: Mapped[str] = mapped_column(Text, default="[]")
+    raw_text: Mapped[str] = mapped_column(Text, default="")
+    confidence: Mapped[float] = mapped_column(Float, default=0.0)
+    fields_hash: Mapped[str | None] = mapped_column(String(66), nullable=True)
+    engine: Mapped[str] = mapped_column(String(64), default="tesseract-vie")
+    status: Mapped[str] = mapped_column(String(16), default="pending")  # pending|confirmed|discarded
+    confirmed_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
 

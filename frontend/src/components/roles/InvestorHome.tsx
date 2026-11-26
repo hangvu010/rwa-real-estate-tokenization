@@ -1,10 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { FormEvent, type ReactNode } from "react";
+import { FormEvent, useRef, useState, type ReactNode } from "react";
 import { useShell } from "@/components/AppShell";
 import { Badge, Card, Empty, Field, PageHeader, Stat } from "@/components/ui";
-import { api } from "@/lib/api";
+import { api, type OcrExtraction } from "@/lib/api";
 import { SUBTYPE_LABEL, USDC_DECIMALS, toRaw, tokens, usdc } from "@/lib/format";
 import { useBusy, useData } from "@/lib/useData";
 import { useHoldings } from "@/lib/useHoldings";
@@ -15,6 +15,10 @@ export function InvestorHome() {
   const kyc = useData(api.kycStatus, fail);
   const flags = useData(api.myFlags, fail);
   const { busy, run } = useBusy();
+  const [ocr, setOcr] = useState<OcrExtraction | null>(null);
+  const frontRef = useRef<HTMLInputElement>(null);
+  const backRef = useRef<HTMLInputElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
 
   const owned = (holdings.data ?? []).filter((h) => BigInt(h.balance) > BigInt(0));
 
@@ -38,6 +42,7 @@ export function InvestorHome() {
         await api.submitKyc({
           full_name: String(fd.get("full_name") || ""),
           id_number: String(fd.get("id_number") || ""),
+          ocr_extraction_id: ocr?.id,
         });
         notify("Đã gửi hồ sơ KYC");
         form.reset();
@@ -102,7 +107,7 @@ export function InvestorHome() {
       </div>
 
       <div className="grid items-start gap-5 lg:grid-cols-3">
-        <Card title="Token đang giữ" className={k && !k.verified && k.kyc_status !== "pending" ? "lg:col-span-2" : "lg:col-span-3"} flush>
+        <Card title="Token đang giữ" className={k && !k.verified ? "lg:col-span-2" : "lg:col-span-3"} flush>
           {!holdings.data ? (
             <Empty>Đang tải…</Empty>
           ) : owned.length === 0 ? (
@@ -143,15 +148,85 @@ export function InvestorHome() {
           )}
         </Card>
 
+
+        {k && !k.verified && k.kyc_status === "pending" && (
+          <Card title="Xác minh danh tính">
+            <p className="text-[13px] text-[var(--muted)]">
+              Hồ sơ KYC đã gửi, đang chờ bộ phận tuân thủ xét duyệt. OCR chỉ là gợi ý — Compliance quyết định, không tự whitelist.
+            </p>
+          </Card>
+        )}
+
         {k && !k.verified && k.kyc_status !== "pending" && (
           <Card title="Xác minh danh tính">
-            <form className="grid gap-3" onSubmit={onKyc}>
+            <form ref={formRef} className="grid gap-3" onSubmit={onKyc}>
+              <p className="text-[12px] text-[var(--muted)]">
+                Tải ảnh hai mặt CCCD để OCR điền sẵn (chỉ gợi ý). Ảnh không lên IPFS hay blockchain; sau khi trích xuất mặc định bị xóa, chỉ lưu SHA-256 và trường đã mã hóa.
+              </p>
+              <Field label="Mặt trước CCCD">
+                <input className="input" ref={frontRef} type="file" accept="image/*" />
+              </Field>
+              <Field label="Mặt sau (MRZ)">
+                <input className="input" ref={backRef} type="file" accept="image/*" />
+              </Field>
               <Field label="Họ tên">
                 <input className="input" name="full_name" required />
               </Field>
               <Field label="Số CCCD">
                 <input className="input" name="id_number" required inputMode="numeric" />
               </Field>
+              <button
+                className="btn btn-ghost"
+                type="button"
+                disabled={busy === "ocr"}
+                onClick={() =>
+                  void run("ocr", async () => {
+                    const front = frontRef.current?.files?.[0];
+                    const back = backRef.current?.files?.[0];
+                    if (!front) throw new Error("Hãy chọn ảnh mặt trước CCCD");
+                    try {
+                      const res = await api.ocrKyc(front, back || undefined);
+                      setOcr(res);
+                      const form = formRef.current;
+                      const name = form?.elements.namedItem("full_name") as HTMLInputElement | null;
+                      const id = form?.elements.namedItem("id_number") as HTMLInputElement | null;
+                      const fields = res.fields || {};
+                      if (name && fields.full_name) name.value = String(fields.full_name);
+                      if (id && (fields.id_number || fields.id_number_masked)) {
+                        // reveal payload includes the full number for the applicant
+                        id.value = String(fields.id_number || "");
+                      }
+                      notify(`Đã đọc OCR (độ tin cậy ${res.confidence.toFixed(0)}%). Hãy kiểm tra lại trước khi gửi.`);
+                    } catch (err) {
+                      fail(err);
+                    }
+                  })
+                }
+              >
+                {busy === "ocr" ? "Đang đọc…" : "Đọc OCR & điền sẵn"}
+              </button>
+              {ocr && (
+                <div className="rounded-lg border border-[var(--line)] bg-[#fbfaf6] px-3 py-2 text-[12px]">
+                  <div>
+                    Độ tin cậy {ocr.confidence.toFixed(0)}% · {ocr.engine}
+                  </div>
+                  <div>
+                    {ocr.qr_ok || ocr.fields.qr_ok ? "QR CCCD: đọc được (nguồn chính). " : "QR CCCD: không đọc được, đã dùng OCR/MRZ. "}
+                    {ocr.mrz_ok || ocr.fields.mrz_ok ? "MRZ: checksum đạt." : "MRZ: checksum chưa đạt."}
+                  </div>
+                  {ocr.fields.birth_date ? <div>Ngày sinh: {String(ocr.fields.birth_date)}</div> : null}
+                  {ocr.fields.sex_label || ocr.fields.sex ? <div>Giới tính: {String(ocr.fields.sex_label || ocr.fields.sex)}</div> : null}
+                  {ocr.fields.nationality ? <div>Quốc tịch (từ MRZ/QR): {String(ocr.fields.nationality)}</div> : null}
+                  {ocr.fields.residence ? <div>Nơi thường trú: {String(ocr.fields.residence)}</div> : null}
+                  {(ocr.warnings || []).length > 0 && (
+                    <ul className="mt-1 list-disc pl-4 break-words text-[#9b2c2c]">
+                      {ocr.warnings.map((w) => (
+                        <li key={w.code}>{w.message}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
               <button className="btn" type="submit" disabled={busy === "kyc"}>
                 Gửi KYC
               </button>

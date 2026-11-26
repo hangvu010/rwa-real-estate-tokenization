@@ -47,6 +47,21 @@ DOCUMENT_ATTESTATION_TYPE = [
     {"name": "nonce", "type": "uint256"},
     {"name": "deadline", "type": "uint256"},
 ]
+
+# Off-chain attestation of confirmed OCR / KYC fields. Same EIP-712 domain as
+# DocumentRegistry, but a *new* struct — DocumentAttestation is unchanged so
+# existing DOC_SIGNING_GATE tests and on-chain attest() keep working.
+PURPOSE_KYC_FIELDS = "kyc_fields"
+KYC_FIELDS_TAG = "KYC_FIELDS"
+KYC_FIELDS_ATTESTATION_TYPE = [
+    {"name": "account", "type": "address"},
+    {"name": "fieldsHash", "type": "bytes32"},
+    {"name": "purpose", "type": "bytes32"},
+    {"name": "nonce", "type": "uint256"},
+    {"name": "deadline", "type": "uint256"},
+]
+
+
 PURCHASE_ACK_TYPE = [
     {"name": "assetToken", "type": "address"},
     {"name": "documentHash", "type": "bytes32"},
@@ -262,3 +277,25 @@ def tx_args_ack(typed: dict) -> tuple:
         m["nonce"],
         m["deadline"],
     )
+
+
+def kyc_fields_typed_data(
+    domain: dict,
+    *,
+    account: str,
+    fields_hash: str,
+    nonce: int,
+    deadline: int,
+) -> dict:
+    return {
+        "types": {"EIP712Domain": EIP712_DOMAIN_TYPE, "KycFieldsAttestation": KYC_FIELDS_ATTESTATION_TYPE},
+        "primaryType": "KycFieldsAttestation",
+        "domain": domain,
+        "message": {
+            "account": Web3.to_checksum_address(account),
+            "fieldsHash": hex32(fields_hash),
+            "purpose": tag(KYC_FIELDS_TAG),
+            "nonce": int(nonce),
+            "deadline": int(deadline),
+        },
+    }

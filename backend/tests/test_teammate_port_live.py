@@ -18,7 +18,7 @@ from tests.test_compliance_rules import API, TOKEN, USDC, _call
 def _raw(path: str, token: str) -> tuple[int, bytes]:
     req = urllib.request.Request(f"{API}{path}", headers={"authorization": f"Bearer {token}"})
     try:
-        with urllib.request.urlopen(req) as r:
+        with urllib.request.urlopen(req, timeout=120) as r:
             return r.status, r.read()
     except urllib.error.HTTPError as exc:
         return exc.code, exc.read()

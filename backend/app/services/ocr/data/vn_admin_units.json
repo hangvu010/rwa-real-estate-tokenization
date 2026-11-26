@@ -1,0 +1,861 @@
+{
+  "source": "Danh mục đơn vị hành chính Việt Nam do Tổng cục Thống kê công bố (cấp tỉnh/thành trước sắp xếp 2025, 63 đơn vị), kèm một tập nhỏ phường/quận/thành phố thuộc tỉnh thường gặp trên CCCD/GCN. Tên sau sắp xếp đơn vị hành chính 2025 (một số tỉnh sáp nhập, bỏ cấp huyện) được đưa vào phần bí danh khi trùng (ví dụ Thừa Thiên Huế → Thành phố Huế). Bộ dữ liệu cố ý nhỏ, offline, đủ để chuẩn hóa địa chỉ lab và các địa chỉ in sẵn trên CCCD cũ.",
+  "source_urls": [
+    "https://www.gso.gov.vn/phuong-phap-thong-ke/danh-muc/don-vi-hanh-chinh/",
+    "https://chinhphu.vn/ (Nghị quyết của Quốc hội về sắp xếp đơn vị hành chính năm 2025)"
+  ],
+  "retrieved": "2026-11-26",
+  "provinces": [
+    {
+      "name": "Thành phố Hà Nội",
+      "aliases": [
+        "Hà Nội",
+        "Ha Noi",
+        "HN",
+        "TP Hà Nội",
+        "TP. Hà Nội",
+        "Thanh pho Ha Noi"
+      ]
+    },
+    {
+      "name": "Thành phố Hải Phòng",
+      "aliases": [
+        "Hải Phòng",
+        "Hai Phong",
+        "HP",
+        "TP Hải Phòng",
+        "TP. Hải Phòng"
+      ]
+    },
+    {
+      "name": "Tỉnh Hải Dương",
+      "aliases": [
+        "Hải Dương",
+        "Hai Duong"
+      ]
+    },
+    {
+      "name": "Thành phố Đà Nẵng",
+      "aliases": [
+        "Đà Nẵng",
+        "Da Nang",
+        "DN",
+        "TP Đà Nẵng",
+        "TP. Đà Nẵng"
+      ]
+    },
+    {
+      "name": "Thành phố Huế",
+      "aliases": [
+        "Huế",
+        "Hue",
+        "TP Huế",
+        "TP. Huế",
+        "Thừa Thiên Huế",
+        "Thua Thien Hue",
+        "TT-Huế",
+        "TT Hue"
+      ]
+    },
+    {
+      "name": "Thành phố Hồ Chí Minh",
+      "aliases": [
+        "TP. Hồ Chí Minh",
+        "TP Hồ Chí Minh",
+        "TPHCM",
+        "TP HCM",
+        "HCM",
+        "Hồ Chí Minh",
+        "Ho Chi Minh",
+        "Sài Gòn",
+        "Saigon",
+        "Thành phố Hồ Chí Minh"
+      ]
+    },
+    {
+      "name": "Thành phố Cần Thơ",
+      "aliases": [
+        "Cần Thơ",
+        "Can Tho",
+        "TP Cần Thơ",
+        "TP. Cần Thơ"
+      ]
+    },
+    {
+      "name": "Tỉnh An Giang",
+      "aliases": [
+        "An Giang"
+      ]
+    },
+    {
+      "name": "Tỉnh Bắc Ninh",
+      "aliases": [
+        "Bắc Ninh",
+        "Bac Ninh"
+      ]
+    },
+    {
+      "name": "Tỉnh Bắc Giang",
+      "aliases": [
+        "Bắc Giang",
+        "Bac Giang"
+      ]
+    },
+    {
+      "name": "Tỉnh Bắc Kạn",
+      "aliases": [
+        "Bắc Kạn",
+        "Bac Kan",
+        "Bắc Cạn",
+        "Bac Can"
+      ]
+    },
+    {
+      "name": "Tỉnh Bà Rịa - Vũng Tàu",
+      "aliases": [
+        "Bà Rịa - Vũng Tàu",
+        "Ba Ria Vung Tau",
+        "BR-VT",
+        "BRVT",
+        "Bà Rịa–Vũng Tàu",
+        "Vũng Tàu",
+        "Bà Rịa"
+      ]
+    },
+    {
+      "name": "Tỉnh Bạc Liêu",
+      "aliases": [
+        "Bạc Liêu",
+        "Bac Lieu"
+      ]
+    },
+    {
+      "name": "Tỉnh Bến Tre",
+      "aliases": [
+        "Bến Tre",
+        "Ben Tre"
+      ]
+    },
+    {
+      "name": "Tỉnh Bình Định",
+      "aliases": [
+        "Bình Định",
+        "Binh Dinh"
+      ]
+    },
+    {
+      "name": "Tỉnh Bình Dương",
+      "aliases": [
+        "Bình Dương",
+        "Binh Duong"
+      ]
+    },
+    {
+      "name": "Tỉnh Bình Phước",
+      "aliases": [
+        "Bình Phước",
+        "Binh Phuoc"
+      ]
+    },
+    {
+      "name": "Tỉnh Bình Thuận",
+      "aliases": [
+        "Bình Thuận",
+        "Binh Thuan"
+      ]
+    },
+    {
+      "name": "Tỉnh Cà Mau",
+      "aliases": [
+        "Cà Mau",
+        "Ca Mau"
+      ]
+    },
+    {
+      "name": "Tỉnh Cao Bằng",
+      "aliases": [
+        "Cao Bằng",
+        "Cao Bang"
+      ]
+    },
+    {
+      "name": "Tỉnh Đắk Lắk",
+      "aliases": [
+        "Đắk Lắk",
+        "Dak Lak",
+        "DakLak",
+        "Đăk Lăk"
+      ]
+    },
+    {
+      "name": "Tỉnh Đắk Nông",
+      "aliases": [
+        "Đắk Nông",
+        "Dak Nong",
+        "Đăk Nông"
+      ]
+    },
+    {
+      "name": "Tỉnh Điện Biên",
+      "aliases": [
+        "Điện Biên",
+        "Dien Bien"
+      ]
+    },
+    {
+      "name": "Tỉnh Đồng Nai",
+      "aliases": [
+        "Đồng Nai",
+        "Dong Nai"
+      ]
+    },
+    {
+      "name": "Tỉnh Đồng Tháp",
+      "aliases": [
+        "Đồng Tháp",
+        "Dong Thap"
+      ]
+    },
+    {
+      "name": "Tỉnh Gia Lai",
+      "aliases": [
+        "Gia Lai"
+      ]
+    },
+    {
+      "name": "Tỉnh Hà Giang",
+      "aliases": [
+        "Hà Giang",
+        "Ha Giang"
+      ]
+    },
+    {
+      "name": "Tỉnh Hà Nam",
+      "aliases": [
+        "Hà Nam",
+        "Ha Nam"
+      ]
+    },
+    {
+      "name": "Tỉnh Hà Tĩnh",
+      "aliases": [
+        "Hà Tĩnh",
+        "Ha Tinh"
+      ]
+    },
+    {
+      "name": "Tỉnh Hậu Giang",
+      "aliases": [
+        "Hậu Giang",
+        "Hau Giang"
+      ]
+    },
+    {
+      "name": "Tỉnh Hòa Bình",
+      "aliases": [
+        "Hòa Bình",
+        "Hoa Binh",
+        "Hoà Bình"
+      ]
+    },
+    {
+      "name": "Tỉnh Hưng Yên",
+      "aliases": [
+        "Hưng Yên",
+        "Hung Yen"
+      ]
+    },
+    {
+      "name": "Tỉnh Khánh Hòa",
+      "aliases": [
+        "Khánh Hòa",
+        "Khanh Hoa",
+        "Khánh Hoà"
+      ]
+    },
+    {
+      "name": "Tỉnh Kiên Giang",
+      "aliases": [
+        "Kiên Giang",
+        "Kien Giang"
+      ]
+    },
+    {
+      "name": "Tỉnh Kon Tum",
+      "aliases": [
+        "Kon Tum",
+        "Kontum"
+      ]
+    },
+    {
+      "name": "Tỉnh Lai Châu",
+      "aliases": [
+        "Lai Châu",
+        "Lai Chau"
+      ]
+    },
+    {
+      "name": "Tỉnh Lạng Sơn",
+      "aliases": [
+        "Lạng Sơn",
+        "Lang Son"
+      ]
+    },
+    {
+      "name": "Tỉnh Lào Cai",
+      "aliases": [
+        "Lào Cai",
+        "Lao Cai"
+      ]
+    },
+    {
+      "name": "Tỉnh Lâm Đồng",
+      "aliases": [
+        "Lâm Đồng",
+        "Lam Dong"
+      ]
+    },
+    {
+      "name": "Tỉnh Long An",
+      "aliases": [
+        "Long An"
+      ]
+    },
+    {
+      "name": "Tỉnh Nam Định",
+      "aliases": [
+        "Nam Định",
+        "Nam Dinh"
+      ]
+    },
+    {
+      "name": "Tỉnh Nghệ An",
+      "aliases": [
+        "Nghệ An",
+        "Nghe An"
+      ]
+    },
+    {
+      "name": "Tỉnh Ninh Bình",
+      "aliases": [
+        "Ninh Bình",
+        "Ninh Binh"
+      ]
+    },
+    {
+      "name": "Tỉnh Ninh Thuận",
+      "aliases": [
+        "Ninh Thuận",
+        "Ninh Thuan"
+      ]
+    },
+    {
+      "name": "Tỉnh Phú Thọ",
+      "aliases": [
+        "Phú Thọ",
+        "Phu Tho"
+      ]
+    },
+    {
+      "name": "Tỉnh Phú Yên",
+      "aliases": [
+        "Phú Yên",
+        "Phu Yen"
+      ]
+    },
+    {
+      "name": "Tỉnh Quảng Bình",
+      "aliases": [
+        "Quảng Bình",
+        "Quang Binh"
+      ]
+    },
+    {
+      "name": "Tỉnh Quảng Nam",
+      "aliases": [
+        "Quảng Nam",
+        "Quang Nam"
+      ]
+    },
+    {
+      "name": "Tỉnh Quảng Ngãi",
+      "aliases": [
+        "Quảng Ngãi",
+        "Quang Ngai"
+      ]
+    },
+    {
+      "name": "Tỉnh Quảng Ninh",
+      "aliases": [
+        "Quảng Ninh",
+        "Quang Ninh"
+      ]
+    },
+    {
+      "name": "Tỉnh Quảng Trị",
+      "aliases": [
+        "Quảng Trị",
+        "Quang Tri"
+      ]
+    },
+    {
+      "name": "Tỉnh Sóc Trăng",
+      "aliases": [
+        "Sóc Trăng",
+        "Soc Trang"
+      ]
+    },
+    {
+      "name": "Tỉnh Sơn La",
+      "aliases": [
+        "Sơn La",
+        "Son La"
+      ]
+    },
+    {
+      "name": "Tỉnh Tây Ninh",
+      "aliases": [
+        "Tây Ninh",
+        "Tay Ninh"
+      ]
+    },
+    {
+      "name": "Tỉnh Thái Bình",
+      "aliases": [
+        "Thái Bình",
+        "Thai Binh"
+      ]
+    },
+    {
+      "name": "Tỉnh Thái Nguyên",
+      "aliases": [
+        "Thái Nguyên",
+        "Thai Nguyen"
+      ]
+    },
+    {
+      "name": "Tỉnh Thanh Hóa",
+      "aliases": [
+        "Thanh Hóa",
+        "Thanh Hoa",
+        "Thanh Hoá"
+      ]
+    },
+    {
+      "name": "Tỉnh Tiền Giang",
+      "aliases": [
+        "Tiền Giang",
+        "Tien Giang"
+      ]
+    },
+    {
+      "name": "Tỉnh Trà Vinh",
+      "aliases": [
+        "Trà Vinh",
+        "Tra Vinh"
+      ]
+    },
+    {
+      "name": "Tỉnh Tuyên Quang",
+      "aliases": [
+        "Tuyên Quang",
+        "Tuyen Quang"
+      ]
+    },
+    {
+      "name": "Tỉnh Vĩnh Long",
+      "aliases": [
+        "Vĩnh Long",
+        "Vinh Long"
+      ]
+    },
+    {
+      "name": "Tỉnh Vĩnh Phúc",
+      "aliases": [
+        "Vĩnh Phúc",
+        "Vinh Phuc"
+      ]
+    },
+    {
+      "name": "Tỉnh Yên Bái",
+      "aliases": [
+        "Yên Bái",
+        "Yen Bai"
+      ]
+    }
+  ],
+  "units": [
+    {
+      "name": "Phường Bến Nghé",
+      "province": "Thành phố Hồ Chí Minh",
+      "aliases": [
+        "Bến Nghé",
+        "P. Bến Nghé",
+        "P. Ben Nghe",
+        "Phuong Ben Nghe"
+      ]
+    },
+    {
+      "name": "Phường Bến Thành",
+      "province": "Thành phố Hồ Chí Minh",
+      "aliases": [
+        "Bến Thành",
+        "P. Bến Thành"
+      ]
+    },
+    {
+      "name": "Phường Nguyễn Thái Bình",
+      "province": "Thành phố Hồ Chí Minh",
+      "aliases": [
+        "Nguyễn Thái Bình"
+      ]
+    },
+    {
+      "name": "Phường Đa Kao",
+      "province": "Thành phố Hồ Chí Minh",
+      "aliases": [
+        "Đa Kao",
+        "Dakao"
+      ]
+    },
+    {
+      "name": "Quận 1",
+      "province": "Thành phố Hồ Chí Minh",
+      "aliases": [
+        "Q.1",
+        "Q. 1",
+        "Q1",
+        "District 1",
+        "Quan 1"
+      ]
+    },
+    {
+      "name": "Quận 3",
+      "province": "Thành phố Hồ Chí Minh",
+      "aliases": [
+        "Q.3",
+        "Q. 3",
+        "Q3",
+        "Quan 3"
+      ]
+    },
+    {
+      "name": "Quận 5",
+      "province": "Thành phố Hồ Chí Minh",
+      "aliases": [
+        "Q.5",
+        "Q. 5",
+        "Q5"
+      ]
+    },
+    {
+      "name": "Quận 7",
+      "province": "Thành phố Hồ Chí Minh",
+      "aliases": [
+        "Q.7",
+        "Q. 7",
+        "Q7",
+        "Quan 7"
+      ]
+    },
+    {
+      "name": "Quận 10",
+      "province": "Thành phố Hồ Chí Minh",
+      "aliases": [
+        "Q.10",
+        "Q. 10",
+        "Q10"
+      ]
+    },
+    {
+      "name": "Thành phố Thủ Đức",
+      "province": "Thành phố Hồ Chí Minh",
+      "aliases": [
+        "Thủ Đức",
+        "Thu Duc",
+        "TP Thủ Đức"
+      ]
+    },
+    {
+      "name": "Quận Bình Thạnh",
+      "province": "Thành phố Hồ Chí Minh",
+      "aliases": [
+        "Bình Thạnh",
+        "Binh Thanh"
+      ]
+    },
+    {
+      "name": "Quận Phú Nhuận",
+      "province": "Thành phố Hồ Chí Minh",
+      "aliases": [
+        "Phú Nhuận",
+        "Phu Nhuan"
+      ]
+    },
+    {
+      "name": "Quận Tân Bình",
+      "province": "Thành phố Hồ Chí Minh",
+      "aliases": [
+        "Tân Bình",
+        "Tan Binh"
+      ]
+    },
+    {
+      "name": "Quận Gò Vấp",
+      "province": "Thành phố Hồ Chí Minh",
+      "aliases": [
+        "Gò Vấp",
+        "Go Vap"
+      ]
+    },
+    {
+      "name": "Phường Trần Hưng Đạo",
+      "province": "Thành phố Hà Nội",
+      "aliases": [
+        "Trần Hưng Đạo",
+        "P. Trần Hưng Đạo"
+      ]
+    },
+    {
+      "name": "Phường Hàng Trống",
+      "province": "Thành phố Hà Nội",
+      "aliases": [
+        "Hàng Trống"
+      ]
+    },
+    {
+      "name": "Phường Hàng Bạc",
+      "province": "Thành phố Hà Nội",
+      "aliases": [
+        "Hàng Bạc"
+      ]
+    },
+    {
+      "name": "Quận Hoàn Kiếm",
+      "province": "Thành phố Hà Nội",
+      "aliases": [
+        "Hoàn Kiếm",
+        "Hoan Kiem",
+        "Q. Hoàn Kiếm"
+      ]
+    },
+    {
+      "name": "Quận Ba Đình",
+      "province": "Thành phố Hà Nội",
+      "aliases": [
+        "Ba Đình",
+        "Ba Dinh"
+      ]
+    },
+    {
+      "name": "Quận Đống Đa",
+      "province": "Thành phố Hà Nội",
+      "aliases": [
+        "Đống Đa",
+        "Dong Da"
+      ]
+    },
+    {
+      "name": "Quận Hai Bà Trưng",
+      "province": "Thành phố Hà Nội",
+      "aliases": [
+        "Hai Bà Trưng",
+        "Hai Ba Trung"
+      ]
+    },
+    {
+      "name": "Quận Thanh Xuân",
+      "province": "Thành phố Hà Nội",
+      "aliases": [
+        "Thanh Xuân",
+        "Thanh Xuan"
+      ]
+    },
+    {
+      "name": "Phường Thanh Xuân Trung",
+      "province": "Thành phố Hà Nội",
+      "aliases": [
+        "Thanh Xuân Trung",
+        "P. Thanh Xuân Trung"
+      ]
+    },
+    {
+      "name": "Quận Cầu Giấy",
+      "province": "Thành phố Hà Nội",
+      "aliases": [
+        "Cầu Giấy",
+        "Cau Giay"
+      ]
+    },
+    {
+      "name": "Quận Hà Đông",
+      "province": "Thành phố Hà Nội",
+      "aliases": [
+        "Hà Đông",
+        "Ha Dong"
+      ]
+    },
+    {
+      "name": "Quận Nam Từ Liêm",
+      "province": "Thành phố Hà Nội",
+      "aliases": [
+        "Nam Từ Liêm",
+        "Nam Tu Liem"
+      ]
+    },
+    {
+      "name": "Quận Bắc Từ Liêm",
+      "province": "Thành phố Hà Nội",
+      "aliases": [
+        "Bắc Từ Liêm",
+        "Bac Tu Liem"
+      ]
+    },
+    {
+      "name": "Phường Hải Châu I",
+      "province": "Thành phố Đà Nẵng",
+      "aliases": [
+        "Hải Châu I",
+        "Hai Chau I",
+        "P. Hải Châu I",
+        "Hải Châu 1"
+      ]
+    },
+    {
+      "name": "Phường Hải Châu II",
+      "province": "Thành phố Đà Nẵng",
+      "aliases": [
+        "Hải Châu II",
+        "Hải Châu 2"
+      ]
+    },
+    {
+      "name": "Quận Hải Châu",
+      "province": "Thành phố Đà Nẵng",
+      "aliases": [
+        "Hải Châu",
+        "Hai Chau"
+      ]
+    },
+    {
+      "name": "Quận Thanh Khê",
+      "province": "Thành phố Đà Nẵng",
+      "aliases": [
+        "Thanh Khê",
+        "Thanh Khe"
+      ]
+    },
+    {
+      "name": "Quận Sơn Trà",
+      "province": "Thành phố Đà Nẵng",
+      "aliases": [
+        "Sơn Trà",
+        "Son Tra"
+      ]
+    },
+    {
+      "name": "Quận Ngũ Hành Sơn",
+      "province": "Thành phố Đà Nẵng",
+      "aliases": [
+        "Ngũ Hành Sơn",
+        "Ngu Hanh Son"
+      ]
+    },
+    {
+      "name": "Thành phố Long Khánh",
+      "province": "Tỉnh Đồng Nai",
+      "aliases": [
+        "Long Khánh",
+        "Long Khanh",
+        "TP. Long Khánh",
+        "TP Long Khánh"
+      ]
+    },
+    {
+      "name": "Phường Xuân Hòa",
+      "province": "Tỉnh Đồng Nai",
+      "aliases": [
+        "Xuân Hòa",
+        "Xuan Hoa",
+        "P. Xuân Hòa"
+      ]
+    },
+    {
+      "name": "Thành phố Biên Hòa",
+      "province": "Tỉnh Đồng Nai",
+      "aliases": [
+        "Biên Hòa",
+        "Bien Hoa",
+        "TP. Biên Hòa"
+      ]
+    },
+    {
+      "name": "Phường Vĩnh Ninh",
+      "province": "Thành phố Huế",
+      "aliases": [
+        "Vĩnh Ninh",
+        "Vinh Ninh",
+        "P. Vĩnh Ninh"
+      ]
+    },
+    {
+      "name": "Phường Phú Hội",
+      "province": "Thành phố Huế",
+      "aliases": [
+        "Phú Hội",
+        "Phu Hoi"
+      ]
+    },
+    {
+      "name": "Phường Thuận Hòa",
+      "province": "Thành phố Huế",
+      "aliases": [
+        "Thuận Hòa"
+      ]
+    },
+    {
+      "name": "Thành phố Đà Lạt",
+      "province": "Tỉnh Lâm Đồng",
+      "aliases": [
+        "Đà Lạt",
+        "Da Lat",
+        "TP. Đà Lạt",
+        "TP Đà Lạt"
+      ]
+    },
+    {
+      "name": "Phường 5",
+      "province": "Tỉnh Lâm Đồng",
+      "aliases": [
+        "P.5",
+        "P. 5",
+        "Phường 5"
+      ]
+    },
+    {
+      "name": "Phường 1",
+      "province": "Tỉnh Lâm Đồng",
+      "aliases": [
+        "P.1",
+        "P. 1",
+        "Phường 1"
+      ]
+    },
+    {
+      "name": "Phường 2",
+      "province": "Tỉnh Lâm Đồng",
+      "aliases": [
+        "P.2",
+        "P. 2"
+      ]
+    },
+    {
+      "name": "Thành phố Bảo Lộc",
+      "province": "Tỉnh Lâm Đồng",
+      "aliases": [
+        "Bảo Lộc",
+        "Bao Loc"
+      ]
+    }
+  ]
+}
