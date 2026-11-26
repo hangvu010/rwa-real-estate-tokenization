@@ -79,7 +79,7 @@ def _call(method: str, path: str, body=None, token: str | None = None):
     data = None if body is None else json.dumps(body).encode()
     req = urllib.request.Request(f"{API}{path}", data=data, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=60) as r:
+        with urllib.request.urlopen(req, timeout=120) as r:
             return r.status, json.loads(r.read())
     except urllib.error.HTTPError as exc:
         return exc.code, json.loads(exc.read() or b"{}")

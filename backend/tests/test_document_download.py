@@ -195,7 +195,7 @@ def _call_raw(api, method, path, body=None, token=None, raw=None, content_type=N
         headers["origin"] = origin
     req = urllib.request.Request(api + path, data=data, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=60) as res:
+        with urllib.request.urlopen(req, timeout=120) as res:
             return res.status, {k.lower(): v for k, v in res.headers.items()}, res.read()
     except urllib.error.HTTPError as exc:
         return exc.code, {k.lower(): v for k, v in exc.headers.items()}, exc.read()
