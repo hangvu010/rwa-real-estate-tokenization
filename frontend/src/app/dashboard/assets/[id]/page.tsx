@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { AppShell, useShell } from "@/components/AppShell";
 import { Badge, Card, Empty, Field } from "@/components/ui";
@@ -78,6 +78,19 @@ function AssetPage() {
   const d = detail.data;
   const asset = d?.asset;
   const canOcr = role === "issuer" || role === "compliance" || role === "admin";
+  useEffect(() => {
+    if (!Number.isInteger(assetId) || assetId <= 0 || !canOcr) return;
+    let cancelled = false;
+    void api
+      .listAssetOcr(assetId)
+      .then((rows) => {
+        if (!cancelled && rows?.[0]) setOcr(rows[0]);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [assetId, canOcr]);
   const runOcr = (documentId: number) =>
     void run(`ocr-${documentId}`, async () => {
       try {
@@ -532,7 +545,7 @@ function AssetPage() {
                 </div>
                 <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-[12px]">
                   {Object.entries(ocr.fields || {}).map(([key, val]) => {
-                    if (val == null || val === "" || ["qr_ok", "mrz_ok", "mrz_ok_raw", "sources", "residence_normalized", "address_raw", "residence_raw"].includes(key)) {
+                    if (val == null || val === "" || ["qr_ok", "mrz_ok", "mrz_ok_raw", "sources", "residence_normalized", "address_raw", "residence_raw", "metadata_sha256_source"].includes(key)) {
                       return null;
                     }
                     const hashFromQr = key === "metadata_sha256" && ocr.fields?.metadata_sha256_source === "qr";
