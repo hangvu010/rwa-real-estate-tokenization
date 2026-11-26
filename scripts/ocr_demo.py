@@ -10,14 +10,12 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from collections import defaultdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 
-from app.services.ocr.cccd import extract_front, merge_front_and_mrz, cross_check
-from app.services.ocr.engine import ocr_available, ocr_image, ocr_mrz_region
+from app.services.ocr.engine import ocr_available
 from app.services.ocr.eval import cer, cer_folded, field_equal, summarize
 from app.services.ocr.generator import (
     _rng,
@@ -28,28 +26,90 @@ from app.services.ocr.generator import (
     render_gcn,
     sample_gcn_fields,
 )
-from app.services.ocr.legal import extract_legal
-from app.services.ocr.mrz import parse_td1
-
+from app.services.ocr.pipeline import read_cccd_pair, read_legal
 
 CCCD_KEYS = ("id_number", "full_name", "birth_date", "sex", "nationality", "residence")
 LEGAL_KEYS = ("serial", "parcel_number", "map_sheet", "area_m2", "address", "owner", "metadata_sha256")
+
+# Published numbers from the first OCR PR (seed 7, no QR / no MRZ repair / no ROI), 26/11/2026.
+BASELINE = {
+    "engine": "tesseract-vie",
+    "date": "2026-11-26",
+    "cccd_mild": {
+        "n": 16,
+        "per_field": {
+            "id_number": {"accuracy": 1.0},
+            "full_name": {"accuracy": 0.9375},
+            "birth_date": {"accuracy": 1.0},
+            "sex": {"accuracy": 0.9375},
+            "nationality": {"accuracy": 0.375},
+            "residence": {"accuracy": 0.8125},
+        },
+        "mean_cer": 0.16617549117549119,
+        "mrz_checksum_pass_rate": 0.0625,
+        "mean_cer_folded_name": 0.0625,
+    },
+    "cccd_harsh": {
+        "n": 8,
+        "per_field": {
+            "id_number": {"accuracy": 1.0},
+            "full_name": {"accuracy": 0.5},
+            "birth_date": {"accuracy": 0.375},
+            "sex": {"accuracy": 0.5},
+            "nationality": {"accuracy": 0.0},
+            "residence": {"accuracy": 0.0},
+        },
+        "mean_cer": 0.6001602564102564,
+        "mrz_checksum_pass_rate": 0.25,
+        "mean_cer_folded_name": 0.5,
+    },
+    "legal_mild": {
+        "n": 10,
+        "per_field": {
+            "serial": {"accuracy": 1.0},
+            "parcel_number": {"accuracy": 0.8},
+            "map_sheet": {"accuracy": 0.9},
+            "area_m2": {"accuracy": 1.0},
+            "address": {"accuracy": 0.8},
+            "owner": {"accuracy": 0.8},
+            "metadata_sha256": {"accuracy": 0.0},
+        },
+        "mean_cer": 0.46649505886136017,
+    },
+    "legal_harsh": {
+        "n": 5,
+        "per_field": {
+            "serial": {"accuracy": 1.0},
+            "parcel_number": {"accuracy": 0.0},
+            "map_sheet": {"accuracy": 0.2},
+            "area_m2": {"accuracy": 1.0},
+            "address": {"accuracy": 0.2},
+            "owner": {"accuracy": 0.4},
+            "metadata_sha256": {"accuracy": 0.0},
+        },
+        "mean_cer": 0.6840068887747468,
+    },
+}
 
 
 def eval_cccd(n: int, seed: int, level: str) -> dict:
     rng = _rng(seed)
     rows = []
     checksum_ok = 0
+    checksum_raw = 0
+    qr_ok = 0
     for i in range(n):
         person = random_person(rng)
         front = degrade(render_cccd_front(person), rng, level=level)
         back = degrade(render_cccd_back(person), rng, level=level)
-        page = ocr_image(front)
-        front_f = extract_front(page.text)
-        mrz = parse_td1(ocr_mrz_region(back))
-        if mrz.get("ok"):
+        result = read_cccd_pair(front, back)
+        if result.get("mrz_ok"):
             checksum_ok += 1
-        fields = merge_front_and_mrz(front_f, mrz, mrz_ok=bool(mrz.get("ok")))
+        if result.get("mrz_ok_raw") or (result.get("mrz") or {}).get("ok_raw"):
+            checksum_raw += 1
+        if result.get("qr_ok"):
+            qr_ok += 1
+        fields = result["fields"]
         expected = {
             "id_number": person.id_number,
             "full_name": person.full_name,
@@ -61,9 +121,11 @@ def eval_cccd(n: int, seed: int, level: str) -> dict:
         match = {k: field_equal("cccd", k, expected[k], fields.get(k)) for k in CCCD_KEYS}
         text_cer = cer(person.full_name, fields.get("full_name") or "")
         text_cer_fold = cer_folded(person.full_name, fields.get("full_name") or "")
-        rows.append({"match": match, "cer": text_cer, "cer_folded": text_cer_fold, "mrz_ok": bool(mrz.get("ok"))})
+        rows.append({"match": match, "cer": text_cer, "cer_folded": text_cer_fold, "mrz_ok": bool(result.get("mrz_ok"))})
     out = summarize(rows, CCCD_KEYS)
     out["mrz_checksum_pass_rate"] = checksum_ok / n if n else None
+    out["mrz_checksum_pass_rate_raw"] = checksum_raw / n if n else None
+    out["qr_decode_rate"] = qr_ok / n if n else None
     out["mean_cer_folded_name"] = sum(r["cer_folded"] for r in rows) / n if n else None
     out["level"] = level
     return out
@@ -72,18 +134,21 @@ def eval_cccd(n: int, seed: int, level: str) -> dict:
 def eval_legal(n: int, seed: int, level: str) -> dict:
     rng = _rng(seed + 99)
     rows = []
+    qr_ok = 0
     for i in range(n):
         person = random_person(rng)
         fields = sample_gcn_fields(rng, owner=person.full_name, address=person.residence)
         png = degrade(render_gcn(fields), rng, level=level)
-        page = ocr_image(png)
-        got = extract_legal(page.text)
+        result = read_legal(png, filename="gcn-scan.png")
+        if result.get("qr_ok"):
+            qr_ok += 1
+        got = result["fields"]
         match = {k: field_equal("legal", k, fields.get(k), got.get(k)) for k in LEGAL_KEYS}
-        # CER over concatenation of the main text fields
         ref = " | ".join(str(fields.get(k) or "") for k in LEGAL_KEYS)
         hyp = " | ".join(str(got.get(k) or "") for k in LEGAL_KEYS)
         rows.append({"match": match, "cer": cer(ref, hyp)})
     out = summarize(rows, LEGAL_KEYS)
+    out["qr_decode_rate"] = qr_ok / n if n else None
     out["level"] = level
     return out
 
@@ -106,7 +171,21 @@ def main() -> int:
         (args.samples / "cccd-back.png").write_bytes(render_cccd_back(person))
         (args.samples / "gcn-scan.png").write_bytes(degrade(render_gcn(fields), rng, level="mild"))
         (args.samples / "labels.json").write_text(
-            json.dumps({"person": person.__dict__ | {"birth": person.birth.isoformat(), "expiry": person.expiry.isoformat(), "full_name": person.full_name}, "gcn": fields}, ensure_ascii=False, indent=2, default=str),
+            json.dumps(
+                {
+                    "person": person.__dict__
+                    | {
+                        "birth": person.birth.isoformat(),
+                        "expiry": person.expiry.isoformat(),
+                        "issued": person.issued.isoformat(),
+                        "full_name": person.full_name,
+                    },
+                    "gcn": fields,
+                },
+                ensure_ascii=False,
+                indent=2,
+                default=str,
+            ),
             encoding="utf-8",
         )
         print("wrote samples to", args.samples)
@@ -116,13 +195,17 @@ def main() -> int:
             print("Cannot evaluate: install tesseract-ocr and tesseract-ocr-vie", file=sys.stderr)
             return 2
         report = {
-            "engine": "tesseract-vie",
+            "engine": "qr+tesseract-vie",
             "notes": (
-                "Synthetic templates (clean typography + mild/harsh rotation-blur-noise). "
-                "This setup inflates accuracy versus real phone photos of plastic cards or stamped papers. "
-                "CER on names is also reported after stripping diacritics (cer_folded). "
-                "PaddleOCR lang='vi' / RapidOCR latin was not used: the latin rec dictionary lacks most Vietnamese letters."
+                "After improvements (CCCD QR as primary source, checksum-guided MRZ repair, "
+                "card flatten + ROI crops, nationality from MRZ/QR, address fuzzy-match, GCN metadata QR). "
+                "Synthetic templates with an embedded QR + mild/harsh rotation-blur-noise. "
+                "This still inflates accuracy versus real phone photos (glare on plastic, worn QR, skewed stamps). "
+                "`before` is the published 26/11/2026 baseline (same seeds, no QR/repair/ROI). "
+                "mrz_checksum_pass_rate_raw is the rate before checksum-guided correction; "
+                "mrz_checksum_pass_rate is after. qr_decode_rate is measured on these synthetic cards/scans."
             ),
+            "before": BASELINE,
             "cccd_mild": eval_cccd(args.n_cccd, 7, "mild"),
             "cccd_harsh": eval_cccd(max(args.n_cccd // 2, 4), 17, "harsh"),
             "legal_mild": eval_legal(args.n_legal, 7, "mild"),
