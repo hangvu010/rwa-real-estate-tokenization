@@ -259,6 +259,25 @@ def sign_document(
     signature, via = _sign_or_verify(typed, user, body.signature)
     digest = eip712.digest_of(typed)
 
+    ocr_hash = None
+    if body.purpose == eip712.PURPOSE_COMPLIANCE:
+        from app.models.db import OcrExtraction
+
+        ext = (
+            db.query(OcrExtraction)
+            .filter(
+                OcrExtraction.kind == "legal",
+                (OcrExtraction.property_document_id == doc.id) | (OcrExtraction.real_estate_id == row.id),
+            )
+            .order_by(OcrExtraction.id.desc())
+            .first()
+        )
+        if ext and ext.fields_hash:
+            ocr_hash = ext.fields_hash
+            if ext.status == "pending":
+                ext.status = "confirmed"
+                ext.confirmed_by = user.id
+                ext.confirmed_at = __import__("datetime").datetime.utcnow()
     sig = DocumentSignature(
         real_estate_id=row.id,
         document_id=doc.id,
@@ -274,6 +293,7 @@ def sign_document(
         deadline=int(typed["message"]["deadline"]),
         signed_via=via,
         status="verified",
+        ocr_fields_hash=ocr_hash,
     )
     db.add(sig)
     db.commit()
