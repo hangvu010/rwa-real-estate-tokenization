@@ -68,6 +68,17 @@ class Settings(BaseSettings):
     # PurchaseAck. false = no gate (signatures still work), e.g. for an old lab.
     doc_signing_gate: bool = True
 
+    # AML anomaly detection. Thresholds are lab defaults; Compliance can still dismiss a flag.
+    aml_price_dev: float = 0.30  # |price - valuationPerToken| / valuation
+    aml_structuring_usdc: int = 10_000  # whole mUSDC units (not raw)
+    aml_structuring_ratio: float = 0.90
+    aml_velocity_1h: int = 5
+    aml_new_wallet_hours: int = 24
+    aml_new_wallet_burst: int = 4
+    aml_foreign_edge_bps: int = 9000  # flag when foreign share >= 90% of cap
+    aml_wash_window_seconds: int = 6 * 3600
+    aml_wash_amount_tol: float = 0.15
+
     pinata_jwt: str = ""  # unused — week 2 uses a local Kubo node, not Pinata
     # Kubo HTTP API. Must stay on loopback; the service rejects any other host.
     ipfs_api_url: str = "http://127.0.0.1:5001"

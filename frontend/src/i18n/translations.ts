@@ -1,6 +1,7 @@
 import { EN_SUPPLEMENT_MAP } from "./en_supplement";
 import { EN_OURS_MAP } from "./en_ours";
 import { EN_EIP712_MAP } from "./en_eip712";
+import { EN_AML_MAP } from "./en_aml";
 
 export type AppLang = "vi" | "en";
 
@@ -822,6 +823,7 @@ export const VI_PURE_MAP: Array<[string, string]> = [];
 export const TEAMMATE_VI_MAP = VI_LOCALIZE_UI_MAP;
 // Our own strings first, then the teammate maps (rules are applied longest phrase first anyway).
 export const EN_PHRASE_MAP: Array<[string, string]> = [
+  ...EN_AML_MAP,
   ...EN_EIP712_MAP,
   ...EN_OURS_MAP,
   ...EN_FULL_PHRASE_MAP,

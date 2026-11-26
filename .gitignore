@@ -11,7 +11,9 @@ contracts/cache/
 contracts/broadcast/
 *.db
 *.sqlite
-backend/data/
+backend/data/*
+!backend/data/aml/
+!backend/data/aml/**
 deployments/local.json
 scripts/.run/
 # Anvil chain dump (--state). Also covered by scripts/.run/; listed so it stays untracked.

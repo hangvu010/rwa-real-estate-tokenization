@@ -285,6 +285,39 @@ else
   echo "==> SKIP DocumentRegistry: $docreg has code"
 fi
 
+
+# AML RiskAnchor (added after EIP-712): a lab deployed earlier keeps all its contracts
+# and data; only RiskAnchor is added next to the existing IdentityRegistry.
+risk="$(json_addr "$DEPLOY_JSON" RiskAnchor || true)"
+risk_rc=1
+if [[ -n "$risk" ]]; then
+  contract_has_code "$risk" && risk_rc=0 || risk_rc=$?
+  [[ "$risk_rc" -eq 2 ]] && exit 1
+fi
+if [[ "$risk_rc" -ne 0 ]]; then
+  echo "==> deploy RiskAnchor (AML decision anchoring)"
+  registry="$(json_addr "$DEPLOY_JSON" IdentityRegistry)"
+  cd "$ROOT/contracts"
+  forge build
+  extra=()
+  [[ "$CHAIN" == besu ]] && extra+=(--slow)
+  risk_out="$ROOT/deployments/.riskanchor-$CHAIN.txt"
+  IDENTITY_REGISTRY="$registry" RISKANCHOR_OUT="$risk_out" \
+    forge script script/DeployRiskAnchor.s.sol:DeployRiskAnchor \
+    --rpc-url "$ANVIL_RPC" --broadcast --non-interactive "${extra[@]}" -vv
+  cd "$ROOT"
+  "$PY" -c 'import json, sys
+path, addr_file = sys.argv[1], sys.argv[2]
+data = json.load(open(path))
+data["RiskAnchor"] = open(addr_file).read().strip()
+json.dump(data, open(path, "w"), indent=2)
+open(path, "a").write("\n")
+print("    RiskAnchor", data["RiskAnchor"])' "$DEPLOY_JSON" "$risk_out"
+  rm -f "$risk_out"
+else
+  echo "==> SKIP RiskAnchor: $risk has code"
+fi
+
 IPFS_API="${IPFS_API_URL:-http://127.0.0.1:5001}"
 IPFS_BIN=""
 if [[ -x "$RUN/bin/ipfs" ]]; then
@@ -374,7 +407,7 @@ for _ in $(seq 1 60); do
   curl -fs -o /dev/null http://127.0.0.1:3000/login && break
   sleep 1
 done
-for page in /dashboard /dashboard/roles /dashboard/rules /dashboard/freeze /dashboard/forced /dashboard/mint /dashboard/sale /dashboard/market /dashboard/transfer; do
+for page in /dashboard /dashboard/roles /dashboard/rules /dashboard/freeze /dashboard/forced /dashboard/aml /dashboard/mint /dashboard/sale /dashboard/market /dashboard/transfer; do
   curl -fs -o /dev/null --max-time 120 "http://127.0.0.1:3000$page" || true
 done
 

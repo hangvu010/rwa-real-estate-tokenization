@@ -8,6 +8,7 @@ import {MockUSDC} from "../src/MockUSDC.sol";
 import {Marketplace} from "../src/Marketplace.sol";
 import {PrimarySale} from "../src/PrimarySale.sol";
 import {DocumentRegistry} from "../src/DocumentRegistry.sol";
+import {RiskAnchor} from "../src/RiskAnchor.sol";
 
 /// @notice Deploys the lab stack and writes the addresses to a deployments JSON.
 /// Anvil (default) -> ../deployments/local.json; Besu QBFT -> DEPLOY_OUT=../deployments/besu.json.
@@ -34,6 +35,8 @@ contract Deploy is Script {
         PrimarySale sale = new PrimarySale(ADMIN, ISSUER, address(usdc));
         // EIP-712 signatures on legal documents (issuer attest, compliance review, purchase ack).
         DocumentRegistry documents = new DocumentRegistry(address(registry));
+        // AML: Compliance neo hash quyết định (bỏ qua / nâng cấp / đóng băng) lên chain.
+        RiskAnchor risk = new RiskAnchor(address(registry));
 
         vm.stopBroadcast();
 
@@ -65,6 +68,9 @@ contract Deploy is Script {
             '  "DocumentRegistry": "',
             vm.toString(address(documents)),
             '",\n',
+            '  "RiskAnchor": "',
+            vm.toString(address(risk)),
+            '",\n',
             '  "accounts": {\n',
             '    "admin": "',
             vm.toString(ADMIN),
@@ -87,5 +93,6 @@ contract Deploy is Script {
         console2.log("Marketplace", address(market));
         console2.log("PrimarySale", address(sale));
         console2.log("DocumentRegistry", address(documents));
+        console2.log("RiskAnchor", address(risk));
     }
 }

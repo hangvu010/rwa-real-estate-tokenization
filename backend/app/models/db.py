@@ -261,6 +261,87 @@ class PaymentOtp(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
+class ChainEvent(Base):
+    """Indexed on-chain log. The chain is the source of truth; this table is a queryable cache."""
+
+    __tablename__ = "chain_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    chain_id: Mapped[int] = mapped_column(Integer)
+    block_number: Mapped[int] = mapped_column(Integer, index=True)
+    block_timestamp: Mapped[int] = mapped_column(Integer)
+    tx_hash: Mapped[str] = mapped_column(String(66))
+    log_index: Mapped[int] = mapped_column(Integer)
+    contract: Mapped[str] = mapped_column(String(42))
+    event_name: Mapped[str] = mapped_column(String(64), index=True)
+    token_address: Mapped[str | None] = mapped_column(String(42), nullable=True, index=True)
+    real_estate_id: Mapped[int | None] = mapped_column(ForeignKey("real_estates.id"), nullable=True, index=True)
+    from_addr: Mapped[str | None] = mapped_column(String(42), nullable=True)
+    to_addr: Mapped[str | None] = mapped_column(String(42), nullable=True)
+    amount: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    cost: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    price_per_token: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    listing_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    payload: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class ChainSyncCursor(Base):
+    __tablename__ = "chain_sync_cursors"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    cursor_key: Mapped[str] = mapped_column(String(96), unique=True)
+    contract_address: Mapped[str] = mapped_column(String(42))
+    last_block: Mapped[int] = mapped_column(Integer, default=0)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class AmlAlert(Base):
+    """A scored trade that the hybrid detector flagged. Compliance reviews; nothing auto-freezes."""
+
+    __tablename__ = "aml_alerts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    event_id: Mapped[int | None] = mapped_column(ForeignKey("chain_events.id"), nullable=True)
+    tx_hash: Mapped[str] = mapped_column(String(66))
+    log_index: Mapped[int] = mapped_column(Integer)
+    kind: Mapped[str] = mapped_column(String(32))  # primary_buy|market_buy|p2p_transfer
+    wallet: Mapped[str] = mapped_column(String(42), index=True)
+    counterparty: Mapped[str | None] = mapped_column(String(42), nullable=True)
+    real_estate_id: Mapped[int | None] = mapped_column(ForeignKey("real_estates.id"), nullable=True)
+    token_address: Mapped[str | None] = mapped_column(String(42), nullable=True)
+    amount: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    cost: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    price_per_token: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    block_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    block_timestamp: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    risk_score: Mapped[float] = mapped_column(Float)  # 0-100, higher = riskier
+    iforest_score: Mapped[float | None] = mapped_column(Float, nullable=True)  # decision_function (higher = more normal)
+    rule_flags: Mapped[str] = mapped_column(Text, default="[]")
+    feature_vector: Mapped[str] = mapped_column(Text, default="{}")
+    contributions: Mapped[str] = mapped_column(Text, default="[]")
+    model_version: Mapped[str] = mapped_column(String(64), default="")
+    status: Mapped[str] = mapped_column(String(16), default="open")  # open|dismissed|escalated|frozen
+    reviewer_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    report_hash: Mapped[str | None] = mapped_column(String(66), nullable=True)
+    anchor_tx_hash: Mapped[str | None] = mapped_column(String(66), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class AmlModelRun(Base):
+    __tablename__ = "aml_model_runs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    model_version: Mapped[str] = mapped_column(String(64))
+    n_train: Mapped[int] = mapped_column(Integer, default=0)
+    metrics_json: Mapped[str] = mapped_column(Text, default="{}")
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    trained_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+
 def make_engine():
     settings = get_settings()
     connect_args = {"check_same_thread": False} if settings.database_url.startswith("sqlite") else {}

@@ -390,6 +390,30 @@ export const api = {
     request<RoleChange>("/admin/roles/grant", { method: "POST", body: JSON.stringify({ user_id: userId, role }) }),
   revokeRole: (userId: number, role: "issuer" | "compliance") =>
     request<RoleChange>("/admin/roles/revoke", { method: "POST", body: JSON.stringify({ user_id: userId, role }) }),
+
+  amlIndex: () =>
+    request<{ head: number; scanned_logs: number; inserted: number; scored_new_flagged: number; inserted_alerts?: number; trades: number }>(
+      "/compliance/aml/index",
+      { method: "POST" },
+    ),
+  amlScore: () => request<{ scored_new_flagged: number; inserted: number; trades: number }>("/compliance/aml/score", { method: "POST" }),
+  amlAlerts: (opts?: { status?: string; kind?: string }) => {
+    const q = new URLSearchParams();
+    if (opts?.status) q.set("status", opts.status);
+    if (opts?.kind) q.set("kind", opts.kind);
+    const s = q.toString();
+    return request<{ open: number; items: AmlAlert[] }>(`/compliance/aml/alerts${s ? `?${s}` : ""}`);
+  },
+  amlAlert: (id: number) => request<AmlAlert>(`/compliance/aml/alerts/${id}`),
+  amlDismiss: (id: number, note = "") =>
+    request<AmlAlert>(`/compliance/aml/alerts/${id}/dismiss`, { method: "POST", body: JSON.stringify({ note }) }),
+  amlEscalate: (id: number, note = "") =>
+    request<AmlAlert>(`/compliance/aml/alerts/${id}/escalate`, { method: "POST", body: JSON.stringify({ note }) }),
+  amlFreeze: (id: number, note = "") =>
+    request<AmlAlert & { freeze_tx_hash?: string }>(`/compliance/aml/alerts/${id}/freeze`, {
+      method: "POST",
+      body: JSON.stringify({ note }),
+    }),
   setPaused: (assetId: number, paused: boolean) =>
     request<{ asset_id: number; paused: boolean; tx_hash: string | null }>(
       `/admin/assets/${assetId}/${paused ? "pause" : "unpause"}`,
@@ -842,3 +866,42 @@ export type OtpTicket = {
 };
 
 export type OtpAnswer = { otp_id: string; otp_code: string };
+
+export type AmlRuleFlag = { code: string; label: string; severity: string; detail: string };
+export type AmlContribution = { feature: string; value: number; mean?: number; std?: number; z: number };
+export type AmlAlert = {
+  id: number;
+  event_id?: number | null;
+  tx_hash: string;
+  log_index: number;
+  kind: string;
+  wallet: string;
+  wallet_name?: string | null;
+  wallet_user_id?: number | null;
+  counterparty?: string | null;
+  counterparty_name?: string | null;
+  real_estate_id?: number | null;
+  title?: string | null;
+  symbol?: string | null;
+  token_address?: string | null;
+  amount?: string | null;
+  cost?: string | null;
+  price_per_token?: string | null;
+  block_number?: number | null;
+  block_timestamp?: number | null;
+  risk_score: number;
+  iforest_score?: number | null;
+  rule_flags: AmlRuleFlag[];
+  feature_vector: Record<string, number>;
+  contributions: AmlContribution[];
+  model_version: string;
+  status: string;
+  reviewer?: string | null;
+  reviewed_at?: string | null;
+  note?: string | null;
+  report_hash?: string | null;
+  anchor_tx_hash?: string | null;
+  created_at?: string | null;
+  freeze_tx_hash?: string;
+};
+
