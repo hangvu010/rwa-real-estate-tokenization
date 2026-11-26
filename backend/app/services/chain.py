@@ -1,3 +1,4 @@
+import logging
 import json
 from functools import lru_cache
 from pathlib import Path
@@ -13,6 +14,8 @@ except ImportError:  # web3 v6
 from app.core.config import get_settings
 
 MAX_UINT256 = 2**256 - 1
+
+log = logging.getLogger("rwa.chain")
 
 
 class ChainError(Exception):
@@ -247,6 +250,12 @@ def send_signed_tx(
         )
     )
     db.commit()
+    try:
+        from app.services.aml.pipeline import on_new_transaction
+
+        on_new_transaction(db, receipt=receipt)
+    except Exception:  # noqa: BLE001
+        log.exception("AML post-tx hook failed")
     return hex_hash
 
 

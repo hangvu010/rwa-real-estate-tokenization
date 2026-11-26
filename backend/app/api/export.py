@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from web3 import Web3
 
 from app.models.db import (
+    AmlAlert,
     AuditSign,
     DividendDistribution,
     DividendPayout,
@@ -173,3 +174,24 @@ def export_my_dividends(user: User = Depends(get_current_user), db: Session = De
                     _dec(r.balance, 18), _dec(r.amount, 6), r.status, r.tx_hash or "", _iso(r.created_at)])
     return _csv(f"dividends-{user.username}", ["payout_id", "symbol", "period", "snapshot_block", "balance_tokens",
                                                "amount_musdc", "status", "tx_hash", "created_at"], out)
+
+
+@router.get("/aml-alerts.csv")
+def export_aml_alerts(_: User = Depends(require_role("compliance", "admin")), db: Session = Depends(get_db)):
+    rows = db.query(AmlAlert).order_by(AmlAlert.id).all()
+    names = {u.address.lower(): u.username for u in db.query(User).all()}
+    out = []
+    for r in rows:
+        out.append([
+            r.id, r.status, f"{r.risk_score:.2f}", r.kind, r.wallet, names.get((r.wallet or "").lower(), ""),
+            r.counterparty or "", r.real_estate_id or "", r.amount or "", r.cost or "",
+            r.rule_flags, r.model_version, r.tx_hash, r.report_hash or "", r.anchor_tx_hash or "",
+            _iso(r.created_at), r.note or "",
+        ])
+    return _csv(
+        "aml-alerts",
+        ["id", "status", "risk_score", "kind", "wallet", "username", "counterparty", "asset_id",
+         "amount", "cost", "rule_flags", "model_version", "tx_hash", "report_hash", "anchor_tx_hash",
+         "created_at", "note"],
+        out,
+    )

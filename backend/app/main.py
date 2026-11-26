@@ -6,6 +6,7 @@ from fastapi.responses import JSONResponse
 
 from app.api import (
     admin,
+    aml,
     assets,
     auth,
     dividends,
@@ -64,6 +65,7 @@ app.include_router(market.router)
 app.include_router(admin.router)
 app.include_router(rules.router)
 app.include_router(forced.router)
+app.include_router(aml.router)
 app.include_router(notifications.router)
 app.include_router(dividends.router)
 app.include_router(payments.router)
