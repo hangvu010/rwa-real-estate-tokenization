@@ -527,17 +527,25 @@ function AssetPage() {
                 <div className="mb-1 font-medium">Kết quả OCR hồ sơ pháp lý (chỉ gợi ý)</div>
                 <div className="text-[12px] text-[var(--muted)]">
                   {ocr.engine} · tin cậy {ocr.confidence.toFixed(0)}%
+                  {ocr.qr_ok || ocr.fields?.qr_ok ? " · QR metadataHash đọc được" : " · QR metadataHash không đọc được"}
                   {ocr.fields_hash && <span className="mono"> · {ocr.fields_hash.slice(0, 18)}…</span>}
                 </div>
                 <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-[12px]">
-                  {Object.entries(ocr.fields || {}).map(([key, val]) =>
-                    val == null || val === "" ? null : (
+                  {Object.entries(ocr.fields || {}).map(([key, val]) => {
+                    if (val == null || val === "" || ["qr_ok", "mrz_ok", "mrz_ok_raw", "sources", "residence_normalized", "address_raw", "residence_raw"].includes(key)) {
+                      return null;
+                    }
+                    const hashFromQr = key === "metadata_sha256" && ocr.fields?.metadata_sha256_source === "qr";
+                    return (
                       <div key={key}>
-                        <dt className="text-[var(--muted)]">{key}</dt>
+                        <dt className="text-[var(--muted)]">
+                          {key}
+                          {hashFromQr ? " (từ QR)" : ""}
+                        </dt>
                         <dd className="break-all">{String(val)}</dd>
                       </div>
-                    )
-                  )}
+                    );
+                  })}
                 </dl>
                 {(ocr.warnings || []).length > 0 ? (
                   <ul className="mt-2 list-disc pl-5 text-[12px] text-[#9b2c2c]">

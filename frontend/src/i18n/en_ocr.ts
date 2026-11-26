@@ -12,4 +12,12 @@ export const EN_OCR_MAP: Array<[string, string]> = [
   ["Đang OCR…", "Running OCR…"],
   ["Xác minh danh tính", "Identity verification"],
   ["Hồ sơ KYC đã gửi, đang chờ bộ phận tuân thủ xét duyệt. OCR chỉ là gợi ý — Compliance quyết định, không tự whitelist.", "The KYC application has been submitted and is waiting for Compliance review. OCR is only a suggestion — Compliance decides; there is no auto-whitelist."],
+  ["QR CCCD: đọc được (nguồn chính). ", "ID QR: decoded (primary source). "],
+  ["QR CCCD: không đọc được, đã dùng OCR/MRZ. ", "ID QR: unreadable, fell back to OCR/MRZ. "],
+  ["MRZ: checksum đạt.", "MRZ: checksum passed."],
+  ["MRZ: checksum chưa đạt.", "MRZ: checksum not passed."],
+  ["Quốc tịch (từ MRZ/QR):", "Nationality (from MRZ/QR):"],
+  ["QR metadataHash đọc được", "metadataHash QR decoded"],
+  ["QR metadataHash không đọc được", "metadataHash QR not decoded"],
+  ["(từ QR)", "(from QR)"],
 ];

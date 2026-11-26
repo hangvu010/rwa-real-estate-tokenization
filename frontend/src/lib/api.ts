@@ -32,6 +32,9 @@ export type OcrExtraction = {
   fields_hash: string | null;
   engine: string;
   status: string;
+  qr_ok?: boolean;
+  mrz_ok?: boolean;
+  sources?: Record<string, string>;
   image_sha256: string;
   back_image_sha256?: string | null;
   image_kept?: boolean;
@@ -258,6 +261,8 @@ export const api = {
           fields_hash: string | null;
           status: string;
           engine: string;
+          qr_ok?: boolean;
+          mrz_ok?: boolean;
         } | null;
       }[]
     >("/kyc/pending"),

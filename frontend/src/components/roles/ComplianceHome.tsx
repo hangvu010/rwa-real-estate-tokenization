@@ -112,6 +112,8 @@ export function ComplianceHome() {
                       <div className="mt-1 text-[11px]">
                         <span className="text-[var(--muted)]">
                           OCR {k.ocr.engine} · tin cậy {k.ocr.confidence.toFixed(0)}%
+                          {k.ocr.qr_ok ? " · QR đạt" : ""}
+                          {k.ocr.mrz_ok ? " · MRZ đạt" : ""}
                         </span>
                         {(k.ocr.warnings || []).length > 0 ? (
                           <ul className="mt-0.5 list-disc pl-4 break-words text-[#9b2c2c]">

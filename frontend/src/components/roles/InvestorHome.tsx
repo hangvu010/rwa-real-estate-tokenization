@@ -210,8 +210,13 @@ export function InvestorHome() {
                   <div>
                     Độ tin cậy {ocr.confidence.toFixed(0)}% · {ocr.engine}
                   </div>
+                  <div>
+                    {ocr.qr_ok || ocr.fields.qr_ok ? "QR CCCD: đọc được (nguồn chính). " : "QR CCCD: không đọc được, đã dùng OCR/MRZ. "}
+                    {ocr.mrz_ok || ocr.fields.mrz_ok ? "MRZ: checksum đạt." : "MRZ: checksum chưa đạt."}
+                  </div>
                   {ocr.fields.birth_date ? <div>Ngày sinh: {String(ocr.fields.birth_date)}</div> : null}
                   {ocr.fields.sex_label || ocr.fields.sex ? <div>Giới tính: {String(ocr.fields.sex_label || ocr.fields.sex)}</div> : null}
+                  {ocr.fields.nationality ? <div>Quốc tịch (từ MRZ/QR): {String(ocr.fields.nationality)}</div> : null}
                   {ocr.fields.residence ? <div>Nơi thường trú: {String(ocr.fields.residence)}</div> : null}
                   {(ocr.warnings || []).length > 0 && (
                     <ul className="mt-1 list-disc pl-4 break-words text-[#9b2c2c]">
