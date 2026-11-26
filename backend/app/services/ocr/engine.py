@@ -63,6 +63,21 @@ def ocr_available() -> bool:
     return bool(_TESS_CHECKED)
 
 
+
+def mrz_tesseract_lang() -> str:
+    """Prefer a dedicated MRZ/OCR-B traineddata if it is already on disk; else eng."""
+    try:
+        import pytesseract
+
+        langs = set(pytesseract.get_languages(config=""))
+    except Exception:
+        return "eng"
+    for name in ("mrz", "ocrb", "OCRB"):
+        if name in langs:
+            return name
+    return "eng"
+
+
 def _pil(data: bytes):
     from PIL import Image
 
@@ -152,24 +167,93 @@ def ocr_to_text(data: bytes, **kwargs) -> str:
     return ocr_image(data, **kwargs).text
 
 
-def ocr_mrz_region(data: bytes) -> str:
-    """OCR the bottom band of a card (MRZ) with a tight alphanumeric whitelist."""
-    from PIL import Image
+def ocr_crop(
+    data: bytes,
+    *,
+    lang: str = "vie+eng",
+    psm: int = 7,
+    whitelist: str | None = None,
+    enhance: bool = True,
+) -> "OcrPage":
+    """OCR a single field crop: optional CLAHE, upscale, then Tesseract."""
+    from app.services.ocr.preprocess import enhance_for_ocr, upscale
 
-    img = _pil(data)
-    w, h = img.size
-    band = img.crop((0, int(h * 0.62), w, h))
-    buf = io.BytesIO()
-    # Upscale helps Tesseract on thin MRZ
-    band = band.resize((band.size[0] * 2, band.size[1] * 2), Image.Resampling.LANCZOS)
-    band.save(buf, format="PNG")
-    page = ocr_image(
-        buf.getvalue(),
-        lang="eng",
-        psm=6,
-        whitelist="ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789<",
-    )
-    return page.text
+    blob = data
+    if enhance:
+        try:
+            blob = enhance_for_ocr(blob, adaptive=False)
+            blob = upscale(blob, min_side=120, factor=2.0)
+        except Exception:
+            blob = data
+    return ocr_image(blob, lang=lang, psm=psm, whitelist=whitelist)
+
+
+def _mrz_band(data: bytes) -> bytes:
+    """Crop the MRZ band, invert light-on-dark, upscale 3x."""
+    from app.services.ocr.preprocess import crop_frac, invert_if_dark, upscale
+    from app.services.ocr.roi import CCCD_BACK_ROIS
+
+    try:
+        band = crop_frac(data, CCCD_BACK_ROIS["mrz"])
+    except Exception:
+        from PIL import Image
+
+        img = _pil(data)
+        w, h = img.size
+        band_img = img.crop((0, int(h * 0.58), w, h))
+        buf = io.BytesIO()
+        band_img.save(buf, format="PNG")
+        band = buf.getvalue()
+    band = invert_if_dark(band, threshold=90)
+    return upscale(band, min_side=600, factor=3.0)
+
+
+def _split_mrz_lines(band: bytes) -> list[bytes]:
+    """Slice a cropped MRZ band into up to 3 horizontal line images."""
+    from app.services.ocr.preprocess import crop_px, decode_bgr
+
+    bgr = decode_bgr(band)
+    if bgr is None:
+        return [band]
+    h, w = bgr.shape[:2]
+    # drop a little margin; 3 equally spaced rows
+    top, bot = int(h * 0.04), int(h * 0.98)
+    usable = max(bot - top, 3)
+    out = []
+    for i in range(3):
+        a = top + int(usable * i / 3)
+        b = top + int(usable * (i + 1) / 3)
+        # overlap slightly
+        a = max(0, a - 4)
+        b = min(h, b + 4)
+        out.append(crop_px(band, (0, a, w, b)))
+    return out
+
+
+def ocr_mrz_region(data: bytes) -> str:
+    """OCR the MRZ band with a tight A-Z0-9< whitelist, per-line PSM 7, then a block pass."""
+    whitelist = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789<"
+    lang = mrz_tesseract_lang()
+    band = _mrz_band(data)
+    lines_out: list[str] = []
+    for crop in _split_mrz_lines(band):
+        best = ""
+        for psm in (7, 13, 6):
+            page = ocr_image(crop, lang=lang, psm=psm, whitelist=whitelist)
+            cand = "".join(ch for ch in (page.text or "").upper() if ch in whitelist)
+            # Prefer a line close to 30 chars
+            if not best or abs(len(cand) - 30) < abs(len(best) - 30) or (len(cand) >= 26 and page.mean_confidence > 0):
+                if len(cand) >= len(best) * 0.8 or abs(len(cand) - 30) <= abs(len(best) - 30):
+                    best = cand or best
+            if 28 <= len(cand) <= 32:
+                best = cand
+                break
+        lines_out.append(best)
+    # Also a full-band pass in case line splitting cut glyphs
+    block = ocr_image(band, lang=lang, psm=6, whitelist=whitelist)
+    block_text = block.text or ""
+    merged = "\n".join(lines_out) + "\n" + block_text
+    return merged
 
 
 def render_pdf_pages(data: bytes, *, max_pages: int = 4, scale: float = 2.0) -> list[bytes]:

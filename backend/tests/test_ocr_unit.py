@@ -137,7 +137,42 @@ class LegalExtract(unittest.TestCase):
         self.assertIn("metadata_hash_mismatch", codes)
         self.assertIn("serial_mismatch", codes)
 
+    def test_next_line_and_typo_labels(self):
+        """Generator / many scans put the value on the line after the label."""
+        text = """
+        Số Giấy CN QSDĐ (serial):
+        CS-DN-240891-VN
+        Thửa dat số:
+        245
+        Tờ bản đồ số:
+        19
+        Diện tích:
+        178.27 m2
+        Dia chỉ:
+        03 Pasteur, Phường Xuân Hoa, TP. Long Khanh, Đồng Nai
+        Chủ sở hữu:
+        LÊ KIM ĐẠT
+        """
+        got = extract_legal(text)
+        self.assertEqual(got["serial"], "CS-DN-240891-VN")
+        self.assertEqual(got["parcel_number"], "245")
+        self.assertEqual(got["map_sheet"], "19")
+        self.assertEqual(got["area_m2"], 178.27)
+        self.assertIn("Pasteur", got["address"] or "")
+        self.assertTrue(names_equal(got["owner"], "LÊ KIM ĐẠT"))
+
+        typo = """
+        Thita dat số:
+        63
+        Dia chỉ:
+        19 Hoàng Diệu, Phường 5, TP. Da Lat, Lam Đồng
+        """
+        got2 = extract_legal(typo)
+        self.assertEqual(got2["parcel_number"], "63")
+        self.assertIn("Hoàng Diệu", got2["address"] or "")
+
     def test_compare_ok(self):
+
         got = extract_legal(self.SAMPLE)
         warnings = compare_legal(
             got,
@@ -259,3 +294,151 @@ class OptionalLiveOcr(unittest.TestCase):
         front = extract_front(page.text)
         self.assertEqual(front["id_number"], person.id_number)
         self.assertEqual(front["birth_date"], person.birth.strftime("%d/%m/%Y"))
+
+
+class CccdQrPayload(unittest.TestCase):
+    def test_roundtrip(self):
+        from app.services.ocr.qr import build_cccd_qr_payload, parse_cccd_qr
+
+        raw = build_cccd_qr_payload(
+            id_number="079123456789",
+            full_name="NGUYỄN VĂN AN",
+            birth_ddmmyyyy="01011990",
+            sex="M",
+            residence="12 Nguyễn Huệ, Phường Bến Nghé, Quận 1, TP. Hồ Chí Minh",
+            issue_ddmmyyyy="15032021",
+            old_id="123456789",
+        )
+        self.assertEqual(raw.split("|")[0], "079123456789")
+        got = parse_cccd_qr(raw)
+        self.assertTrue(got["ok"], got)
+        self.assertEqual(got["id_number"], "079123456789")
+        self.assertEqual(got["old_id"], "123456789")
+        self.assertTrue("NGUYỄN" in got["full_name"])
+        self.assertEqual(got["birth_date"], "01/01/1990")
+        self.assertEqual(got["sex"], "M")
+        self.assertEqual(got["issue_date"], "15/03/2021")
+        self.assertEqual(got["nationality"], "VNM")
+
+    def test_empty_old_id(self):
+        from app.services.ocr.qr import parse_cccd_qr
+
+        got = parse_cccd_qr("001973383452||LÊ THỊ HƯƠNG|09081988|Nữ|19 Hoàng Diệu, Hà Nội|01012022")
+        self.assertTrue(got["ok"])
+        self.assertIsNone(got["old_id"])
+        self.assertEqual(got["sex"], "F")
+
+    def test_meta_hash_payload(self):
+        from app.services.ocr.qr import build_meta_qr_payload, parse_meta_qr
+
+        digest = "0x" + "ab" * 32
+        raw = build_meta_qr_payload(digest)
+        self.assertTrue(raw.startswith("TTCS-META:"))
+        got = parse_meta_qr(raw)
+        self.assertTrue(got["ok"])
+        self.assertEqual(got["metadata_sha256"], digest)
+        self.assertTrue(parse_meta_qr(digest)["ok"])
+
+
+class MrzChecksumRepair(unittest.TestCase):
+    def test_confusable_chars_are_repaired(self):
+        l1, l2, l3 = build_td1(
+            id_number="079123456789",
+            surname="NGUYEN",
+            given_names="VAN AN",
+            birth_yymmdd="900101",
+            sex="M",
+            expiry_yymmdd="350101",
+        )
+        garbled = "\n".join(
+            [
+                l1.replace("0", "O").replace("1", "I"),
+                l2.replace("0", "O").replace("8", "B").replace("5", "S"),
+                l3,
+            ]
+        )
+        parsed = parse_td1(garbled)
+        self.assertFalse(parsed["ok_raw"])
+        self.assertTrue(parsed["ok"], parsed)
+        self.assertEqual(parsed["id_number"], "079123456789")
+        self.assertEqual(parsed["birth_date"], "01/01/1990")
+        self.assertEqual(parsed["nationality"], "VNM")
+        self.assertTrue(parsed["corrections"])
+
+
+class NationalityFromMrzNotPrint(unittest.TestCase):
+    def test_prefers_mrz_vnm(self):
+        from app.services.ocr.cccd import merge_cccd
+
+        front = extract_front(FrontExtract.SAMPLE)
+        # Deliberately poison the printed nationality
+        front["nationality"] = "Full name / Nationality mixed"
+        l1, l2, l3 = build_td1(
+            id_number="079123456789",
+            surname="NGUYEN",
+            given_names="VAN AN",
+            birth_yymmdd="900101",
+            sex="M",
+            expiry_yymmdd="350101",
+        )
+        mrz = parse_td1("\n".join([l1, l2, l3]))
+        fields = merge_cccd(None, front, mrz, mrz_ok=True, qr_ok=False)
+        self.assertEqual(fields["nationality"], "Việt Nam")
+        self.assertEqual(fields["sources"]["nationality"], "mrz")
+
+
+class AddressNormalize(unittest.TestCase):
+    def test_hcm_abbreviations(self):
+        from app.services.ocr.address import normalize_address
+
+        got = normalize_address("12 Nguyễn Huệ, P. Bến Nghé, Q.1, TPHCM")
+        self.assertTrue(got["matched"], got)
+        self.assertIn("Hồ Chí Minh", got["canonical"])
+        self.assertIn("Bến Nghé", got["canonical"])
+        self.assertIn("12 Nguyễn Huệ", got["canonical"])
+
+    def test_hanoi_ward(self):
+        from app.services.ocr.address import normalize_address
+
+        got = normalize_address("61 Nguyễn Trãi, Phường Thanh Xuân Trung, Quận Thanh Xuân, Hà Nội")
+        self.assertTrue(got["matched"], got)
+        self.assertEqual(got["province"], "Thành phố Hà Nội")
+        self.assertIn("Thanh Xuân", got["canonical"])
+
+
+class SyntheticQrWithoutTesseract(unittest.TestCase):
+    """OpenCV QR encode/decode on the generator — no Tesseract required."""
+
+    def test_cccd_and_gcn_qr(self):
+        from app.services.ocr.generator import _rng, random_person, render_cccd_front, render_gcn, sample_gcn_fields
+        from app.services.ocr.qr import decode_first_qr, parse_cccd_qr, parse_meta_qr
+
+        rng = _rng(42)
+        person = random_person(rng)
+        payload = decode_first_qr(render_cccd_front(person))
+        self.assertIsNotNone(payload)
+        got = parse_cccd_qr(payload)
+        self.assertTrue(got["ok"], got)
+        self.assertEqual(got["id_number"], person.id_number)
+        self.assertTrue(names_equal(got["full_name"], person.full_name))
+        self.assertEqual(got["birth_date"], person.birth.strftime("%d/%m/%Y"))
+
+        fields = sample_gcn_fields(rng, owner=person.full_name, address=person.residence)
+        meta = decode_first_qr(render_gcn(fields))
+        parsed = parse_meta_qr(meta or "")
+        self.assertTrue(parsed["ok"], parsed)
+        self.assertEqual(parsed["metadata_sha256"], fields["metadata_sha256"])
+
+
+@unittest.skipUnless(ocr_available(), "tesseract-vie not installed")
+class OptionalLiveOcrImproved(unittest.TestCase):
+    def test_pipeline_reads_qr_and_mrz(self):
+        from app.services.ocr.generator import _rng, random_person, render_cccd_back, render_cccd_front
+        from app.services.ocr.pipeline import read_cccd_pair
+
+        person = random_person(_rng(42))
+        result = read_cccd_pair(render_cccd_front(person), render_cccd_back(person))
+        self.assertTrue(result["qr_ok"], result.get("warnings"))
+        self.assertEqual(result["fields"]["id_number"], person.id_number)
+        self.assertEqual(result["fields"]["nationality"], "Việt Nam")
+        self.assertTrue(result["mrz_ok"], result["mrz"])

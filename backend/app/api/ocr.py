@@ -39,7 +39,18 @@ def _read_upload(file: UploadFile | None) -> tuple[bytes, str, str]:
 
 @router.get("/kyc/ocr/status")
 def ocr_status(_: User = Depends(get_current_user)):
-    return {"available": ocr_available(), "engine": "tesseract-vie"}
+    from app.services.ocr.engine import mrz_tesseract_lang
+    from app.services.ocr.vietocr_engine import vietocr_available, vietocr_unavailable_reason
+
+    return {
+        "available": ocr_available(),
+        "engine": "tesseract-vie",
+        "qr": True,
+        "qr_backend": "opencv",
+        "mrz_lang": mrz_tesseract_lang(),
+        "vietocr": vietocr_available(),
+        "vietocr_reason": None if vietocr_available() else vietocr_unavailable_reason(),
+    }
 
 
 @router.post("/kyc/ocr")

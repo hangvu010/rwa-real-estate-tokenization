@@ -43,6 +43,8 @@ class Person:
     expiry: date
     nationality: str
     residence: str
+    issued: date
+    old_id: str = ""
 
     @property
     def full_name(self) -> str:
@@ -91,6 +93,11 @@ def random_person(rng: random.Random) -> Person:
     seq = f"{rng.randint(0, 999999):06d}"
     id_number = f"{province}{rng.randint(0, 9)}{year % 100:02d}{seq[:6]}"
     id_number = id_number[:12].ljust(12, "0")
+    # Issue date: after the 2021 chip-CCCD rollout, before expiry
+    issued = date(rng.randint(2021, 2024), rng.randint(1, 12), rng.randint(1, 28))
+    if issued <= birth:
+        issued = date(birth.year + 16, birth.month, min(birth.day, 28))
+    old_id = f"{rng.randint(100000000, 999999999)}" if rng.random() < 0.5 else ""
     return Person(
         id_number=id_number,
         surname=surname,
@@ -101,6 +108,8 @@ def random_person(rng: random.Random) -> Person:
         expiry=expiry,
         nationality="Việt Nam",
         residence=rng.choice(ADDRESSES),
+        issued=issued,
+        old_id=old_id,
     )
 
 
@@ -146,6 +155,25 @@ def render_cccd_front(person: Person, *, scale: int = 2) -> bytes:
         d.text((x, y), label, font=small, fill="#475569")
         d.text((x, y + 20), value, font=value_f if big else label_f, fill="#0F172A")
         y += 70 if not label.startswith("Nơi") else 88
+
+    # Chip-CCCD QR (pipe-separated payload) — primary source for the reader
+    try:
+        from app.services.ocr.qr import build_cccd_qr_payload, encode_qr_array
+        from PIL import Image as _Image
+
+        payload = build_cccd_qr_payload(
+            id_number=person.id_number,
+            full_name=person.full_name,
+            birth_ddmmyyyy=person.birth.strftime("%d%m%Y"),
+            sex=person.sex,
+            residence=person.residence,
+            issue_ddmmyyyy=person.issued.strftime("%d%m%Y"),
+            old_id=person.old_id,
+        )
+        qr = _Image.fromarray(encode_qr_array(payload, pixel=200))
+        img.paste(qr, (40, 430))
+    except Exception:
+        d.text((40, 500), "QR (lỗi tạo mã)", font=small, fill="#9B2C2C")
 
     d.text((40, 580), "Mặt trước (mô phỏng lab) — không có giá trị pháp lý", font=small, fill="#64748B")
     return _png(img)
@@ -206,6 +234,18 @@ def render_gcn(fields: dict, *, size: tuple[int, int] = (1240, 1754)) -> bytes:
     d.text((w / 2, 220), "QUYỀN SỬ DỤNG ĐẤT, QUYỀN SỞ HỮU NHÀ Ở", font=sub, fill="#7A1F1F", anchor="mt")
     d.text((w / 2, 254), "VÀ TÀI SẢN KHÁC GẮN LIỀN VỚI ĐẤT", font=sub, fill="#7A1F1F", anchor="mt")
     d.text((w / 2, 300), "(Tài liệu mô phỏng phục vụ lab RWA — không có giá trị pháp lý)", font=small, fill="#7C2D12", anchor="mt")
+
+    meta = fields.get("metadata_sha256") or ""
+    if meta and meta.lower() not in {"chưa có", "chua co"}:
+        try:
+            from app.services.ocr.qr import build_meta_qr_payload, encode_qr_array
+            from PIL import Image as _Image
+
+            qr = _Image.fromarray(encode_qr_array(build_meta_qr_payload(str(meta)), pixel=220))
+            img.paste(qr, (w - 280, 70))
+            d.text((w - 170, 300), "QR metadataHash", font=small, fill="#7A1F1F", anchor="mt")
+        except Exception:
+            pass
 
     rows = [
         ("Số Giấy CN QSDĐ (serial)", fields.get("serial") or ""),

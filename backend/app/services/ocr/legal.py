@@ -58,7 +58,61 @@ def _search_stripped(text: str, label_ascii: str, value_re: str) -> str | None:
     return collapse(m.group(1)) if m else None
 
 
-def extract_legal(text: str) -> dict:
+
+_NEXT_LABEL = re.compile(
+    r"^(chu\s*so\s*huu|dia\s*chi|thua\s*dat|to\s*ban\s*do|dien\s*tich|"
+    r"so\s*giay|sha-?256|serial|owner|address|chu\s*so\s*huu|metadata)\b",
+    re.IGNORECASE,
+)
+
+
+def _value_after_label(lines: list[str], label_ascii: str, *, value_re: str | None = None) -> str | None:
+    """Return the value after a (possibly typo'd) label, on this line or the next.
+
+    Labels are matched against diacritic-stripped text so OCR forms like
+    "Dia chỉ" or "Thửa dat số" still hit. The generator (and many scans)
+    put the value on the following line when the label ends with a colon.
+    """
+    lab = re.compile(label_ascii, re.IGNORECASE)
+    val_pat = re.compile(value_re, re.IGNORECASE) if value_re else None
+    for i, line in enumerate(lines):
+        marked = _marks(line)
+        m = lab.search(marked)
+        if not m:
+            continue
+        rest_marked = re.sub(r"^[\s:.,;·\-–—]+", "", marked[m.end():])
+        rest_orig = ""
+        if ":" in line:
+            rest_orig = collapse(line.split(":", 1)[1])
+        elif rest_marked:
+            rest_orig = collapse(line[-len(rest_marked):]) if len(line) >= len(rest_marked) else collapse(rest_marked)
+        if rest_orig:
+            if val_pat is None or val_pat.search(_marks(rest_orig)):
+                if val_pat and re.search(r"[0-9]", value_re or ""):
+                    dm = re.search(r"[0-9]{1,6}(?:[.,][0-9]+)?", rest_orig)
+                    return collapse(dm.group(0)) if dm else rest_orig
+                return rest_orig
+        if i + 1 >= len(lines):
+            continue
+        nxt = lines[i + 1]
+        nxt_m = _marks(nxt)
+        if _NEXT_LABEL.match(nxt_m):
+            continue
+        if val_pat:
+            if not val_pat.search(nxt_m):
+                continue
+            if re.search(r"[0-9]", value_re or ""):
+                dm = re.search(r"[0-9]{1,6}(?:[.,][0-9]+)?", nxt)
+                if dm:
+                    return collapse(dm.group(0))
+            return collapse(nxt)
+        if len(collapse(nxt)) >= 3:
+            return collapse(nxt)
+    return None
+
+
+def extract_legal(text: str, *, metadata_sha256: str | None = None) -> dict:
+
     lines = [collapse(l) for l in (text or "").splitlines() if collapse(l)]
     blob = "\n".join(lines)
     serial = _next_or_group(lines, _RE_SERIAL) or _search_stripped(
@@ -70,8 +124,17 @@ def extract_legal(text: str) -> dict:
         if m:
             serial = m.group(1).upper()
     parcel = _next_or_group(lines, _RE_PARCEL) or _search_stripped(blob, r"thua\s*dat\s*so|so\s*thua|parcel(?:\s*no\.?)?", r"[0-9]{1,6}")
+    parcel = parcel or _value_after_label(
+        lines, r"th\w{0,5}a\s*d\w{0,3}t\s*s\w{0,2}|so\s*thua|parcel(?:\s*no\.?)?", value_re=r"[0-9]{1,6}"
+    )
     sheet = _next_or_group(lines, _RE_MAP) or _search_stripped(blob, r"to\s*ban\s*do\s*so|so\s*to(?:\s*ban\s*do)?|map\s*sheet", r"[0-9]{1,6}")
+    sheet = sheet or _value_after_label(
+        lines, r"to\s*ban\s*do\s*so|so\s*to(?:\s*ban\s*do)?|map\s*sheet", value_re=r"[0-9]{1,6}"
+    )
     area_raw = _next_or_group(lines, _RE_AREA) or _search_stripped(blob, r"dien\s*tich(?:\s*(?:su\s*dung|dat))?|area", r"[0-9]+(?:[.,][0-9]+)?")
+    area_raw = area_raw or _value_after_label(
+        lines, r"dien\s*tich(?:\s*(?:su\s*dung|dat))?|area", value_re=r"[0-9]+(?:[.,][0-9]+)?"
+    )
     address = _clean_addr(_next_or_group(lines, _RE_ADDRESS))
     if not address:
         raw = _search_stripped(blob, r"dia\s*chi(?:\s*phap\s*ly)?|address", r".+")
@@ -85,6 +148,8 @@ def extract_legal(text: str) -> dict:
                     if len(rest) >= 8:
                         address = _clean_addr(rest)
                     break
+    if not address:
+        address = _clean_addr(_value_after_label(lines, r"dia\s*chi(?:\s*phap\s*ly)?|address"))
     owner = _clean_owner(_next_or_group(lines, _RE_OWNER))
     if not owner:
         owner = _clean_owner(_search_stripped(blob, r"chu\s*so\s*huu|owner|ho\s*ten\s*chu", r".+"))
@@ -93,6 +158,8 @@ def extract_legal(text: str) -> dict:
                 if fold_case(strip_diacritics(owner[:12])) in fold_case(strip_diacritics(line)) and not re.search(r"chu so huu|chu so huu|owner", strip_diacritics(line), re.I):
                     owner = _clean_owner(line)
                     break
+    if not owner:
+        owner = _clean_owner(_value_after_label(lines, r"chu\s*so\s*huu|owner|ho\s*ten\s*chu"))
     sha_m = _RE_META.search(blob) or re.search(r"(0x)?([0-9a-fA-F]{64})", blob)
     meta = None
     if sha_m:
@@ -100,6 +167,14 @@ def extract_legal(text: str) -> dict:
         hexpart = re.sub(r"[^0-9a-fA-F]", "", hexpart)
         if len(hexpart) == 64:
             meta = "0x" + hexpart.lower()
+    source = "ocr"
+    if metadata_sha256:
+        from app.services.ocr.qr import normalize_meta_hash
+
+        digest = normalize_meta_hash(metadata_sha256)
+        if digest:
+            meta = digest
+            source = "qr"
     return {
         "serial": serial,
         "parcel_number": parcel,
@@ -109,6 +184,7 @@ def extract_legal(text: str) -> dict:
         "address": address,
         "owner": owner,
         "metadata_sha256": meta,
+        "metadata_sha256_source": source if meta else None,
         "raw_text": text,
     }
 

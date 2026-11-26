@@ -164,6 +164,42 @@ def _w_table(headers: List[str], rows: List[List[str]], col_widths_dxa: Optional
     return f"<w:tbl>{tbl_pr}<w:tblGrid>{tbl_grid}</w:tblGrid>{''.join(tr_xmls)}</w:tbl>"
 
 
+
+def _is_hex_hash(value: str) -> bool:
+    import re
+    return bool(re.fullmatch(r"(0x)?[0-9a-fA-F]{64}", (value or "").strip()))
+
+
+def _w_qr_drawing(rel_id: str, *, cx_emu: int = 1097280, cy_emu: int = 1097280) -> str:
+    """Inline drawing (about 30mm) referencing an embedded PNG relationship."""
+    return (
+        "<w:p>"
+        '<w:pPr><w:jc w:val="right"/><w:spacing w:before="80" w:after="80"/></w:pPr>'
+        "<w:r>"
+        "<w:drawing>"
+        f'<wp:inline distT="0" distB="0" distL="0" distR="0" '
+        'xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" '
+        'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+        'xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">'
+        f'<wp:extent cx="{cx_emu}" cy="{cy_emu}"/>'
+        '<wp:effectExtent l="0" t="0" r="0" b="0"/>'
+        '<wp:docPr id="1" name="metadataHash QR"/>'
+        '<wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr>'
+        '<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">'
+        '<pic:pic>'
+        '<pic:nvPicPr><pic:cNvPr id="0" name="qr.png"/><pic:cNvPicPr/></pic:nvPicPr>'
+        '<pic:blipFill>'
+        f'<a:blip r:embed="{rel_id}"/>'
+        "<a:stretch><a:fillRect/></a:stretch>"
+        "</pic:blipFill>"
+        '<pic:spPr><a:xfrm><a:off x="0" y="0"/>'
+        f'<a:ext cx="{cx_emu}" cy="{cy_emu}"/></a:xfrm>'
+        '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>'
+        "</pic:pic></a:graphicData></a:graphic></wp:inline>"
+        "</w:drawing></w:r></w:p>"
+    )
+
+
 def generate_legal_deed_docx(estate_info: Dict[str, Any]) -> bytes:
     """
     Sinh tệp Microsoft Word (.docx) chuẩn Office Open XML cho Hồ sơ Pháp lý Bất động sản RWA.
@@ -256,6 +292,23 @@ def generate_legal_deed_docx(estate_info: Dict[str, Any]) -> bytes:
                 ["SHA-256 metadata on-chain", metadata_sha256],
                 ["Thời điểm lập hồ sơ", created_at],
             ],
+        ),
+        # QR of on-chain metadataHash, for scan-time comparison (does not replace the SHA-256 text row)
+        *(
+            [
+                _w_paragraph(
+                    "Mã QR metadataHash (đối chiếu khi scan; không thay thế dòng SHA-256).",
+                    italic=True,
+                    size_half_pt=16,
+                    color_hex="475569",
+                    align="right",
+                    space_before=80,
+                    space_after=40,
+                ),
+                _w_qr_drawing("rId2"),
+            ]
+            if _is_hex_hash(metadata_sha256)
+            else []
         ),
         # Mục 2
         _w_paragraph(
@@ -373,7 +426,7 @@ def generate_legal_deed_docx(estate_info: Dict[str, Any]) -> bytes:
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
         '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
         '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
-        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/>'
         '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
         '<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>'
         '<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>'
@@ -388,11 +441,25 @@ def generate_legal_deed_docx(estate_info: Dict[str, Any]) -> bytes:
         "</Relationships>"
     )
 
+    qr_png = None
+    if _is_hex_hash(metadata_sha256):
+        try:
+            from app.services.ocr.qr import build_meta_qr_payload, encode_qr_png
+
+            qr_png = encode_qr_png(build_meta_qr_payload(metadata_sha256), box=8, border=2)
+        except Exception:
+            qr_png = None
+
     doc_rels_xml = (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
         '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
         '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
-        "</Relationships>"
+        + (
+            '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/metadata-qr.png"/>'
+            if qr_png
+            else ""
+        )
+        + "</Relationships>"
     )
 
     styles_xml = (
@@ -433,6 +500,8 @@ def generate_legal_deed_docx(estate_info: Dict[str, Any]) -> bytes:
         zf.writestr("word/_rels/document.xml.rels", doc_rels_xml.encode("utf-8"))
         zf.writestr("word/styles.xml", styles_xml.encode("utf-8"))
         zf.writestr("docProps/core.xml", core_xml.encode("utf-8"))
+        if qr_png:
+            zf.writestr("word/media/metadata-qr.png", qr_png)
 
     return buf.getvalue()
 

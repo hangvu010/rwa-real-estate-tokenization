@@ -35,6 +35,8 @@ def _ocr_summary(app: KycApplication, db: Session) -> dict | None:
         "fields_hash": payload["fields_hash"],
         "status": payload["status"],
         "engine": payload["engine"],
+        "qr_ok": payload.get("qr_ok"),
+        "mrz_ok": payload.get("mrz_ok"),
     }
 
 

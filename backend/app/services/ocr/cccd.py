@@ -172,12 +172,20 @@ def _conf_from_page(mean: float, filled: int, total: int) -> float:
     return round(0.6 * max(mean, 0.0) + 0.4 * fill * 100.0, 2)
 
 
-def cross_check(front: dict, mrz: dict) -> list[dict]:
-    """Warnings when front-side fields disagree with the MRZ."""
-    warnings: list[dict] = []
+def cross_check(front: dict, mrz: dict, qr: dict | None = None) -> list[dict]:
+    """Warnings when QR, front-side OCR and MRZ disagree.
 
-    def warn(code: str, field: str, a, b, message: str) -> None:
-        warnings.append({"code": code, "field": field, "front": a, "mrz": b, "message": message})
+    ``qr=None`` means the caller did not attempt a QR read (unit tests / no image).
+    An empty or failed payload should be passed as a dict so we can flag ``qr_unreadable``.
+    """
+    warnings: list[dict] = []
+    qr_attempted = qr is not None
+    qr = qr or {}
+
+    def warn(code: str, field: str, a, b, message: str, **extra) -> None:
+        item = {"code": code, "field": field, "front": a, "mrz": b, "message": message}
+        item.update(extra)
+        warnings.append(item)
 
     fid, mid = digits_only(front.get("id_number")), digits_only(mrz.get("id_number"))
     if fid and mid and fid != mid:
@@ -222,32 +230,134 @@ def cross_check(front: dict, mrz: dict) -> list[dict]:
                 }.get(err, err),
             }
         )
+    if mrz.get("corrected"):
+        warnings.append(
+            {
+                "code": "mrz_corrected",
+                "field": "mrz",
+                "front": None,
+                "mrz": mrz.get("corrections"),
+                "message": "MRZ đã được sửa theo check digit (ký tự dễ nhầm O/0, I/1, B/8, …)",
+            }
+        )
+
+    if qr.get("ok") or qr.get("id_number"):
+        qid, mid = digits_only(qr.get("id_number")), digits_only(mrz.get("id_number"))
+        if qid and mid and qid != mid:
+            warn("qr_mrz_id_mismatch", "id_number", qid, mid, "Số CCCD trên QR khác số tái tạo từ MRZ", qr=qid)
+        fid = digits_only(front.get("id_number"))
+        if qid and fid and qid != fid:
+            warn("qr_ocr_id_mismatch", "id_number", fid, qid, "Số CCCD đọc OCR khác số trên QR", qr=qid)
+        if qr.get("full_name") and front.get("full_name") and not names_equal(qr["full_name"], front["full_name"]):
+            warn("qr_ocr_name_mismatch", "full_name", front["full_name"], qr["full_name"], "Họ tên OCR khác họ tên trên QR", qr=qr["full_name"])
+        if qr.get("full_name") and mrz.get("full_name") and not names_equal(qr["full_name"], mrz["full_name"]):
+            warn("qr_mrz_name_mismatch", "full_name", qr["full_name"], mrz["full_name"], "Họ tên trên QR không khớp tên MRZ (sau khi bỏ dấu)", qr=qr["full_name"])
+        if qr.get("birth_date") and mrz.get("birth_date") and qr["birth_date"] != mrz["birth_date"]:
+            warn("qr_mrz_dob_mismatch", "birth_date", qr["birth_date"], mrz["birth_date"], "Ngày sinh trên QR khác MRZ", qr=qr["birth_date"])
+        qs, ms = _norm_sex(qr.get("sex")), _norm_sex(mrz.get("sex"))
+        if qs and ms and qs != ms:
+            warn("qr_mrz_sex_mismatch", "sex", qr.get("sex"), mrz.get("sex"), "Giới tính trên QR khác MRZ", qr=qr.get("sex"))
+    elif qr_attempted and not (qr.get("ok") or qr.get("id_number")):
+        warnings.append(
+            {
+                "code": "qr_unreadable",
+                "field": "qr",
+                "front": None,
+                "mrz": None,
+                "message": "Không đọc được mã QR CCCD — đã fallback sang OCR/MRZ",
+            }
+        )
     return warnings
 
 
-def merge_front_and_mrz(front: dict, mrz: dict, *, front_conf: float = 0.0, mrz_ok: bool = False) -> dict:
-    """Prefer MRZ for machine-readable fields when checks pass; keep front for residence / diacritics in the name."""
+def nationality_from_codes(*codes: str | None) -> str | None:
+    """Nationality is taken from MRZ/QR (VNM), never from the bilingual printed line."""
+    for code in codes:
+        if not code:
+            continue
+        raw = str(code).strip().upper().replace("<", "")
+        folded = fold_case(strip_diacritics(str(code)))
+        if raw in {"VNM", "VN"} or folded in {"vnm", "vn"}:
+            return "Việt Nam"
+    return None
+
+
+def merge_cccd(qr: dict | None, front: dict, mrz: dict, *, mrz_ok: bool = False, qr_ok: bool = False) -> dict:
+    """QR is the primary source; OCR/MRZ fill gaps and feed the cross-check."""
+    qr = qr or {}
+    sources: dict[str, str] = {}
+
+    def take(field: str, *candidates: tuple[object, str]):
+        for value, src in candidates:
+            if value not in (None, ""):
+                sources[field] = src
+                return value
+        return None
+
+    id_number = take(
+        "id_number",
+        (qr.get("id_number") if qr_ok else None, "qr"),
+        (mrz.get("id_number") if mrz_ok else None, "mrz"),
+        (front.get("id_number"), "ocr"),
+        (qr.get("id_number"), "qr"),
+        (mrz.get("id_number"), "mrz"),
+    )
+    full_name = take(
+        "full_name",
+        (qr.get("full_name") if qr_ok else None, "qr"),
+        (front.get("full_name"), "ocr"),
+        (mrz.get("full_name"), "mrz"),
+        (qr.get("full_name"), "qr"),
+    )
+    birth_date = take(
+        "birth_date",
+        (qr.get("birth_date") if qr_ok else None, "qr"),
+        (mrz.get("birth_date") if mrz_ok else None, "mrz"),
+        (front.get("birth_date"), "ocr"),
+        (qr.get("birth_date"), "qr"),
+        (mrz.get("birth_date"), "mrz"),
+    )
+    sex = take(
+        "sex",
+        (_norm_sex(qr.get("sex")) if qr_ok else None, "qr"),
+        (_norm_sex(mrz.get("sex")) if mrz_ok else None, "mrz"),
+        (_norm_sex(front.get("sex")), "ocr"),
+        (_norm_sex(qr.get("sex")), "qr"),
+        (_norm_sex(mrz.get("sex")), "mrz"),
+    )
+    residence = take(
+        "residence",
+        (qr.get("residence") if qr_ok else None, "qr"),
+        (front.get("residence"), "ocr"),
+        (qr.get("residence"), "qr"),
+    )
+    # Nationality: MRZ or QR only (VNM → Việt Nam). Do not use the printed bilingual line.
+    nationality = nationality_from_codes(
+        mrz.get("nationality") if (mrz_ok or mrz.get("nationality")) else None,
+        qr.get("nationality") if qr_ok else None,
+    )
+    if nationality:
+        sources["nationality"] = "mrz" if (mrz.get("nationality") in {"VNM", "VN"} or (mrz.get("nationality") or "").upper() == "VNM") else "qr"
+
     fields = {
-        "id_number": front.get("id_number") or mrz.get("id_number"),
-        "full_name": front.get("full_name") or mrz.get("full_name"),
-        "birth_date": front.get("birth_date") or mrz.get("birth_date"),
-        "sex": _norm_sex(front.get("sex")) or _norm_sex(mrz.get("sex")),
-        "nationality": front.get("nationality") or mrz.get("nationality"),
-        "residence": front.get("residence"),
+        "id_number": id_number,
+        "full_name": full_name,
+        "birth_date": birth_date,
+        "sex": sex,
+        "nationality": nationality,
+        "residence": residence,
         "expiry_date": mrz.get("expiry_date"),
+        "issue_date": qr.get("issue_date"),
+        "old_id": qr.get("old_id"),
         "mrz_name": mrz.get("full_name"),
+        "sources": sources,
     }
-    if mrz_ok:
-        # Trust MRZ id / dob / sex when checksums pass
-        if mrz.get("id_number"):
-            fields["id_number"] = mrz["id_number"]
-        if mrz.get("birth_date"):
-            fields["birth_date"] = mrz["birth_date"]
-        if mrz.get("sex"):
-            fields["sex"] = _norm_sex(mrz["sex"])
-        if mrz.get("nationality") == "VNM" and not fields["nationality"]:
-            fields["nationality"] = "Việt Nam"
     return fields
+
+
+def merge_front_and_mrz(front: dict, mrz: dict, *, front_conf: float = 0.0, mrz_ok: bool = False, qr: dict | None = None, qr_ok: bool = False) -> dict:
+    """Back-compat wrapper; prefer ``merge_cccd``."""
+    return merge_cccd(qr, front, mrz, mrz_ok=mrz_ok, qr_ok=qr_ok)
 
 
 def sex_label(code: str | None) -> str | None:
