@@ -1,8 +1,9 @@
-import { EN_SUPPLEMENT_MAP } from "./en_supplement";
-import { EN_OURS_MAP } from "./en_ours";
+import { EN_EXACT_MAP, EN_OURS_MAP } from "./en_ours";
 import { EN_EIP712_MAP } from "./en_eip712";
 import { EN_AML_MAP } from "./en_aml";
 import { EN_OCR_MAP } from "./en_ocr";
+
+export { EN_EXACT_MAP };
 
 export type AppLang = "vi" | "en";
 
@@ -17,7 +18,7 @@ export type AppLang = "vi" | "en";
  */
 export const UI_STRINGS: Record<string, { vi: string; en: string }> = {
   // Brand & Common UI
-  "brand.title": { vi: "Cổng RWA", en: "RWA RealEstate" },
+  "brand.title": { vi: "Cổng Đầu Tư BĐS", en: "RWA Real Estate" },
   "common.loading": { vi: "Đang tải giao diện...", en: "Loading interface..." },
   "common.close": { vi: "Đóng", en: "Close" },
   "common.copy": { vi: "Sao chép", en: "Copy" },
@@ -27,38 +28,38 @@ export const UI_STRINGS: Record<string, { vi: string; en: string }> = {
   "common.loginRegister": { vi: "Đăng nhập / Đăng ký", en: "Sign In / Register" },
   "common.logout": { vi: "Đăng xuất khỏi hệ thống", en: "Sign Out" },
 
-  // Roles: giữ nguyên hằng số role Smart Contract chuyên ngành, Việt hóa tên gọi ngắn gọn
-  "role.admin.label": { vi: "DEFAULT_ADMIN_ROLE", en: "DEFAULT_ADMIN_ROLE" },
+  // Roles
+  "role.admin.label": { vi: "Quản trị viên", en: "Admin" },
   "role.admin.short": { vi: "Quản trị viên", en: "Admin" },
-  "role.issuer.label": { vi: "ISSUER_ROLE", en: "ISSUER_ROLE" },
+  "role.issuer.label": { vi: "Đơn vị phát hành", en: "Issuer" },
   "role.issuer.short": { vi: "Đơn vị phát hành", en: "Issuer" },
-  "role.compliance.label": { vi: "COMPLIANCE_ROLE", en: "COMPLIANCE_ROLE" },
-  "role.compliance.short": { vi: "Tuân thủ KYC", en: "Compliance" },
-  "role.investor.label": { vi: "INVESTOR (EOA)", en: "INVESTOR (EOA)" },
+  "role.compliance.label": { vi: "Bộ phận tuân thủ", en: "Compliance" },
+  "role.compliance.short": { vi: "Bộ phận tuân thủ", en: "Compliance" },
+  "role.investor.label": { vi: "Nhà đầu tư", en: "Investor" },
   "role.investor.short": { vi: "Nhà đầu tư", en: "Investor" },
 
-  // Navbar Web3 Status (giữ thuật ngữ chuyên ngành Web3 ở cả 2 chế độ hoặc kết hợp tự nhiên ở VI)
-  "nav.whitelisted": { vi: "Whitelisted", en: "Whitelisted" },
-  "nav.pendingKyc": { vi: "Chờ duyệt KYC", en: "Pending KYC" },
-  "nav.frozen": { vi: "Ví bị đóng băng", en: "Frozen Account" },
+  // Navbar Status
+  "nav.whitelisted": { vi: "Đã xác minh", en: "Verified" },
+  "nav.pendingKyc": { vi: "Chờ xác minh", en: "Pending KYC" },
+  "nav.frozen": { vi: "Tài khoản tạm khóa", en: "Frozen Account" },
   "nav.faucetTooltip": {
-    vi: "Nhận 50,000 MockUSDC từ Faucet thử nghiệm",
-    en: "Claim 50,000 test MockUSDC from Faucet",
+    vi: "Nhận 10.000 USD thử nghiệm",
+    en: "Claim 10,000 Test USD",
   },
-  "nav.rpcConnected": { vi: "Đã kết nối Anvil RPC :8545", en: "Anvil RPC :8545 Connected" },
+  "nav.rpcConnected": { vi: "Hệ thống đang hoạt động", en: "System Online" },
 
   // Account Dropdown
-  "account.walletLabel": { vi: "Ví EOA:", en: "Wallet:" },
+  "account.walletLabel": { vi: "Mã ví:", en: "Wallet:" },
   "account.balanceLabel": { vi: "Số dư:", en: "Balance:" },
-  "account.myWallet": { vi: "Ví tài sản & Danh mục sở hữu", en: "Wallet & Portfolio" },
-  "account.myKyc": { vi: "Hồ sơ KYC cá nhân", en: "Personal KYC Profile" },
-  "account.marketplace": { vi: "Sàn giao dịch Marketplace", en: "Secondary Marketplace" },
+  "account.myWallet": { vi: "Danh mục sở hữu", en: "Wallet & Portfolio" },
+  "account.myKyc": { vi: "Hồ sơ xác minh danh tính", en: "Personal KYC Profile" },
+  "account.marketplace": { vi: "Sàn chuyển nhượng", en: "Secondary Marketplace" },
   "account.dividends": { vi: "Cổ tức & Lợi nhuận", en: "Dividends & Yield" },
-  "account.dashboard": { vi: "Tổng quan hệ thống", en: "Role Dashboard" },
-  "account.assets": { vi: "Danh mục Bất động sản", en: "Real Estate Registry" },
+  "account.dashboard": { vi: "Tổng quan hệ thống", en: "Dashboard" },
+  "account.assets": { vi: "Danh mục bất động sản", en: "Real Estate Registry" },
   "account.profilePassword": {
     vi: "Thông tin tài khoản & Đổi mật khẩu",
-    en: "Account Profile & Change Password",
+    en: "Account Profile & Password",
   },
   "account.switchAccount": { vi: "Chuyển đổi tài khoản khác", en: "Switch Account" },
 
@@ -74,8 +75,8 @@ export const UI_STRINGS: Record<string, { vi: string; en: string }> = {
 
   // Footer
   "footer.disclaimerBody": {
-    vi: "Môi trường lab — dữ liệu và token chỉ phục vụ mục đích học thuật.",
-    en: "Lab environment — data and tokens are for academic purposes only.",
+    vi: "Phiên bản mô phỏng — dữ liệu và số dư giao dịch chỉ phục vụ mục đích trải nghiệm.",
+    en: "Simulation environment — data and test funds are for demonstration purposes only.",
   },
 };
 
@@ -822,12 +823,10 @@ export const EN_FULL_PHRASE_MAP: Array<[string, string]> = [
 // teammate map above (English -> Vietnamese) is kept for reference but not applied.
 export const VI_PURE_MAP: Array<[string, string]> = [];
 export const TEAMMATE_VI_MAP = VI_LOCALIZE_UI_MAP;
-// Our own strings first, then the teammate maps (rules are applied longest phrase first anyway).
+// Only apply our clean, jargon-free EN maps (legacy EN_FULL_PHRASE_MAP is kept above for reference only).
 export const EN_PHRASE_MAP: Array<[string, string]> = [
   ...EN_OCR_MAP,
   ...EN_AML_MAP,
   ...EN_EIP712_MAP,
   ...EN_OURS_MAP,
-  ...EN_FULL_PHRASE_MAP,
-  ...EN_SUPPLEMENT_MAP,
 ];

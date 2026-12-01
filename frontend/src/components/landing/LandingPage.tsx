@@ -6,7 +6,7 @@ import Link from "next/link";
 import gsap from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
 import { ArrowUpRight, ArrowRight, Check, Building2, ShieldCheck, Wallet } from "lucide-react";
-import { api, API_URL, type PublicConfig } from "@/lib/api";
+import { api, type PublicConfig } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useLanguage } from "@/context/LanguageContext";
 import { LandingNavbar } from "./LandingNavbar";
@@ -24,23 +24,23 @@ const ROLE_PORTALS = [
     key: "investor",
     badge: { vi: "NHÀ ĐẦU TƯ", en: "INVESTOR" },
     title: { vi: "Nhà đầu tư", en: "Investor" },
-    italicSubtitle: { vi: "Đồng sở hữu & giao dịch", en: "Co-own & trade" },
+    italicSubtitle: { vi: "Đồng sở hữu & chuyển nhượng", en: "Co-own & trade" },
     summary: {
-      vi: "Đăng ký ví lab sẵn có hoặc dùng tài khoản thử nghiệm, hoàn tất KYC, mua cổ phần sơ cấp từ đơn vị phát hành và giao dịch P2P theo cơ chế allowance.",
-      en: "Self-register with a pre-funded lab wallet or use demo accounts, complete KYC, buy primary offerings, and trade P2P via allowance settlement.",
+      vi: "Đăng ký tài khoản mới hoặc dùng tài khoản dùng thử, hoàn tất xác minh danh tính, mua cổ phần bất động sản đợt mở bán lần đầu và chuyển nhượng linh hoạt trên sàn.",
+      en: "Create an account or explore with demo accounts, complete KYC verification, purchase primary real estate tokens, and trade securely on the marketplace.",
     },
     capabilities: {
       vi: [
-        "Tự đăng ký cấp ví lab #5–#9, CCCD mã hóa AES-256-GCM",
-        "Mua sơ cấp & niêm yết thứ cấp bằng mUSDC (không escrow)",
-        "Xác thực thanh toán 2 lớp bằng OTP 6 số + biên nhận",
-        "Nhận cổ tức mUSDC tự động theo snapshot block on-chain",
+        "Mở tài khoản nhanh, thông tin CCCD được mã hóa bảo mật riêng tư",
+        "Mua cổ phần mở bán lần đầu & chuyển nhượng linh hoạt bằng USD",
+        "Bảo vệ thanh toán 2 lớp bằng mã xác nhận 6 số kèm biên nhận",
+        "Nhận cổ tức định kỳ bằng USD tự động theo tỷ lệ sở hữu",
       ],
       en: [
-        "Self-register for funded lab wallets #5–#9 with AES-256-GCM KYC",
-        "Primary sale & P2P secondary listings via mUSDC allowance",
-        "2-step 6-digit payment OTP with email / lab receipts",
-        "Pro-rata mUSDC dividend payouts from on-chain snapshots",
+        "Quick investor onboarding with encrypted private identity protection",
+        "Primary sales & secondary marketplace trading settled in USDC",
+        "2-step 6-digit OTP payment verification with digital receipts",
+        "Automatic pro-rata USDC dividend payouts to eligible holders",
       ],
     },
     ctaLabel: { vi: "Đăng ký nhà đầu tư", en: "Register Investor" },
@@ -50,25 +50,25 @@ const ROLE_PORTALS = [
   },
   {
     key: "issuer",
-    badge: { vi: "ISSUER_ROLE", en: "ISSUER_ROLE" },
+    badge: { vi: "ĐƠN VỊ PHÁT HÀNH", en: "PROPERTY ISSUER" },
     title: { vi: "Đơn vị phát hành", en: "Property Issuer" },
-    italicSubtitle: { vi: "Token hóa & chia cổ tức", en: "Tokenize & distribute" },
+    italicSubtitle: { vi: "Niêm yết dự án & chia cổ tức", en: "Launch & distribute" },
     summary: {
-      vi: "Soạn bản nháp bất động sản, lưu hồ sơ pháp lý (.docx) lên Kubo local, phát hành AssetToken qua AssetFactory, cập nhật định giá và chia cổ tức mUSDC.",
-      en: "Create off-chain property drafts, pin legal deeds (.docx) to local Kubo, deploy AssetTokens via AssetFactory, publish valuations, and distribute mUSDC.",
+      vi: "Soạn bản nháp bất động sản, tải lên và xác thực hồ sơ pháp lý, phát hành cổ phần dự án, công bố định giá minh bạch và chi trả cổ tức tới các nhà đầu tư.",
+      en: "Prepare property drafts, publish verified legal deeds, issue property tokens, update transparent valuations, and distribute USDC dividends.",
     },
     capabilities: {
       vi: [
-        "Bản nháp off-chain, sinh hồ sơ .docx và xem trang A4 trực tiếp",
-        "Token hóa qua AssetFactory.createAssetWithHash kèm SHA-256",
-        "Mở bán sơ cấp, cập nhật định giá on-chain (chỉ ISSUER)",
-        "Xem trước & phân phối cổ tức mUSDC theo snapshot số dư",
+        "Lưu bản nháp, tạo bộ hồ sơ pháp lý chuẩn và xem trang A4 trực tiếp",
+        "Phát hành cổ phần bất động sản kèm xác thực tính toàn vẹn hồ sơ",
+        "Mở bán đợt đầu và cập nhật lịch sử định giá tài sản minh bạch",
+        "Xem trước danh sách cổ đông & phân phối cổ tức tự động bằng USD",
       ],
       en: [
-        "Off-chain drafts, .docx deed generation & A4 in-browser preview",
-        "Tokenize via AssetFactory.createAssetWithHash with SHA-256 hash",
-        "Open primary sales & update on-chain valuation (ISSUER only)",
-        "Preview & distribute mUSDC dividends from on-chain snapshots",
+        "Save drafts, generate legal deeds & preview A4 documents in-browser",
+        "Issue property tokens backed by verified legal documentation",
+        "Launch primary sales & publish transparent valuation history",
+        "Preview eligible holders & distribute pro-rata USDC dividends",
       ],
     },
     ctaLabel: { vi: "Vào cổng phát hành", en: "Open Issuer Portal" },
@@ -78,25 +78,25 @@ const ROLE_PORTALS = [
   },
   {
     key: "governance",
-    badge: { vi: "COMPLIANCE & ADMIN", en: "COMPLIANCE & ADMIN" },
+    badge: { vi: "TUÂN THỦ & QUẢN TRỊ", en: "COMPLIANCE & ADMIN" },
     title: { vi: "Tuân thủ & Quản trị", en: "Compliance & Governance" },
-    italicSubtitle: { vi: "Tách quyền rạch ròi", en: "Separated authority" },
+    italicSubtitle: { vi: "Phân quyền độc lập, rõ ràng", en: "Independent oversight" },
     summary: {
-      vi: "SeparatedAccessControl tách biệt Admin và Tuân thủ: Compliance duyệt KYC, cài đặt trần 30%, đóng băng/cưỡng chế; Admin quản lý vai trò, tạm dừng và đối soát.",
-      en: "SeparatedAccessControl divides Admin and Compliance: Compliance owns KYC, 30% foreign cap, freeze & forced transfer; Admin handles roles, pause & audit.",
+      vi: "Phân tách rạch ròi giữa Quản trị hệ thống và Bộ phận tuân thủ: Bộ phận tuân thủ duyệt hồ sơ danh tính, thiết lập quy định đầu tư và giám sát rủi ro; Quản trị viên điều phối quyền hạn và vận hành chung.",
+      en: "Clear separation between Admin and Compliance: Compliance reviews KYC, sets ownership caps, and monitors risk; Admin manages platform roles, pauses, and oversight.",
     },
     capabilities: {
       vi: [
-        "Duyệt KYC, giải mã CCCD (có audit) & gắn quốc tịch on-chain",
-        "Cấu hình trần nước ngoài 30%, maxHolders và khóa sau mua",
-        "Đóng băng ví / chuyển cưỡng chế (chỉ COMPLIANCE_ROLE)",
-        "Đối soát Chain–DB, nhật ký kiểm toán & xuất báo cáo CSV",
+        "Thẩm định danh tính, ghi nhận quốc tịch & xem CCCD có ghi nhật ký",
+        "Thiết lập hạn mức nhà đầu tư nước ngoài 30%, số cổ đông & thời gian nắm giữ",
+        "Tạm khóa tài khoản, giám sát giao dịch bất thường & thu hồi bắt buộc",
+        "Kiểm tra đồng bộ dữ liệu, lịch sử hoạt động đầy đủ & xuất báo cáo",
       ],
       en: [
-        "Approve KYC, audited ID reveal & set on-chain foreign status",
-        "Configure 30% foreign cap, maxHolders and primary lockup",
-        "Freeze wallets & forced transfer (COMPLIANCE_ROLE only)",
-        "Chain–DB reconciliation, full audit log & CSV exports",
+        "Approve KYC, set nationality status & audited identity viewing",
+        "Configure 30% foreign ownership cap, holder limits & lockup periods",
+        "Freeze accounts, review AML risk alerts & handle forced recovery",
+        "Data sync checks, complete activity log & CSV report exports",
       ],
     },
     ctaLabel: { vi: "Đăng nhập quản trị", en: "Governance Sign In" },
@@ -184,14 +184,18 @@ export function LandingPage() {
   }, []);
 
   const legacyWords = isEn
-    ? ["Legacy", "property", "asks:", "Who", "can", "trust", "paper?"]
-    : ["Bất", "động", "sản", "cũ", "hỏi:", "Ai", "giữ", "niềm", "tin?"];
-  const protocolWords = isEn ? ["We", "enforce", "it"] : ["Chúng", "tôi", "kiểm", "soát"];
-  const emphasisWords = isEn ? ["inside", "the", "token."] : ["ngay", "trong", "token."];
+    ? ["Traditional", "property", "asks:", "Who", "can", "trust", "paper?"]
+    : ["Bất", "động", "sản", "truyền", "thống", "hỏi:", "Ai", "đảm", "bảo", "niềm", "tin?"];
+  const protocolWords = isEn ? ["We", "enforce", "it"] : ["Chúng", "tôi", "bảo", "vệ"];
+  const emphasisWords = isEn ? ["in", "every", "trade."] : ["trong", "mọi", "giao", "dịch."];
 
-  const chainTag = config
-    ? `${config.network_name} · Chain ${config.chain_id ?? "—"}`
-    : "Besu QBFT / Anvil";
+  const statusTag = config
+    ? isEn
+      ? "System Online"
+      : "Hệ thống đang hoạt động"
+    : isEn
+    ? "Checking Status"
+    : "Đang kết nối hệ thống";
 
   return (
     <div
@@ -221,10 +225,16 @@ export function LandingPage() {
           <div className="max-w-3xl space-y-6">
             <div className="hero-reveal inline-flex flex-wrap items-center gap-2.5 rounded-full bg-[#F4F1EA]/10 backdrop-blur-md border border-[#F4F1EA]/15 px-4 py-1.5 font-mono text-[11px] uppercase tracking-[0.16em] text-[#F4F1EA]/90">
               <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-              <span>{chainTag}</span>
+              <span>{statusTag}</span>
               <span className="text-[#F4F1EA]/35">•</span>
               <span className="text-[#D7BC8D]">
-                {config?.ipfs ? "IPFS Kubo Online" : "IPFS Kubo + SHA-256"}
+                {config?.ipfs
+                  ? isEn
+                    ? "Verified Legal Vault Active"
+                    : "Kho hồ sơ pháp lý sẵn sàng"
+                  : isEn
+                  ? "Verified Legal Documentation"
+                  : "Xác thực hồ sơ pháp lý"}
               </span>
             </div>
 
@@ -233,14 +243,14 @@ export function LandingPage() {
                 {isEn ? "Real Estate, made" : "Sở hữu Bất động sản,"}
               </span>
               <span className="block font-cormorant italic font-semibold tracking-[-0.015em] text-4xl sm:text-6xl lg:text-[72px] leading-[1.15] text-[#D7BC8D] mt-1.5 pb-1">
-                {isEn ? "Compliant on-chain." : "Minh bạch & Tuân thủ."}
+                {isEn ? "Transparent & Compliant." : "Minh bạch & Tuân thủ."}
               </span>
             </h1>
 
             <p className="hero-reveal text-sm sm:text-base text-[#F4F1EA]/80 max-w-2xl leading-relaxed font-normal">
               {isEn
-                ? "ERC-3643-style real estate tokenization on permissioned EVM (Besu QBFT / Anvil): KYC whitelist, 30% foreign ownership cap, local Kubo IPFS deeds (.docx + SHA-256), and allowance-based mUSDC settlement."
-                : "Hệ thống token hóa bất động sản chuẩn ERC-3643-style trên EVM permissioned (Besu QBFT / Anvil): kiểm tra KYC whitelist, trần sở hữu nước ngoài 30%, hồ sơ pháp lý trên IPFS Kubo (SHA-256) và thanh toán mUSDC không escrow."}
+                ? "A digital real estate investment platform with built-in KYC verification, 30% foreign ownership limits, verified legal deeds, direct USDC settlement, and automated dividend payouts."
+                : "Nền tảng đầu tư và đồng sở hữu bất động sản số với quy trình xác minh danh tính chặt chẽ, kiểm soát hạn mức sở hữu nước ngoài 30%, hồ sơ pháp lý đối chiếu minh bạch và chi trả cổ tức tự động bằng USD."}
             </p>
 
             <div className="hero-reveal flex flex-wrap items-center gap-3.5 pt-2">
@@ -251,14 +261,14 @@ export function LandingPage() {
                     <ArrowUpRight className="w-4 h-4" strokeWidth={2} />
                   </MagneticButton>
                   <MagneticButton href="#instruments" variant="outline-light" size="lg">
-                    <span>{isEn ? "Explore Architecture" : "Xem kiến trúc"}</span>
+                    <span>{isEn ? "Explore Highlights" : "Xem điểm nổi bật"}</span>
                     <ArrowRight className="w-4 h-4" strokeWidth={2} />
                   </MagneticButton>
                 </>
               ) : (
                 <>
                   <MagneticButton href="/login" variant="bronze" size="lg">
-                    <span>{isEn ? "Sign In & Try Lab" : "Đăng nhập / Trải nghiệm"}</span>
+                    <span>{isEn ? "Sign In & Explore" : "Đăng nhập / Trải nghiệm"}</span>
                     <ArrowUpRight className="w-4 h-4" strokeWidth={2} />
                   </MagneticButton>
                   <MagneticButton href="/register" variant="outline-light" size="lg">
@@ -273,10 +283,10 @@ export function LandingPage() {
           <div className="hero-reveal hidden lg:flex items-center gap-8 absolute right-8 bottom-20 font-mono text-xs text-[#F4F1EA]/70 border-l border-[#F4F1EA]/15 pl-8">
             <div>
               <span className="block text-[10px] uppercase tracking-[0.18em] text-[#D7BC8D]">
-                {isEn ? "Token Gate" : "Chuẩn kiểm soát"}
+                {isEn ? "Protection" : "Kiểm soát giao dịch"}
               </span>
               <span className="text-sm font-semibold text-[#F4F1EA] mt-0.5 block">
-                ERC-3643-style
+                {isEn ? "Verified KYC Only" : "100% Đã xác minh"}
               </span>
             </div>
             <div>
@@ -284,15 +294,15 @@ export function LandingPage() {
                 {isEn ? "Foreign Cap" : "Trần nước ngoài"}
               </span>
               <span className="text-sm font-semibold text-[#F4F1EA] mt-0.5 block">
-                30% On-Chain
+                {isEn ? "30% Automatic Limit" : "Tự động giới hạn 30%"}
               </span>
             </div>
             <div>
               <span className="block text-[10px] uppercase tracking-[0.18em] text-[#D7BC8D]">
-                {isEn ? "Infrastructure" : "Hạ tầng"}
+                {isEn ? "Settlement" : "Thanh toán"}
               </span>
               <span className="text-sm font-semibold text-[#F4F1EA] mt-0.5 block">
-                Besu · Kubo · mUSDC
+                {isEn ? "Direct USDC & OTP" : "USD & Xác thực 2 lớp"}
               </span>
             </div>
           </div>
@@ -315,7 +325,7 @@ export function LandingPage() {
         <div className="relative z-10 max-w-5xl mx-auto space-y-12">
           <div className="inline-flex items-center gap-3 font-mono text-[11px] uppercase tracking-[0.24em] text-[#B8844A]">
             <span className="w-8 h-px bg-[#B8844A]" />
-            <span>{isEn ? "Design Decisions" : "Nguyên tắc thiết kế"}</span>
+            <span>{isEn ? "Operating Principles" : "Nguyên tắc vận hành"}</span>
           </div>
 
           <div className="space-y-10">
@@ -348,18 +358,18 @@ export function LandingPage() {
           <div className="grid grid-cols-1 md:grid-cols-3 gap-8 pt-8 border-t border-[#F4F1EA]/12 text-sm text-[#F4F1EA]/72">
             <p className="leading-relaxed">
               {isEn
-                ? "Allowance settlement without escrow: tokens stay in the seller's wallet so every primary and secondary trade passes AssetToken._update KYC & freeze checks."
-                : "Thanh toán theo allowance, không escrow: token ở nguyên trong ví người bán đến khi khớp lệnh, đảm bảo mọi giao dịch đều qua cổng kiểm tra KYC và đóng băng trong _update."}
+                ? "Direct, simultaneous settlement: tokens remain safely in the seller's account until the instant payment completes, with compliance verified on every trade."
+                : "Thanh toán trực tiếp đồng thời: cổ phần luôn nằm an toàn trong tài khoản người bán cho tới đúng thời điểm khớp lệnh, đảm bảo mọi giao dịch đều được kiểm tra tuân thủ."}
             </p>
             <p className="leading-relaxed">
               {isEn
-                ? "Legal deeds (.docx, PDF) live on local Kubo IPFS with SHA-256 metadataHash anchored on each AssetToken for deterministic verification."
-                : "Hồ sơ pháp lý (.docx, PDF) lưu trên node Kubo local; mã băm SHA-256 và metadataURI gắn trực tiếp trên từng AssetToken để đối chiếu toàn vẹn bất kỳ lúc nào."}
+                ? "Verified legal deeds: property records are stored securely and paired with an integrity fingerprint so investors can confirm authenticity anytime."
+                : "Hồ sơ pháp lý minh bạch: giấy tờ bất động sản được lưu trữ an toàn kèm mã đối chiếu toàn vẹn, giúp nhà đầu tư kiểm tra bất cứ lúc nào."}
             </p>
             <p className="leading-relaxed">
               {isEn
-                ? "SeparatedAccessControl isolates Admin from Compliance, while PII stays off-chain encrypted with AES-256-GCM and custodial lab keys simplify onboarding."
-                : "SeparatedAccessControl tách bạch Admin và Compliance; thông tin CCCD mã hóa AES-256-GCM off-chain và ví lab giúp trải nghiệm trọn vẹn không cần cài tiện ích ngoài."}
+                ? "Independent oversight & privacy: Admin and Compliance authorities are strictly separated, while citizen IDs stay privately encrypted."
+                : "Phân quyền độc lập và bảo mật: tách bạch vai trò Quản trị và Tuân thủ, thông tin cá nhân CCCD luôn được mã hóa riêng tư."}
             </p>
           </div>
         </div>
@@ -375,13 +385,13 @@ export function LandingPage() {
           <h2 className="font-sans text-3xl sm:text-5xl font-bold tracking-tight text-[#141413] leading-[1.3]">
             {isEn ? "Separated roles, " : "Phân quyền rạch ròi, "}
             <span className="font-cormorant italic font-semibold text-[#1B2A24] whitespace-nowrap">
-              {isEn ? "unified flow." : "vận hành đồng bộ."}
+              {isEn ? "unified experience." : "vận hành đồng bộ."}
             </span>
           </h2>
           <p className="text-sm text-[#141413]/65 leading-relaxed">
             {isEn
-              ? "Try pre-configured lab accounts or self-register as a new investor using funded lab wallets #5–#9."
-              : "Chọn nhanh các tài khoản lab sẵn có hoặc tự đăng ký tài khoản nhà đầu tư mới với ví lab #5–#9."}
+              ? "Try pre-configured demo accounts by role or register a new investor account in seconds."
+              : "Chọn nhanh các tài khoản dùng thử theo vai trò hoặc tự đăng ký tài khoản nhà đầu tư mới chỉ trong vài bước."}
           </p>
         </div>
 
@@ -489,26 +499,26 @@ export function LandingPage() {
             <div className="md:col-span-5 space-y-4">
               <div className="flex items-center gap-3">
                 <span className="w-9 h-9 rounded-full bg-[#F4F1EA] text-[#141413] flex items-center justify-center font-cormorant italic font-bold text-lg">
-                  R
+                  B
                 </span>
                 <div>
                   <span className="font-jakarta font-bold text-base tracking-tight block">
-                    {isEn ? "RWA Real Estate" : "Cổng Bất Động Sản RWA"}
+                    {isEn ? "RWA Real Estate" : "Cổng Đầu Tư BĐS"}
                   </span>
                   <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-[#B8844A]">
-                    {isEn ? "ERC-3643-Style Tokenization Lab" : "Đồ án Token hóa Tài sản Thực"}
+                    {isEn ? "Digital Property Investment" : "Bất Động Sản Số"}
                   </span>
                 </div>
               </div>
               <p className="text-xs text-[#F4F1EA]/60 max-w-sm leading-relaxed">
                 {isEn
-                  ? "Academic real-estate tokenization lab on permissioned EVM (Besu QBFT / Anvil), local Kubo IPFS, and mUSDC."
-                  : "Hệ thống lab token hóa bất động sản trên EVM permissioned (Besu QBFT / Anvil), lưu chứng thư trên Kubo IPFS local và thanh toán mUSDC."}
+                  ? "A transparent digital real estate platform featuring verified ownership records, built-in compliance, and automated dividend payouts."
+                  : "Nền tảng đầu tư và đồng sở hữu bất động sản minh bạch với hồ sơ pháp lý được xác thực, kiểm soát tuân thủ tự động và chi trả cổ tức rõ ràng."}
               </p>
 
               <div className="inline-flex items-center gap-2.5 rounded-full bg-[#1C1D1B] border border-[#F4F1EA]/10 px-4 py-2 font-mono text-[11px] text-emerald-300">
                 <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                <span>{chainTag}</span>
+                <span>{statusTag}</span>
               </div>
             </div>
 
@@ -519,22 +529,22 @@ export function LandingPage() {
               <ul className="space-y-2.5 text-[#F4F1EA]/70">
                 <li>
                   <Link href="/login" className="hover:text-[#F4F1EA] transition-colors">
-                    {isEn ? "Sign In / Lab Accounts" : "Đăng nhập / Tài khoản lab"}
+                    {isEn ? "Sign In / Demo Accounts" : "Đăng nhập / Tài khoản dùng thử"}
                   </Link>
                 </li>
                 <li>
                   <Link href="/register" className="hover:text-[#F4F1EA] transition-colors">
-                    {isEn ? "Investor Self-Registration" : "Tự đăng ký nhà đầu tư"}
+                    {isEn ? "Investor Registration" : "Đăng ký nhà đầu tư"}
                   </Link>
                 </li>
                 <li>
                   <Link href="/dashboard" className="hover:text-[#F4F1EA] transition-colors">
-                    {isEn ? "Role Dashboard" : "Bảng điều khiển theo vai trò"}
+                    {isEn ? "Dashboard" : "Bảng điều khiển"}
                   </Link>
                 </li>
                 <li>
                   <a href="#instruments" className="hover:text-[#F4F1EA] transition-colors">
-                    {isEn ? "Core Architecture" : "Kiến trúc lõi"}
+                    {isEn ? "Platform Highlights" : "Điểm nổi bật"}
                   </a>
                 </li>
               </ul>
@@ -542,32 +552,27 @@ export function LandingPage() {
 
             <div className="md:col-span-4 space-y-3 text-xs">
               <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-[#B8844A] block">
-                {isEn ? "Technical Stack" : "Hạ tầng kỹ thuật"}
+                {isEn ? "Investor Safeguards" : "Cam kết minh bạch"}
               </span>
               <ul className="space-y-2.5 text-[#F4F1EA]/70">
                 <li>
                   <span className="text-[#F4F1EA]/85">
-                    {isEn ? "Smart Contracts: Foundry · ERC-3643-style" : "Smart Contract: Foundry · ERC-3643-style"}
+                    {isEn ? "Identity Check: 100% KYC-verified participants" : "Xác minh danh tính: 100% tài khoản được thẩm định"}
                   </span>
                 </li>
                 <li>
                   <span className="text-[#F4F1EA]/85">
-                    {isEn ? "Network: Besu QBFT (2026) / Anvil (31337)" : "Mạng: Besu QBFT (2026) / Anvil (31337)"}
+                    {isEn ? "Compliance: Automated 30% foreign ownership limit" : "Quy định đầu tư: Tự động kiểm soát trần nước ngoài 30%"}
                   </span>
                 </li>
                 <li>
                   <span className="text-[#F4F1EA]/85">
-                    {isEn ? "Storage: Kubo IPFS Local + SHA-256" : "Lưu trữ: Kubo IPFS Local + SHA-256"}
+                    {isEn ? "Legal Proof: Verifiable digital deeds for every property" : "Hồ sơ pháp lý: Đối chiếu toàn vẹn trực tiếp từng dự án"}
                   </span>
                 </li>
                 <li>
-                  <a
-                    href={`${API_URL}/docs`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 hover:text-[#D7BC8D] transition-colors font-mono text-[11px]"
-                  >
-                    <span>{isEn ? "FastAPI Swagger Docs" : "Tài liệu FastAPI Swagger"}</span>
+                  <a href="#protocol" className="inline-flex items-center gap-1 hover:text-[#D7BC8D] transition-colors text-xs">
+                    <span>{isEn ? "See how investing works" : "Xem quy trình đầu tư 3 bước"}</span>
                     <ArrowUpRight className="w-3.5 h-3.5" />
                   </a>
                 </li>
@@ -575,9 +580,13 @@ export function LandingPage() {
             </div>
           </div>
 
-          <div className="pt-8 border-t border-[#F4F1EA]/10 flex flex-col sm:flex-row items-center justify-between gap-3 font-mono text-[11px] text-[#F4F1EA]/45">
-            <span>{isEn ? "TTCS RWA Real Estate · Academic Lab" : "TTCS RWA Bất động sản · Môi trường Lab"}</span>
-            <span>ERC-3643-Style · Besu QBFT · Kubo</span>
+          <div className="pt-8 border-t border-[#F4F1EA]/10 flex flex-col sm:flex-row items-center justify-between gap-3 text-[11px] text-[#F4F1EA]/45">
+            <span>
+              {isEn
+                ? "RWA Real Estate — Simulation environment for demonstration and educational use."
+                : "Cổng Đầu Tư BĐS — Phiên bản mô phỏng, dữ liệu và tiền giao dịch chỉ phục vụ mục đích trải nghiệm."}
+            </span>
+            <span>{isEn ? "Transparent · Compliant · Secure" : "Minh bạch · Tuân thủ · An toàn"}</span>
           </div>
         </div>
       </footer>

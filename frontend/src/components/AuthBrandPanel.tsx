@@ -19,12 +19,12 @@ export function AuthBrandPanel({ config }: { config: PublicConfig | null }) {
       <div className="relative z-10 space-y-8">
         <Link href="/" className="inline-flex items-center gap-3 group">
           <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#F4F1EA] font-cormorant text-lg font-bold italic text-[#1B2A24] shadow-xs">
-            R
+            B
           </div>
           <div>
-            <div className="text-base font-bold tracking-tight text-[#F4F1EA]">Cổng Bất Động Sản RWA</div>
+            <div className="text-base font-bold tracking-tight text-[#F4F1EA]">Cổng Đầu Tư BĐS</div>
             <div className="font-mono text-[10px] uppercase tracking-[0.18em] text-[#D7BC8D]/85">
-              Token hóa Bất động sản · EVM Permissioned
+              Bất Động Sản Số · Minh Bạch &amp; An Toàn
             </div>
           </div>
         </Link>
@@ -37,8 +37,8 @@ export function AuthBrandPanel({ config }: { config: PublicConfig | null }) {
             </span>
           </h2>
           <p className="text-[13px] leading-relaxed text-[#F4F1EA]/70">
-            Hệ thống token hóa bất động sản chuẩn ERC-3643-style với cơ chế quản lý quyền sở hữu, chứng thư pháp lý
-            trên IPFS Kubo và thanh toán mUSDC không cần cài ví ngoài.
+            Nền tảng đồng sở hữu bất động sản với hồ sơ pháp lý được đối chiếu đầy đủ, quy định đầu tư rõ ràng
+            và thanh toán bằng USD tiện lợi ngay trên trình duyệt.
           </p>
         </div>
       </div>
@@ -49,10 +49,10 @@ export function AuthBrandPanel({ config }: { config: PublicConfig | null }) {
             <Building2 className="h-4 w-4 text-[#D7BC8D]" strokeWidth={1.75} />
           </span>
           <span>
-            <b className="text-[#F4F1EA]">Token ERC-20 cho từng bất động sản</b>
+            <b className="text-[#F4F1EA]">Cổ phần hóa từng bất động sản</b>
             <br />
             <span className="text-xs text-[#F4F1EA]/65">
-              Hồ sơ pháp lý (.docx) lưu IPFS Kubo, băm SHA-256 ghi trực tiếp on-chain.
+              Hồ sơ pháp lý được lưu trữ an toàn và đối chiếu tính toàn vẹn trước khi mở bán.
             </span>
           </span>
         </li>
@@ -61,10 +61,10 @@ export function AuthBrandPanel({ config }: { config: PublicConfig | null }) {
             <ShieldCheck className="h-4 w-4 text-emerald-300" strokeWidth={1.75} />
           </span>
           <span>
-            <b className="text-[#F4F1EA]">Tuân thủ ngay trong _update</b>
+            <b className="text-[#F4F1EA]">Kiểm soát tuân thủ tự động</b>
             <br />
             <span className="text-xs text-[#F4F1EA]/65">
-              KYC whitelist, trần sở hữu nước ngoài 30%, giới hạn người nắm giữ và khóa sau mua sơ cấp.
+              Tự động kiểm tra xác minh danh tính, trần sở hữu nước ngoài 30%, số nhà đầu tư tối đa và thời gian nắm giữ.
             </span>
           </span>
         </li>
@@ -73,24 +73,21 @@ export function AuthBrandPanel({ config }: { config: PublicConfig | null }) {
             <Lock className="h-4 w-4 text-[#D7BC8D]" strokeWidth={1.75} />
           </span>
           <span>
-            <b className="text-[#F4F1EA]">Phân tách vai trò &amp; PII mã hóa</b>
+            <b className="text-[#F4F1EA]">Phân quyền độc lập &amp; bảo mật thông tin</b>
             <br />
             <span className="text-xs text-[#F4F1EA]/65">
-              Admin, Tuân thủ, Phát hành, Nhà đầu tư; CCCD mã hóa AES-256-GCM chỉ lưu off-chain.
+              Tách biệt Quản trị viên, Bộ phận tuân thủ, Đơn vị phát hành và Nhà đầu tư; thông tin CCCD được mã hóa riêng tư.
             </span>
           </span>
         </li>
       </ul>
 
-      <div
-        className="relative z-10 flex items-center justify-between border-t border-[#F4F1EA]/12 pt-5 font-mono text-[11px] text-[#F4F1EA]/55"
-        data-no-i18n="true"
-      >
+      <div className="relative z-10 flex items-center justify-between border-t border-[#F4F1EA]/12 pt-5 font-mono text-[11px] text-[#F4F1EA]/65">
         <span className="inline-flex items-center gap-2 text-emerald-300">
           <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
-          <span>{config ? config.network_name : "EVM Lab"}</span>
+          <span>{config ? "Hệ thống đang hoạt động" : "Đang kiểm tra kết nối…"}</span>
         </span>
-        <span>{config ? config.rpc_url : ""}</span>
+        <span>{config?.ipfs ? "Kho hồ sơ sẵn sàng" : "Phiên bản mô phỏng"}</span>
       </div>
     </aside>
   );

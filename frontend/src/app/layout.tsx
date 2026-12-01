@@ -27,9 +27,9 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Cổng Bất Động Sản RWA — Đầu tư & Sở hữu Bất động sản Số hóa",
+  title: "Cổng Đầu Tư BĐS — Đầu tư & Đồng sở hữu Bất động sản Số",
   description:
-    "Nền tảng token hóa bất động sản chuẩn ERC-3643-style trên EVM permissioned với xác minh danh tính, chứng thư pháp lý IPFS và cổ tức mUSDC.",
+    "Nền tảng đầu tư và đồng sở hữu bất động sản minh bạch với xác minh danh tính, hồ sơ pháp lý được xác thực và chia cổ tức tự động.",
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

@@ -6,7 +6,7 @@ import { Badge, Card, Empty, Field, PageHeader } from "@/components/ui";
 import { ExportCsvButton } from "@/components/ui/ExportCsvButton";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { ROLE_LABEL, isoTime, shortAddr } from "@/lib/format";
+import { ROLE_LABEL, friendlyBackendText, isoTime, shortAddr } from "@/lib/format";
 import { useBusy, useData } from "@/lib/useData";
 
 function ProfilePage() {
@@ -23,7 +23,7 @@ function ProfilePage() {
       try {
         await api.updateProfile({ email: email || null });
         await refresh();
-        notify(email ? "Đã lưu email: giao dịch mua sẽ cần OTP" : "Đã xóa email");
+        notify(email ? "Đã lưu email: giao dịch mua sẽ yêu cầu mã xác thực 6 số" : "Đã xóa email");
       } catch (err) {
         fail(err);
       }
@@ -36,7 +36,7 @@ function ProfilePage() {
   return (
     <>
       <PageHeader
-        title="Hồ sơ tài khoản"
+        title="Hồ sơ cá nhân"
         actions={
           holdsFunds ? (
             <ExportCsvButton path="/export/my-activity.csv" filename="my-activity.csv" label="Xuất lịch sử giao dịch" onError={(m) => notify(m, "err")} />
@@ -44,7 +44,7 @@ function ProfilePage() {
         }
       />
       <div className="grid items-start gap-5 lg:grid-cols-3">
-        <Card title="Thông tin">
+        <Card title="Thông tin tài khoản">
           <dl className="grid gap-3 text-[13px]">
             <div>
               <dt className="label">Tên hiển thị</dt>
@@ -61,50 +61,50 @@ function ProfilePage() {
               </dd>
             </div>
             <div>
-              <dt className="label">Ví</dt>
+              <dt className="label">Mã ví giao dịch</dt>
               <dd className="mono break-all">{user.address}</dd>
             </div>
             {user.full_name && (
               <div>
-                <dt className="label">Họ tên KYC</dt>
+                <dt className="label">Họ tên xác minh</dt>
                 <dd>{user.full_name}</dd>
               </div>
             )}
             {user.cccd_masked && (
               <div>
-                <dt className="label">CCCD (đã mã hóa)</dt>
+                <dt className="label">Số CCCD (đã mã hóa)</dt>
                 <dd className="mono">{user.cccd_masked}</dd>
               </div>
             )}
             {config && (
               <div>
-                <dt className="label">Mạng</dt>
+                <dt className="label">Trạng thái hệ thống</dt>
                 <dd>
-                  {config.network_name}
-                  {config.chain_id != null ? ` · chainId ${config.chain_id}` : ""}
+                  <Badge tone="ok">Đang hoạt động</Badge>
                 </dd>
               </div>
             )}
           </dl>
         </Card>
 
-        <Card title="Email & xác thực thanh toán">
+        <Card title="Email & bảo mật thanh toán">
           <form className="grid gap-3" onSubmit={onSave}>
-            <Field label="Email">
+            <Field label="Email nhận mã xác thực & biên nhận">
               <input className="input" name="email" type="email" defaultValue={user.email ?? ""} placeholder="ban@example.com" />
             </Field>
             <button className="btn" type="submit" disabled={busy === "save"}>
-              {busy === "save" ? "Đang lưu…" : "Lưu"}
+              {busy === "save" ? "Đang lưu…" : "Lưu thay đổi"}
             </button>
           </form>
           {payment && (
             <div className="mt-4 space-y-1.5 border-t border-[var(--line)] pt-3 text-xs text-[var(--muted)]">
               <div>
-                OTP khi mua:{" "}
-                {payment.otp_required ? <Badge tone="ok">Bật</Badge> : <Badge>Tắt</Badge>} (chế độ {payment.otp_mode})
+                Xác thực 2 lớp khi mua:{" "}
+                {payment.otp_required ? <Badge tone="ok">Đang bật</Badge> : <Badge>Đang tắt</Badge>}
               </div>
               <div>
-                Gửi email: {payment.smtp ? <Badge tone="ok">SMTP</Badge> : <Badge tone="warn">Lab (không gửi thật, ghi log)</Badge>}
+                Hình thức gửi mã:{" "}
+                {payment.smtp ? <Badge tone="ok">Gửi qua email</Badge> : <Badge tone="warn">Chế độ dùng thử (hiển thị trực tiếp)</Badge>}
               </div>
             </div>
           )}
@@ -114,15 +114,15 @@ function ProfilePage() {
           {!receipts ? (
             <Empty>Đang tải…</Empty>
           ) : receipts.length === 0 ? (
-            <Empty>Chưa có biên nhận</Empty>
+            <Empty>Chưa có biên nhận nào</Empty>
           ) : (
             <ul className="divide-y divide-[var(--line)]">
               {receipts.map((r) => (
                 <li key={r.id} className="px-4 py-2.5 text-[13px]">
-                  <div className="font-medium">{r.subject}</div>
+                  <div className="font-medium">{friendlyBackendText(r.subject)}</div>
                   <div className="text-xs text-[var(--muted)]">
-                    {isoTime(r.created_at)} · {r.delivery === "smtp" ? "đã gửi email" : "lab (log)"}
-                    {r.tx_hash ? ` · tx ${shortAddr(r.tx_hash)}` : ""}
+                    {isoTime(r.created_at)} · {r.delivery === "smtp" ? "đã gửi qua email" : "lưu ở chế độ dùng thử"}
+                    {r.tx_hash ? ` · mã GD ${shortAddr(r.tx_hash)}` : ""}
                   </div>
                 </li>
               ))}

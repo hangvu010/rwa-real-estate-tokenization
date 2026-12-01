@@ -6,7 +6,7 @@ import { FileSignature } from "lucide-react";
 import { useShell } from "@/components/AppShell";
 import { Badge, Card, Empty, PageHeader, Who } from "@/components/ui";
 import { api } from "@/lib/api";
-import { ROLE_LABEL } from "@/lib/format";
+import { ROLE_LABEL, friendlyBackendText } from "@/lib/format";
 import { useBusy, useData } from "@/lib/useData";
 
 export function ComplianceHome() {
@@ -71,8 +71,8 @@ export function ComplianceHome() {
   return (
     <>
       <PageHeader
-        title="KYC & whitelist"
-        subtitle="Duyệt hồ sơ, whitelist ví on-chain. OCR chỉ gợi ý — bạn quyết định. PII (CCCD) chỉ lưu off-chain, mã hóa AES-256-GCM, không lên IPFS/chain."
+        title="Xác minh danh tính"
+        subtitle="Thẩm định hồ sơ nhà đầu tư và cấp quyền giao dịch. Kết quả quét giấy tờ chỉ mang tính gợi ý — Bộ phận tuân thủ là người quyết định cuối cùng. Số CCCD được mã hóa riêng tư."
       />
       <div className="grid items-start gap-5 lg:grid-cols-5">
         <Card
@@ -102,7 +102,7 @@ export function ComplianceHome() {
                           className="ml-1.5 font-medium text-[var(--accent)] hover:underline"
                           disabled={busy === `id-${k.id}`}
                           onClick={() => void reveal(k.id)}
-                          title="Giải mã CCCD (AES-256-GCM); thao tác được ghi nhật ký kiểm toán"
+                          title="Xem đầy đủ số CCCD; thao tác này được ghi vào lịch sử hoạt động"
                         >
                           {busy === `id-${k.id}` ? "…" : "Xem CCCD"}
                         </button>
@@ -111,23 +111,26 @@ export function ComplianceHome() {
                     {k.ocr && (
                       <div className="mt-1 text-[11px]">
                         <span className="text-[var(--muted)]">
-                          OCR {k.ocr.engine} · tin cậy {k.ocr.confidence.toFixed(0)}%
-                          {k.ocr.qr_ok ? " · QR đạt" : ""}
-                          {k.ocr.mrz_ok ? " · MRZ đạt" : ""}
+                          Quét tự động · độ tin cậy {k.ocr.confidence.toFixed(0)}%
+                          {k.ocr.qr_ok ? " · Mã QR hợp lệ" : ""}
+                          {k.ocr.mrz_ok ? " · Mặt sau hợp lệ" : ""}
                         </span>
                         {(k.ocr.warnings || []).length > 0 ? (
                           <ul className="mt-0.5 list-disc pl-4 break-words text-[#9b2c2c]">
                             {k.ocr.warnings.map((w) => (
-                              <li key={w.code}>{w.message}</li>
+                              <li key={w.code}>{friendlyBackendText(w.message)}</li>
                             ))}
                           </ul>
                         ) : (
-                          <div className="text-[#2f6b3a]">Không có lệch mặt trước / MRZ</div>
+                          <div className="text-[#2f6b3a]">Thông tin mặt trước và mặt sau khớp</div>
                         )}
                         {k.ocr.fields_hash && (
-                          <div className="mono mt-0.5 break-all text-[var(--muted)]" data-no-i18n="true">
-                            fieldsHash {k.ocr.fields_hash}
-                          </div>
+                          <details className="mt-0.5 text-[11px] text-[var(--muted)]">
+                            <summary className="cursor-pointer font-medium text-[#B8844A] hover:text-[#1B2A24]">
+                              Xem thông tin đối chiếu
+                            </summary>
+                            <div className="mono mt-0.5 break-all">Mã đối chiếu: {k.ocr.fields_hash}</div>
+                          </details>
                         )}
                       </div>
                     )}
@@ -160,14 +163,14 @@ export function ComplianceHome() {
           )}
         </Card>
 
-        <Card className="lg:col-span-3" title="Whitelist on-chain" flush>
+        <Card className="lg:col-span-3" title="Danh sách tài khoản giao dịch" flush>
           {!wallets.data ? (
             <Empty>Đang tải…</Empty>
           ) : (
             <table className="table">
               <thead>
                 <tr>
-                  <th>Ví</th>
+                  <th>Tài khoản</th>
                   <th>Vai trò</th>
                   <th>Quốc tịch</th>
                   <th>Trạng thái</th>
@@ -182,30 +185,30 @@ export function ComplianceHome() {
                     </td>
                     <td>{ROLE_LABEL[w.role_label] ?? w.role_label}</td>
                     <td>{w.verified ? (w.foreign ? <Badge tone="warn">Nước ngoài</Badge> : "Việt Nam") : pick(`w${w.id}`)}</td>
-                    <td>{w.verified ? <Badge tone="ok">Đã whitelist</Badge> : <Badge>Chưa</Badge>}</td>
+                    <td>{w.verified ? <Badge tone="ok">Đã xác minh</Badge> : <Badge>Chưa xác minh</Badge>}</td>
                     <td className="text-right">
                       {w.verified ? (
                         <button
                           className="btn btn-danger btn-sm"
                           disabled={busy === `rm-${w.id}`}
                           onClick={() =>
-                            void act(`rm-${w.id}`, () => api.unwhitelistLabWallet(w.id), `Đã gỡ ${w.display_name}`)
+                            void act(`rm-${w.id}`, () => api.unwhitelistLabWallet(w.id), `Đã thu hồi quyền giao dịch của ${w.display_name}`)
                           }
                         >
-                          Gỡ
+                          Thu hồi
                         </button>
                       ) : (
                         <button
                           className="btn btn-sm"
                           disabled={busy === `wl-${w.id}` || chosen(`w${w.id}`) === undefined}
-                          title={chosen(`w${w.id}`) === undefined ? "Chọn quốc tịch trước khi whitelist" : undefined}
+                          title={chosen(`w${w.id}`) === undefined ? "Chọn quốc tịch trước khi cấp quyền" : undefined}
                           onClick={() => {
                             const f = chosen(`w${w.id}`);
                             if (f === undefined) return;
-                            void act(`wl-${w.id}`, () => api.whitelistLabWallet(w.id, f), `Đã whitelist ${w.display_name}`);
+                            void act(`wl-${w.id}`, () => api.whitelistLabWallet(w.id, f), `Đã xác minh tài khoản ${w.display_name}`);
                           }}
                         >
-                          Whitelist
+                          Cấp quyền
                         </button>
                       )}
                     </td>
@@ -219,7 +222,7 @@ export function ComplianceHome() {
           className="lg:col-span-5"
           title={
             <span className="inline-flex items-center gap-2">
-              <FileSignature className="h-4 w-4 text-[#B8844A]" strokeWidth={1.75} /> Hồ sơ pháp lý chờ thẩm định (EIP-712)
+              <FileSignature className="h-4 w-4 text-[#B8844A]" strokeWidth={1.75} /> Hồ sơ pháp lý chờ thẩm định
             </span>
           }
           actions={reviews.data && reviews.data.length > 0 ? <Badge tone="warn">{reviews.data.length}</Badge> : null}
@@ -233,9 +236,9 @@ export function ComplianceHome() {
             <table className="table">
               <thead>
                 <tr>
-                  <th>Tài sản</th>
-                  <th>Tệp</th>
-                  <th>Issuer đã ký</th>
+                  <th>Bất động sản</th>
+                  <th>Tài liệu</th>
+                  <th>Phát hành đã ký lúc</th>
                   <th />
                 </tr>
               </thead>

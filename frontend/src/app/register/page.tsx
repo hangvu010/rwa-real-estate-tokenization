@@ -81,16 +81,15 @@ export default function RegisterPage() {
 
         <div className="mx-auto w-full max-w-lg flex-1 py-8">
           <div className="mb-1 font-mono text-[11px] font-semibold tracking-[0.2em] text-[#B8844A] uppercase">
-            Khởi tạo ví &amp; hồ sơ KYC
+            Mở tài khoản &amp; xác minh danh tính
           </div>
           <h1 className="text-2xl font-bold tracking-tight text-[#141413]">
             Đăng ký{" "}
             <span className="font-cormorant italic font-semibold text-[#B8844A]">nhà đầu tư</span>
           </h1>
           <p className="mt-1.5 text-[13px] leading-relaxed text-[#141413]/65">
-            Tài khoản mới nhận một ví lab đã cấp sẵn ETH trên mạng lab
-            {slots ? ` (còn ${slots.free}/${slots.total} ví)` : ""}. Hồ sơ KYC được gửi tới bộ phận Tuân thủ để duyệt
-            trước khi giao dịch.
+            Tài khoản mới được cấp sẵn ví giao dịch
+            {slots ? ` (còn ${slots.free}/${slots.total} suất dùng thử)` : ""}. Hồ sơ xác minh danh tính sẽ được gửi tới Bộ phận tuân thủ để duyệt trước khi bạn giao dịch.
           </p>
 
           {error && (
@@ -100,13 +99,13 @@ export default function RegisterPage() {
           )}
           {full && (
             <p className="mt-4 rounded-xl border border-[#B8844A]/35 bg-[#F8EFE2] px-3.5 py-2.5 text-[13px] text-[#8F622C]">
-              Đã hết ví lab để cấp. Liên hệ quản trị để thêm EXTRA_LAB_KEYS.
+              Hiện đã hết suất tài khoản đăng ký mới. Vui lòng quay lại đăng nhập bằng tài khoản dùng thử có sẵn.
             </p>
           )}
 
           <form className="card mt-5 grid grid-cols-2 gap-3.5 p-5 sm:p-6" onSubmit={onSubmit}>
             <div className="col-span-2 font-mono text-[10.5px] font-semibold tracking-[0.16em] text-[#B8844A] uppercase">
-              Tài khoản
+              Thông tin tài khoản
             </div>
             <label className="block">
               <span className="label">Tên đăng nhập</span>
@@ -117,11 +116,11 @@ export default function RegisterPage() {
               <input className="input" name="display_name" required placeholder="Nguyễn Văn A" />
             </label>
             <label className="col-span-2 block">
-              <span className="label">Email (nhận OTP thanh toán và biên nhận)</span>
+              <span className="label">Email (nhận mã xác thực thanh toán và biên nhận)</span>
               <input className="input" name="email" type="email" required placeholder="ban@example.com" />
             </label>
             <label className="block">
-              <span className="label">Mật khẩu (≥ 8 ký tự)</span>
+              <span className="label">Mật khẩu (tối thiểu 8 ký tự)</span>
               <input className="input" name="password" type="password" minLength={8} required autoComplete="new-password" />
             </label>
             <label className="block">
@@ -130,7 +129,7 @@ export default function RegisterPage() {
             </label>
 
             <div className="col-span-2 mt-2 border-t border-[#1B2A24]/10 pt-3 font-mono text-[10.5px] font-semibold tracking-[0.16em] text-[#B8844A] uppercase">
-              Hồ sơ KYC
+              Hồ sơ xác minh danh tính
             </div>
             <label className="block">
               <span className="label">Họ tên theo CCCD</span>
@@ -147,12 +146,12 @@ export default function RegisterPage() {
             <p className="col-span-2 flex items-start gap-2 rounded-xl bg-[#FAF8F4] px-3 py-2.5 text-xs text-[#141413]/65">
               <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#B8844A]" strokeWidth={1.75} />
               <span>
-                Số CCCD được mã hóa AES-256-GCM trong cơ sở dữ liệu, không bao giờ ghi lên blockchain; chỉ bộ phận Tuân thủ
-                xem được bản đầy đủ (có ghi nhật ký).
+                Số CCCD của bạn được mã hóa bảo mật và lưu trữ riêng tư; chỉ Bộ phận tuân thủ mới được phép xem để
+                thẩm định (mọi lượt xem đều được ghi nhận).
               </span>
             </p>
             <button className="btn col-span-2" type="submit" disabled={busy || full}>
-              {busy ? "Đang tạo tài khoản…" : "Đăng ký"}
+              {busy ? "Đang tạo tài khoản…" : "Đăng ký tài khoản"}
             </button>
           </form>
         </div>

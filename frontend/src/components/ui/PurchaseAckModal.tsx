@@ -64,8 +64,8 @@ export function PurchaseAckModal({
               <FileSignature className="h-4 w-4 text-[#B8844A]" strokeWidth={1.75} />
             </div>
             <div>
-              <h3 className="text-sm font-semibold text-[#141413]">Ký xác nhận đã đọc hồ sơ (EIP-712)</h3>
-              <p className="text-[11px] text-[#141413]/55">Bước 1/2 trước khi thanh toán · PurchaseAck</p>
+              <h3 className="text-sm font-semibold text-[#141413]">Xác nhận đã đọc hồ sơ pháp lý</h3>
+              <p className="text-[11px] text-[#141413]/55">Bước 1/2 trước khi thanh toán</p>
             </div>
           </div>
           <button
@@ -79,41 +79,46 @@ export function PurchaseAckModal({
         </div>
 
         <div className="space-y-3 px-5 py-4 text-[13px]">
-          {!typed && !error && <div className="text-[#141413]/60">Đang tạo dữ liệu ký…</div>}
+          {!typed && !error && <div className="text-[#141413]/60">Đang chuẩn bị thông tin xác nhận…</div>}
           {typed && m && (
             <>
               <div className="rounded-xl border border-[#1B2A24]/12 bg-[#F4F1EA]/70 px-3.5 py-2.5">
                 <div className="font-semibold text-[#141413]">
-                  Mua {tokens(String(m.amount))} {request.symbol} · {usdc(String(m.pricePerToken))} / token
+                  Mua {tokens(String(m.amount))} {request.symbol} · {usdc(String(m.pricePerToken))} / cổ phần
                 </div>
                 <div className="mt-0.5 text-xs text-[#141413]/65">
-                  Hồ sơ pháp lý: <b>{typed.deed.filename}</b> (đã có chữ ký Issuer + Compliance)
+                  Hồ sơ pháp lý: <b>{typed.deed.filename}</b> (đã được Đơn vị phát hành và Bộ phận tuân thủ xác nhận)
+                </div>
+                <div className="mt-1 flex flex-wrap gap-x-4 gap-y-0.5 text-[11px] text-[#141413]/60">
+                  <span>
+                    Tài khoản xác nhận: <span className="mono">{shortAddr(typed.signer)}</span>
+                  </span>
+                  <span>Hiệu lực đến: {new Date(Number(m.deadline) * 1000).toLocaleTimeString("vi-VN")}</span>
                 </div>
               </div>
-              <dl className="mono grid grid-cols-[110px_1fr] gap-x-2 gap-y-1 rounded-xl border border-[#1B2A24]/10 px-3.5 py-2.5 text-[11px] break-all text-[#141413]/80">
-                <dt className="text-[#141413]/50">domain</dt>
-                <dd>
-                  {typed.typed_data.domain.name} v{typed.typed_data.domain.version} · chainId {typed.typed_data.domain.chainId}
-                </dd>
-                <dt className="text-[#141413]/50">verifyingContract</dt>
-                <dd>{typed.typed_data.domain.verifyingContract}</dd>
-                <dt className="text-[#141413]/50">documentHash</dt>
-                <dd>{String(m.documentHash)}</dd>
-                <dt className="text-[#141413]/50">nonce · deadline</dt>
-                <dd>
-                  {String(m.nonce)} · {new Date(Number(m.deadline) * 1000).toLocaleTimeString()}
-                </dd>
-                <dt className="text-[#141413]/50">digest</dt>
-                <dd>{typed.digest}</dd>
-                <dt className="text-[#141413]/50">người ký</dt>
-                <dd>{shortAddr(typed.signer)}</dd>
-              </dl>
+              <details className="rounded-xl border border-[#1B2A24]/10 px-3.5 py-2 text-xs text-[#141413]/70">
+                <summary className="cursor-pointer font-medium text-[#B8844A] hover:text-[#1B2A24]">
+                  Xem thông tin đối chiếu
+                </summary>
+                <dl className="mono mt-2 grid grid-cols-[120px_1fr] gap-x-2 gap-y-1 text-[11px] break-all text-[#141413]/80">
+                  <dt className="font-sans text-[#141413]/50">Sổ lưu xác nhận</dt>
+                  <dd>{typed.typed_data.domain.verifyingContract}</dd>
+                  <dt className="font-sans text-[#141413]/50">Mã đối chiếu hồ sơ</dt>
+                  <dd>{String(m.documentHash)}</dd>
+                  <dt className="font-sans text-[#141413]/50">Số thứ tự</dt>
+                  <dd>{String(m.nonce)}</dd>
+                  <dt className="font-sans text-[#141413]/50">Mã xác nhận</dt>
+                  <dd>{typed.digest}</dd>
+                  <dt className="font-sans text-[#141413]/50">Mã ví người ký</dt>
+                  <dd>{typed.signer}</dd>
+                </dl>
+              </details>
               <label className="flex items-start gap-2 text-xs text-[#141413]/80">
                 <input type="checkbox" className="mt-0.5" checked={agree} onChange={(e) => setAgree(e.target.checked)} />
-                <span>Tôi đã đọc hồ sơ pháp lý của tài sản và đồng ý mua với số lượng, giá trên.</span>
+                <span>Tôi đã đọc hồ sơ pháp lý của bất động sản này và đồng ý mua với số lượng, đơn giá trên.</span>
               </label>
               <p className="text-[11px] text-[#141413]/55">
-                Chế độ lab: máy chủ ký bằng khóa ví lab của tài khoản này, rồi DocumentRegistry kiểm chữ ký on-chain.
+                Hệ thống sẽ ghi nhận xác nhận điện tử cho tài khoản của bạn trước khi chuyển sang bước thanh toán.
               </p>
             </>
           )}
@@ -125,7 +130,7 @@ export function PurchaseAckModal({
             Hủy
           </button>
           <button type="button" className="btn btn-sm" disabled={busy || !typed || !agree} onClick={() => void sign()}>
-            {busy ? "Đang ký…" : "Ký EIP-712 & tiếp tục"}
+            {busy ? "Đang xác nhận…" : "Xác nhận & tiếp tục"}
           </button>
         </div>
       </div>

@@ -28,34 +28,34 @@ export function AdminHome() {
     <>
       <PageHeader
         title="Tổng quan hệ thống"
-        subtitle="Admin quản lý vai trò và tạm dừng token; đóng băng / chuyển cưỡng chế thuộc vai trò Tuân thủ."
+        subtitle="Quản trị viên phụ trách phân quyền tài khoản và tạm dừng giao dịch tài sản; việc tạm khóa tài khoản và thu hồi thuộc Bộ phận tuân thủ."
         actions={<ExportCsvButton path="/export/assets.csv" filename="assets.csv" onError={(m) => notify(m, "err")} />}
       />
       <div className="mb-5 grid grid-cols-2 gap-3 md:grid-cols-5">
-        <Stat label="Bất động sản" value={c?.assets ?? "…"} />
-        <Stat label="Đợt bán đang mở" value={c?.open_sales ?? "…"} />
-        <Stat label="Lệnh thị trường" value={c?.active_listings ?? "…"} />
-        <Stat label="KYC chờ duyệt" value={c?.pending_kyc ?? "…"} />
+        <Stat label="Dự án bất động sản" value={c?.assets ?? "…"} />
+        <Stat label="Đợt mở bán" value={c?.open_sales ?? "…"} />
+        <Stat label="Lệnh chuyển nhượng" value={c?.active_listings ?? "…"} />
+        <Stat label="Hồ sơ chờ xác minh" value={c?.pending_kyc ?? "…"} />
         <Stat
-          label="Mạng"
-          value={data ? (data.chain.connected ? `#${data.chain.block}` : "Mất kết nối") : "…"}
-          hint={data?.chain.connected ? `Chain ${data.chain.chain_id}` : undefined}
+          label="Hệ thống"
+          value={data ? (data.chain.connected ? "Đang hoạt động" : "Mất kết nối") : "…"}
+          hint={data?.chain.connected ? "Kết nối ổn định" : "Vui lòng kiểm tra dịch vụ"}
         />
       </div>
 
-      <Card title="Token bất động sản" flush>
+      <Card title="Danh sách bất động sản" flush>
         {!data ? (
           <Empty>Đang tải…</Empty>
         ) : data.assets.length === 0 ? (
-          <Empty>Chưa có tài sản</Empty>
+          <Empty>Chưa có bất động sản nào</Empty>
         ) : (
           <table className="table">
             <thead>
               <tr>
-                <th>Tài sản</th>
+                <th>Bất động sản</th>
                 <th>Loại</th>
-                <th>Token</th>
-                <th className="text-right">Tổng cung</th>
+                <th>Mã cổ phần</th>
+                <th className="text-right">Tổng cổ phần</th>
                 <th className="text-right">Định giá</th>
                 <th>Trạng thái</th>
                 <th />
@@ -73,7 +73,7 @@ export function AdminHome() {
                   <td className="text-right tabular-nums">
                     {a.valuation && a.valuation !== "0" ? usdc(a.valuation) : "—"}
                   </td>
-                  <td>{a.status === "draft" ? <Badge tone="warn">Bản nháp</Badge> : a.paused ? <Badge tone="warn">Tạm dừng</Badge> : <Badge tone="ok">Hoạt động</Badge>}</td>
+                  <td>{a.status === "draft" ? <Badge tone="warn">Bản nháp</Badge> : a.paused ? <Badge tone="warn">Đang tạm dừng</Badge> : <Badge tone="ok">Hoạt động</Badge>}</td>
                   <td className="text-right">
                     {a.token_address && (
                       <button

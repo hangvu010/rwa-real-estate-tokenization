@@ -25,7 +25,7 @@ function MintPage() {
     void run("mint", async () => {
       try {
         await api.mint(assetId, { to: String(fd.get("to")), amount: toRaw(qty, TOKEN_DECIMALS) });
-        notify(`Đã mint ${qty} ${asset?.symbol ?? ""}`);
+        notify(`Đã phát hành thêm ${qty} ${asset?.symbol ?? ""}`);
         form.reset();
         await holdings.reload();
       } catch (err) {
@@ -36,14 +36,17 @@ function MintPage() {
 
   return (
     <>
-      <PageHeader title="Mint token" subtitle="Phát hành thêm token về ví đơn vị phát hành (chỉ ISSUER_ROLE)." />
+      <PageHeader
+        title="Phát hành thêm cổ phần"
+        subtitle="Phát hành bổ sung cổ phần cho bất động sản vào tài khoản nhận (dành riêng cho Đơn vị phát hành)."
+      />
       <div className="grid items-start gap-5 lg:grid-cols-3">
-        <Card title="Phát hành thêm" className="lg:col-span-1">
+        <Card title="Tạo đợt phát hành" className="lg:col-span-1">
           <form className="grid gap-3" onSubmit={onMint}>
-            <Field label="Tài sản">
+            <Field label="Bất động sản">
               <select className="input" name="asset_id" required defaultValue="">
                 <option value="" disabled>
-                  Chọn tài sản
+                  Chọn bất động sản
                 </option>
                 {(holdings.data ?? []).map((a) => (
                   <option key={a.id} value={a.id}>
@@ -52,10 +55,10 @@ function MintPage() {
                 ))}
               </select>
             </Field>
-            <Field label="Ví nhận">
+            <Field label="Tài khoản nhận">
               <select className="input" name="to" required defaultValue="">
                 <option value="" disabled>
-                  Chọn ví
+                  Chọn tài khoản nhận
                 </option>
                 {receivers.map((a) => (
                   <option key={a.id} value={a.address}>
@@ -64,21 +67,21 @@ function MintPage() {
                 ))}
               </select>
             </Field>
-            <Field label="Số lượng">
+            <Field label="Số lượng cổ phần">
               <input className="input" name="amount" required inputMode="decimal" placeholder="1000" />
             </Field>
             <button className="btn" type="submit" disabled={busy === "mint"}>
-              {busy === "mint" ? "Đang mint…" : "Mint"}
+              {busy === "mint" ? "Đang phát hành…" : "Phát hành thêm"}
             </button>
           </form>
         </Card>
-        <Card title="Số dư ví phát hành" className="lg:col-span-2" flush>
+        <Card title="Cổ phần đang nắm giữ" className="lg:col-span-2" flush>
           <table className="table">
             <thead>
               <tr>
-                <th>Tài sản</th>
-                <th>Mã</th>
-                <th className="text-right">Số dư</th>
+                <th>Bất động sản</th>
+                <th>Mã cổ phần</th>
+                <th className="text-right">Số cổ phần</th>
               </tr>
             </thead>
             <tbody>

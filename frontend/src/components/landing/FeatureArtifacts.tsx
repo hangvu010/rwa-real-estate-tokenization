@@ -17,54 +17,54 @@ interface ShufflerItem {
 const INITIAL_SHUFFLER_CARDS: ShufflerItem[] = [
   {
     id: "erc3643",
-    tag: { vi: "TUÂN THỦ TRONG _UPDATE", en: "ERC-3643-STYLE GATE" },
+    tag: { vi: "BẢO VỆ GIAO DỊCH TỰ ĐỘNG", en: "AUTOMATED COMPLIANCE" },
     title: {
-      vi: "Kiểm soát KYC, Trần 30% & Lockup",
+      vi: "Kiểm soát danh tính, Trần 30% & Nắm giữ",
       en: "KYC, 30% Foreign Cap & Lockup",
     },
     metric: {
-      vi: "AssetToken._update() tự động kiểm tra",
-      en: "Enforced inside AssetToken._update()",
+      vi: "Tự động kiểm tra trước mỗi giao dịch",
+      en: "Verified automatically on every transfer",
     },
     meta: {
-      vi: "Chặn ví chưa KYC, ví đóng băng, vượt trần nước ngoài hoặc maxHolders",
+      vi: "Ngăn giao dịch khi chưa xác minh, bị tạm khóa hoặc vượt hạn mức quy định",
       en: "Blocks unverified, frozen, paused, cap-exceeding, or locked transfers",
     },
-    status: { vi: "ON-CHAIN", en: "ON-CHAIN" },
+    status: { vi: "TỰ ĐỘNG", en: "AUTOMATIC" },
     icon: "shield",
   },
   {
     id: "rbac",
-    tag: { vi: "PHÂN TÁCH QUYỀN HẠN", en: "SEPARATED ACCESS CONTROL" },
+    tag: { vi: "PHÂN TÁCH QUYỀN HẠN", en: "INDEPENDENT OVERSIGHT" },
     title: {
-      vi: "Admin không thể Freeze hay Cưỡng chế",
+      vi: "Quản trị và Tuân thủ hoàn toàn độc lập",
       en: "Admin Cannot Freeze or Force-Transfer",
     },
     metric: {
-      vi: "COMPLIANCE_ROLE độc lập hoàn toàn",
-      en: "Strict separation with COMPLIANCE_ROLE",
+      vi: "Chống tập trung quyền lực một đầu mối",
+      en: "Strict separation between Admin & Compliance",
     },
     meta: {
-      vi: "Admin quản trị vai trò & pause; Tuân thủ duyệt KYC, đóng băng & cưỡng chế",
-      en: "Admin handles roles & pause; Compliance owns KYC, freeze & recovery",
+      vi: "Quản trị quản lý phân quyền; Tuân thủ duyệt danh tính, tạm khóa & xử lý rủi ro",
+      en: "Admin manages roles & pauses; Compliance owns KYC, freeze & recovery",
     },
-    status: { vi: "RBAC TÁCH BIỆT", en: "SEPARATED RBAC" },
+    status: { vi: "ĐỘC LẬP", en: "SEPARATED" },
     icon: "building",
   },
   {
     id: "ipfs",
-    tag: { vi: "CHỨNG THƯ PHÁP LÝ KUBO", en: "IPFS KUBO + SHA-256" },
+    tag: { vi: "CHỨNG THƯ PHÁP LÝ", en: "VERIFIED LEGAL DEEDS" },
     title: {
-      vi: "Hồ sơ .docx lưu trên Kubo Local",
-      en: "Legal Deeds (.docx) on Local Kubo",
+      vi: "Hồ sơ pháp lý lưu trữ & đối chiếu minh bạch",
+      en: "Legal Deeds Verified & Ready to Inspect",
     },
     metric: {
-      vi: "metadataHash SHA-256 ghi on-chain",
-      en: "On-chain SHA-256 metadataHash proof",
+      vi: "Gắn mã xác thực chống chỉnh sửa cho từng dự án",
+      en: "Tamper-evident document integrity check",
     },
     meta: {
-      vi: "Xem trực tiếp trang A4 trên trình duyệt và đối chiếu toàn vẹn tức thì",
-      en: "In-browser A4 viewer with instant SHA-256 verification against chain",
+      vi: "Xem trực tiếp bản pháp lý khổ A4 trên trình duyệt và đối chiếu tức thì",
+      en: "In-browser A4 viewer with instant authenticity verification",
     },
     status: { vi: "ĐÃ XÁC THỰC", en: "VERIFIED" },
     icon: "file",
@@ -114,14 +114,14 @@ function AssetRegistryShuffler({ isEn }: { isEn: boolean }) {
       <div className="flex items-start justify-between gap-3">
         <div>
           <span className="font-mono text-[10.5px] uppercase tracking-[0.2em] text-[#B8844A] font-semibold block">
-            {isEn ? "01 / Token & Legal Proof" : "01 / Token & Chứng thư"}
+            {isEn ? "01 / Protection & Proof" : "01 / Bảo vệ & Pháp lý"}
           </span>
           <h3 className="font-jakarta text-xl font-bold tracking-tight text-[#141413] mt-1">
-            {isEn ? "ERC-3643-Style Architecture" : "Chuẩn Tuân Thủ ERC-3643-Style"}
+            {isEn ? "Built-In Compliance" : "Kiểm Soát Tuân Thủ Tự Động"}
           </h3>
         </div>
         <span className="font-mono text-[10px] uppercase tracking-wider px-2.5 py-1 rounded-full bg-white/80 text-[#1B2A24] border border-[#1B2A24]/10">
-          {isEn ? "Live Stack" : "Tự động"}
+          {isEn ? "Active" : "Tự động"}
         </span>
       </div>
 
@@ -175,8 +175,8 @@ function AssetRegistryShuffler({ isEn }: { isEn: boolean }) {
 
       <p className="text-xs text-[#141413]/65 leading-relaxed pt-2">
         {isEn
-          ? "Every token transfer checks KYC, freeze, pause, 30% foreign cap, holder limit and lockup inside _update."
-          : "Mọi giao dịch chuyển token đều đi qua cổng _update kiểm tra KYC, đóng băng, trần nước ngoài 30% và khóa sơ cấp."}
+          ? "Every token transfer automatically checks KYC, freeze status, 30% foreign cap, holder limit, and lockup period."
+          : "Mọi giao dịch chuyển nhượng đều tự động kiểm tra xác minh danh tính, trạng thái tài khoản, trần nước ngoài 30% và thời gian nắm giữ."}
       </p>
     </div>
   );
@@ -185,42 +185,42 @@ function AssetRegistryShuffler({ isEn }: { isEn: boolean }) {
 const TELEMETRY_MESSAGES = [
   {
     cmd: {
-      vi: "Compliance duyệt KYC (AES-256-GCM) → IdentityRegistry.whitelist",
-      en: "Compliance approved KYC (AES-256-GCM) → IdentityRegistry.whitelist",
+      vi: "Bộ phận tuân thủ phê duyệt hồ sơ danh tính → Mở quyền đầu tư",
+      en: "Compliance approved investor KYC → Trading access enabled",
     },
     meta: {
-      vi: "ĐÃ WHITELIST ON-CHAIN · GẮN QUỐC TỊCH VN / NƯỚC NGOÀI",
-      en: "ON-CHAIN WHITELISTED · FOREIGN FLAG RECORDED",
+      vi: "ĐÃ XÁC MINH DANH TÍNH · GHI NHẬN QUỐC TỊCH",
+      en: "KYC VERIFIED · NATIONALITY STATUS RECORDED",
     },
   },
   {
     cmd: {
-      vi: "AssetFactory.createAssetWithHash → Lưu CID Kubo & SHA-256",
-      en: "AssetFactory.createAssetWithHash → Kubo CID & SHA-256 anchored",
+      vi: "Hoàn tất hồ sơ pháp lý & phát hành cổ phần dự án bất động sản",
+      en: "Legal deed verified & property tokens issued for offering",
     },
     meta: {
-      vi: "METADATA HASH KHỚP 100% · ĐỊNH GIÁ ASSETTOKEN",
-      en: "SHA-256 VERIFIED · ASSETTOKEN DEPLOYED",
+      vi: "HỒ SƠ KHỚP 100% · CÔNG BỐ ĐỊNH GIÁ MINH BẠCH",
+      en: "LEGAL PROOF MATCHED · VALUATION PUBLISHED",
     },
   },
   {
     cmd: {
-      vi: "Mua sơ cấp / Thứ cấp bằng mUSDC (allowance, không escrow)",
-      en: "PrimarySale / Marketplace mUSDC buy (allowance, no escrow)",
+      vi: "Khớp lệnh mua cổ phần đợt đầu / sàn chuyển nhượng bằng USD",
+      en: "Primary sale / Marketplace purchase settled directly in USDC",
     },
     meta: {
-      vi: "OTP 6 SỐ XÁC THỰC · THANH TOÁN ATOMIC 1 GIAO DỊCH",
-      en: "6-DIGIT OTP VERIFIED · ATOMIC ALLOWANCE SETTLEMENT",
+      vi: "XÁC THỰC MÃ 6 SỐ · CHUYỂN TIỀN & CỔ PHẦN ĐỒNG THỜI",
+      en: "6-DIGIT OTP VERIFIED · INSTANT SIMULTANEOUS SETTLEMENT",
     },
   },
   {
     cmd: {
-      vi: "Chia cổ tức mUSDC theo snapshot block → Loại ví đóng băng",
-      en: "Snapshot mUSDC dividend distribution → Excludes frozen/unverified",
+      vi: "Chi trả cổ tức định kỳ bằng USD → Tự động gửi tới cổ đông hợp lệ",
+      en: "Periodic USDC dividend payout → Distributed to eligible holders",
     },
     meta: {
-      vi: "XUẤT BIÊN LAI & AUDIT LOG · ĐỐI SOÁT CHAIN–DB",
-      en: "RECEIPTS & AUDIT LOGGED · CHAIN–DB RECONCILED",
+      vi: "XUẤT BIÊN NHẬN & LỊCH SỬ HOẠT ĐỘNG · DỮ LIỆU ĐỒNG BỘ",
+      en: "RECEIPTS & ACTIVITY LOGGED · RECORDS IN SYNC",
     },
   },
 ];
@@ -276,15 +276,15 @@ function TelemetryTypewriter({ isEn }: { isEn: boolean }) {
       <div className="flex items-start justify-between gap-3">
         <div>
           <span className="font-mono text-[10.5px] uppercase tracking-[0.2em] text-[#B8844A] font-semibold block">
-            {isEn ? "02 / Execution & Audit" : "02 / Thực thi & Kiểm toán"}
+            {isEn ? "02 / Live Activity" : "02 / Giao dịch & Minh bạch"}
           </span>
           <h3 className="font-jakarta text-xl font-bold tracking-tight text-[#F4F1EA] mt-1">
-            {isEn ? "On-Chain Event Stream" : "Dòng Sự Kiện Trên Chuỗi"}
+            {isEn ? "Real-Time Activity Feed" : "Nhật Ký Hoạt Động Trực Tiếp"}
           </h3>
         </div>
         <span className="inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-400/25">
           <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-          Besu / Anvil
+          {isEn ? "Live" : "Trực tiếp"}
         </span>
       </div>
 
@@ -292,9 +292,9 @@ function TelemetryTypewriter({ isEn }: { isEn: boolean }) {
         <div className="flex items-center justify-between text-[10px] text-[#F4F1EA]/45 border-b border-[#F4F1EA]/10 pb-2.5">
           <span className="inline-flex items-center gap-1.5">
             <Terminal className="w-3.5 h-3.5 text-[#B8844A]" />
-            <span>{isEn ? "settlement.ledger" : "nhat_ky_onchain"}</span>
+            <span>{isEn ? "activity.ledger" : "nhat_ky_giao_dich"}</span>
           </span>
-          <span>ALLOWANCE</span>
+          <span>{isEn ? "DIRECT" : "TRỰC TIẾP"}</span>
         </div>
 
         <div className="min-h-[64px]">
@@ -307,8 +307,8 @@ function TelemetryTypewriter({ isEn }: { isEn: boolean }) {
             {charCount >= activeCmd.length
               ? activeMeta
               : isEn
-              ? "CONFIRMING ON EVM..."
-              : "ĐANG XÁC NHẬN TRÊN EVM..."}
+              ? "VERIFYING TRANSACTION..."
+              : "ĐANG XÁC NHẬN GIAO DỊCH..."}
           </div>
         </div>
 
@@ -324,18 +324,18 @@ function TelemetryTypewriter({ isEn }: { isEn: boolean }) {
 
       <p className="text-xs text-[#F4F1EA]/65 leading-relaxed pt-2">
         {isEn
-          ? "Allowance-based PrimarySale and Marketplace keep tokens in the holder's wallet until atomic settlement—no escrow lock-in."
-          : "PrimarySale và Marketplace dùng allowance (không escrow): token giữ nguyên trong ví đến khi khớp lệnh atomic bằng mUSDC."}
+          ? "Tokens stay in the seller's wallet until the exact moment payment settles in USDC—fast, direct, and verifiable."
+          : "Cổ phần giữ nguyên trong tài khoản người bán đến đúng lúc khớp lệnh thanh toán USD — nhanh gọn, an toàn và minh bạch."}
       </p>
     </div>
   );
 }
 
 const PIPELINE_STAGES = [
-  { key: "KYC", vi: "KYC", en: "KYC" },
+  { key: "KYC", vi: "XÁC MINH", en: "KYC" },
   { key: "MINT", vi: "PHÁT HÀNH", en: "ISSUE" },
-  { key: "SALE", vi: "SƠ CẤP", en: "SALE" },
-  { key: "MARKET", vi: "THỨ CẤP", en: "MARKET" },
+  { key: "SALE", vi: "MỞ BÁN", en: "SALE" },
+  { key: "MARKET", vi: "CHUYỂN NHƯỢNG", en: "MARKET" },
   { key: "YIELD", vi: "CỔ TỨC", en: "YIELD" },
 ];
 
@@ -411,14 +411,14 @@ function GovernanceCursorScheduler({ isEn }: { isEn: boolean }) {
       <div className="flex items-start justify-between gap-3">
         <div>
           <span className="font-mono text-[10.5px] uppercase tracking-[0.2em] text-[#B8844A] font-semibold block">
-            {isEn ? "03 / Lifecycle" : "03 / Vòng đời tài sản"}
+            {isEn ? "03 / Full Journey" : "03 / Hành trình đầu tư"}
           </span>
           <h3 className="font-jakarta text-xl font-bold tracking-tight text-[#141413] mt-1">
-            {isEn ? "Asset & Sync Pipeline" : "Quy Trình Khép Kín"}
+            {isEn ? "End-to-End Lifecycle" : "Quy Trình Khép Kín"}
           </h3>
         </div>
         <span className="font-mono text-[10px] uppercase tracking-wider px-2.5 py-1 rounded-full bg-[#1B2A24] text-[#F4F1EA]">
-          Chain–DB
+          {isEn ? "Synced" : "Đồng bộ"}
         </span>
       </div>
 
@@ -426,9 +426,9 @@ function GovernanceCursorScheduler({ isEn }: { isEn: boolean }) {
         <div className="flex items-center justify-between text-[10px] font-mono text-[#141413]/55 mb-3">
           <span className="inline-flex items-center gap-1.5">
             <Lock className="w-3 h-3 text-[#B8844A]" />
-            <span>{isEn ? "ASSET WORKFLOW" : "LUỒNG VẬN HÀNH"}</span>
+            <span>{isEn ? "INVESTMENT FLOW" : "LUỒNG VẬN HÀNH"}</span>
           </span>
-          <span>{savedToast ? (isEn ? "RECONCILED" : "ĐÃ ĐỐI SOÁT") : isEn ? "READY" : "SẴN SÀNG"}</span>
+          <span>{savedToast ? (isEn ? "VERIFIED" : "ĐÃ ĐỐI SOÁT") : isEn ? "READY" : "SẴN SÀNG"}</span>
         </div>
 
         <div className="grid grid-cols-5 gap-1.5 py-2">
@@ -454,10 +454,10 @@ function GovernanceCursorScheduler({ isEn }: { isEn: boolean }) {
           <span className="text-[11px] font-mono text-[#141413]/60 truncate">
             {savedToast
               ? isEn
-                ? "Chain & DB state verified"
-                : "Đã đối chiếu Chain & DB"
+                ? "All records verified & synced"
+                : "Dữ liệu sở hữu đã khớp"
               : isEn
-              ? "Waiting next action"
+              ? "Waiting next step"
               : "Chờ bước tiếp theo"}
           </span>
           <span
@@ -467,7 +467,7 @@ function GovernanceCursorScheduler({ isEn }: { isEn: boolean }) {
                 : "bg-[#1B2A24] text-[#F4F1EA]"
             }`}
           >
-            {isEn ? "Reconcile" : "Đồng bộ"}
+            {isEn ? "Verify Sync" : "Kiểm tra"}
           </span>
         </div>
 
@@ -494,8 +494,8 @@ function GovernanceCursorScheduler({ isEn }: { isEn: boolean }) {
 
       <p className="text-xs text-[#141413]/65 leading-relaxed pt-2">
         {isEn
-          ? "Full lifecycle from off-chain draft, Kubo deed & tokenization to primary sale, P2P market, mUSDC dividends and Chain–DB reconciliation."
-          : "Khép kín từ bản nháp, chứng thư Kubo, token hóa qua AssetFactory tới sơ cấp, thứ cấp, chia cổ tức mUSDC và đối soát Chain–DB."}
+          ? "Complete flow from property draft and legal deed verification to primary sale, secondary trading, USDC dividends, and sync checks."
+          : "Khép kín từ lập hồ sơ dự án, thẩm định pháp lý, phát hành cổ phần đến mở bán lần đầu, chuyển nhượng, chia cổ tức USD và kiểm tra đồng bộ."}
       </p>
     </div>
   );
@@ -514,19 +514,19 @@ export function FeatureArtifacts() {
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-14">
         <div className="max-w-2xl space-y-3">
           <span className="font-mono text-[11px] uppercase tracking-[0.24em] text-[#B8844A] font-semibold block">
-            {isEn ? "Core Platform Pillars" : "Trụ cột kiến trúc hệ thống"}
+            {isEn ? "Core Platform Highlights" : "Điểm nổi bật của nền tảng"}
           </span>
           <h2 className="font-sans text-3xl sm:text-5xl font-bold tracking-tight text-[#141413] leading-[1.3]">
-            {isEn ? "On-chain compliance, " : "Tuân thủ ngay trong token, "}
+            {isEn ? "Built-in compliance, " : "An toàn trong từng giao dịch, "}
             <span className="font-cormorant italic font-semibold text-[#B8844A]">
-              {isEn ? "verified off-chain proof." : "bằng chứng minh bạch."}
+              {isEn ? "verified legal proof." : "pháp lý minh bạch."}
             </span>
           </h2>
         </div>
         <p className="text-sm text-[#141413]/65 max-w-sm leading-relaxed">
           {isEn
-            ? "ERC-3643-style transfer gating, separated RBAC, local Kubo IPFS deeds, and allowance-based mUSDC settlement."
-            : "Cổng kiểm soát _update chuẩn ERC-3643-style, phân tách vai trò chặt chẽ, lưu chứng thư trên Kubo local và thanh toán mUSDC không escrow."}
+            ? "Automated compliance checks, clearly separated governance, verifiable property deeds, and direct USDC settlement."
+            : "Tự động kiểm tra điều kiện giao dịch, phân tách quyền hạn chặt chẽ, xác thực hồ sơ pháp lý trực tiếp và thanh toán USD thuận tiện."}
         </p>
       </div>
 

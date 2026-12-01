@@ -44,7 +44,11 @@ function FreezePage() {
       const symbol = assets.data?.find((a) => a.id === target)?.symbol ?? "";
       try {
         await api.setFrozen({ asset_id: target, user_id: r.user_id, frozen: !r.frozen });
-        notify(`${r.frozen ? "Đã mở băng" : "Đã đóng băng"} ${r.display_name} · ${symbol}`);
+        notify(
+          r.frozen
+            ? `Đã mở khóa tài khoản ${r.display_name} · ${symbol}`
+            : `Đã tạm khóa tài khoản ${r.display_name} · ${symbol}`
+        );
         const fresh = await api.freezes(target);
         if (current.current === target) setRows(fresh);
       } catch (e) {
@@ -55,14 +59,15 @@ function FreezePage() {
   return (
     <>
       <PageHeader
-        title="Đóng băng tài khoản"
+        title="Tạm khóa tài khoản"
+        subtitle="Tạm khóa hoặc mở khóa quyền giao dịch của từng tài khoản đối với một bất động sản cụ thể."
         actions={
           <select
             className="input w-72"
             value={assetId ?? ""}
             onChange={(e) => setAssetId(Number(e.target.value))}
             disabled={busy != null}
-            aria-label="Tài sản"
+            aria-label="Bất động sản"
           >
             {(assets.data ?? []).map((a) => (
               <option key={a.id} value={a.id}>
@@ -72,18 +77,18 @@ function FreezePage() {
           </select>
         }
       />
-      <Card title={asset ? `${asset.title} · ${asset.symbol}` : "Tài sản"} flush>
+      <Card title={asset ? `${asset.title} · ${asset.symbol}` : "Bất động sản"} flush>
         {assets.data && assets.data.length === 0 ? (
-          <Empty>Chưa có token</Empty>
+          <Empty>Chưa có bất động sản nào</Empty>
         ) : !rows ? (
           <Empty>Đang tải…</Empty>
         ) : (
           <table className="table">
             <thead>
               <tr>
-                <th>Ví</th>
+                <th>Tài khoản</th>
                 <th>Vai trò</th>
-                <th className="text-right">Số dư</th>
+                <th className="text-right">Số cổ phần</th>
                 <th>Trạng thái</th>
                 <th />
               </tr>
@@ -96,14 +101,14 @@ function FreezePage() {
                   </td>
                   <td>{ROLE_LABEL[r.role_label] ?? r.role_label}</td>
                   <td className="text-right tabular-nums">{tokens(r.balance, asset?.symbol)}</td>
-                  <td>{r.frozen ? <Badge tone="bad">Đóng băng</Badge> : <Badge tone="ok">Bình thường</Badge>}</td>
+                  <td>{r.frozen ? <Badge tone="bad">Đang tạm khóa</Badge> : <Badge tone="ok">Bình thường</Badge>}</td>
                   <td className="text-right">
                     <button
                       className={r.frozen ? "btn btn-sm" : "btn btn-danger btn-sm"}
                       disabled={busy === `f-${r.user_id}`}
                       onClick={() => assetId != null && void toggle(assetId, r)}
                     >
-                      {busy === `f-${r.user_id}` ? "…" : r.frozen ? "Mở băng" : "Đóng băng"}
+                      {busy === `f-${r.user_id}` ? "…" : r.frozen ? "Mở khóa" : "Tạm khóa"}
                     </button>
                   </td>
                 </tr>

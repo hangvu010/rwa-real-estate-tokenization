@@ -5,20 +5,20 @@ import { CheckCircle2, RefreshCcw, TriangleAlert, WifiOff } from "lucide-react";
 import { AppShell, useShell } from "@/components/AppShell";
 import { Badge, Card, Empty, PageHeader, Stat } from "@/components/ui";
 import { api, type SyncDrift } from "@/lib/api";
-import { isoTime, shortAddr } from "@/lib/format";
+import { friendlyBackendText, isoTime, labelContract, shortAddr } from "@/lib/format";
 import { useBusy, useData } from "@/lib/useData";
 
 const DRIFT_LABEL: Record<string, string> = {
-  wrong_chain: "Sai chain id",
-  missing_core_contracts: "Thiếu hợp đồng lõi",
-  missing_onchain_token: "Token không tồn tại on-chain",
-  metadata_mismatch: "Metadata (URI/hash) lệch",
-  valuation_mismatch: "Định giá lệch",
-  status_mismatch: "Trạng thái lệch",
-  sale_cache_mismatch: "Cache đợt bán lệch",
-  listing_cache_mismatch: "Cache lệnh thị trường lệch",
-  kyc_not_whitelisted: "KYC duyệt nhưng chưa whitelist",
-  whitelisted_without_kyc: "Whitelist nhưng KYC không còn hiệu lực",
+  wrong_chain: "Lệch cấu hình kết nối",
+  missing_core_contracts: "Thiếu thành phần hệ thống",
+  missing_onchain_token: "Cổ phần chưa đồng bộ trên sổ cái",
+  metadata_mismatch: "Hồ sơ pháp lý chưa khớp",
+  valuation_mismatch: "Định giá chưa khớp",
+  status_mismatch: "Trạng thái dự án chưa khớp",
+  sale_cache_mismatch: "Dữ liệu đợt mở bán chưa khớp",
+  listing_cache_mismatch: "Dữ liệu lệnh chuyển nhượng chưa khớp",
+  kyc_not_whitelisted: "Đã duyệt danh tính nhưng chưa cập nhật quyền",
+  whitelisted_without_kyc: "Còn quyền giao dịch nhưng hồ sơ danh tính đã hết hiệu lực",
 };
 
 function show(v: unknown): string {
@@ -40,7 +40,7 @@ function SyncPage() {
         const res = await api.reconcile();
         report.setData(res.sync_report);
         setLastFix(res.reconciled_records);
-        notify(`Đã đồng bộ ${res.reconciled_records} bản ghi cache từ chain`);
+        notify(`Đã cập nhật đồng bộ ${res.reconciled_records} bản ghi`);
       } catch (err) {
         fail(err);
       }
@@ -51,8 +51,8 @@ function SyncPage() {
   return (
     <>
       <PageHeader
-        title="Đồng bộ Chain – DB"
-        subtitle="So sánh cache trong cơ sở dữ liệu với trạng thái on-chain. Đồng bộ chỉ ghi lại cache, không gửi giao dịch."
+        title="Kiểm tra đồng bộ dữ liệu"
+        subtitle="Đối chiếu dữ liệu hiển thị với sổ cái giao dịch. Thao tác đồng bộ chỉ cập nhật lại dữ liệu hiển thị, không phát sinh giao dịch mới."
         actions={
           <>
             <button className="btn btn-ghost" disabled={!!busy} onClick={() => void report.reload()}>
@@ -60,7 +60,7 @@ function SyncPage() {
             </button>
             {role !== "investor" && (
               <button className="btn" disabled={!!busy || !r || fixable === 0} onClick={() => void reconcile()}>
-                {busy === "reconcile" ? "Đang đồng bộ…" : `Đồng bộ cache (${fixable})`}
+                {busy === "reconcile" ? "Đang đồng bộ…" : `Đồng bộ dữ liệu (${fixable})`}
               </button>
             )}
           </>
@@ -68,13 +68,13 @@ function SyncPage() {
       />
       <div className="mb-5 grid gap-3 sm:grid-cols-4">
         <Stat
-          label="Trạng thái"
+          label="Trạng thái đồng bộ"
           value={
             !r ? (
               "…"
             ) : r.status === "SYNCED" ? (
               <span className="inline-flex items-center gap-1.5 text-[#1E6B52]">
-                <CheckCircle2 className="h-5 w-5" strokeWidth={1.75} /> Đồng bộ
+                <CheckCircle2 className="h-5 w-5" strokeWidth={1.75} /> Đã đồng bộ
               </span>
             ) : r.status === "OFFLINE" ? (
               <span className="inline-flex items-center gap-1.5 text-[#A63A3A]">
@@ -88,30 +88,38 @@ function SyncPage() {
           }
           hint={r ? `Kiểm tra lúc ${isoTime(r.checked_at)}` : undefined}
         />
-        <Stat label="Mạng" value={r ? (r.chain === "besu" ? "Besu QBFT" : "Anvil") : "…"} hint={r?.rpc_url} />
         <Stat
-          label="Chain id"
-          value={r?.chain_id ?? "—"}
-          hint={r?.expected_chain_id != null ? `Kỳ vọng ${r.expected_chain_id}` : undefined}
+          label="Kết nối hệ thống"
+          value={!r ? "…" : r.status === "OFFLINE" ? "Ngắt kết nối" : "Đang hoạt động"}
+          hint={!r ? undefined : r.status === "OFFLINE" ? "Vui lòng kiểm tra dịch vụ" : "Sổ cái phản hồi bình thường"}
         />
-        <Stat label="Block" value={r?.block_number != null ? `#${r.block_number}` : "—"} hint={lastFix != null ? `Lần đồng bộ gần nhất: ${lastFix} bản ghi` : undefined} />
+        <Stat
+          label="Số mục sai lệch"
+          value={r ? r.drift_count : "—"}
+          hint={fixable > 0 ? `${fixable} mục có thể tự đồng bộ` : "Tất cả dữ liệu đều khớp"}
+        />
+        <Stat
+          label="Cập nhật gần nhất"
+          value={lastFix != null ? `${lastFix} bản ghi` : "Chưa chạy"}
+          hint="Chỉ đồng bộ lại dữ liệu hiển thị"
+        />
       </div>
 
       <div className="grid items-start gap-5 lg:grid-cols-3">
-        <Card className="lg:col-span-2" title={`Sai lệch (${r?.drift_count ?? 0})`} flush>
+        <Card className="lg:col-span-2" title={`Danh sách sai lệch (${r?.drift_count ?? 0})`} flush>
           {!r ? (
             <Empty>Đang tải…</Empty>
           ) : r.drifts.length === 0 ? (
-            <Empty>Không có sai lệch giữa DB và chain</Empty>
+            <Empty>Không phát hiện sai lệch dữ liệu</Empty>
           ) : (
             <table className="table">
               <thead>
                 <tr>
-                  <th>Loại</th>
+                  <th>Loại sai lệch</th>
                   <th>Đối tượng</th>
-                  <th>DB</th>
-                  <th>On-chain</th>
-                  <th>Xử lý</th>
+                  <th>Dữ liệu hiển thị</th>
+                  <th>Dữ liệu sổ cái</th>
+                  <th>Hướng xử lý</th>
                 </tr>
               </thead>
               <tbody>
@@ -125,7 +133,7 @@ function SyncPage() {
                     <td className="mono max-w-[180px] truncate" title={show(d.onchain_value)} data-no-i18n="true">
                       {show(d.onchain_value)}
                     </td>
-                    <td>{d.fixable ? <Badge tone="info">Tự đồng bộ</Badge> : <Badge tone="warn">Cần người xử lý</Badge>}</td>
+                    <td>{d.fixable ? <Badge tone="info">Tự đồng bộ</Badge> : <Badge tone="warn">Cần kiểm tra thủ công</Badge>}</td>
                   </tr>
                 ))}
               </tbody>
@@ -133,7 +141,7 @@ function SyncPage() {
           )}
         </Card>
 
-        <Card title="Hợp đồng lõi" flush>
+        <Card title="Thành phần hệ thống" flush>
           {!r ? (
             <Empty>Đang tải…</Empty>
           ) : (
@@ -141,17 +149,21 @@ function SyncPage() {
               {Object.entries(r.core_contracts).map(([name, c]) => (
                 <li key={name} className="flex items-center justify-between gap-3 px-4 py-2.5">
                   <div className="min-w-0">
-                    <div className="font-medium">{name}</div>
-                    <div className="mono truncate text-[var(--muted)]" title={c.address ?? ""}>
-                      {c.address ?? "—"}
+                    <div className="font-medium">{labelContract(name)}</div>
+                    <div className="mono truncate text-xs text-[var(--muted)]" title={c.address ?? ""}>
+                      {c.address ? shortAddr(c.address) : "—"}
                     </div>
                   </div>
-                  {c.deployed ? <Badge tone="ok">Có code</Badge> : <Badge tone="bad">Thiếu</Badge>}
+                  {c.deployed ? <Badge tone="ok">Sẵn sàng</Badge> : <Badge tone="bad">Chưa sẵn sàng</Badge>}
                 </li>
               ))}
             </ul>
           )}
-          {r?.error && <div className="border-t border-[var(--line)] px-4 py-3 text-xs text-[var(--danger)]">{r.error}</div>}
+          {r?.error && (
+            <div className="border-t border-[var(--line)] px-4 py-3 text-xs text-[var(--danger)]">
+              {friendlyBackendText(r.error)}
+            </div>
+          )}
         </Card>
       </div>
     </>

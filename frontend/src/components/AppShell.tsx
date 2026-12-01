@@ -45,17 +45,17 @@ type NavGroup = { title: string; items: NavItem[] };
 const NAV: Record<Role, NavGroup[]> = {
   admin: [
     {
-      title: "Quản trị nền tảng",
+      title: "Quản trị hệ thống",
       items: [
         { href: "/dashboard", label: "Tổng quan", icon: LayoutDashboard },
-        { href: "/dashboard/roles", label: "Vai trò", icon: Users },
+        { href: "/dashboard/roles", label: "Phân quyền tài khoản", icon: Users },
       ],
     },
     {
       title: "Giám sát",
       items: [
-        { href: "/dashboard/sync", label: "Đồng bộ Chain–DB", icon: RefreshCcw },
-        { href: "/dashboard/audit", label: "Nhật ký kiểm toán", icon: FileText },
+        { href: "/dashboard/sync", label: "Đồng bộ dữ liệu", icon: RefreshCcw },
+        { href: "/dashboard/audit", label: "Lịch sử hoạt động", icon: FileText },
         { href: "/dashboard/dividends", label: "Cổ tức", icon: Coins },
       ],
     },
@@ -64,46 +64,46 @@ const NAV: Record<Role, NavGroup[]> = {
     {
       title: "Tuân thủ",
       items: [
-        { href: "/dashboard", label: "KYC & whitelist", icon: ShieldCheck },
-        { href: "/dashboard/rules", label: "Luật tuân thủ", icon: Scale },
-        { href: "/dashboard/freeze", label: "Đóng băng", icon: Snowflake },
-        { href: "/dashboard/forced", label: "Chuyển cưỡng chế", icon: Gavel },
-        { href: "/dashboard/aml", label: "Cảnh báo AML", icon: ShieldAlert },
+        { href: "/dashboard", label: "Xác minh danh tính", icon: ShieldCheck },
+        { href: "/dashboard/rules", label: "Quy định đầu tư", icon: Scale },
+        { href: "/dashboard/freeze", label: "Tạm khóa tài khoản", icon: Snowflake },
+        { href: "/dashboard/forced", label: "Thu hồi & chuyển bắt buộc", icon: Gavel },
+        { href: "/dashboard/aml", label: "Giám sát giao dịch bất thường", icon: ShieldAlert },
       ],
     },
     {
       title: "Giám sát",
       items: [
-        { href: "/dashboard/sync", label: "Đồng bộ Chain–DB", icon: RefreshCcw },
-        { href: "/dashboard/audit", label: "Nhật ký kiểm toán", icon: FileText },
+        { href: "/dashboard/sync", label: "Đồng bộ dữ liệu", icon: RefreshCcw },
+        { href: "/dashboard/audit", label: "Lịch sử hoạt động", icon: FileText },
         { href: "/dashboard/dividends", label: "Cổ tức", icon: Coins },
       ],
     },
   ],
   issuer: [
     {
-      title: "Phát hành",
+      title: "Phát hành tài sản",
       items: [
-        { href: "/dashboard", label: "Tài sản", icon: Building2 },
-        { href: "/dashboard/mint", label: "Mint", icon: BadgeDollarSign },
-        { href: "/dashboard/sale", label: "Bán sơ cấp", icon: Store },
-        { href: "/dashboard/transfer", label: "Chuyển token", icon: ArrowLeftRight },
+        { href: "/dashboard", label: "Dự án bất động sản", icon: Building2 },
+        { href: "/dashboard/mint", label: "Phát hành thêm cổ phần", icon: BadgeDollarSign },
+        { href: "/dashboard/sale", label: "Mở bán lần đầu", icon: Store },
+        { href: "/dashboard/transfer", label: "Chuyển nhượng cổ phần", icon: ArrowLeftRight },
         { href: "/dashboard/dividends", label: "Cổ tức", icon: Coins },
       ],
     },
     {
       title: "Giám sát",
-      items: [{ href: "/dashboard/sync", label: "Đồng bộ Chain–DB", icon: RefreshCcw }],
+      items: [{ href: "/dashboard/sync", label: "Đồng bộ dữ liệu", icon: RefreshCcw }],
     },
   ],
   investor: [
     {
       title: "Đầu tư",
       items: [
-        { href: "/dashboard", label: "Danh mục", icon: Wallet },
-        { href: "/dashboard/sale", label: "Sơ cấp", icon: Store },
-        { href: "/dashboard/market", label: "Thị trường", icon: ListChecks },
-        { href: "/dashboard/transfer", label: "Chuyển token", icon: ArrowLeftRight },
+        { href: "/dashboard", label: "Danh mục sở hữu", icon: Wallet },
+        { href: "/dashboard/sale", label: "Mở bán lần đầu", icon: Store },
+        { href: "/dashboard/market", label: "Sàn chuyển nhượng", icon: ListChecks },
+        { href: "/dashboard/transfer", label: "Chuyển nhượng cổ phần", icon: ArrowLeftRight },
         { href: "/dashboard/dividends", label: "Cổ tức", icon: Coins },
       ],
     },
@@ -112,15 +112,8 @@ const NAV: Record<Role, NavGroup[]> = {
 
 const COMMON: NavItem[] = [
   { href: "/dashboard/notifications", label: "Thông báo", icon: Bell },
-  { href: "/dashboard/profile", label: "Hồ sơ", icon: UserCircle },
+  { href: "/dashboard/profile", label: "Hồ sơ cá nhân", icon: UserCircle },
 ];
-
-const ROLE_PILL: Record<Role, string> = {
-  admin: "DEFAULT_ADMIN_ROLE",
-  compliance: "COMPLIANCE_ROLE",
-  issuer: "ISSUER_ROLE",
-  investor: "INVESTOR",
-};
 
 const HOLDS_FUNDS: Role[] = ["issuer", "investor"];
 
@@ -213,7 +206,7 @@ export function AppShell({ allow, children }: { allow?: Role[]; children: ReactN
     try {
       await api.faucet(toRaw("10000", USDC_DECIMALS));
       await refreshUsdc();
-      setToast({ text: "Đã nhận 10.000 mUSDC từ faucet", kind: "ok" });
+      setToast({ text: "Đã nhận thêm 10.000 USD thử nghiệm vào tài khoản", kind: "ok" });
     } catch (err) {
       fail(err);
     } finally {
@@ -230,9 +223,7 @@ export function AppShell({ allow, children }: { allow?: Role[]; children: ReactN
         : "text-[#F4F1EA]/65 hover:bg-[#F4F1EA]/[0.07] hover:text-[#F4F1EA]"
     }`;
 
-  const networkLabel = config
-    ? `${config.network_name}${config.chain_id != null ? ` · chainId ${config.chain_id}` : ""}`
-    : "…";
+  const networkLabel = config ? "Hệ thống đang hoạt động" : "Đang kiểm tra kết nối…";
 
   return (
     <Ctx.Provider value={{ role, notify, fail, usdcRaw, refreshUsdc, config }}>
@@ -247,22 +238,22 @@ export function AppShell({ allow, children }: { allow?: Role[]; children: ReactN
             <div className="flex items-center justify-between gap-2 border-b border-[#F4F1EA]/10 bg-[#14201B]/60 px-3.5 py-3.5">
               <Link href="/dashboard" className="flex items-center gap-2.5 overflow-hidden">
                 <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#F4F1EA] font-cormorant text-base font-bold italic text-[#1B2A24] shadow-xs">
-                  R
+                  B
                 </div>
                 {!collapsed && (
                   <div className="truncate leading-tight">
                     <span className="block truncate text-sm font-bold tracking-tight text-[#F4F1EA]">
-                      Cổng Bất Động Sản
+                      Cổng Đầu Tư BĐS
                     </span>
-                    <span className="block truncate font-mono text-[10.5px] text-[#D7BC8D]/85" data-no-i18n="true">
-                      {ROLE_PILL[role]}
+                    <span className="block truncate text-[11px] text-[#D7BC8D]/90">
+                      {ROLE_LABEL[role]}
                     </span>
                   </div>
                 )}
               </Link>
               <button
                 onClick={toggleCollapsed}
-                title={collapsed ? "Mở rộng sidebar" : "Thu gọn sidebar"}
+                title={collapsed ? "Mở rộng thanh điều hướng" : "Thu gọn thanh điều hướng"}
                 className="shrink-0 rounded-lg p-1.5 text-[#F4F1EA]/55 transition-colors hover:bg-[#F4F1EA]/10 hover:text-[#F4F1EA] cursor-pointer"
               >
                 {collapsed ? (
@@ -334,11 +325,7 @@ export function AppShell({ allow, children }: { allow?: Role[]; children: ReactN
 
             <div className="space-y-2 border-t border-[#F4F1EA]/10 bg-[#14201B]/60 p-3 text-[11px] text-[#F4F1EA]/65">
               <SyncHealthBadge compact={collapsed} role={role} />
-              <div
-                className="flex items-center gap-2 px-1 font-medium text-emerald-300"
-                title={config ? `RPC ${config.rpc_url}` : undefined}
-                data-no-i18n="true"
-              >
+              <div className="flex items-center gap-2 px-1 font-medium text-emerald-300">
                 <span className={`h-2 w-2 shrink-0 rounded-full ${config ? "animate-pulse bg-emerald-400" : "bg-[#F4F1EA]/30"}`} />
                 {!collapsed && <span className="truncate">{networkLabel}</span>}
               </div>
@@ -359,17 +346,17 @@ export function AppShell({ allow, children }: { allow?: Role[]; children: ReactN
             <div className="ml-auto flex shrink-0 items-center gap-2.5">
               {holdsFunds && (
                 <div className="inline-flex items-center gap-2 rounded-xl border border-[#1B2A24]/12 bg-white px-3 py-1.5 text-xs tabular-nums shadow-xs">
-                  <span className="font-medium text-[#141413]/55">mUSDC:</span>
+                  <span className="font-medium text-[#141413]/55">Số dư:</span>
                   <span className="font-mono font-semibold text-[#141413]">
-                    {usdcRaw == null ? "…" : usdc(usdcRaw, false)}
+                    {usdcRaw == null ? "…" : usdc(usdcRaw)}
                   </span>
                   <button
                     onClick={faucet}
                     disabled={fauceting}
-                    title="Nhận 10.000 MockUSDC thử nghiệm"
+                    title="Nhận 10.000 USD thử nghiệm"
                     className="rounded-full bg-[#1B2A24]/8 px-2.5 py-0.5 text-[11px] font-semibold text-[#1B2A24] transition-colors hover:bg-[#1B2A24] hover:text-[#F4F1EA] disabled:opacity-50 cursor-pointer"
                   >
-                    + Nạp thử
+                    + Nhận tiền thử nghiệm
                   </button>
                 </div>
               )}
@@ -397,11 +384,6 @@ export function AppShell({ allow, children }: { allow?: Role[]; children: ReactN
           <footer className="flex flex-wrap items-center justify-center gap-2 border-t border-[#1B2A24]/10 bg-[#EAE5DA]/50 px-6 py-3 text-center text-[11px] text-[#141413]/55">
             <ShieldAlert className="h-3.5 w-3.5 text-[#B8844A]" strokeWidth={1.75} />
             <span>{t("footer.disclaimerBody")}</span>
-            {config && (
-              <span className="mono text-[#1B2A24]/75" data-no-i18n="true">
-                {config.network_name} · {config.rpc_url}
-              </span>
-            )}
           </footer>
         </div>
 

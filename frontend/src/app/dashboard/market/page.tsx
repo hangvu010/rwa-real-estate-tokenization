@@ -44,7 +44,7 @@ function MarketPage() {
           amount: toRaw(String(fd.get("amount") || ""), TOKEN_DECIMALS),
           price_per_token: toRaw(String(fd.get("price") || ""), USDC_DECIMALS),
         });
-        notify("Đã niêm yết");
+        notify("Đã đăng lệnh bán cổ phần");
         form.reset();
         await reloadAll();
       } catch (err) {
@@ -76,7 +76,7 @@ function MarketPage() {
     run(`cancel-${l.chain_id}`, async () => {
       try {
         await api.cancelListing(l.chain_id);
-        notify(`Đã hủy lệnh #${l.chain_id}`);
+        notify(`Đã hủy lệnh bán #${l.chain_id}`);
         await reloadAll();
       } catch (err) {
         fail(err);
@@ -86,24 +86,24 @@ function MarketPage() {
   return (
     <>
       <PageHeader
-        title="Thị trường thứ cấp"
-        subtitle="Niêm yết P2P: token vẫn ở ví người bán tới khi khớp lệnh (allowance, không escrow)."
+        title="Sàn chuyển nhượng"
+        subtitle="Mua bán lại cổ phần bất động sản giữa các nhà đầu tư bằng USD — cổ phần được giữ nguyên trong tài khoản người bán cho tới lúc khớp lệnh."
         actions={<ExportCsvButton path="/export/listings.csv" filename="listings.csv" onError={(m) => notify(m, "err")} />}
       />
       {otp.modal}
       <div className="grid items-start gap-5 lg:grid-cols-3">
-        <Card title="Lệnh đang bán" className="lg:col-span-2" flush>
+        <Card title="Lệnh đang chào bán" className="lg:col-span-2" flush>
           {!listings.data ? (
             <Empty>Đang tải…</Empty>
           ) : active.length === 0 ? (
-            <Empty>Chưa có lệnh</Empty>
+            <Empty>Hiện chưa có lệnh chào bán nào</Empty>
           ) : (
             <table className="table">
               <thead>
                 <tr>
-                  <th>Tài sản</th>
+                  <th>Bất động sản</th>
                   <th>Người bán</th>
-                  <th className="text-right">Giá / token</th>
+                  <th className="text-right">Đơn giá / cổ phần</th>
                   <th className="text-right">Còn lại</th>
                   <th />
                 </tr>
@@ -118,7 +118,7 @@ function MarketPage() {
                           {l.title}
                         </Link>
                         <div className="mono text-[var(--muted)]">
-                          #{l.chain_id} · {l.symbol}
+                          Lệnh #{l.chain_id} · {l.symbol}
                         </div>
                       </td>
                       <td>{mine ? "Bạn" : l.seller_display_name || l.seller_username || l.seller.slice(0, 8)}</td>
@@ -131,7 +131,7 @@ function MarketPage() {
                             disabled={busy === `cancel-${l.chain_id}`}
                             onClick={() => void cancel(l)}
                           >
-                            Hủy
+                            Hủy lệnh
                           </button>
                         ) : (
                           <form className="flex justify-end gap-2" onSubmit={(e) => onBuy(l, e)}>
@@ -140,11 +140,11 @@ function MarketPage() {
                               name="amount"
                               required
                               inputMode="decimal"
-                              placeholder="Số lượng"
-                              aria-label="Số lượng mua"
+                              placeholder="Số cổ phần"
+                              aria-label="Số cổ phần mua"
                             />
                             <button className="btn btn-sm h-9" type="submit" disabled={busy === `buy-${l.chain_id}`}>
-                              {busy === `buy-${l.chain_id}` ? "…" : "Mua"}
+                              {busy === `buy-${l.chain_id}` ? "…" : "Mua ngay"}
                             </button>
                           </form>
                         )}
@@ -157,31 +157,31 @@ function MarketPage() {
           )}
         </Card>
 
-        <Card title="Niêm yết bán">
+        <Card title="Đăng bán cổ phần">
           <form className="grid gap-3" onSubmit={onList}>
-            <Field label="Tài sản">
+            <Field label="Bất động sản">
               <select className="input" name="asset_id" required defaultValue="">
                 <option value="" disabled>
-                  {owned.length ? "Chọn tài sản" : "Chưa có token"}
+                  {owned.length ? "Chọn bất động sản" : "Bạn chưa sở hữu cổ phần nào"}
                 </option>
                 {owned.map((a) => (
                   <option key={a.id} value={a.id}>
-                    {a.title} · bán được {tokens(listable(a.id, a.transferable))}
-                    {a.transferable !== a.balance ? ` (đang khóa ${tokens((BigInt(a.balance) - BigInt(a.transferable)).toString())})` : ""}
+                    {a.title} · có thể bán {tokens(listable(a.id, a.transferable))}
+                    {a.transferable !== a.balance ? ` (đang hạn chế chuyển ${tokens((BigInt(a.balance) - BigInt(a.transferable)).toString())})` : ""}
                   </option>
                 ))}
               </select>
             </Field>
             <div className="grid grid-cols-2 gap-3">
-              <Field label="Số lượng">
+              <Field label="Số lượng cổ phần">
                 <input className="input" name="amount" required inputMode="decimal" placeholder="40" />
               </Field>
-              <Field label="Giá (mUSDC)">
+              <Field label="Đơn giá (USD)">
                 <input className="input" name="price" required inputMode="decimal" placeholder="60" />
               </Field>
             </div>
             <button className="btn" type="submit" disabled={busy === "list" || owned.length === 0}>
-              {busy === "list" ? "Đang niêm yết…" : "Niêm yết"}
+              {busy === "list" ? "Đang đăng bán…" : "Đăng bán"}
             </button>
           </form>
         </Card>

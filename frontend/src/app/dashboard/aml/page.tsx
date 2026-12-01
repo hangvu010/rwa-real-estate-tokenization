@@ -5,13 +5,22 @@ import { AppShell, useShell } from "@/components/AppShell";
 import { Badge, Card, Empty, PageHeader, Who } from "@/components/ui";
 import { ExportCsvButton } from "@/components/ui/ExportCsvButton";
 import { api, type AmlAlert } from "@/lib/api";
-import { dateTime, isoTime, shortAddr, tokens, usdc } from "@/lib/format";
+import {
+  dateTime,
+  friendlyBackendText,
+  isoTime,
+  labelAmlFeature,
+  labelAmlRule,
+  shortAddr,
+  tokens,
+  usdc,
+} from "@/lib/format";
 import { useBusy, useData } from "@/lib/useData";
 
 const KIND_LABEL: Record<string, string> = {
-  market_buy: "Mua thứ cấp",
-  primary_buy: "Mua sơ cấp",
-  p2p_transfer: "Chuyển P2P",
+  market_buy: "Mua trên sàn chuyển nhượng",
+  primary_buy: "Mua đợt mở bán lần đầu",
+  p2p_transfer: "Chuyển nhượng trực tiếp",
 };
 
 const STATUS_TONE: Record<string, "ok" | "bad" | "warn" | "plain"> = {
@@ -23,19 +32,21 @@ const STATUS_TONE: Record<string, "ok" | "bad" | "warn" | "plain"> = {
 
 const STATUS_LABEL: Record<string, string> = {
   open: "Chờ xử lý",
-  escalated: "Đã nâng cấp",
-  frozen: "Đã đóng băng",
+  escalated: "Đã báo cáo nâng cấp",
+  frozen: "Đã tạm khóa tài khoản",
   dismissed: "Đã bỏ qua",
+};
+
+const SEVERITY_LABEL: Record<string, string> = {
+  high: "Cao",
+  medium: "Trung bình",
+  low: "Thấp",
 };
 
 function scoreTone(score: number): "bad" | "warn" | "ok" {
   if (score >= 75) return "bad";
   if (score >= 55) return "warn";
   return "ok";
-}
-
-function FeatureName({ name }: { name: string }) {
-  return <span className="font-mono text-[12px]">{name}</span>;
 }
 
 function AmlPage() {
@@ -77,7 +88,7 @@ function AmlPage() {
     run("index", async () => {
       try {
         const res = await api.amlIndex();
-        notify(`Đã quét ${res.scanned_logs} log, thêm ${res.inserted} event, gắn cờ ${res.scored_new_flagged} giao dịch`);
+        notify(`Đã rà soát ${res.scanned_logs} bản ghi, cập nhật ${res.inserted} giao dịch và gắn cờ ${res.scored_new_flagged} trường hợp cần xem`);
         await refresh();
       } catch (e) {
         fail(e);
@@ -100,12 +111,12 @@ function AmlPage() {
   return (
     <>
       <PageHeader
-        title="Cảnh báo AML"
-        subtitle="AI chỉ gợi ý, Compliance quyết định. Điểm rủi ro kết hợp rule đỏ và Isolation Forest; đóng băng vẫn gọi AssetToken.setFrozen."
+        title="Giám sát giao dịch bất thường"
+        subtitle="Hệ thống hỗ trợ phát hiện và chấm điểm dấu hiệu rủi ro — Bộ phận tuân thủ là người kiểm tra và ra quyết định cuối cùng."
         actions={
           <>
             <select
-              className="input w-40"
+              className="input w-44"
               value={filter}
               onChange={(e) => {
                 setFilter(e.target.value);
@@ -114,13 +125,13 @@ function AmlPage() {
               aria-label="Lọc trạng thái"
             >
               <option value="open">Chờ xử lý ({openCount})</option>
-              <option value="escalated">Đã nâng cấp</option>
-              <option value="frozen">Đã đóng băng</option>
+              <option value="escalated">Đã báo cáo nâng cấp</option>
+              <option value="frozen">Đã tạm khóa tài khoản</option>
               <option value="dismissed">Đã bỏ qua</option>
               <option value="all">Tất cả</option>
             </select>
             <select
-              className="input w-44"
+              className="input w-52"
               value={kind}
               onChange={(e) => {
                 setKind(e.target.value);
@@ -128,13 +139,13 @@ function AmlPage() {
               }}
               aria-label="Lọc loại giao dịch"
             >
-              <option value="all">Mọi loại</option>
-              <option value="market_buy">Mua thứ cấp</option>
-              <option value="primary_buy">Mua sơ cấp</option>
-              <option value="p2p_transfer">Chuyển P2P</option>
+              <option value="all">Mọi loại giao dịch</option>
+              <option value="market_buy">Mua trên sàn chuyển nhượng</option>
+              <option value="primary_buy">Mua đợt mở bán lần đầu</option>
+              <option value="p2p_transfer">Chuyển nhượng trực tiếp</option>
             </select>
             <button className="btn btn-sm" disabled={busy === "index"} onClick={() => void indexAndScore()}>
-              {busy === "index" ? "Đang quét…" : "Quét chain & chấm điểm"}
+              {busy === "index" ? "Đang rà soát…" : "Quét & chấm điểm giao dịch"}
             </button>
             <ExportCsvButton path="/export/aml-alerts.csv" filename="aml-alerts.csv" onError={(m) => notify(m, "err")} />
           </>
@@ -143,23 +154,23 @@ function AmlPage() {
       <div className="grid items-start gap-5 lg:grid-cols-5">
         <Card
           className="lg:col-span-3"
-          title="Hàng đợi rủi ro"
+          title="Danh sách cảnh báo rủi ro"
           flush
           actions={<span className="text-xs text-[#141413]/50">{items.length} cảnh báo</span>}
         >
           {!list.data ? (
             <Empty>Đang tải…</Empty>
           ) : items.length === 0 ? (
-            <Empty>Không có cảnh báo trong bộ lọc này. Hãy quét chain & chấm điểm sau các giao dịch mới.</Empty>
+            <Empty>Không có cảnh báo nào trong bộ lọc này. Nhấn “Quét & chấm điểm giao dịch” sau khi có giao dịch mới.</Empty>
           ) : (
             <table className="table">
               <thead>
                 <tr>
-                  <th>Điểm</th>
-                  <th>Loại</th>
-                  <th>Ví</th>
-                  <th>Tài sản</th>
-                  <th>Rule</th>
+                  <th>Điểm rủi ro</th>
+                  <th>Loại giao dịch</th>
+                  <th>Tài khoản</th>
+                  <th>Bất động sản</th>
+                  <th>Dấu hiệu</th>
                   <th>Trạng thái</th>
                 </tr>
               </thead>
@@ -182,7 +193,9 @@ function AmlPage() {
                     </td>
                     <td>{row.symbol ?? "—"}</td>
                     <td className="max-w-[12rem] truncate text-xs">
-                      {row.rule_flags.length ? row.rule_flags.map((f) => f.code).join(", ") : "IF"}
+                      {row.rule_flags.length
+                        ? row.rule_flags.map((f) => labelAmlRule(f.code, f.label)).join("; ")
+                        : labelAmlRule("IF")}
                     </td>
                     <td>
                       <Badge tone={STATUS_TONE[row.status] ?? "plain"}>{STATUS_LABEL[row.status] ?? row.status}</Badge>
@@ -193,20 +206,19 @@ function AmlPage() {
             </table>
           )}
         </Card>
-        <Card className="lg:col-span-2" title={current ? `Cảnh báo #${current.id}` : "Chi tiết"}>
+        <Card className="lg:col-span-2" title={current ? `Chi tiết cảnh báo #${current.id}` : "Chi tiết cảnh báo"}>
           {!current ? (
-            <Empty>Chọn một dòng để xem giải thích và ra quyết định.</Empty>
+            <Empty>Chọn một dòng bên trái để xem phân tích chi tiết và ra quyết định.</Empty>
           ) : (
             <div className="space-y-4 text-sm">
               <div className="flex flex-wrap items-center gap-2">
-                <Badge tone={scoreTone(current.risk_score)}>Điểm {current.risk_score.toFixed(1)} / 100</Badge>
+                <Badge tone={scoreTone(current.risk_score)}>Mức rủi ro: {current.risk_score.toFixed(1)} / 100</Badge>
                 <Badge tone={STATUS_TONE[current.status] ?? "plain"}>{STATUS_LABEL[current.status] ?? current.status}</Badge>
-                <span className="text-xs text-[#141413]/50">{current.model_version}</span>
               </div>
               <dl className="grid grid-cols-[8.5rem_1fr] gap-x-3 gap-y-1.5 text-[13px]">
-                <dt className="text-[#141413]/50">Loại</dt>
+                <dt className="text-[#141413]/50">Loại giao dịch</dt>
                 <dd>{KIND_LABEL[current.kind] ?? current.kind}</dd>
-                <dt className="text-[#141413]/50">Ví</dt>
+                <dt className="text-[#141413]/50">Tài khoản</dt>
                 <dd>
                   <Who name={current.wallet_name || shortAddr(current.wallet)} address={current.wallet} />
                 </dd>
@@ -218,33 +230,33 @@ function AmlPage() {
                     "—"
                   )}
                 </dd>
-                <dt className="text-[#141413]/50">Tài sản</dt>
+                <dt className="text-[#141413]/50">Bất động sản</dt>
                 <dd>{current.title ? `${current.title} (${current.symbol})` : (current.symbol ?? "—")}</dd>
-                <dt className="text-[#141413]/50">Số lượng</dt>
+                <dt className="text-[#141413]/50">Số cổ phần</dt>
                 <dd>{tokens(current.amount, current.symbol ?? "")}</dd>
                 <dt className="text-[#141413]/50">Giá trị</dt>
                 <dd>{current.cost ? usdc(current.cost) : "—"}</dd>
                 <dt className="text-[#141413]/50">Thời điểm</dt>
                 <dd>{current.block_timestamp ? dateTime(current.block_timestamp) : "—"}</dd>
-                <dt className="text-[#141413]/50">Giao dịch</dt>
-                <dd className="break-all font-mono text-[11px]">{current.tx_hash}</dd>
               </dl>
 
               <div>
-                <h3 className="mb-1.5 text-[13px] font-semibold">Rule đã kích hoạt</h3>
+                <h3 className="mb-1.5 text-[13px] font-semibold">Dấu hiệu cảnh báo</h3>
                 {current.rule_flags.length === 0 ? (
-                  <p className="text-[13px] text-[#141413]/60">Không có rule đỏ; Isolation Forest đánh dấu điểm bất thường.</p>
+                  <p className="text-[13px] text-[#141413]/60">
+                    Không vi phạm quy tắc cứng; hệ thống chấm điểm tự động phát hiện hành vi giao dịch bất thường.
+                  </p>
                 ) : (
                   <ul className="space-y-1.5">
                     {current.rule_flags.map((f) => (
                       <li key={f.code} className="rounded-md border border-[#EAE5DA] bg-[#F4F1EA] px-2.5 py-1.5">
                         <div className="flex items-center gap-2">
                           <Badge tone={f.severity === "high" ? "bad" : f.severity === "medium" ? "warn" : "plain"}>
-                            {f.severity}
+                            {SEVERITY_LABEL[f.severity] ?? f.severity}
                           </Badge>
-                          <span className="font-medium">{f.label}</span>
+                          <span className="font-medium">{labelAmlRule(f.code, f.label)}</span>
                         </div>
-                        <p className="mt-0.5 text-[12px] text-[#141413]/70">{f.detail}</p>
+                        <p className="mt-0.5 text-[12px] text-[#141413]/70">{friendlyBackendText(f.detail)}</p>
                       </li>
                     ))}
                   </ul>
@@ -252,25 +264,23 @@ function AmlPage() {
               </div>
 
               <div>
-                <h3 className="mb-1.5 text-[13px] font-semibold">Top 5 đặc trưng (z-score)</h3>
+                <h3 className="mb-1.5 text-[13px] font-semibold">Các yếu tố ảnh hưởng chính</h3>
                 {current.contributions.length === 0 ? (
-                  <p className="text-[13px] text-[#141413]/60">Chưa có thống kê train để giải thích.</p>
+                  <p className="text-[13px] text-[#141413]/60">Chưa có dữ liệu phân tích chi tiết cho giao dịch này.</p>
                 ) : (
                   <table className="table text-[12px]">
                     <thead>
                       <tr>
-                        <th>Đặc trưng</th>
+                        <th>Yếu tố</th>
                         <th className="text-right">Giá trị</th>
-                        <th className="text-right">z</th>
+                        <th className="text-right">Mức lệch</th>
                       </tr>
                     </thead>
                     <tbody>
                       {current.contributions.map((c) => (
                         <tr key={c.feature}>
-                          <td>
-                            <FeatureName name={c.feature} />
-                          </td>
-                          <td className="text-right tabular-nums">{c.value.toFixed(3)}</td>
+                          <td>{labelAmlFeature(c.feature)}</td>
+                          <td className="text-right tabular-nums">{c.value.toFixed(2)}</td>
                           <td className="text-right tabular-nums">{c.z.toFixed(2)}</td>
                         </tr>
                       ))}
@@ -279,22 +289,33 @@ function AmlPage() {
                 )}
               </div>
 
-              {current.report_hash && (
-                <div className="text-[12px]">
-                  <div className="text-[#141413]/50">reportHash (keccak256)</div>
-                  <div className="break-all font-mono text-[11px]">{current.report_hash}</div>
-                  {current.anchor_tx_hash && (
-                    <>
-                      <div className="mt-1 text-[#141413]/50">Neo on-chain (RiskAnchor)</div>
-                      <div className="break-all font-mono text-[11px]">{current.anchor_tx_hash}</div>
-                    </>
+              <details className="rounded-xl border border-[#EAE5DA] px-3 py-2 text-[12px] text-[#141413]/65">
+                <summary className="cursor-pointer font-medium text-[#B8844A] hover:text-[#1B2A24]">
+                  Xem thông tin đối chiếu
+                </summary>
+                <dl className="mono mt-2 space-y-1 break-all text-[11px]">
+                  <div>
+                    <dt className="font-sans text-[#141413]/50">Mã giao dịch</dt>
+                    <dd>{current.tx_hash}</dd>
+                  </div>
+                  {current.report_hash && (
+                    <div>
+                      <dt className="font-sans text-[#141413]/50">Mã báo cáo rủi ro</dt>
+                      <dd>{current.report_hash}</dd>
+                    </div>
                   )}
-                </div>
-              )}
+                  {current.anchor_tx_hash && (
+                    <div>
+                      <dt className="font-sans text-[#141413]/50">Mã lưu quyết định</dt>
+                      <dd>{current.anchor_tx_hash}</dd>
+                    </div>
+                  )}
+                </dl>
+              </details>
 
               {current.reviewer && (
                 <p className="text-[12px] text-[#141413]/60">
-                  {current.reviewer} · {isoTime(current.reviewed_at)} {current.note ? `· ${current.note}` : ""}
+                  Người xử lý: {current.reviewer} · {isoTime(current.reviewed_at)} {current.note ? `· ${current.note}` : ""}
                 </p>
               )}
 
@@ -307,7 +328,7 @@ function AmlPage() {
                       value={note}
                       onChange={(e) => setNote(e.target.value)}
                       maxLength={500}
-                      placeholder="Lý do bỏ qua, nâng cấp hoặc đóng băng"
+                      placeholder="Nhập lý do bỏ qua, báo cáo nâng cấp hoặc tạm khóa tài khoản"
                     />
                   </label>
                   <div className="flex flex-wrap gap-2">
@@ -315,7 +336,7 @@ function AmlPage() {
                       className="btn btn-sm"
                       disabled={busy != null}
                       onClick={() =>
-                        void act("dismiss", () => api.amlDismiss(current.id, note), "Đã bỏ qua và neo quyết định trên RiskAnchor")
+                        void act("dismiss", () => api.amlDismiss(current.id, note), "Đã bỏ qua cảnh báo và lưu quyết định")
                       }
                     >
                       {busy === "dismiss" ? "…" : "Bỏ qua"}
@@ -325,10 +346,10 @@ function AmlPage() {
                         className="btn btn-sm"
                         disabled={busy != null}
                         onClick={() =>
-                          void act("escalate", () => api.amlEscalate(current.id, note), "Đã nâng cấp và neo on-chain")
+                          void act("escalate", () => api.amlEscalate(current.id, note), "Đã báo cáo nâng cấp cảnh báo và lưu quyết định")
                         }
                       >
-                        {busy === "escalate" ? "…" : "Nâng cấp"}
+                        {busy === "escalate" ? "…" : "Báo cáo nâng cấp"}
                       </button>
                     )}
                     <button
@@ -338,14 +359,16 @@ function AmlPage() {
                         void act(
                           "freeze",
                           () => api.amlFreeze(current.id, note),
-                          "Đã đóng băng ví (setFrozen) và neo quyết định on-chain",
+                          "Đã tạm khóa tài khoản và lưu quyết định xử lý",
                         )
                       }
                     >
-                      {busy === "freeze" ? "…" : "Đóng băng ví"}
+                      {busy === "freeze" ? "…" : "Tạm khóa tài khoản"}
                     </button>
                   </div>
-                  <p className="text-[11px] text-[#141413]/50">Không tự đóng băng. Mỗi quyết định được neo hash lên RiskAnchor.</p>
+                  <p className="text-[11px] text-[#141413]/50">
+                    Hệ thống không tự động khóa tài khoản. Mọi quyết định của bạn đều được lưu lại minh bạch để đối chiếu.
+                  </p>
                 </div>
               ) : null}
             </div>
