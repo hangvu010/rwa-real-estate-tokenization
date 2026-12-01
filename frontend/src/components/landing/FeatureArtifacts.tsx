@@ -120,7 +120,7 @@ function AssetRegistryShuffler({ isEn }: { isEn: boolean }) {
             {isEn ? "Built-In Compliance" : "Kiểm Soát Tuân Thủ Tự Động"}
           </h3>
         </div>
-        <span className="font-mono text-[10px] uppercase tracking-wider px-2.5 py-1 rounded-full bg-white/80 text-[#1B2A24] border border-[#1B2A24]/10">
+        <span className="shrink-0 whitespace-nowrap font-mono text-[10px] uppercase tracking-wider px-2.5 py-1 rounded-full bg-white/80 text-[#1B2A24] border border-[#1B2A24]/10">
           {isEn ? "Active" : "Tự động"}
         </span>
       </div>
@@ -152,7 +152,7 @@ function AssetRegistryShuffler({ isEn }: { isEn: boolean }) {
                     {card.tag[langKey]}
                   </span>
                 </div>
-                <span className="font-mono text-[9.5px] px-2 py-0.5 rounded-full bg-[#1B2A24]/8 text-[#1B2A24] font-semibold">
+                <span className="shrink-0 whitespace-nowrap font-mono text-[9.5px] px-2 py-0.5 rounded-full bg-[#1B2A24]/8 text-[#1B2A24] font-semibold">
                   {card.status[langKey]}
                 </span>
               </div>
@@ -282,8 +282,8 @@ function TelemetryTypewriter({ isEn }: { isEn: boolean }) {
             {isEn ? "Real-Time Activity Feed" : "Nhật Ký Hoạt Động Trực Tiếp"}
           </h3>
         </div>
-        <span className="inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-400/25">
-          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+        <span className="shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-400/25">
+          <span className="w-1.5 h-1.5 shrink-0 rounded-full bg-emerald-400 animate-pulse" />
           {isEn ? "Live" : "Trực tiếp"}
         </span>
       </div>
@@ -417,7 +417,7 @@ function GovernanceCursorScheduler({ isEn }: { isEn: boolean }) {
             {isEn ? "End-to-End Lifecycle" : "Quy Trình Khép Kín"}
           </h3>
         </div>
-        <span className="font-mono text-[10px] uppercase tracking-wider px-2.5 py-1 rounded-full bg-[#1B2A24] text-[#F4F1EA]">
+        <span className="shrink-0 whitespace-nowrap font-mono text-[10px] uppercase tracking-wider px-2.5 py-1 rounded-full bg-[#1B2A24] text-[#F4F1EA]">
           {isEn ? "Synced" : "Đồng bộ"}
         </span>
       </div>
@@ -438,7 +438,7 @@ function GovernanceCursorScheduler({ isEn }: { isEn: boolean }) {
             return (
               <div
                 key={stage.key}
-                className={`rounded-xl py-2.5 px-1 text-center font-mono text-[9.5px] font-semibold border transition-all duration-300 ${
+                className={`rounded-xl py-2 px-1 flex items-center justify-center text-center font-mono text-[9.5px] leading-tight font-semibold border transition-all duration-300 ${
                   active
                     ? "bg-[#1B2A24] text-[#F4F1EA] border-[#1B2A24] shadow-xs"
                     : "bg-white text-[#141413]/65 border-[#1B2A24]/12"
@@ -461,7 +461,7 @@ function GovernanceCursorScheduler({ isEn }: { isEn: boolean }) {
               : "Chờ bước tiếp theo"}
           </span>
           <span
-            className={`px-3 py-1.5 rounded-full font-mono text-[10px] font-semibold transition-transform duration-200 ${
+            className={`shrink-0 whitespace-nowrap px-3 py-1.5 rounded-full font-mono text-[10px] font-semibold transition-transform duration-200 ${
               phase === "click-save"
                 ? "scale-95 bg-[#B8844A] text-[#F4F1EA]"
                 : "bg-[#1B2A24] text-[#F4F1EA]"

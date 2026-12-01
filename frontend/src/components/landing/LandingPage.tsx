@@ -410,7 +410,7 @@ export function LandingPage() {
                 <div className="space-y-6">
                   <div className="flex items-center justify-between gap-2">
                     <span
-                      className={`font-mono text-[10px] uppercase tracking-[0.18em] px-3 py-1 rounded-full font-semibold ${
+                      className={`shrink-0 whitespace-nowrap font-mono text-[10px] uppercase tracking-[0.18em] px-3 py-1 rounded-full font-semibold ${
                         portal.featured
                           ? "bg-[#B8844A]/20 text-[#D7BC8D] border border-[#B8844A]/35"
                           : "bg-[#F4F1EA] text-[#1B2A24] border border-[#1B2A24]/10"

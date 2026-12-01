@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import gsap from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
-import { ChevronDown, ChevronUp } from "lucide-react";
+import { Mouse } from "lucide-react";
 import { useLanguage } from "@/context/LanguageContext";
 
 gsap.registerPlugin(ScrollTrigger);
@@ -113,11 +113,11 @@ const PROTOCOL_STEPS: ProtocolStep[] = [
 
 const STEP_COUNT = PROTOCOL_STEPS.length;
 const LOCK_MS = 480;
-const SCROLL_DURATION_MS = 380;
+const MIN_VISIBLE_RATIO = 0.75;
 
 function CryptographicSealArtifact({ isEn }: { isEn: boolean }) {
   return (
-    <div className="relative w-full max-w-[260px] xl:max-w-[305px] aspect-square mx-auto flex items-center justify-center">
+    <div className="relative w-full max-w-[260px] xl:max-w-[305px] aspect-square mx-auto flex flex-col items-center justify-center pb-5">
       <svg viewBox="0 0 280 280" className="w-full h-full">
         <g className="protocol-spin-slow origin-center">
           <circle
@@ -165,7 +165,7 @@ function CryptographicSealArtifact({ isEn }: { isEn: boolean }) {
           strokeLinejoin="round"
         />
       </svg>
-      <span className="absolute bottom-1 font-mono text-[10px] uppercase tracking-[0.2em] text-[#1B2A24]/60">
+      <span className="absolute bottom-1 whitespace-nowrap font-mono text-[10px] uppercase tracking-[0.18em] text-[#1B2A24]/60">
         {isEn ? "KYC · 30% CAP · SEPARATED ROLES" : "XÁC MINH · TRẦN 30% · TÁCH QUYỀN"}
       </span>
     </div>
@@ -177,35 +177,37 @@ function ScanningParcelGridArtifact({ isEn }: { isEn: boolean }) {
   const highlighted = new Set([6, 7, 8, 11, 12, 13, 16, 17, 18]);
 
   return (
-    <div className="relative w-full max-w-[260px] xl:max-w-[305px] aspect-square mx-auto rounded-[2rem] bg-[#131F1A] border border-[#F4F1EA]/12 p-5 xl:p-6 overflow-hidden flex flex-col justify-between">
-      <div className="flex items-center justify-between font-mono text-[10px] uppercase tracking-[0.16em] text-[#D7BC8D]/85">
-        <span>{isEn ? "INTEGRITY CHECK" : "ĐỐI CHIẾU TOÀN VẸN"}</span>
-        <span>{isEn ? "LEGAL VAULT" : "KHO PHÁP LÝ"}</span>
+    <div className="relative w-full max-w-[280px] xl:max-w-[315px] aspect-square mx-auto rounded-[2rem] bg-[#131F1A] border border-[#F4F1EA]/12 p-5 xl:p-6 overflow-hidden flex flex-col justify-between gap-2">
+      <div className="flex items-center justify-between gap-2 shrink-0 font-mono text-[9.5px] xl:text-[10px] uppercase tracking-[0.14em] text-[#D7BC8D]/85">
+        <span className="whitespace-nowrap">{isEn ? "INTEGRITY CHECK" : "ĐỐI CHIẾU TOÀN VẸN"}</span>
+        <span className="whitespace-nowrap">{isEn ? "LEGAL VAULT" : "KHO PHÁP LÝ"}</span>
       </div>
 
-      <div className="relative my-auto py-2">
-        <div className="grid grid-cols-5 gap-2">
-          {cells.map((_, idx) => (
-            <div
-              key={idx}
-              className={`aspect-square rounded-lg border transition-colors ${
-                highlighted.has(idx)
-                  ? "bg-[#B8844A]/25 border-[#D7BC8D]/60"
-                  : "bg-[#F4F1EA]/[0.04] border-[#F4F1EA]/10"
-              }`}
-            />
-          ))}
+      <div className="relative flex-1 min-h-0 flex items-center justify-center py-1">
+        <div className="relative h-full max-h-[188px] aspect-square">
+          <div className="grid h-full w-full grid-cols-5 grid-rows-5 gap-1.5 xl:gap-2">
+            {cells.map((_, idx) => (
+              <div
+                key={idx}
+                className={`rounded-md xl:rounded-lg border transition-colors ${
+                  highlighted.has(idx)
+                    ? "bg-[#B8844A]/25 border-[#D7BC8D]/60"
+                    : "bg-[#F4F1EA]/[0.04] border-[#F4F1EA]/10"
+                }`}
+              />
+            ))}
+          </div>
+
+          <div
+            aria-hidden="true"
+            className="protocol-laser-beam pointer-events-none absolute inset-x-0 top-0 h-0.5 bg-gradient-to-r from-transparent via-[#D7BC8D] to-transparent shadow-[0_0_18px_4px_rgba(184,132,74,0.65)]"
+          />
         </div>
-
-        <div
-          aria-hidden="true"
-          className="protocol-laser-beam pointer-events-none absolute inset-x-0 top-2 h-0.5 bg-gradient-to-r from-transparent via-[#D7BC8D] to-transparent shadow-[0_0_18px_4px_rgba(184,132,74,0.65)]"
-        />
       </div>
 
-      <div className="flex items-center justify-between font-mono text-[10px] text-[#F4F1EA]/60">
-        <span>{isEn ? "A4 DEED VERIFIED" : "HỒ SƠ A4 ĐÃ KHỚP"}</span>
-        <span className="text-emerald-300">{isEn ? "AUTHENTIC" : "NGUYÊN VẸN"}</span>
+      <div className="flex items-center justify-between gap-2 shrink-0 font-mono text-[9.5px] xl:text-[10px] text-[#F4F1EA]/65">
+        <span className="whitespace-nowrap">{isEn ? "A4 DEED VERIFIED" : "HỒ SƠ A4 ĐÃ KHỚP"}</span>
+        <span className="whitespace-nowrap text-emerald-300">{isEn ? "AUTHENTIC" : "NGUYÊN VẸN"}</span>
       </div>
     </div>
   );
@@ -213,16 +215,16 @@ function ScanningParcelGridArtifact({ isEn }: { isEn: boolean }) {
 
 function LiquidityWaveformArtifact({ isEn }: { isEn: boolean }) {
   return (
-    <div className="relative w-full max-w-[280px] xl:max-w-[325px] aspect-square mx-auto rounded-[2rem] bg-[#1C1D1B] border border-[#F4F1EA]/10 p-5 xl:p-6 flex flex-col justify-between overflow-hidden">
-      <div className="flex items-center justify-between font-mono text-[10px] uppercase tracking-[0.16em] text-[#B8844A]">
-        <span>{isEn ? "SETTLEMENT & YIELD" : "THANH TOÁN & CỔ TỨC"}</span>
-        <span className="inline-flex items-center gap-1.5 text-emerald-300">
-          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+    <div className="relative w-full max-w-[280px] xl:max-w-[320px] aspect-square mx-auto rounded-[2rem] bg-[#1C1D1B] border border-[#F4F1EA]/10 p-5 xl:p-6 flex flex-col justify-between overflow-hidden">
+      <div className="flex items-center justify-between gap-2 font-mono text-[10px] uppercase tracking-[0.16em] text-[#B8844A]">
+        <span className="whitespace-nowrap">{isEn ? "SETTLEMENT & YIELD" : "THANH TOÁN & CỔ TỨC"}</span>
+        <span className="shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 text-emerald-300">
+          <span className="w-1.5 h-1.5 shrink-0 rounded-full bg-emerald-400 animate-pulse" />
           {isEn ? "USDC" : "USD"}
         </span>
       </div>
 
-      <svg viewBox="0 0 320 140" className="w-full h-32 xl:h-36 overflow-visible">
+      <svg viewBox="0 0 320 140" className="w-full h-28 xl:h-34 overflow-visible">
         <defs>
           <linearGradient id="waveGrad" x1="0%" y1="0%" x2="100%" y2="0%">
             <stop offset="0%" stopColor="#B8844A" stopOpacity="0.25" />
@@ -341,36 +343,39 @@ function StepCardBody({
 
 export function ProtocolStack() {
   const sectionRef = useRef<HTMLElement>(null);
-  const mobileCardRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const panelRef = useRef<HTMLDivElement>(null);
   const { lang } = useLanguage();
   const isEn = lang === "en";
   const langKey = isEn ? "en" : "vi";
 
-  const [isPinnedMode, setIsPinnedMode] = useState(false);
+  const [isInteractiveMode, setIsInteractiveMode] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(false);
   const [activeIdx, setActiveIdx] = useState(0);
+  const [isHovered, setIsHovered] = useState(false);
 
   const activeIdxRef = useRef(0);
+  const isHoveredRef = useRef(false);
   const lockUntilRef = useRef(0);
-  const animRafRef = useRef<number | null>(null);
-  const isAnimatingScrollRef = useRef(false);
   const lastWheelTimeRef = useRef(0);
   const lastWheelDeltaRef = useRef(0);
   const lastWheelDirRef = useRef(0);
   const inertiaLockDirRef = useRef(0);
 
-  // Sync ref whenever state changes
   useEffect(() => {
     activeIdxRef.current = activeIdx;
   }, [activeIdx]);
 
-  // Detect desktop viewport (>= 1024px wide and >= 680px tall) and reduced-motion preference
+  useEffect(() => {
+    isHoveredRef.current = isHovered;
+  }, [isHovered]);
+
+  // Desktop (>= 1024px) gets cursor-in-panel interactive deck; smaller screens stack vertically
   useEffect(() => {
     const motionMq = window.matchMedia("(prefers-reduced-motion: reduce)");
     const updateMode = () => {
       const reduced = motionMq.matches;
       setReducedMotion(reduced);
-      setIsPinnedMode(!reduced && window.innerWidth >= 1024 && window.innerHeight >= 680);
+      setIsInteractiveMode(!reduced && window.innerWidth >= 1024);
     };
     updateMode();
     window.addEventListener("resize", updateMode);
@@ -381,15 +386,15 @@ export function ProtocolStack() {
     };
   }, []);
 
-  // Keep downstream ScrollTriggers (e.g. Role Portals reveal in LandingPage) aligned when section height changes
+  // Keep downstream ScrollTriggers (e.g. Role Portals reveal in LandingPage) aligned when layout height switches
   useEffect(() => {
     const raf = requestAnimationFrame(() => {
       ScrollTrigger.refresh();
     });
     return () => cancelAnimationFrame(raf);
-  }, [isPinnedMode]);
+  }, [isInteractiveMode]);
 
-  // Ambient SVG animations inside the 3 artifacts (re-run safely when mode switches)
+  // Ambient SVG animations inside the 3 artifacts
   useEffect(() => {
     const el = sectionRef.current;
     if (!el || reducedMotion) return;
@@ -410,7 +415,7 @@ export function ProtocolStack() {
         transformOrigin: "50% 50%",
       });
       gsap.to(".protocol-laser-beam", {
-        y: 155,
+        top: "calc(100% - 2px)",
         duration: 2.6,
         repeat: -1,
         yoyo: true,
@@ -426,98 +431,43 @@ export function ProtocolStack() {
     }, el);
 
     return () => ctx.revert();
-  }, [isPinnedMode, reducedMotion]);
+  }, [isInteractiveMode, reducedMotion]);
 
-  const getTrackMetrics = useCallback(() => {
-    const el = sectionRef.current;
-    if (!el) return null;
-    const rect = el.getBoundingClientRect();
-    const top = rect.top + window.scrollY;
-    const span = Math.max(el.offsetHeight - window.innerHeight, 1);
-    return { rect, top, span };
-  }, []);
-
-  const animateScrollTo = useCallback((targetY: number) => {
-    if (animRafRef.current !== null) {
-      cancelAnimationFrame(animRafRef.current);
-      animRafRef.current = null;
-    }
-    const startY = window.scrollY;
-    const diff = targetY - startY;
-    if (Math.abs(diff) < 2) {
-      window.scrollTo(0, targetY);
-      isAnimatingScrollRef.current = false;
-      return;
-    }
-    isAnimatingScrollRef.current = true;
-    const startTime = performance.now();
-
-    const tick = (now: number) => {
-      const elapsed = now - startTime;
-      const t = Math.min(1, elapsed / SCROLL_DURATION_MS);
-      // Cubic ease-out for crisp architectural feel
-      const eased = 1 - Math.pow(1 - t, 3);
-      window.scrollTo(0, Math.round(startY + diff * eased));
-      if (t < 1) {
-        animRafRef.current = requestAnimationFrame(tick);
-      } else {
-        animRafRef.current = null;
-        isAnimatingScrollRef.current = false;
-      }
-    };
-    animRafRef.current = requestAnimationFrame(tick);
-  }, []);
-
-  const goToStep = useCallback(
-    (nextIndex: number, fromWheelDir = 0) => {
-      const clamped = Math.max(0, Math.min(STEP_COUNT - 1, nextIndex));
-      activeIdxRef.current = clamped;
-      setActiveIdx(clamped);
-
-      if (!isPinnedMode) {
-        const card = mobileCardRefs.current[clamped];
-        if (card) {
-          card.scrollIntoView({ behavior: reducedMotion ? "auto" : "smooth", block: "start" });
-        }
-        return;
-      }
-
-      const m = getTrackMetrics();
-      if (!m) return;
-      const progress = clamped / (STEP_COUNT - 1);
-      const targetY = Math.round(m.top + progress * m.span);
+  const goToStep = useCallback((nextIndex: number, fromWheelDir = 0) => {
+    const clamped = Math.max(0, Math.min(STEP_COUNT - 1, nextIndex));
+    activeIdxRef.current = clamped;
+    setActiveIdx(clamped);
+    if (fromWheelDir !== 0) {
       lockUntilRef.current = performance.now() + LOCK_MS;
       inertiaLockDirRef.current = fromWheelDir;
-      animateScrollTo(targetY);
-    },
-    [animateScrollTo, getTrackMetrics, isPinnedMode, reducedMotion]
-  );
+    }
+  }, []);
 
-  // Desktop pinned scroll-step controller + scrollbar sync + keyboard navigation
+  // Wheel stepping ONLY when pointer is inside the card panel AND panel is mostly visible (>= 75%)
   useEffect(() => {
-    if (!isPinnedMode) return;
+    if (!isInteractiveMode) return;
+    const panel = panelRef.current;
+    if (!panel) return;
 
-    const onScroll = () => {
-      if (isAnimatingScrollRef.current) return;
-      const m = getTrackMetrics();
-      if (!m) return;
-      const raw = (window.scrollY - m.top) / m.span;
-      const clamped = Math.max(0, Math.min(1, raw));
-      const nearest = Math.round(clamped * (STEP_COUNT - 1));
-      if (nearest !== activeIdxRef.current) {
-        activeIdxRef.current = nearest;
-        setActiveIdx(nearest);
-      }
+    const isPanelMostlyVisible = () => {
+      const rect = panel.getBoundingClientRect();
+      const visibleTop = Math.max(rect.top, 0);
+      const visibleBottom = Math.min(rect.bottom, window.innerHeight);
+      const visibleHeight = Math.max(0, visibleBottom - visibleTop);
+      const denom = Math.min(rect.height, window.innerHeight);
+      return denom > 0 && visibleHeight / denom >= MIN_VISIBLE_RATIO;
     };
 
     const onWheel = (e: WheelEvent) => {
       const absDelta = Math.abs(e.deltaY);
       if (absDelta < 4) return;
-      // Ignore horizontal trackpad gestures
       if (Math.abs(e.deltaX) > absDelta * 1.2) return;
 
-      const m = getTrackMetrics();
-      if (!m) return;
+      // Do not intercept while card is still half off-screen under a stationary cursor
+      if (!isPanelMostlyVisible()) {
+        inertiaLockDirRef.current = 0;
+        return;
+      }
 
       const dir = e.deltaY > 0 ? 1 : -1;
       const now = performance.now();
@@ -528,21 +478,6 @@ export function ProtocolStack() {
       lastWheelDeltaRef.current = absDelta;
       lastWheelDirRef.current = dir;
 
-      const { rect } = m;
-      // Is the sticky viewport currently pinned (section top <= 2px and section bottom >= vh - 2px)?
-      const isPinned = rect.top <= 4 && rect.bottom >= window.innerHeight - 4;
-
-      // Also catch clean entry from just above or just below so a single flick lands squarely on Step 01 / Step 03
-      const enteringFromTop = dir > 0 && rect.top > 4 && rect.top <= 140;
-      const enteringFromBottom =
-        dir < 0 && rect.bottom < window.innerHeight - 4 && rect.bottom >= window.innerHeight - 140;
-
-      if (!isPinned && !enteringFromTop && !enteringFromBottom) {
-        inertiaLockDirRef.current = 0;
-        return;
-      }
-
-      // Guard against trackpad momentum tail after a recent step transition
       const inCooldown = now < lockUntilRef.current;
       const isMomentumTail =
         inertiaLockDirRef.current === dir &&
@@ -550,30 +485,14 @@ export function ProtocolStack() {
         gap < 95 &&
         absDelta <= Math.max(prevDelta * 1.15, 22);
 
+      // Absorb stray trackpad momentum right after arriving at a step so we never skip slides or fling the page
       if (inCooldown || isMomentumTail) {
-        // Consume stray inertia events inside the pinned section so we never overshoot or leave accidentally
-        if (isPinned || enteringFromTop || enteringFromBottom) {
-          e.preventDefault();
-        }
+        e.preventDefault();
         return;
       }
 
-      // Fresh gesture detected — clear previous inertia guard
       inertiaLockDirRef.current = 0;
 
-      if (enteringFromTop) {
-        e.preventDefault();
-        goToStep(0, dir);
-        return;
-      }
-
-      if (enteringFromBottom) {
-        e.preventDefault();
-        goToStep(STEP_COUNT - 1, dir);
-        return;
-      }
-
-      // Inside pinned section: step 1 slide at a time; release cleanly at ends
       const cur = activeIdxRef.current;
       if (dir > 0 && cur < STEP_COUNT - 1) {
         e.preventDefault();
@@ -582,7 +501,7 @@ export function ProtocolStack() {
         e.preventDefault();
         goToStep(cur - 1, dir);
       }
-      // At cur === 0 & dir < 0, or cur === STEP_COUNT - 1 & dir > 0: do NOT preventDefault -> exits section smoothly!
+      // At Step 01 scrolling up, or Step 03 scrolling down: do NOT preventDefault -> scrolls page normally!
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
@@ -590,89 +509,28 @@ export function ProtocolStack() {
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) {
         return;
       }
-      const m = getTrackMetrics();
-      if (!m) return;
-      const isPinned = m.rect.top <= 12 && m.rect.bottom >= window.innerHeight - 12;
-      if (!isPinned) return;
+      const isFocused = document.activeElement === panel || panel.contains(document.activeElement);
+      if (!isHoveredRef.current && !isFocused) return;
+      if (!isPanelMostlyVisible()) return;
 
       const cur = activeIdxRef.current;
-      if ((e.key === "ArrowDown" || e.key === "ArrowRight" || e.key === "PageDown") && cur < STEP_COUNT - 1) {
+      if ((e.key === "ArrowDown" || e.key === "ArrowRight") && cur < STEP_COUNT - 1) {
         e.preventDefault();
         goToStep(cur + 1);
-      } else if ((e.key === "ArrowUp" || e.key === "ArrowLeft" || e.key === "PageUp") && cur > 0) {
+      } else if ((e.key === "ArrowUp" || e.key === "ArrowLeft") && cur > 0) {
         e.preventDefault();
         goToStep(cur - 1);
       }
     };
 
-    onScroll();
-    window.addEventListener("scroll", onScroll, { passive: true });
-    window.addEventListener("wheel", onWheel, { passive: false });
+    panel.addEventListener("wheel", onWheel, { passive: false });
     window.addEventListener("keydown", onKeyDown);
 
     return () => {
-      window.removeEventListener("scroll", onScroll);
-      window.removeEventListener("wheel", onWheel);
+      panel.removeEventListener("wheel", onWheel);
       window.removeEventListener("keydown", onKeyDown);
-      if (animRafRef.current !== null) {
-        cancelAnimationFrame(animRafRef.current);
-        animRafRef.current = null;
-      }
-      isAnimatingScrollRef.current = false;
     };
-  }, [getTrackMetrics, goToStep, isPinnedMode]);
-
-  const headerControls = (
-    <div className="flex items-center gap-2.5 shrink-0">
-      <div
-        role="tablist"
-        aria-label={isEn ? "Process steps" : "Các bước quy trình"}
-        className="inline-flex items-center gap-1 rounded-full bg-[#EAE5DA]/85 border border-[#1B2A24]/12 p-1"
-      >
-        {PROTOCOL_STEPS.map((step, idx) => {
-          const isActive = idx === activeIdx;
-          return (
-            <button
-              key={step.number}
-              type="button"
-              role="tab"
-              aria-selected={isActive}
-              aria-current={isActive ? "step" : undefined}
-              onClick={() => goToStep(idx)}
-              className={`px-3 py-1.5 rounded-full font-mono text-xs font-semibold transition-colors duration-150 cursor-pointer ${
-                isActive
-                  ? "bg-[#1B2A24] text-[#F4F1EA] shadow-xs"
-                  : "bg-transparent text-[#141413]/65 hover:text-[#141413] hover:bg-[#F4F1EA]/70"
-              }`}
-            >
-              {step.number}
-            </button>
-          );
-        })}
-      </div>
-
-      <div className="inline-flex items-center gap-1.5">
-        <button
-          type="button"
-          onClick={() => goToStep(activeIdx - 1)}
-          disabled={activeIdx === 0}
-          aria-label={isEn ? "Previous step" : "Bước trước"}
-          className="w-9 h-9 rounded-full border border-[#1B2A24]/15 bg-[#FAF8F4] text-[#141413] inline-flex items-center justify-center transition-colors hover:border-[#B8844A] hover:bg-white disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
-        >
-          <ChevronUp className="w-4 h-4" strokeWidth={2} />
-        </button>
-        <button
-          type="button"
-          onClick={() => goToStep(activeIdx + 1)}
-          disabled={activeIdx === STEP_COUNT - 1}
-          aria-label={isEn ? "Next step" : "Bước tiếp theo"}
-          className="w-9 h-9 rounded-full border border-[#1B2A24]/15 bg-[#FAF8F4] text-[#141413] inline-flex items-center justify-center transition-colors hover:border-[#B8844A] hover:bg-white disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
-        >
-          <ChevronDown className="w-4 h-4" strokeWidth={2} />
-        </button>
-      </div>
-    </div>
-  );
+  }, [goToStep, isInteractiveMode]);
 
   const sectionHeader = (
     <div className="flex flex-col md:flex-row md:items-end justify-between gap-5 px-1">
@@ -687,24 +545,53 @@ export function ProtocolStack() {
           </span>
         </h2>
       </div>
-      {headerControls}
+
+      {isInteractiveMode && (
+        <div
+          className={`shrink-0 inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 font-mono text-[11px] transition-colors duration-200 ${
+            isHovered
+              ? "border-[#B8844A]/50 bg-[#FAF8F4] text-[#1B2A24]"
+              : "border-[#1B2A24]/12 bg-[#EAE5DA]/60 text-[#141413]/60"
+          }`}
+        >
+          <Mouse
+            className={`w-3.5 h-3.5 shrink-0 transition-colors duration-200 ${
+              isHovered ? "text-[#B8844A]" : "text-[#141413]/45"
+            }`}
+            strokeWidth={1.8}
+          />
+          <span className="whitespace-nowrap">
+            {isEn ? "Scroll inside card" : "Cuộn trong khung"}
+          </span>
+        </div>
+      )}
     </div>
   );
 
-  // Desktop pinned slide-per-scroll layout
-  if (isPinnedMode) {
+  // Desktop interactive cursor-in-panel slide deck with 3 vertical dots
+  if (isInteractiveMode) {
     return (
       <section
         id="protocol"
         ref={sectionRef}
         data-no-i18n="true"
-        className="relative"
-        style={{ height: `${STEP_COUNT * 100}dvh` }}
+        className="relative scroll-mt-24 py-20 sm:py-24 px-4 sm:px-8 max-w-6xl mx-auto"
       >
-        <div className="sticky top-0 h-[100dvh] flex flex-col max-w-6xl mx-auto px-4 sm:px-8 pt-24 pb-7">
-          <div className="mb-5 shrink-0">{sectionHeader}</div>
+        <div className="mb-8">{sectionHeader}</div>
 
-          <div className="relative flex-1 min-h-0 w-full max-h-[560px] my-auto rounded-[2.5rem] sm:rounded-[3rem] shadow-[0_28px_70px_-24px_rgba(20,20,19,0.28)] overflow-hidden">
+        <div className="relative flex items-center gap-4 xl:gap-5">
+          <div
+            ref={panelRef}
+            tabIndex={0}
+            aria-label={isEn ? "Three-step investment deck" : "Trình chiếu quy trình 3 bước"}
+            onMouseEnter={() => setIsHovered(true)}
+            onMouseLeave={() => setIsHovered(false)}
+            className={`relative flex-1 min-w-0 h-[500px] xl:h-[540px] rounded-[2.5rem] sm:rounded-[3rem] overflow-hidden outline-none transition-all duration-300 focus-visible:ring-2 focus-visible:ring-[#B8844A] ${
+              isHovered
+                ? "ring-2 ring-[#B8844A]/45 shadow-[0_32px_78px_-22px_rgba(27,42,36,0.34)]"
+                : "ring-1 ring-[#1B2A24]/12 shadow-[0_28px_70px_-24px_rgba(20,20,19,0.28)]"
+            }`}
+          >
             {PROTOCOL_STEPS.map((step, idx) => {
               const isActive = idx === activeIdx;
               const isPast = idx < activeIdx;
@@ -733,29 +620,57 @@ export function ProtocolStack() {
               );
             })}
           </div>
+
+          <div
+            role="tablist"
+            aria-orientation="vertical"
+            aria-label={isEn ? "Process steps" : "Các bước quy trình"}
+            className="flex flex-col items-center justify-center gap-2 shrink-0 py-2"
+          >
+            {PROTOCOL_STEPS.map((step, idx) => {
+              const isActive = idx === activeIdx;
+              return (
+                <button
+                  key={step.number}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  aria-current={isActive ? "step" : undefined}
+                  aria-label={isEn ? `Step ${step.number}` : `Bước ${step.number}`}
+                  onClick={() => goToStep(idx)}
+                  className="group p-1.5 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#B8844A] rounded-full"
+                >
+                  <span
+                    className={`block rounded-full transition-all duration-300 ${
+                      isActive
+                        ? "w-2 h-7 bg-[#B8844A] shadow-[0_0_10px_rgba(184,132,74,0.45)]"
+                        : "w-2 h-2 bg-[#1B2A24]/25 group-hover:bg-[#1B2A24]/60"
+                    }`}
+                  />
+                </button>
+              );
+            })}
+          </div>
         </div>
       </section>
     );
   }
 
-  // Mobile / short-screen / reduced-motion fallback: crisp vertical stack with zero blur
+  // Mobile / reduced-motion fallback: crisp vertical stack with zero blur
   return (
     <section
       id="protocol"
       ref={sectionRef}
       data-no-i18n="true"
-      className="relative py-20 sm:py-28 px-4 sm:px-8 max-w-6xl mx-auto"
+      className="relative scroll-mt-24 py-20 sm:py-28 px-4 sm:px-8 max-w-6xl mx-auto"
     >
       <div className="mb-10">{sectionHeader}</div>
 
       <div className="space-y-6">
-        {PROTOCOL_STEPS.map((step, idx) => (
+        {PROTOCOL_STEPS.map((step) => (
           <div
             key={step.number}
-            ref={(node) => {
-              mobileCardRefs.current[idx] = node;
-            }}
-            className={`scroll-mt-24 rounded-[2.25rem] sm:rounded-[2.75rem] border border-[#1B2A24]/15 ${step.bg} ${step.text} p-6 sm:p-10 shadow-[0_22px_55px_-22px_rgba(20,20,19,0.24)] flex flex-col justify-between gap-8`}
+            className={`rounded-[2.25rem] sm:rounded-[2.75rem] border border-[#1B2A24]/15 ${step.bg} ${step.text} p-6 sm:p-10 shadow-[0_22px_55px_-22px_rgba(20,20,19,0.24)] flex flex-col justify-between gap-8`}
           >
             <StepCardBody step={step} isEn={isEn} langKey={langKey} />
           </div>
