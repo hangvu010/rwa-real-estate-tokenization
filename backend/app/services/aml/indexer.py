@@ -129,6 +129,28 @@ def _add(
 
 
 
+
+def dividend_distributor_addresses(db: Session) -> list[str]:
+    """Current DividendDistributor plus any older one that still has distributions in the DB
+    (a redeploy must not stop claims on the old contract from being marked)."""
+    from app.models.db import DividendDistribution
+
+    out: list[str] = []
+    current = load_deployments().get("DividendDistributor")
+    if current:
+        out.append(Web3.to_checksum_address(current))
+    rows = (
+        db.query(DividendDistribution.distributor_address)
+        .filter(DividendDistribution.mode == "merkle", DividendDistribution.distributor_address.isnot(None))
+        .distinct()
+        .all()
+    )
+    for (addr,) in rows:
+        a = Web3.to_checksum_address(addr)
+        if a not in out:
+            out.append(a)
+    return out
+
 def _event_specs(db: Session):
     """(cursor_key, address, event_obj, event_name, parse) for every watched contract."""
     deps = load_deployments()
@@ -225,8 +247,8 @@ def _event_specs(db: Session):
             "InvestorNationality",
             lambda ev: dict(to_addr=ev["args"]["account"], payload={"foreign": bool(ev["args"]["foreign"])}),
         ))
-    if deps.get("DividendDistributor"):
-        dd = contract("DividendDistributor")
+    for dd_addr in dividend_distributor_addresses(db):
+        dd = contract("DividendDistributor", dd_addr)
         # Merkle dividends: claims are marked in dividend_payouts from these rows
         # (app/api/dividends.py apply_dividend_events). Not AML trades: events_to_trades ignores them.
         specs.append((

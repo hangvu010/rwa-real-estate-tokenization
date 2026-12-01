@@ -232,7 +232,11 @@ def distribute(
 # ------------------------------------------------------------------ Merkle (pull) dividends
 
 
-def _distributor():
+def _distributor(d: DividendDistribution | None = None):
+    """The contract a distribution lives on (its stored address: a redeploy must not strand it),
+    or the currently deployed DividendDistributor for new distributions."""
+    if d is not None and d.distributor_address:
+        return contract("DividendDistributor", d.distributor_address)
     if not load_deployments().get("DividendDistributor"):
         raise HTTPException(
             status_code=503,
@@ -445,7 +449,7 @@ def claim(dist_id: int, user: User = Depends(require_role("investor")), db: Sess
     d, p = _my_merkle_payout(dist_id, user, db)
     if p.status == "claimed":
         raise HTTPException(status_code=400, detail=revert_detail("AlreadyClaimed(uint256,address)"))
-    dd = _distributor()
+    dd = _distributor(d)
     account = Web3.to_checksum_address(p.investor_address)
     if bool(dd.functions.isClaimed(int(d.onchain_id), account).call()):
         sync_dividends(db)
@@ -508,7 +512,7 @@ def reclaim(dist_id: int, issuer: User = Depends(require_role("issuer")), db: Se
         raise HTTPException(status_code=404, detail="Không tìm thấy đợt chia cổ tức Merkle của bạn")
     if d.status == "reclaimed":
         raise HTTPException(status_code=400, detail=revert_detail("AlreadyReclaimed(uint256)"))
-    dd = _distributor()
+    dd = _distributor(d)
     w3 = get_web3()
     if d.deadline is not None and int(w3.eth.get_block("latest")["timestamp"]) <= int(d.deadline):
         raise HTTPException(status_code=400, detail=revert_detail("ClaimStillOpen(uint256,uint64)"))

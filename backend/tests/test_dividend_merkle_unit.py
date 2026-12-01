@@ -294,6 +294,18 @@ class BookkeepingTest(unittest.TestCase):
         body = self.client.get("/dividends/mine").json()
         self.assertEqual((body["total_received"], body["total_claimable"]), ("750", "0"))
 
+    def test_redeployed_distributor_keeps_old_distributions(self):
+        """After a DividendDistributor redeploy, old rows still point at (and index) their own contract."""
+        from app.services.aml import indexer
+
+        new_dd = "0x" + "44" * 20
+        with mock.patch.object(indexer, "load_deployments", return_value={"DividendDistributor": new_dd}):
+            addrs = indexer.dividend_distributor_addresses(self.db)
+        self.assertEqual([a.lower() for a in addrs], [new_dd, self.dd])
+        with mock.patch.object(dividends_api, "contract", side_effect=lambda name, address=None: (name, address)):
+            d = self.db.get(DividendDistribution, self.dist_id)
+            self.assertEqual(dividends_api._distributor(d), ("DividendDistributor", self.dd))
+
     def test_reclaim_event_and_deadline_status(self):
         refresh_status(self.db, 2_000_000_001)
         self.assertEqual(self.db.get(DividendDistribution, self.dist_id).status, "closed")

@@ -15,12 +15,12 @@ Số dòng trong tài liệu ứng với nhánh `feat/dividend-merkle`. Nếu co
 | Cây Merkle (Python) | `backend/app/services/merkle.py` | `leaf_hash` 25; `hash_pair` 30; `build_tree` 70; `verify` 90; `allocate` 98 |
 | Snapshot số dư | `backend/app/services/holders.py` | `replay_transfers` 34; `balances_from_events` 64; `snapshot_balances` 77 |
 | Lập kế hoạch + ghi nhận claim | `backend/app/services/dividends_merkle.py` | `merkle_plan` 33; `apply_dividend_events` 118; `sync_dividends` 181 |
-| API | `backend/app/api/dividends.py` | `/merkle/preview` 270; `POST /merkle` 282; `/{id}/proof` 436; `/{id}/claim` 443; `/{id}/reclaim` 504; `/sync` 536; `/{id}/tree` 678 |
-| Indexer | `backend/app/services/aml/indexer.py` dòng 228–268 (3 sự kiện `Dividend*` vào bảng `chain_events`) | |
+| API | `backend/app/api/dividends.py` | `/merkle/preview` 274; `POST /merkle` 286; `/{id}/proof` 440; `/{id}/claim` 447; `/{id}/reclaim` 508; `/sync` 540; `/{id}/tree` 682 |
+| Indexer | `backend/app/services/aml/indexer.py` dòng 250–292 (3 sự kiện `Dividend*` vào bảng `chain_events`) | |
 | CSDL | `backend/alembic/versions/0007_dividend_merkle.py` (thêm cột vào `dividend_distributions` và `dividend_payouts`) | |
 | Giao diện | `frontend/src/app/dashboard/dividends/page.tsx` (issuer chọn "Merkle", nút "Nhận cổ tức" dòng 476–484, nút "Thu hồi phần dư" dòng 93–98) | |
 | Demo | `scripts/dividend-merkle-demo.sh` | |
-| Test Python | `backend/tests/test_dividend_merkle_unit.py` (20 test), `backend/tests/test_dividend_merkle_live.py` (2 test, cần lab) | |
+| Test Python | `backend/tests/test_dividend_merkle_unit.py` (21 test), `backend/tests/test_dividend_merkle_live.py` (2 test, cần lab) | |
 
 Cách chia cũ vẫn giữ lại để so sánh: `POST /dividends/distribute`, hàm `distribute` trong `backend/app/api/dividends.py` dòng 141–229. Các đợt chia cũ trong CSDL có `mode = 'push'`.
 
@@ -166,9 +166,9 @@ Sau hạn    ---- POST /dividends/{id}/reclaim ----> reclaim(id) ---------------
 ```
 
 Một số chi tiết:
-- **Hạn nhận**: tính theo **giờ của chain** (timestamp khối mới nhất, vì Anvil có thể đã được tua giờ), cộng thêm 5 phút đệm (`DEADLINE_PAD`, `dividends.py` dòng 46 và 311). Lý do: giao dịch vào khối sau, mà hợp đồng yêu cầu hạn tối thiểu 1 giờ (`MIN_CLAIM_PERIOD`, dòng 33).
-- **Snapshot là khối mới nhất** thì phải chờ chain có khối mới trước khi gửi giao dịch (`_wait_past_block`, `dividends.py` dòng 244–256). Besu tự ra khối mỗi khoảng 2 giây; Anvil chỉ ra khối khi có giao dịch, nên backend gọi `evm_mine`.
-- **Ghi nhận claim không phụ thuộc người gửi**: indexer có 3 spec `DividendCreated`, `DividendClaimed`, `DividendReclaimed` (`indexer.py` dòng 228–268). `sync_dividends` chỉ chạy các cursor có tiền tố `Dividend`, bắt đầu từ khối của đợt chia đầu tiên, nên không phải quét lại toàn bộ AML. Các sự kiện này không phải giao dịch token, nên `events_to_trades` của AML bỏ qua chúng.
+- **Hạn nhận**: tính theo **giờ của chain** (timestamp khối mới nhất, vì Anvil có thể đã được tua giờ), cộng thêm 5 phút đệm (`DEADLINE_PAD`, `dividends.py` dòng 46 và 315). Lý do: giao dịch vào khối sau, mà hợp đồng yêu cầu hạn tối thiểu 1 giờ (`MIN_CLAIM_PERIOD`, dòng 33).
+- **Snapshot là khối mới nhất** thì phải chờ chain có khối mới trước khi gửi giao dịch (`_wait_past_block`, `dividends.py` dòng 248–261). Besu tự ra khối mỗi khoảng 2 giây; Anvil chỉ ra khối khi có giao dịch, nên backend gọi `evm_mine`.
+- **Ghi nhận claim không phụ thuộc người gửi**: indexer có 3 spec `DividendCreated`, `DividendClaimed`, `DividendReclaimed` (`indexer.py` dòng 250–292, cho hợp đồng hiện tại và mọi hợp đồng cũ còn đợt chia trong CSDL: `dividend_distributor_addresses` dòng 133). `sync_dividends` chỉ chạy các cursor có tiền tố `Dividend`, bắt đầu từ khối của đợt chia đầu tiên, nên không phải quét lại toàn bộ AML. Các sự kiện này không phải giao dịch token, nên `events_to_trades` của AML bỏ qua chúng.
 - **Phân quyền**: chỉ ví giữ `ISSUER_ROLE` trên **chính AssetToken đó** mới tạo được đợt chia (dòng 98, cùng cách kiểm như DocumentRegistry). Admin không thể là issuer vì `SeparatedAccessControl` cấm gộp hai vai trò (test `test_adminCannotCreate`). Hợp đồng không có admin, nên không ai đổi được root hay rút tiền của một đợt đã tạo.
 - **Thu hồi**: ví đã nạp tiền, hoặc một ví đang giữ `ISSUER_ROLE`, được gọi `reclaim`, nhưng tiền **luôn về ví đã nạp** (test `test_reclaimByNewIssuerPaysFunder`).
 
@@ -204,20 +204,20 @@ cast receipt <tx_hash> gasUsed --rpc-url http://127.0.0.1:8545     # gas thật 
 
 ## 7. Demo trực tiếp bằng cast và curl
 
-Điều kiện: lab đang chạy (`make demo-up`), máy có `jq` (`sudo apt install jq`), tài sản `ASSET_ID` có nhà đầu tư đang giữ token. Ví dụ issuer mint rồi chuyển cho investorA 300 và investorB 100 trên giao diện.
+Điều kiện: lab đang chạy (`make demo-up` hoặc `CHAIN=besu make demo-up`), máy có `jq` (`sudo apt install jq`), tài sản `ASSET_ID` có nhà đầu tư đang giữ token. Ví dụ issuer mint rồi chuyển cho investorA 300 và investorB 100 trên giao diện.
 
 ```bash
 bash scripts/dividend-merkle-demo.sh                      # tài sản 1, chia 1000 mUSDC
 ASSET_ID=2 TOTAL=250 bash scripts/dividend-merkle-demo.sh
 WARP=1 bash scripts/dividend-merkle-demo.sh               # Anvil: tua 31 ngày rồi issuer thu hồi
-# Besu: RPC=http://127.0.0.1:8546 DEPLOY_JSON=deployments/besu.json bash scripts/dividend-merkle-demo.sh
+CLAIM_SECONDS=3600 bash scripts/dividend-merkle-demo.sh   # Besu: hạn 1 giờ, sau ~65 phút gọi reclaim
 ```
 
-Script chạy lần lượt 9 bước. Có thể gõ tay từng lệnh để giải thích cho thầy:
+Script tự hỏi API (`GET /config`) xem lab đang chạy Anvil hay Besu, lấy RPC và địa chỉ hợp đồng từ đó, nên không cần đặt `RPC` hay `DEPLOY_JSON`. Script chạy lần lượt 9 bước. Có thể gõ tay từng lệnh để giải thích cho thầy:
 
 ```bash
-API=http://127.0.0.1:8000; RPC=http://127.0.0.1:8545
-DD=$(jq -r .DividendDistributor deployments/local.json); USDC=$(jq -r .MockUSDC deployments/local.json)
+API=http://127.0.0.1:8000; RPC=$(curl -s $API/config | jq -r .rpc_url)     # Anvil 8545 / Besu 8546
+DD=$(curl -s $API/config | jq -r .contracts.DividendDistributor); USDC=$(curl -s $API/config | jq -r .contracts.MockUSDC)
 ISS=$(curl -s -X POST $API/auth/login -H 'content-type: application/json' -d '{"username":"issuer","password":"lab"}' | jq -r .access_token)
 INV_B=$(curl -s -X POST $API/auth/login -H 'content-type: application/json' -d '{"username":"investorB","password":"lab"}' | jq -r .access_token)
 
@@ -252,12 +252,32 @@ cast sig "AlreadyClaimed(uint256,address)"
 curl -s -X POST $API/dividends/sync -H "authorization: Bearer $ISS" | jq .
 curl -s $API/dividends/9 -H "authorization: Bearer $ISS" | jq '{status, claimed_amount, payouts: [.payouts[]|{display_name, status}]}'
 
-# 9. (Anvil) quá hạn rồi thu hồi
+# 9. (Anvil) quá hạn rồi thu hồi. Besu không tua giờ được: tạo đợt với "claim_seconds":3600, đợi qua deadline rồi gọi reclaim
 cast rpc evm_increaseTime 2678400 --rpc-url $RPC && cast rpc evm_mine --rpc-url $RPC
 curl -s -X POST $API/dividends/9/reclaim -H "authorization: Bearer $ISS" | jq '{status, reclaimed_amount}'
 ```
 
 Kết quả khi chạy thật trên Anvil (rút gọn): bước 3 in `1000000000` và đúng root; bước 5 in `true` rồi `false`; bước 6 claim tốn 108.545 gas, B nhận 500000000; bước 7 lỗi `custom error 0xa9214540`; bước 8 B chuyển sang `claimed`, A vẫn `claimable`; bước 9 `reclaimed_amount` = 500000000 (phần của A chưa nhận).
+
+Trên Besu QBFT (chainId 2026, khối 2 giây) kết quả y hệt: `createDistribution` 171.274 gas (đợt thứ 3 trên hợp đồng, allowance đã có), claim 108.545 gas. Khác biệt duy nhất là thời gian:
+- Block timestamp là giờ thật, không tua được, nên muốn demo thu hồi phải tạo đợt với hạn 1 giờ (`CLAIM_SECONDS=3600`) và đợi qua hạn.
+- Snapshot ở khối mới nhất thì backend đợi khối kế tiếp (tối đa khoảng 2 giây) rồi mới gửi `createDistribution`.
+- Snapshot cũ hơn khoảng 512 khối (khoảng 17 phút) thì Besu không còn trạng thái để `eth_call`, nên `snapshot_check` = `"events"` (chỉ replay log `Transfer`); snapshot gần thì là `"events+eth_call"`.
+
+### Chạy trên Besu (WSL), lab Besu đã có từ trước
+
+Không cần `demo-reset`: `demo-up` thấy `deployments/besu.json` chưa có `DividendDistributor` thì chỉ deploy thêm hợp đồng này (dùng lại MockUSDC và IdentityRegistry cũ), còn `alembic upgrade head` thêm migration 0007. Tài sản, KYC và số dư cũ giữ nguyên.
+
+```bash
+cd ~/ttcs-rwa-week1
+make demo-down                      # dừng API/web đang chạy code cũ (dữ liệu Besu được giữ)
+git fetch origin && git checkout feat/dividend-merkle
+source .venv/bin/activate
+CHAIN=besu make demo-up             # in "==> deploy DividendDistributor (Merkle dividend claims)" lần đầu
+curl -s http://127.0.0.1:8000/config | jq '{chain, chain_id, dd: .contracts.DividendDistributor}'
+bash scripts/dividend-merkle-demo.sh                 # hoặc ASSET_ID=<id tài sản có nhà đầu tư giữ token>
+CLAIM_SECONDS=3600 bash scripts/dividend-merkle-demo.sh   # muốn demo thu hồi: đợi qua deadline rồi gọi reclaim
+```
 
 Muốn xem tấn công snapshot ngay trên lab: chuyển thêm token cho B, rồi gọi bước 1 hai lần, một lần với `&snapshot_block=<khối trước khi chuyển>` và một lần không có. Phần của B khác nhau.
 
@@ -274,12 +294,12 @@ Trên giao diện:
   - cô lập giữa các đợt (261, 274);
   - thu hồi sau hạn (286, 314);
   - gas (332, 342).
-- **Python** `backend/tests/test_dividend_merkle_unit.py`, 20 test:
+- **Python** `backend/tests/test_dividend_merkle_unit.py`, 21 test:
   - cây giống OpenZeppelin JS (39);
   - fixture mà Foundry dùng được sinh lại y hệt (51), nghĩa là Python và Solidity không thể lệch nhau mà không có bên nào báo lỗi;
   - proof đúng và sai (58);
   - làm tròn (97–119), snapshot (157–191);
-  - ghi nhận claim từ sự kiện, idempotent (282), API `/mine`, `/proof`, `/tree`, phân quyền (268–325).
+  - ghi nhận claim từ sự kiện, idempotent (282), deploy lại hợp đồng mà đợt cũ vẫn dùng được (297), API `/mine`, `/proof`, `/tree`, phân quyền (268–340).
 - **Live** `backend/tests/test_dividend_merkle_live.py`: toàn bộ luồng trên chain thật, kể cả claim bằng giao dịch tự ký ngoài backend và thu hồi sau hạn (Anvil).
 - Sinh lại fixture khi đổi thuật toán: `cd backend && python ../scripts/gen_dividend_fixture.py`.
 
@@ -324,5 +344,6 @@ Thừa nhận là đúng: mỗi lần claim khoảng 108 nghìn gas, so với kh
 
 - Root do backend tính (xem câu 2). Có thể thêm checkpoint on-chain, công bố cây lên IPFS, hoặc bắt multisig duyệt.
 - Eligibility (loại ví issuer hay hợp đồng) xét theo vai trò **hiện tại** chứ không phải tại S.
-- Trên Besu không tua được thời gian, nên phần thu hồi của test live chỉ chạy trên Anvil. Phần này đã có test Foundry đầy đủ.
+- Trên Besu không tua được thời gian, nên phần thu hồi của test live tự động chỉ chạy trên Anvil (trên Besu đã kiểm tay với hạn 1 giờ). Phần này đã có test Foundry đầy đủ.
+- Nếu deploy lại `DividendDistributor` (địa chỉ mới), các đợt cũ vẫn claim/thu hồi được trên hợp đồng cũ vì backend dùng `distributor_address` lưu theo từng đợt (`_distributor(d)` trong `dividends.py`), và indexer theo dõi cả hợp đồng cũ (`dividend_distributor_addresses` trong `aml/indexer.py`).
 - Lần đầu `sync` trên chain dài sẽ quét log theo từng đoạn 2.000 khối, bắt đầu từ khối của đợt chia đầu tiên.

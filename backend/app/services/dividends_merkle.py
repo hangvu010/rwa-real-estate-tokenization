@@ -180,20 +180,25 @@ def refresh_status(db: Session, now_ts: int) -> None:
 
 def sync_dividends(db: Session) -> dict:
     """Index DividendDistributor events (only those cursors) and apply them."""
-    from app.services.aml.indexer import _cursor, index_from_chain
+    from app.services.aml.indexer import _cursor, dividend_distributor_addresses, index_from_chain
 
     merkle = db.query(DividendDistribution).filter(DividendDistribution.mode == "merkle").all()
     if not merkle:
         return {"inserted": 0, "changed": 0}
-    dd = contract("DividendDistributor")
-    # First run: start at the first distribution's block instead of scanning from genesis.
-    first = min((d.create_block for d in merkle if d.create_block), default=None)
-    if first is not None:
+    # First run per contract: start at its first distribution's block instead of scanning from genesis.
+    for addr in dividend_distributor_addresses(db):
+        blocks = [
+            d.create_block
+            for d in merkle
+            if d.create_block and (d.distributor_address or "").lower() == addr.lower()
+        ]
+        if not blocks:
+            continue
         for name in ("DividendCreated", "DividendClaimed", "DividendReclaimed"):
-            cur = _cursor(db, f"{name}:{dd.address}", dd.address)
+            cur = _cursor(db, f"{name}:{addr}", addr)
             if int(cur.last_block) < 0:
-                cur.last_block = first - 1
-        db.flush()
+                cur.last_block = min(blocks) - 1
+    db.flush()
     indexed = index_from_chain(db, only_prefixes=("Dividend",))
     changed = apply_dividend_events(db)
     w3 = get_web3()
