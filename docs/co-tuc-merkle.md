@@ -260,7 +260,7 @@ curl -s -X POST $API/dividends/9/reclaim -H "authorization: Bearer $ISS" | jq '{
 Kết quả khi chạy thật trên Anvil (rút gọn): bước 3 in `1000000000` và đúng root; bước 5 in `true` rồi `false`; bước 6 claim tốn 108.545 gas, B nhận 500000000; bước 7 lỗi `custom error 0xa9214540`; bước 8 B chuyển sang `claimed`, A vẫn `claimable`; bước 9 `reclaimed_amount` = 500000000 (phần của A chưa nhận).
 
 Trên Besu QBFT (chainId 2026, khối 2 giây) kết quả y hệt: `createDistribution` 171.274 gas (đợt thứ 3 trên hợp đồng, allowance đã có), claim 108.545 gas. Khác biệt duy nhất là thời gian:
-- Block timestamp là giờ thật, không tua được, nên muốn demo thu hồi phải tạo đợt với hạn 1 giờ (`CLAIM_SECONDS=3600`) và đợi qua hạn.
+- Block timestamp là giờ thật, không tua được, nên muốn demo thu hồi phải tạo đợt với hạn 1 giờ (`CLAIM_SECONDS=3600`) và đợi qua hạn. Đã chạy thật trên Besu: trước hạn API báo `ClaimStillOpen`; sau hạn claim bị chặn (`ClaimClosed`), issuer thu hồi đủ phần chưa nhận, thu hồi lần 2 báo `AlreadyReclaimed`.
 - Snapshot ở khối mới nhất thì backend đợi khối kế tiếp (tối đa khoảng 2 giây) rồi mới gửi `createDistribution`.
 - Snapshot cũ hơn khoảng 512 khối (khoảng 17 phút) thì Besu không còn trạng thái để `eth_call`, nên `snapshot_check` = `"events"` (chỉ replay log `Transfer`); snapshot gần thì là `"events+eth_call"`.
 
