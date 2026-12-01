@@ -37,7 +37,7 @@ function SalePage() {
           amount: toRaw(String(fd.get("amount") || ""), TOKEN_DECIMALS),
           price_per_token: toRaw(String(fd.get("price") || ""), USDC_DECIMALS),
         });
-        notify("Đã mở đợt bán");
+        notify("Đã mở đợt bán lần đầu");
         form.reset();
         await Promise.all([sales.reload(), holdings.reload()]);
       } catch (err) {
@@ -57,7 +57,7 @@ function SalePage() {
       fail(err);
       return;
     }
-    // Step 1: EIP-712 PurchaseAck (read the signed deed). Step 2: OTP + payment.
+    // Step 1: PurchaseAck (read the signed deed). Step 2: OTP + payment.
     ack.guard({ assetId: s.asset_id, amount: raw, symbol: s.symbol }, () =>
       run(`buy-${s.asset_id}`, async () => {
         try {
@@ -78,7 +78,7 @@ function SalePage() {
     run(`close-${s.asset_id}`, async () => {
       try {
         await api.closeSale(s.asset_id);
-        notify(`Đã đóng đợt bán ${s.symbol}`);
+        notify(`Đã đóng đợt mở bán ${s.symbol}`);
         await sales.reload();
       } catch (err) {
         fail(err);
@@ -86,17 +86,17 @@ function SalePage() {
     });
 
   const table = (
-    <Card title={isIssuer ? "Đợt bán của bạn" : "Đang mở bán"} className={isIssuer ? "lg:col-span-2" : ""} flush>
+    <Card title={isIssuer ? "Đợt mở bán của bạn" : "Dự án đang mở bán"} className={isIssuer ? "lg:col-span-2" : ""} flush>
       {!sales.data ? (
         <Empty>Đang tải…</Empty>
       ) : rows.length === 0 ? (
-        <Empty>Chưa có đợt bán</Empty>
+        <Empty>Hiện chưa có đợt mở bán nào</Empty>
       ) : (
         <table className="table">
           <thead>
             <tr>
-              <th>Tài sản</th>
-              <th className="text-right">Giá / token</th>
+              <th>Bất động sản</th>
+              <th className="text-right">Đơn giá / cổ phần</th>
               <th className="text-right">Còn lại</th>
               {isIssuer && <th>Trạng thái</th>}
               <th />
@@ -113,8 +113,8 @@ function SalePage() {
                   {s.open && s.seller_frozen && (
                     <div className="mt-1 text-xs font-medium text-[var(--danger)]">
                       {isIssuer
-                        ? "Ví của bạn đang bị đóng băng với tài sản này: nhà đầu tư không mua được cho đến khi bộ phận tuân thủ mở băng."
-                        : "Ví bên bán đang bị đóng băng: tạm thời không mua được đợt bán này."}
+                        ? "Tài khoản của bạn đang bị tạm khóa với bất động sản này: nhà đầu tư chưa thể mua cho đến khi Bộ phận tuân thủ mở khóa."
+                        : "Tài khoản bên bán đang bị tạm khóa: tạm thời chưa thể mua trong đợt mở bán này."}
                     </div>
                   )}
                 </td>
@@ -129,7 +129,7 @@ function SalePage() {
                         disabled={busy === `close-${s.asset_id}`}
                         onClick={() => void close(s)}
                       >
-                        Đóng
+                        Đóng bán
                       </button>
                     )
                   ) : (
@@ -139,15 +139,15 @@ function SalePage() {
                         name="amount"
                         required
                         inputMode="decimal"
-                        placeholder="Số lượng"
-                        aria-label="Số lượng mua"
+                        placeholder="Số cổ phần"
+                        aria-label="Số cổ phần mua"
                       />
                       <button
                         className="btn btn-sm h-9"
                         type="submit"
                         disabled={busy === `buy-${s.asset_id}` || !!s.seller_frozen}
                       >
-                        {busy === `buy-${s.asset_id}` ? "…" : "Mua"}
+                        {busy === `buy-${s.asset_id}` ? "…" : "Mua ngay"}
                       </button>
                     </form>
                   )}
@@ -163,7 +163,7 @@ function SalePage() {
   if (!isIssuer)
     return (
       <>
-        <PageHeader title="Mua sơ cấp" subtitle="Mua token trực tiếp từ đơn vị phát hành bằng mUSDC (allowance, không escrow)." />
+        <PageHeader title="Mở bán lần đầu" subtitle="Mua cổ phần bất động sản trực tiếp từ Đơn vị phát hành bằng USD." />
         {table}
         {ack.modal}
         {otp.modal}
@@ -173,25 +173,25 @@ function SalePage() {
   return (
     <>
       <PageHeader
-        title="Bán sơ cấp"
-        subtitle="Mở đợt bán: nhà đầu tư trả mUSDC, token chuyển thẳng từ ví phát hành."
+        title="Mở bán lần đầu"
+        subtitle="Tạo đợt mở bán cho dự án: nhà đầu tư thanh toán bằng USD và nhận cổ phần trực tiếp từ tài khoản phát hành."
         actions={<ExportCsvButton path="/export/sales.csv" filename="sales.csv" onError={(m) => notify(m, "err")} />}
       />
       <div className="grid items-start gap-5 lg:grid-cols-3">
         {table}
-        <Card title="Mở đợt bán">
+        <Card title="Tạo đợt mở bán">
           <form className="grid gap-3" onSubmit={onOpen}>
-            <Field label="Tài sản">
+            <Field label="Bất động sản">
               <select className="input" name="asset_id" required defaultValue="">
                 <option value="" disabled>
-                  Chọn tài sản
+                  Chọn bất động sản
                 </option>
                 {(holdings.data ?? []).map((a) => {
                   // One running sale per asset: close it before opening a new one.
                   const running = (sales.data ?? []).some((s) => s.asset_id === a.id && s.open);
                   return (
                     <option key={a.id} value={a.id} disabled={running}>
-                      {a.title} · có {tokens(a.balance)}
+                      {a.title} · hiện có {tokens(a.balance)}
                       {running ? " · đang mở bán" : ""}
                     </option>
                   );
@@ -199,15 +199,15 @@ function SalePage() {
               </select>
             </Field>
             <div className="grid grid-cols-2 gap-3">
-              <Field label="Số token">
+              <Field label="Số lượng cổ phần">
                 <input className="input" name="amount" required inputMode="decimal" placeholder="1000" />
               </Field>
-              <Field label="Giá (mUSDC)">
+              <Field label="Đơn giá (USD)">
                 <input className="input" name="price" required inputMode="decimal" placeholder="50" />
               </Field>
             </div>
             <button className="btn" type="submit" disabled={busy === "open"}>
-              {busy === "open" ? "Đang mở…" : "Mở bán"}
+              {busy === "open" ? "Đang mở bán…" : "Mở bán"}
             </button>
           </form>
         </Card>

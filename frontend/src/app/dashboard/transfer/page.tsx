@@ -44,17 +44,20 @@ function TransferPage() {
 
   return (
     <>
-      <PageHeader title="Chuyển token" subtitle="Chuyển P2P; token kiểm tra KYC, đóng băng, trần nước ngoài, số người nắm giữ và khóa sau mua." />
+      <PageHeader
+        title="Chuyển nhượng cổ phần"
+        subtitle="Chuyển cổ phần trực tiếp giữa các tài khoản; hệ thống tự động kiểm tra xác minh danh tính, trạng thái tạm khóa, hạn mức nước ngoài, số cổ đông tối đa và thời gian nắm giữ."
+      />
       <Card className="max-w-lg">
         <form className="grid gap-3" onSubmit={onSend}>
-          <Field label="Tài sản">
+          <Field label="Bất động sản">
             <select className="input" name="asset_id" required defaultValue="">
               <option value="" disabled>
-                {owned.length ? "Chọn tài sản" : "Chưa có token"}
+                {owned.length ? "Chọn bất động sản" : "Bạn chưa sở hữu cổ phần nào"}
               </option>
               {owned.map((a) => (
                 <option key={a.id} value={a.id}>
-                  {a.title} · có {tokens(a.balance, a.symbol)}
+                  {a.title} · hiện có {tokens(a.balance, a.symbol)}
                 </option>
               ))}
             </select>
@@ -62,7 +65,7 @@ function TransferPage() {
           <Field label="Người nhận">
             <select className="input" name="to" required defaultValue="">
               <option value="" disabled>
-                Chọn ví
+                Chọn tài khoản nhận
               </option>
               {receivers.map((a) => (
                 <option key={a.id} value={a.address}>
@@ -71,11 +74,11 @@ function TransferPage() {
               ))}
             </select>
           </Field>
-          <Field label="Số lượng">
+          <Field label="Số lượng cổ phần">
             <input className="input" name="amount" required inputMode="decimal" placeholder="10" />
           </Field>
           <button className="btn" type="submit" disabled={busy === "send" || owned.length === 0}>
-            {busy === "send" ? "Đang chuyển…" : "Chuyển"}
+            {busy === "send" ? "Đang chuyển…" : "Chuyển nhượng"}
           </button>
         </form>
       </Card>

@@ -9,12 +9,14 @@ import { ExportCsvButton } from "@/components/ui/ExportCsvButton";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { api, type AssetInput } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { useLanguage } from "@/context/LanguageContext";
 import { SUBTYPE_LABEL, USDC_DECIMALS, toRaw, tokens, usdc } from "@/lib/format";
 import { useBusy, useData } from "@/lib/useData";
 import { useHoldings } from "@/lib/useHoldings";
 
 export function IssuerHome() {
   const { user } = useAuth();
+  const { lang } = useLanguage();
   const { notify, fail } = useShell();
   const holdings = useHoldings(fail);
   const all = useData(api.listAssets, fail);
@@ -49,10 +51,10 @@ export function IssuerHome() {
       try {
         if (asDraft) {
           await api.createDraft(body);
-          notify("Đã lưu bản nháp (off-chain)");
+          notify("Đã lưu bản nháp dự án");
         } else {
           await api.createAsset(body);
-          notify("Đã tạo và token hóa bất động sản");
+          notify("Đã tạo và phát hành dự án bất động sản");
         }
         form.reset();
         await reload();
@@ -66,7 +68,7 @@ export function IssuerHome() {
     run(`tok-${id}`, async () => {
       try {
         const res = await api.tokenizeDraft(id);
-        notify(`Đã token hóa ${res.symbol}`);
+        notify(`Đã phát hành dự án ${res.symbol}`);
         await reload();
       } catch (err) {
         fail(err);
@@ -74,7 +76,11 @@ export function IssuerHome() {
     });
 
   const remove = (id: number, title: string) => {
-    if (!window.confirm(`Xóa bản nháp “${title}”? Chỉ xóa dữ liệu off-chain, có ghi nhật ký kiểm toán.`)) return;
+    const msg =
+      lang === "en"
+        ? `Delete draft “${title}”? Only unpublished draft data will be removed and the action is logged.`
+        : `Xóa bản nháp “${title}”? Chỉ xóa dữ liệu nháp chưa phát hành và có ghi lại lịch sử.`;
+    if (!window.confirm(msg)) return;
     void run(`del-${id}`, async () => {
       try {
         await api.deleteDraft(id);
@@ -89,14 +95,14 @@ export function IssuerHome() {
   return (
     <>
       <PageHeader
-        title="Tài sản phát hành"
-        subtitle="Lập hồ sơ bất động sản, token hóa qua AssetFactory và cập nhật định giá on-chain."
+        title="Dự án bất động sản"
+        subtitle="Lập hồ sơ dự án, phát hành cổ phần bất động sản và cập nhật định giá minh bạch."
         actions={<ExportCsvButton path="/export/assets.csv" filename="assets.csv" onError={(m) => notify(m, "err")} />}
       />
       <div className="mb-5 grid gap-3 sm:grid-cols-3">
-        <Stat label="Đã token hóa" value={holdings.data ? tokenized.length : "…"} />
-        <Stat label="Bản nháp" value={all.data ? drafts.length : "…"} hint="Chưa lên chain" />
-        <Stat label="Tổng định giá" value={usdc(totalValuation.toString())} hint="Theo AssetToken.valuation" />
+        <Stat label="Đã phát hành" value={holdings.data ? tokenized.length : "…"} />
+        <Stat label="Bản nháp" value={all.data ? drafts.length : "…"} hint="Chưa phát hành" />
+        <Stat label="Tổng định giá" value={usdc(totalValuation.toString())} hint="Theo giá công bố hiện tại" />
       </div>
 
       <div className="grid items-start gap-5 lg:grid-cols-3">
@@ -113,8 +119,8 @@ export function IssuerHome() {
               <table className="table">
                 <thead>
                   <tr>
-                    <th>Tài sản</th>
-                    <th>Mã</th>
+                    <th>Dự án</th>
+                    <th>Mã cổ phần</th>
                     <th>Trạng thái</th>
                     <th />
                   </tr>
@@ -137,7 +143,7 @@ export function IssuerHome() {
                           Hồ sơ
                         </Link>
                         <button className="btn btn-sm" disabled={!!busy} onClick={() => void tokenize(a.id)}>
-                          {busy === `tok-${a.id}` ? "Đang token hóa…" : "Token hóa"}
+                          {busy === `tok-${a.id}` ? "Đang phát hành…" : "Phát hành"}
                         </button>
                         <button
                           className="btn btn-danger btn-sm"
@@ -155,20 +161,20 @@ export function IssuerHome() {
             </Card>
           )}
 
-          <Card title="Đã token hóa" flush>
+          <Card title="Dự án đã phát hành" flush>
             {!holdings.data ? (
               <Empty>Đang tải…</Empty>
             ) : tokenized.length === 0 ? (
-              <Empty>Chưa có tài sản</Empty>
+              <Empty>Chưa có dự án nào</Empty>
             ) : (
               <table className="table">
                 <thead>
                   <tr>
-                    <th>Tài sản</th>
+                    <th>Dự án</th>
                     <th>Loại</th>
-                    <th>Mã</th>
+                    <th>Mã cổ phần</th>
                     <th className="text-right">Định giá</th>
-                    <th className="text-right">Trong ví</th>
+                    <th className="text-right">Đang nắm giữ</th>
                     <th />
                   </tr>
                 </thead>
@@ -198,19 +204,19 @@ export function IssuerHome() {
           </Card>
         </div>
 
-        <Card title="Tạo bất động sản">
+        <Card title="Tạo dự án bất động sản">
           <form className="grid grid-cols-2 gap-3" onSubmit={onCreate}>
-            <Field label="Tên" className="col-span-2">
+            <Field label="Tên dự án" className="col-span-2">
               <input className="input" name="title" required placeholder="Căn hộ Sunrise Q7" />
             </Field>
-            <Field label="Loại">
+            <Field label="Loại bất động sản">
               <select className="input" name="subtype" defaultValue="apartment">
                 <option value="apartment">Căn hộ</option>
-                <option value="house">Nhà</option>
-                <option value="land">Đất</option>
+                <option value="house">Nhà ở</option>
+                <option value="land">Đất nền</option>
               </select>
             </Field>
-            <Field label="Mã token">
+            <Field label="Mã cổ phần">
               <input className="input uppercase" name="symbol" required maxLength={8} placeholder="SUN" />
             </Field>
             <Field label="Địa chỉ" className="col-span-2">
@@ -219,10 +225,10 @@ export function IssuerHome() {
             <Field label="Diện tích (m²)">
               <input className="input" name="area_m2" inputMode="decimal" placeholder="72" />
             </Field>
-            <Field label="Pháp lý">
+            <Field label="Tình trạng pháp lý">
               <input className="input" name="legal_status" placeholder="Sổ hồng" />
             </Field>
-            <Field label="Định giá (mUSDC, tùy chọn)" className="col-span-2">
+            <Field label="Định giá dự kiến (USD, tùy chọn)" className="col-span-2">
               <input className="input" name="valuation" inputMode="decimal" placeholder="5000000" />
             </Field>
             <Field label="Mô tả" className="col-span-2">
@@ -237,7 +243,7 @@ export function IssuerHome() {
               Lưu nháp
             </button>
             <button className="btn" type="submit" disabled={busy === "create"} onClick={() => (mode.current = "tokenize")}>
-              {busy === "create" ? "Đang tạo…" : "Tạo & token hóa"}
+              {busy === "create" ? "Đang tạo…" : "Tạo & phát hành"}
             </button>
           </form>
         </Card>

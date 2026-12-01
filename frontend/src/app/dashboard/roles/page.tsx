@@ -19,7 +19,11 @@ function RolesPage() {
       try {
         if (has) await api.revokeRole(row.id, role);
         else await api.grantRole(row.id, role);
-        notify(`${has ? "Đã thu hồi" : "Đã cấp"} quyền ${ROLE_LABEL[role]} · ${row.display_name}`);
+        notify(
+          has
+            ? `Đã thu hồi quyền ${ROLE_LABEL[role]} · ${row.display_name}`
+            : `Đã cấp quyền ${ROLE_LABEL[role]} · ${row.display_name}`
+        );
         await reload();
       } catch (e) {
         fail(e);
@@ -46,7 +50,10 @@ function RolesPage() {
 
   return (
     <>
-      <PageHeader title="Quản lý vai trò" subtitle="Cấp / thu hồi vai trò on-chain (AccessControl). Đóng băng và chuyển cưỡng chế chỉ thuộc COMPLIANCE_ROLE, không thuộc Admin." />
+      <PageHeader
+        title="Phân quyền tài khoản"
+        subtitle="Cấp hoặc thu hồi vai trò vận hành trong hệ thống. Quyền tạm khóa tài khoản và thu hồi cổ phần chỉ thuộc Bộ phận tuân thủ, tách biệt hoàn toàn với Quản trị viên."
+      />
       <Card flush>
         {!data ? (
           <Empty>Đang tải…</Empty>
@@ -54,11 +61,11 @@ function RolesPage() {
           <table className="table">
             <thead>
               <tr>
-                <th>Ví</th>
                 <th>Tài khoản</th>
-                <th>Quản trị</th>
-                <th>Phát hành</th>
-                <th>Tuân thủ</th>
+                <th>Nhóm hiện tại</th>
+                <th>Quản trị viên</th>
+                <th>Đơn vị phát hành</th>
+                <th>Bộ phận tuân thủ</th>
               </tr>
             </thead>
             <tbody>

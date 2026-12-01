@@ -72,8 +72,8 @@ export function DocxViewerModal({
               </div>
               <div className="mt-0.5 truncate text-xs text-[#F4F1EA]/65">
                 {doc
-                  ? `${doc.title} (${doc.symbol}) · đọc từ IPFS (Kubo) qua backend`
-                  : "Đang tải và kiểm tra toàn vẹn tài liệu…"}
+                  ? `${doc.title} (${doc.symbol}) · hồ sơ pháp lý đã lưu trữ`
+                  : "Đang tải và kiểm tra tính nguyên vẹn của hồ sơ…"}
               </div>
             </div>
           </div>
@@ -139,16 +139,16 @@ export function DocxViewerModal({
               {doc.integrity === "verified" ? (
                 <StatusBadge variant="success" dot>
                   <ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.75} />
-                  <span>SHA-256 khớp</span>
+                  <span>Hồ sơ nguyên vẹn</span>
                 </StatusBadge>
               ) : (
                 <StatusBadge variant="danger" dot>
                   <ShieldAlert className="h-3.5 w-3.5" strokeWidth={1.75} />
-                  <span>SHA-256 không khớp</span>
+                  <span>Hồ sơ chưa khớp</span>
                 </StatusBadge>
               )}
-              <span className="truncate font-mono text-xs text-[#141413]/75" data-no-i18n="true">
-                CID: <strong className="text-[#1B2A24]">{doc.cid}</strong>
+              <span className="truncate text-xs text-[#141413]/75">
+                Mã lưu trữ: <strong className="mono text-[#1B2A24]">{doc.cid}</strong>
               </span>
               <button
                 type="button"
@@ -164,11 +164,11 @@ export function DocxViewerModal({
                 className="inline-flex items-center gap-1 text-xs font-semibold text-[#B8844A] hover:text-[#1B2A24]"
               >
                 {copied ? <Check className="h-3.5 w-3.5 text-[#1E6B52]" /> : <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />}
-                <span>{copied ? "Đã sao chép" : "Sao chép CID"}</span>
+                <span>{copied ? "Đã sao chép" : "Sao chép mã lưu trữ"}</span>
               </button>
             </div>
-            <div className="max-w-md truncate font-mono text-[11px] text-[#141413]/55" title={doc.sha256_computed} data-no-i18n="true">
-              sha256: {doc.sha256_computed}
+            <div className="max-w-md truncate text-[11px] text-[#141413]/55" title={doc.sha256_computed}>
+              Mã xác thực: <span className="mono">{doc.sha256_computed.slice(0, 16)}…</span>
             </div>
           </div>
         )}

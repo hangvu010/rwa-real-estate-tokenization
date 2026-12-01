@@ -6,7 +6,7 @@ import { Card, Empty, PageHeader } from "@/components/ui";
 import { formatNotifTime, notificationIcon, pingNotifications } from "@/components/ui/NotificationBell";
 import { useLanguage } from "@/context/LanguageContext";
 import { api } from "@/lib/api";
-import { shortAddr } from "@/lib/format";
+import { friendlyBackendText, shortAddr } from "@/lib/format";
 import { useData } from "@/lib/useData";
 
 function NotificationsPage() {
@@ -35,7 +35,7 @@ function NotificationsPage() {
     <>
       <PageHeader
         title="Thông báo"
-        subtitle="KYC, đóng băng, giao dịch, cổ tức và định giá liên quan tới tài khoản của bạn."
+        subtitle="Cập nhật về xác minh danh tính, trạng thái tài khoản, giao dịch, cổ tức và định giá liên quan đến tài khoản của bạn."
         actions={
           d && d.unread_count > 0 ? (
             <button className="btn btn-ghost" onClick={() => void markAll()}>
@@ -60,13 +60,13 @@ function NotificationsPage() {
                 <div className="mt-0.5">{notificationIcon(n.category)}</div>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-3">
-                    <span className={n.is_read ? "font-medium" : "font-semibold"}>{n.title}</span>
+                    <span className={n.is_read ? "font-medium" : "font-semibold"}>{friendlyBackendText(n.title)}</span>
                     <span className="shrink-0 text-xs text-[var(--muted)] tabular-nums">{formatNotifTime(n.created_at, lang)}</span>
                   </div>
-                  <p className="mt-0.5 text-[13px] text-[#141413]/65">{n.message}</p>
+                  <p className="mt-0.5 text-[13px] text-[#141413]/65">{friendlyBackendText(n.message)}</p>
                   {n.tx_hash && (
-                    <div className="mono mt-1 text-[var(--muted)]" title={n.tx_hash}>
-                      tx {shortAddr(n.tx_hash)}
+                    <div className="mt-1 text-xs text-[var(--muted)]" title={n.tx_hash}>
+                      Mã giao dịch: <span className="mono">{shortAddr(n.tx_hash)}</span>
                     </div>
                   )}
                 </div>

@@ -15,6 +15,7 @@ import {
   TrendingUp,
 } from "lucide-react";
 import { api, type NotificationItem } from "@/lib/api";
+import { friendlyBackendText } from "@/lib/format";
 import { useLanguage } from "@/context/LanguageContext";
 
 /** Pages call this after an action so the bell refreshes without waiting for the poll. */
@@ -162,10 +163,12 @@ export function NotificationBell() {
                     <div className="mt-0.5">{notificationIcon(item.category)}</div>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-2">
-                        <p className={`text-[#141413] ${!item.is_read ? "font-semibold" : "font-medium"}`}>{item.title}</p>
+                        <p className={`text-[#141413] ${!item.is_read ? "font-semibold" : "font-medium"}`}>
+                          {friendlyBackendText(item.title)}
+                        </p>
                         {!item.is_read && <span className="h-2 w-2 shrink-0 rounded-full bg-[#B8844A]" />}
                       </div>
-                      <p className="mt-0.5 leading-relaxed text-[#141413]/65">{item.message}</p>
+                      <p className="mt-0.5 leading-relaxed text-[#141413]/65">{friendlyBackendText(item.message)}</p>
                       <div className="mt-1.5 flex items-center justify-between gap-2">
                         <span className="text-[11px] text-[#141413]/45 tabular-nums">
                           {formatNotifTime(item.created_at, lang)}

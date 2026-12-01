@@ -81,8 +81,8 @@ export function PaymentOtpModal({
               <ShieldCheck className="h-4 w-4 text-[#B8844A]" strokeWidth={1.75} />
             </div>
             <div>
-              <h3 className="text-sm font-semibold text-[#141413]">Xác thực thanh toán (OTP)</h3>
-              <p className="text-[11px] text-[#141413]/55">Bảo vệ 2 lớp cho giao dịch mua bằng mUSDC</p>
+              <h3 className="text-sm font-semibold text-[#141413]">Xác thực thanh toán</h3>
+              <p className="text-[11px] text-[#141413]/55">Bảo vệ 2 lớp cho giao dịch thanh toán bằng USD</p>
             </div>
           </div>
           <button
@@ -120,10 +120,10 @@ export function PaymentOtpModal({
 
           {ticket && ticket.delivery === "lab" && (
             <div className="rounded-xl border border-[#B8844A]/35 bg-[#F8EFE2] px-3.5 py-2.5 text-xs text-[#8F622C]">
-              <div className="font-semibold">Chế độ lab: chưa cấu hình SMTP</div>
+              <div className="font-semibold">Chế độ dùng thử (chưa bật gửi email)</div>
               <div className="mt-0.5">
-                Email {ticket.email_masked ?? ""} không được gửi thật; mã được ghi vào log backend
-                {ticket.lab_code ? " và hiện ở đây" : ""}. Hết hạn sau{" "}
+                Email {ticket.email_masked ?? ""} không gửi ra ngoài; mã xác thực được hiển thị trực tiếp
+                {ticket.lab_code ? " ngay bên dưới" : " trong lịch sử hệ thống"}. Hết hạn sau{" "}
                 <b className="tabular-nums">
                   {mm}:{ss}
                 </b>
@@ -138,7 +138,7 @@ export function PaymentOtpModal({
           )}
 
           <label className="block">
-            <span className="label">Mã OTP</span>
+            <span className="label">Mã xác thực 6 số</span>
             <div className="relative">
               <KeyRound className="pointer-events-none absolute top-1/2 left-2.5 h-4 w-4 -translate-y-1/2 text-[#141413]/40" strokeWidth={1.75} />
               <input

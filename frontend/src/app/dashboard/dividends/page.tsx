@@ -7,7 +7,7 @@ import { Badge, Card, Empty, Field, PageHeader, Stat, Who } from "@/components/u
 import { ExportCsvButton } from "@/components/ui/ExportCsvButton";
 import { api, type DividendPlan, type Distribution } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { USDC_DECIMALS, friendlyError, pct, isoTime, shortAddr, toRaw, tokens, usdc } from "@/lib/format";
+import { USDC_DECIMALS, friendlyBackendText, friendlyError, pct, isoTime, shortAddr, toRaw, tokens, usdc } from "@/lib/format";
 import { useBusy, useData } from "@/lib/useData";
 import { useHoldings } from "@/lib/useHoldings";
 
@@ -26,20 +26,19 @@ function History({ onOpen }: { onOpen: (d: Distribution) => void }) {
   const { notify, fail } = useShell();
   const list = useData(() => api.distributions(), fail);
   return (
-    <Card title="Lịch sử phân phối" flush>
+    <Card title="Lịch sử chi trả cổ tức" flush>
       {!list.data ? (
         <Empty>Đang tải…</Empty>
       ) : list.data.length === 0 ? (
-        <Empty>Chưa có đợt chia cổ tức</Empty>
+        <Empty>Chưa có đợt chi trả cổ tức nào</Empty>
       ) : (
         <table className="table">
           <thead>
             <tr>
-              <th>Kỳ</th>
-              <th>Tài sản</th>
-              <th className="text-right">Tổng chi</th>
-              <th className="text-right">Người nhận</th>
-              <th>Snapshot</th>
+              <th>Kỳ chi trả</th>
+              <th>Bất động sản</th>
+              <th className="text-right">Tổng chi trả</th>
+              <th className="text-right">Số người nhận</th>
               <th>Trạng thái</th>
               <th />
             </tr>
@@ -54,7 +53,6 @@ function History({ onOpen }: { onOpen: (d: Distribution) => void }) {
                 <td className="mono">{d.symbol}</td>
                 <td className="text-right tabular-nums">{usdc(d.distributed_amount)}</td>
                 <td className="text-right tabular-nums">{d.recipients_count}</td>
-                <td className="mono">#{d.snapshot_block}</td>
                 <td>
                   <Badge tone={statusTone(d.status)}>{STATUS_LABEL[d.status] ?? d.status}</Badge>
                 </td>
@@ -65,7 +63,7 @@ function History({ onOpen }: { onOpen: (d: Distribution) => void }) {
                   <ExportCsvButton
                     path={`/export/dividends/${d.id}.csv`}
                     filename={`dividend-${d.id}.csv`}
-                    label="CSV"
+                    label="Xuất CSV"
                     onError={(m) => notify(m, "err")}
                   />
                 </td>
@@ -82,7 +80,7 @@ function DistributionDetail({ id, onClose }: { id: number; onClose: () => void }
   const { fail } = useShell();
   const d = useData(() => api.distribution(id), fail).data;
   return (
-    <Card title={d ? `Đợt #${d.id} · ${d.period_label}` : "Đang tải…"} actions={<button className="btn btn-ghost btn-sm" onClick={onClose}>Đóng</button>} flush>
+    <Card title={d ? `Đợt chi trả #${d.id} · ${d.period_label}` : "Đang tải…"} actions={<button className="btn btn-ghost btn-sm" onClick={onClose}>Đóng</button>} flush>
       {!d ? (
         <Empty>Đang tải…</Empty>
       ) : (
@@ -91,10 +89,10 @@ function DistributionDetail({ id, onClose }: { id: number; onClose: () => void }
             <thead>
               <tr>
                 <th>Nhà đầu tư</th>
-                <th className="text-right">Số dư snapshot</th>
-                <th className="text-right">Tỷ lệ</th>
-                <th className="text-right">Nhận</th>
-                <th>Tx</th>
+                <th className="text-right">Số cổ phần chốt</th>
+                <th className="text-right">Tỷ lệ sở hữu</th>
+                <th className="text-right">Thực nhận</th>
+                <th>Mã giao dịch</th>
               </tr>
             </thead>
             <tbody>
@@ -112,7 +110,7 @@ function DistributionDetail({ id, onClose }: { id: number; onClose: () => void }
                         {shortAddr(p.tx_hash)}
                       </span>
                     ) : (
-                      <Badge tone="bad">{p.error || p.status}</Badge>
+                      <Badge tone="bad">{p.error ? friendlyBackendText(p.error) : (STATUS_LABEL[p.status] ?? p.status)}</Badge>
                     )}
                   </td>
                 </tr>
@@ -121,8 +119,8 @@ function DistributionDetail({ id, onClose }: { id: number; onClose: () => void }
           </table>
           {d.excluded.length > 0 && (
             <div className="border-t border-[var(--line)] px-4 py-3 text-xs text-[var(--muted)]">
-              Loại khỏi đợt chia:{" "}
-              {d.excluded.map((x) => `${x.display_name ?? shortAddr(x.address)} (${x.reason})`).join("; ")}
+              Không tham gia đợt chia:{" "}
+              {d.excluded.map((x) => `${x.display_name ?? shortAddr(x.address)} (${friendlyBackendText(x.reason)})`).join("; ")}
             </div>
           )}
         </>
@@ -165,7 +163,7 @@ function IssuerDividends() {
         });
         notify(
           res.status === "done"
-            ? `Đã chia ${usdc(res.distributed_amount)} cho ${res.recipients_count} nhà đầu tư`
+            ? `Đã chia ${usdc(res.distributed_amount)} · ${res.recipients_count} nhà đầu tư`
             : `Đợt chia ${STATUS_LABEL[res.status] ?? res.status}: kiểm tra chi tiết`,
           res.status === "done" ? "ok" : "err"
         );
@@ -182,18 +180,18 @@ function IssuerDividends() {
     <>
       <PageHeader
         title="Phân phối cổ tức"
-        subtitle="Chia mUSDC theo tỷ lệ số dư token tại block snapshot; ví phát hành, ví bị đóng băng hoặc mất KYC được loại."
+        subtitle="Chi trả cổ tức bằng USD theo tỷ lệ cổ phần nắm giữ tại thời điểm chốt danh sách; tài khoản phát hành, tài khoản tạm khóa hoặc chưa xác minh sẽ không tham gia đợt chia."
       />
       <div className="grid items-start gap-5 lg:grid-cols-3">
         <Card
           title={
             <span className="inline-flex items-center gap-2">
-              <Coins className="h-4 w-4 text-[#1E6B52]" strokeWidth={1.75} /> Đợt chia mới
+              <Coins className="h-4 w-4 text-[#1E6B52]" strokeWidth={1.75} /> Đợt chi trả mới
             </span>
           }
         >
           <form className="grid gap-3" onSubmit={preview}>
-            <Field label="Tài sản">
+            <Field label="Bất động sản">
               <select
                 className="input"
                 required
@@ -204,7 +202,7 @@ function IssuerDividends() {
                 }}
               >
                 <option value="" disabled>
-                  Chọn tài sản
+                  Chọn bất động sản
                 </option>
                 {mine.map((a) => (
                   <option key={a.id} value={a.id}>
@@ -213,7 +211,7 @@ function IssuerDividends() {
                 ))}
               </select>
             </Field>
-            <Field label={`Tổng chi (mUSDC) · ví đang có ${usdcRaw == null ? "…" : usdc(usdcRaw)}`}>
+            <Field label={`Tổng chi trả (USD) · số dư hiện có ${usdcRaw == null ? "…" : usdc(usdcRaw)}`}>
               <input
                 className="input"
                 required
@@ -226,7 +224,7 @@ function IssuerDividends() {
                 }}
               />
             </Field>
-            <Field label="Kỳ">
+            <Field label="Kỳ chi trả">
               <input
                 className="input"
                 placeholder="Quý 4/2026"
@@ -238,32 +236,32 @@ function IssuerDividends() {
               <input className="input" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
             </Field>
             <button className="btn btn-ghost" type="submit" disabled={busy === "preview"}>
-              {busy === "preview" ? "Đang tính…" : "Xem trước phân bổ"}
+              {busy === "preview" ? "Đang tính toán…" : "Xem trước phân bổ"}
             </button>
             <button className="btn" type="button" disabled={!plan || !!busy} onClick={() => void distribute()}>
-              {busy === "distribute" ? "Đang chuyển mUSDC…" : "Xác nhận chia cổ tức"}
+              {busy === "distribute" ? "Đang chi trả USD…" : "Xác nhận chi trả cổ tức"}
             </button>
           </form>
         </Card>
 
         <div className="space-y-5 lg:col-span-2">
           {plan && (
-            <Card title={`Phân bổ dự kiến · ${plan.symbol} · snapshot block #${plan.snapshot_block}`} flush>
+            <Card title={`Phân bổ dự kiến · ${plan.symbol}`} flush>
               <div className="grid gap-3 p-4 sm:grid-cols-3">
-                <Stat label="Cung hợp lệ" value={tokens(plan.eligible_supply)} hint={`Tổng cung ${tokens(plan.total_supply)}`} />
-                <Stat label="Sẽ chi" value={usdc(plan.distributed_amount)} hint={`Dư làm tròn ${usdc(plan.dust)}`} />
-                <Stat label="Người nhận" value={plan.payouts.length} hint={`${plan.excluded.length} ví bị loại`} />
+                <Stat label="Cổ phần hợp lệ" value={tokens(plan.eligible_supply)} hint={`Tổng cổ phần ${tokens(plan.total_supply)}`} />
+                <Stat label="Dự kiến chi trả" value={usdc(plan.distributed_amount)} hint={`Phần dư làm tròn ${usdc(plan.dust)}`} />
+                <Stat label="Số người nhận" value={plan.payouts.length} hint={`${plan.excluded.length} tài khoản không đủ điều kiện`} />
               </div>
               {plan.payouts.length === 0 ? (
-                <Empty>Không có nhà đầu tư hợp lệ để chia</Empty>
+                <Empty>Chưa có nhà đầu tư đủ điều kiện nhận cổ tức</Empty>
               ) : (
                 <table className="table">
                   <thead>
                     <tr>
                       <th>Nhà đầu tư</th>
-                      <th className="text-right">Số dư</th>
-                      <th className="text-right">Tỷ lệ</th>
-                      <th className="text-right">Nhận</th>
+                      <th className="text-right">Số cổ phần</th>
+                      <th className="text-right">Tỷ lệ sở hữu</th>
+                      <th className="text-right">Dự kiến nhận</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -285,7 +283,7 @@ function IssuerDividends() {
                   {plan.excluded.map((x) => (
                     <li key={x.address}>
                       <span className="mono">{shortAddr(x.address)}</span> {x.display_name ? `(${x.display_name})` : ""} ·{" "}
-                      {tokens(x.balance)} · {x.reason}
+                      {tokens(x.balance)} · {friendlyBackendText(x.reason)}
                     </li>
                   ))}
                 </ul>
@@ -307,27 +305,27 @@ function InvestorDividends() {
     <>
       <PageHeader
         title="Cổ tức của tôi"
-        subtitle="mUSDC nhận được theo tỷ lệ token nắm giữ tại block snapshot của từng đợt."
+        subtitle="Khoản cổ tức bằng USD bạn nhận được theo tỷ lệ cổ phần nắm giữ tại từng đợt chi trả."
         actions={<ExportCsvButton path="/export/my-dividends.csv" filename="my-dividends.csv" onError={(m) => notify(m, "err")} />}
       />
       <div className="mb-5 grid gap-3 sm:grid-cols-3">
-        <Stat label="Tổng đã nhận" value={mine ? usdc(mine.total_received) : "…"} />
-        <Stat label="Số lần nhận" value={mine ? mine.items.length : "…"} />
+        <Stat label="Tổng cổ tức đã nhận" value={mine ? usdc(mine.total_received) : "…"} />
+        <Stat label="Số đợt đã nhận" value={mine ? mine.items.length : "…"} />
       </div>
       <Card title="Lịch sử nhận cổ tức" flush>
         {!mine ? (
           <Empty>Đang tải…</Empty>
         ) : mine.items.length === 0 ? (
-          <Empty>Chưa nhận cổ tức nào</Empty>
+          <Empty>Chưa có khoản cổ tức nào</Empty>
         ) : (
           <table className="table">
             <thead>
               <tr>
-                <th>Kỳ</th>
-                <th>Tài sản</th>
-                <th className="text-right">Số dư snapshot</th>
-                <th className="text-right">Tỷ lệ</th>
-                <th className="text-right">Nhận</th>
+                <th>Kỳ chi trả</th>
+                <th>Bất động sản</th>
+                <th className="text-right">Số cổ phần chốt</th>
+                <th className="text-right">Tỷ lệ sở hữu</th>
+                <th className="text-right">Thực nhận</th>
                 <th>Trạng thái</th>
               </tr>
             </thead>
@@ -359,7 +357,7 @@ function OversightDividends() {
   const [openId, setOpenId] = useState<number | null>(null);
   return (
     <>
-      <PageHeader title="Cổ tức" subtitle="Theo dõi các đợt chia cổ tức của đơn vị phát hành (chỉ xem)." />
+      <PageHeader title="Cổ tức" subtitle="Theo dõi lịch sử các đợt chi trả cổ tức của Đơn vị phát hành (chế độ chỉ xem)." />
       <div className="space-y-5">
         {openId != null && <DistributionDetail key={openId} id={openId} onClose={() => setOpenId(null)} />}
         <History onOpen={(d) => setOpenId(d.id)} />

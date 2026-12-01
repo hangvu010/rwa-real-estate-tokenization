@@ -89,14 +89,13 @@ export default function LoginPage() {
 
         <div className="mx-auto w-full max-w-lg flex-1 py-8">
           <div className="mb-1 font-mono text-[11px] font-semibold tracking-[0.2em] text-[#B8844A] uppercase">
-            Cổng xác thực vai trò
+            Cổng đăng nhập
           </div>
           <h1 className="text-2xl font-bold tracking-tight text-[#141413]">
-            Đăng nhập{" "}
-            <span className="font-cormorant italic font-semibold text-[#B8844A]">tài khoản</span>
+            Đăng nhập
           </h1>
           <p className="mt-1.5 text-[13px] leading-relaxed text-[#141413]/65">
-            Chọn nhanh tài khoản trải nghiệm lab (khóa ví được backend giữ hộ) hoặc đăng nhập bằng mật khẩu nếu bạn đã tự đăng ký.
+            Chọn nhanh một tài khoản dùng thử theo vai trò hoặc đăng nhập bằng mật khẩu nếu bạn đã tạo tài khoản riêng.
           </p>
 
           {error && (
@@ -106,7 +105,7 @@ export default function LoginPage() {
           )}
 
           <div className="mt-6 font-mono text-[10.5px] font-semibold tracking-[0.16em] text-[#141413]/55 uppercase">
-            Tài khoản lab trải nghiệm nhanh
+            Tài khoản dùng thử nhanh
           </div>
           <div className="card mt-2 divide-y divide-[#1B2A24]/10 overflow-hidden">
             {lab.map((a) => (

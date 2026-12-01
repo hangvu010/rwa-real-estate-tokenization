@@ -124,7 +124,7 @@ export async function downloadAuthed(path: string, fallbackName: string): Promis
   try {
     res = await fetch(`${API_BASE}${path}`, { headers, credentials: "include" });
   } catch (err) {
-    if (err instanceof TypeError) throw new Error("API không trả về phản hồi (kiểm tra backend đang chạy).");
+    if (err instanceof TypeError) throw new Error("Không thể kết nối đến máy chủ. Vui lòng thử lại sau.");
     throw err;
   }
   if (!res.ok) throw new ApiError(await errorText(res), res.status);
@@ -380,7 +380,7 @@ export const api = {
       });
     } catch (err) {
       if (err instanceof TypeError) {
-        throw new Error("Không tải được hồ sơ. API không trả về phản hồi (kiểm tra backend đang chạy).");
+        throw new Error("Không tải được hồ sơ. Máy chủ tạm thời không phản hồi.");
       }
       throw err;
     }

@@ -81,7 +81,7 @@ function RulesPage() {
           lockup_seconds: Math.round(lockN * unit),
         });
         setRules(next);
-        notify("Đã lưu luật tuân thủ");
+        notify("Đã lưu quy định đầu tư");
       } catch (err) {
         fail(err);
       }
@@ -106,13 +106,13 @@ function RulesPage() {
   return (
     <>
       <PageHeader
-        title="Luật tuân thủ"
+        title="Quy định đầu tư"
         actions={
           <select
             className="input w-72"
             value={assetId ?? ""}
             onChange={(e) => setAssetId(Number(e.target.value))}
-            aria-label="Tài sản"
+            aria-label="Bất động sản"
           >
             {(assets.data ?? []).map((a) => (
               <option key={a.id} value={a.id}>
@@ -125,7 +125,7 @@ function RulesPage() {
 
       {assets.data && assets.data.length === 0 ? (
         <Card>
-          <Empty>Chưa có token</Empty>
+          <Empty>Chưa có bất động sản nào được phát hành</Empty>
         </Card>
       ) : !rules ? (
         <Card>
@@ -136,35 +136,35 @@ function RulesPage() {
           <div className="mb-5 grid gap-3 sm:grid-cols-3">
             <div>
               <Stat
-                label="Sở hữu nước ngoài"
+                label="Tỷ lệ sở hữu nước ngoài"
                 value={pct(rules.foreign_share_bps)}
-                hint={`Trần ${pct(rules.foreign_cap_bps)} · ${tokens(rules.foreign_held)} / ${tokens(rules.foreign_cap, asset?.symbol)}`}
+                hint={`Hạn mức ${pct(rules.foreign_cap_bps)} · ${tokens(rules.foreign_held)} / ${tokens(rules.foreign_cap, asset?.symbol)}`}
               />
               <Meter value={rules.foreign_share_bps} max={rules.foreign_cap_bps} />
             </div>
             <div>
               <Stat
-                label="Người nắm giữ"
+                label="Số nhà đầu tư nắm giữ"
                 value={`${rules.holder_count} / ${rules.max_holders || "∞"}`}
-                hint={rules.max_holders ? `Còn ${Math.max(rules.max_holders - rules.holder_count, 0)} chỗ` : "Không giới hạn"}
+                hint={rules.max_holders ? `Còn trống: ${Math.max(rules.max_holders - rules.holder_count, 0)} suất` : "Không giới hạn"}
               />
               <Meter value={rules.holder_count} max={rules.max_holders || Number.MAX_SAFE_INTEGER} />
             </div>
             <Stat
-              label="Khóa sau mua sơ cấp"
+              label="Thời gian hạn chế chuyển nhượng"
               value={duration(rules.lockup_seconds)}
-              hint={`Tổng cung ${tokens(rules.total_supply, asset?.symbol)}`}
+              hint={`Tổng cổ phần ${tokens(rules.total_supply, asset?.symbol)}`}
             />
           </div>
 
           <div className="grid items-start gap-5 lg:grid-cols-5">
-            <Card className="lg:col-span-2" title="Thiết lập">
+            <Card className="lg:col-span-2" title="Thiết lập quy định">
               <form
                 key={`${rules.asset_id}-${rules.foreign_cap_bps}-${rules.max_holders}-${rules.lockup_seconds}`}
                 className="grid gap-3"
                 onSubmit={onSave}
               >
-                <Field label="Trần sở hữu nước ngoài (%)">
+                <Field label="Hạn mức sở hữu nước ngoài (%)">
                   <input
                     className="input"
                     name="cap"
@@ -176,7 +176,7 @@ function RulesPage() {
                     defaultValue={rules.foreign_cap_bps / 100}
                   />
                 </Field>
-                <Field label="Số người nắm giữ tối đa (0 = không giới hạn)">
+                <Field label="Số nhà đầu tư tối đa (0 = không giới hạn)">
                   <input
                     className="input"
                     name="max_holders"
@@ -188,7 +188,7 @@ function RulesPage() {
                   />
                 </Field>
                 <div className="grid grid-cols-[1fr_7rem] gap-3">
-                  <Field label="Khóa token mua sơ cấp">
+                  <Field label="Hạn chế chuyển nhượng sau mua đợt đầu">
                     <input
                       className="input"
                       name="lock_n"
@@ -210,11 +210,11 @@ function RulesPage() {
                   </Field>
                 </div>
                 <button className="btn" type="submit" disabled={busy === "save"}>
-                  {busy === "save" ? "Đang lưu…" : "Lưu luật"}
+                  {busy === "save" ? "Đang lưu…" : "Lưu quy định"}
                 </button>
                 <p className="text-xs leading-relaxed text-[var(--muted)]">
-                  Mô hình giản lược theo Luật Nhà ở 2023 (Điều 19): người nước ngoài sở hữu tối đa 30% số căn hộ của
-                  một tòa chung cư. Hợp đồng token tự chặn mọi giao dịch vi phạm.
+                  Tham chiếu theo Luật Nhà ở 2023 (Điều 19): nhà đầu tư nước ngoài sở hữu tối đa 30%. Hệ thống tự động
+                  từ chối mọi giao dịch vượt quá quy định đã thiết lập.
                 </p>
               </form>
             </Card>
@@ -226,9 +226,9 @@ function RulesPage() {
                 <table className="table">
                   <thead>
                     <tr>
-                      <th>Ví</th>
+                      <th>Tài khoản</th>
                       <th>Vai trò</th>
-                      <th>KYC</th>
+                      <th>Xác minh danh tính</th>
                       <th className="text-right">Quốc tịch</th>
                     </tr>
                   </thead>
@@ -239,7 +239,7 @@ function RulesPage() {
                           <Who name={w.display_name} address={w.address} />
                         </td>
                         <td>{ROLE_LABEL[w.role_label] ?? w.role_label}</td>
-                        <td>{w.verified ? <Badge tone="ok">Đã whitelist</Badge> : <Badge>Chưa</Badge>}</td>
+                        <td>{w.verified ? <Badge tone="ok">Đã xác minh</Badge> : <Badge>Chưa xác minh</Badge>}</td>
                         <td className="text-right">
                           <div className="inline-flex overflow-hidden rounded-md border border-[var(--line)] text-xs font-medium">
                             {[false, true].map((f) => (

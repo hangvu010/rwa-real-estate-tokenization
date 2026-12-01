@@ -45,14 +45,14 @@ export function LandingNavbar() {
           </span>
           <div className="leading-none">
             <span className="font-jakarta font-bold text-sm tracking-tight block">
-              {isEn ? "RWA Real Estate" : "Cổng Bất Động Sản RWA"}
+              {isEn ? "RWA Real Estate" : "Cổng Đầu Tư BĐS"}
             </span>
             <span
               className={`font-mono text-[9.5px] tracking-[0.16em] uppercase block mt-0.5 ${
                 scrolled ? "text-[#1B2A24]/60" : "text-[#F4F1EA]/65"
               }`}
             >
-              ERC-3643-Style · EVM
+              {isEn ? "Digital Property Investment" : "Bất Động Sản Số"}
             </span>
           </div>
         </Link>
@@ -64,7 +64,7 @@ export function LandingNavbar() {
               scrolled ? "text-[#1B2A24]/80 hover:text-[#1B2A24]" : "text-[#F4F1EA]/80 hover:text-white"
             }`}
           >
-            {isEn ? "Architecture" : "Kiến trúc lõi"}
+            {isEn ? "Highlights" : "Điểm nổi bật"}
           </a>
           <a
             href="#protocol"
@@ -72,7 +72,7 @@ export function LandingNavbar() {
               scrolled ? "text-[#1B2A24]/80 hover:text-[#1B2A24]" : "text-[#F4F1EA]/80 hover:text-white"
             }`}
           >
-            {isEn ? "Compliance" : "Quy trình tuân thủ"}
+            {isEn ? "How It Works" : "Quy trình đầu tư"}
           </a>
           <a
             href="#portals"
@@ -88,7 +88,7 @@ export function LandingNavbar() {
               scrolled ? "text-[#1B2A24]/80 hover:text-[#1B2A24]" : "text-[#F4F1EA]/80 hover:text-white"
             }`}
           >
-            {isEn ? "Register" : "Đăng ký NĐT"}
+            {isEn ? "Register" : "Đăng ký đầu tư"}
           </Link>
         </div>
 

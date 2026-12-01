@@ -5,7 +5,7 @@ import { FormEvent, useRef, useState, type ReactNode } from "react";
 import { useShell } from "@/components/AppShell";
 import { Badge, Card, Empty, Field, PageHeader, Stat } from "@/components/ui";
 import { api, type OcrExtraction } from "@/lib/api";
-import { SUBTYPE_LABEL, USDC_DECIMALS, toRaw, tokens, usdc } from "@/lib/format";
+import { SUBTYPE_LABEL, USDC_DECIMALS, friendlyBackendText, toRaw, tokens, usdc } from "@/lib/format";
 import { useBusy, useData } from "@/lib/useData";
 import { useHoldings } from "@/lib/useHoldings";
 
@@ -27,7 +27,7 @@ export function InvestorHome() {
       try {
         await api.faucet(toRaw("10000", USDC_DECIMALS));
         await refreshUsdc();
-        notify("Đã nhận 10.000 mUSDC");
+        notify("Đã nhận 10.000 USD thử nghiệm");
       } catch (e) {
         fail(e);
       }
@@ -44,7 +44,7 @@ export function InvestorHome() {
           id_number: String(fd.get("id_number") || ""),
           ocr_extraction_id: ocr?.id,
         });
-        notify("Đã gửi hồ sơ KYC");
+        notify("Đã gửi hồ sơ xác minh danh tính");
         form.reset();
         await kyc.reload();
         await flags.reload();
@@ -62,68 +62,66 @@ export function InvestorHome() {
   ) : k.kyc_status === "pending" ? (
     <Badge tone="warn">Chờ duyệt</Badge>
   ) : k.removed ? (
-    <Badge tone="bad">Đã bị gỡ whitelist</Badge>
+    <Badge tone="bad">Đã bị thu hồi quyền</Badge>
   ) : k.kyc_status === "rejected" ? (
     <Badge tone="bad">Bị từ chối</Badge>
   ) : (
-    <Badge>Chưa KYC</Badge>
+    <Badge>Chưa xác minh</Badge>
   );
 
   return (
     <>
       <PageHeader
-        title="Danh mục đầu tư"
+        title="Danh mục sở hữu"
         actions={
           <button className="btn" disabled={busy === "faucet"} onClick={() => void faucet()}>
-            {busy === "faucet" ? "…" : "Nhận 10.000 mUSDC"}
+            {busy === "faucet" ? "…" : "Nhận 10.000 USD thử nghiệm"}
           </button>
         }
       />
       {k?.removed && (
         <Banner>
-          Ví của bạn đã bị bộ phận tuân thủ gỡ khỏi whitelist: không mua, bán hay chuyển token được. Gửi lại hồ
-          sơ KYC bên dưới để được xét duyệt lại.
+          Tài khoản của bạn đã bị Bộ phận tuân thủ thu hồi quyền giao dịch: hiện chưa thể mua, bán hay chuyển nhượng cổ phần. Vui lòng gửi lại hồ sơ xác minh danh tính bên dưới để được xét duyệt lại.
         </Banner>
       )}
       {(flags.data ?? [])
         .filter((f) => f.frozen)
         .map((f) => (
           <Banner key={`fz-${f.asset_id}`}>
-            Ví của bạn đang bị đóng băng với {f.title} ({f.symbol}): không mua, bán hay chuyển token này được cho đến khi
-            bộ phận tuân thủ mở băng.
+            Tài khoản của bạn đang bị tạm khóa đối với {f.title} ({f.symbol}): tạm thời chưa thể mua, bán hay chuyển nhượng cổ phần này cho đến khi Bộ phận tuân thủ mở khóa.
           </Banner>
         ))}
       {(flags.data ?? [])
         .filter((f) => f.paused)
         .map((f) => (
           <Banner key={`ps-${f.asset_id}`} tone="warn">
-            Token {f.title} ({f.symbol}) đang tạm dừng giao dịch theo quyết định của quản trị.
+            Giao dịch cổ phần {f.title} ({f.symbol}) đang tạm dừng theo quyết định của quản trị hệ thống.
           </Banner>
         ))}
       <div className="mb-5 grid grid-cols-2 gap-3 md:grid-cols-3">
-        <Stat label="Số dư mUSDC" value={usdcRaw == null ? "…" : usdc(usdcRaw, false)} />
-        <Stat label="Tài sản nắm giữ" value={holdings.data ? owned.length : "…"} />
-        <Stat label="KYC" value={kycBadge} />
+        <Stat label="Số dư USD" value={usdcRaw == null ? "…" : usdc(usdcRaw)} />
+        <Stat label="Bất động sản sở hữu" value={holdings.data ? owned.length : "…"} />
+        <Stat label="Xác minh danh tính" value={kycBadge} />
       </div>
 
       <div className="grid items-start gap-5 lg:grid-cols-3">
-        <Card title="Token đang giữ" className={k && !k.verified ? "lg:col-span-2" : "lg:col-span-3"} flush>
+        <Card title="Cổ phần đang nắm giữ" className={k && !k.verified ? "lg:col-span-2" : "lg:col-span-3"} flush>
           {!holdings.data ? (
             <Empty>Đang tải…</Empty>
           ) : owned.length === 0 ? (
             <Empty>
-              Chưa có token ·{" "}
+              Chưa sở hữu cổ phần nào ·{" "}
               <Link className="font-medium text-[var(--accent)]" href="/dashboard/sale">
-                Mua sơ cấp
+                Xem đợt mở bán lần đầu
               </Link>
             </Empty>
           ) : (
             <table className="table">
               <thead>
                 <tr>
-                  <th>Tài sản</th>
+                  <th>Bất động sản</th>
                   <th>Loại</th>
-                  <th className="text-right">Số lượng</th>
+                  <th className="text-right">Số cổ phần</th>
                   <th />
                 </tr>
               </thead>
@@ -152,7 +150,7 @@ export function InvestorHome() {
         {k && !k.verified && k.kyc_status === "pending" && (
           <Card title="Xác minh danh tính">
             <p className="text-[13px] text-[var(--muted)]">
-              Hồ sơ KYC đã gửi, đang chờ bộ phận tuân thủ xét duyệt. OCR chỉ là gợi ý — Compliance quyết định, không tự whitelist.
+              Hồ sơ xác minh danh tính của bạn đã được gửi và đang chờ Bộ phận tuân thủ xét duyệt. Thông tin quét tự động chỉ hỗ trợ điền nhanh — Bộ phận tuân thủ sẽ kiểm tra trước khi cấp quyền.
             </p>
           </Card>
         )}
@@ -161,15 +159,15 @@ export function InvestorHome() {
           <Card title="Xác minh danh tính">
             <form ref={formRef} className="grid gap-3" onSubmit={onKyc}>
               <p className="text-[12px] text-[var(--muted)]">
-                Tải ảnh hai mặt CCCD để OCR điền sẵn (chỉ gợi ý). Ảnh không lên IPFS hay blockchain; sau khi trích xuất mặc định bị xóa, chỉ lưu SHA-256 và trường đã mã hóa.
+                Tải ảnh hai mặt CCCD để hệ thống tự động điền thông tin (chỉ mang tính gợi ý). Ảnh được xóa ngay sau khi trích xuất; số CCCD của bạn luôn được mã hóa bảo mật riêng tư.
               </p>
               <Field label="Mặt trước CCCD">
                 <input className="input" ref={frontRef} type="file" accept="image/*" />
               </Field>
-              <Field label="Mặt sau (MRZ)">
+              <Field label="Mặt sau CCCD">
                 <input className="input" ref={backRef} type="file" accept="image/*" />
               </Field>
-              <Field label="Họ tên">
+              <Field label="Họ và tên">
                 <input className="input" name="full_name" required />
               </Field>
               <Field label="Số CCCD">
@@ -196,39 +194,37 @@ export function InvestorHome() {
                         // reveal payload includes the full number for the applicant
                         id.value = String(fields.id_number || "");
                       }
-                      notify(`Đã đọc OCR (độ tin cậy ${res.confidence.toFixed(0)}%). Hãy kiểm tra lại trước khi gửi.`);
+                      notify(`Đã quét giấy tờ (độ tin cậy ${res.confidence.toFixed(0)}%). Hãy kiểm tra lại thông tin trước khi gửi.`);
                     } catch (err) {
                       fail(err);
                     }
                   })
                 }
               >
-                {busy === "ocr" ? "Đang đọc…" : "Đọc OCR & điền sẵn"}
+                {busy === "ocr" ? "Đang quét ảnh…" : "Quét ảnh & tự động điền"}
               </button>
               {ocr && (
                 <div className="rounded-lg border border-[var(--line)] bg-[#fbfaf6] px-3 py-2 text-[12px]">
+                  <div>Độ tin cậy nhận diện: {ocr.confidence.toFixed(0)}%</div>
                   <div>
-                    Độ tin cậy {ocr.confidence.toFixed(0)}% · {ocr.engine}
-                  </div>
-                  <div>
-                    {ocr.qr_ok || ocr.fields.qr_ok ? "QR CCCD: đọc được (nguồn chính). " : "QR CCCD: không đọc được, đã dùng OCR/MRZ. "}
-                    {ocr.mrz_ok || ocr.fields.mrz_ok ? "MRZ: checksum đạt." : "MRZ: checksum chưa đạt."}
+                    {ocr.qr_ok || ocr.fields.qr_ok ? "Mã QR trên thẻ: đọc thành công. " : "Mã QR trên thẻ: không đọc được, đã đọc từ chữ trên ảnh. "}
+                    {ocr.mrz_ok || ocr.fields.mrz_ok ? "Mặt sau thẻ: hợp lệ." : "Mặt sau thẻ: chưa xác thực đủ, vui lòng đối chiếu lại."}
                   </div>
                   {ocr.fields.birth_date ? <div>Ngày sinh: {String(ocr.fields.birth_date)}</div> : null}
                   {ocr.fields.sex_label || ocr.fields.sex ? <div>Giới tính: {String(ocr.fields.sex_label || ocr.fields.sex)}</div> : null}
-                  {ocr.fields.nationality ? <div>Quốc tịch (từ MRZ/QR): {String(ocr.fields.nationality)}</div> : null}
+                  {ocr.fields.nationality ? <div>Quốc tịch: {String(ocr.fields.nationality)}</div> : null}
                   {ocr.fields.residence ? <div>Nơi thường trú: {String(ocr.fields.residence)}</div> : null}
                   {(ocr.warnings || []).length > 0 && (
                     <ul className="mt-1 list-disc pl-4 break-words text-[#9b2c2c]">
                       {ocr.warnings.map((w) => (
-                        <li key={w.code}>{w.message}</li>
+                        <li key={w.code}>{friendlyBackendText(w.message)}</li>
                       ))}
                     </ul>
                   )}
                 </div>
               )}
               <button className="btn" type="submit" disabled={busy === "kyc"}>
-                Gửi KYC
+                Gửi hồ sơ xác minh
               </button>
             </form>
           </Card>
