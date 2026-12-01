@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import unittest
 import urllib.error
 import urllib.request
@@ -93,7 +94,7 @@ class LiveUploadDownloadTests(unittest.TestCase):
     """Full path through the running lab (Anvil + Kubo + API)."""
 
     def test_upload_and_download_vietnamese_certificate(self):
-        api = "http://127.0.0.1:8000"
+        api = os.environ.get("LAB_API_URL", "http://127.0.0.1:8000")
         try:
             health = _call(api, "GET", "/health")
         except Exception as exc:

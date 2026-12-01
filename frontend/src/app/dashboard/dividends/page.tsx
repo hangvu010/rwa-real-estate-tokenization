@@ -12,7 +12,13 @@ import { useBusy, useData } from "@/lib/useData";
 import { useHoldings } from "@/lib/useHoldings";
 
 function statusTone(s: string) {
-  return s === "done" || s === "paid" ? "ok" : s === "partial" ? "warn" : s === "failed" ? "bad" : "plain";
+  return s === "done" || s === "paid" || s === "claimed"
+    ? "ok"
+    : s === "partial" || s === "claimable" || s === "closed"
+      ? "warn"
+      : s === "failed"
+        ? "bad"
+        : "plain";
 }
 const STATUS_LABEL: Record<string, string> = {
   done: "Hoàn tất",
@@ -20,11 +26,33 @@ const STATUS_LABEL: Record<string, string> = {
   failed: "Lỗi",
   paid: "Đã trả",
   pending: "Đang xử lý",
+  // Merkle (pull): DividendDistributor giữ tiền, nhà đầu tư tự nhận bằng proof
+  open: "Đang mở nhận",
+  closed: "Hết hạn nhận",
+  reclaimed: "Đã thu hồi",
+  claimable: "Chờ nhận",
+  claimed: "Đã nhận",
 };
 
-function History({ onOpen }: { onOpen: (d: Distribution) => void }) {
-  const { notify, fail } = useShell();
+function deadlineText(ts: number | null | undefined) {
+  return ts ? new Date(ts * 1000).toLocaleString("vi-VN") : "—";
+}
+
+function History({ onOpen, canReclaim = false }: { onOpen: (d: Distribution) => void; canReclaim?: boolean }) {
+  const { notify, fail, refreshUsdc } = useShell();
   const list = useData(() => api.distributions(), fail);
+  const { busy, run } = useBusy();
+  const reclaim = (d: Distribution) =>
+    run(`reclaim-${d.id}`, async () => {
+      try {
+        const res = await api.reclaimDividend(d.id);
+        notify(`Đã thu hồi ${usdc(res.reclaimed_amount ?? "0")} chưa ai nhận`, "ok");
+        await list.reload();
+        await refreshUsdc();
+      } catch (err) {
+        notify(friendlyError(err), "err");
+      }
+    });
   return (
     <Card title="Lịch sử phân phối" flush>
       {!list.data ? (
@@ -57,8 +85,18 @@ function History({ onOpen }: { onOpen: (d: Distribution) => void }) {
                 <td className="mono">#{d.snapshot_block}</td>
                 <td>
                   <Badge tone={statusTone(d.status)}>{STATUS_LABEL[d.status] ?? d.status}</Badge>
+                  {d.mode === "merkle" && (
+                    <div className="mt-1 text-xs text-[var(--muted)]">
+                      Merkle · đã nhận {usdc(d.claimed_amount ?? "0")}
+                    </div>
+                  )}
                 </td>
                 <td className="space-x-2 text-right whitespace-nowrap">
+                  {canReclaim && d.mode === "merkle" && d.status === "closed" && (
+                    <button className="btn btn-sm" disabled={!!busy} onClick={() => void reclaim(d)}>
+                      {busy === `reclaim-${d.id}` ? "Đang thu hồi…" : "Thu hồi phần dư"}
+                    </button>
+                  )}
                   <button className="btn btn-ghost btn-sm" onClick={() => onOpen(d)}>
                     Chi tiết
                   </button>
@@ -87,6 +125,18 @@ function DistributionDetail({ id, onClose }: { id: number; onClose: () => void }
         <Empty>Đang tải…</Empty>
       ) : (
         <>
+          {d.mode === "merkle" && (
+            <div className="space-y-1 border-b border-[var(--line)] px-4 py-3 text-xs text-[var(--muted)]">
+              <div>
+                Merkle · đợt on-chain #{d.onchain_id} · hạn nhận {deadlineText(d.deadline)} · đã nhận{" "}
+                {usdc(d.claimed_amount ?? "0")} / {usdc(d.distributed_amount)}
+                {d.reclaimed_amount != null && ` · đã thu hồi ${usdc(d.reclaimed_amount)}`}
+              </div>
+              <div className="mono break-all" title="Merkle root lưu trên DividendDistributor">
+                root {d.merkle_root}
+              </div>
+            </div>
+          )}
           <table className="table">
             <thead>
               <tr>
@@ -110,6 +160,10 @@ function DistributionDetail({ id, onClose }: { id: number; onClose: () => void }
                     {p.tx_hash ? (
                       <span className="mono" title={p.tx_hash}>
                         {shortAddr(p.tx_hash)}
+                      </span>
+                    ) : p.status === "claimable" ? (
+                      <span title={p.error ?? undefined}>
+                        <Badge tone="warn">{STATUS_LABEL.claimable}</Badge>
                       </span>
                     ) : (
                       <Badge tone="bad">{p.error || p.status}</Badge>
@@ -137,7 +191,8 @@ function IssuerDividends() {
   const holdings = useHoldings(fail);
   const { busy, run } = useBusy();
   const [plan, setPlan] = useState<DividendPlan | null>(null);
-  const [form, setForm] = useState({ asset_id: "", amount: "", period: "", notes: "" });
+  const [form, setForm] = useState({ asset_id: "", amount: "", period: "", notes: "", mode: "merkle", days: "30" });
+  const merkle = form.mode === "merkle";
   const [openId, setOpenId] = useState<number | null>(null);
   const [historyKey, setHistoryKey] = useState(0);
   const mine = (holdings.data ?? []).filter((a) => a.issuer_id == null || a.issuer_id === user?.id);
@@ -146,7 +201,10 @@ function IssuerDividends() {
     e.preventDefault();
     void run("preview", async () => {
       try {
-        setPlan(await api.dividendPreview(Number(form.asset_id), toRaw(form.amount, USDC_DECIMALS)));
+        const raw = toRaw(form.amount, USDC_DECIMALS);
+        setPlan(
+          merkle ? await api.merklePreview(Number(form.asset_id), raw) : await api.dividendPreview(Number(form.asset_id), raw)
+        );
       } catch (err) {
         setPlan(null);
         fail(err);
@@ -157,12 +215,25 @@ function IssuerDividends() {
   const distribute = () =>
     run("distribute", async () => {
       try {
-        const res = await api.distributeDividend({
+        const body = {
           asset_id: Number(form.asset_id),
           total_amount: toRaw(form.amount, USDC_DECIMALS),
           period_label: form.period.trim() || "Kỳ cổ tức",
           notes: form.notes,
-        });
+        };
+        if (merkle) {
+          const res = await api.createMerkleDividend({ ...body, claim_days: Number(form.days) || 30 });
+          notify(
+            `Đã nạp ${usdc(res.distributed_amount)} vào DividendDistributor; ${res.recipients_count} nhà đầu tư tự nhận trước ${deadlineText(res.deadline)}`,
+            "ok"
+          );
+          setPlan(null);
+          setOpenId(res.id);
+          setHistoryKey((k) => k + 1);
+          await refreshUsdc();
+          return;
+        }
+        const res = await api.distributeDividend(body);
         notify(
           res.status === "done"
             ? `Đã chia ${usdc(res.distributed_amount)} cho ${res.recipients_count} nhà đầu tư`
@@ -182,7 +253,7 @@ function IssuerDividends() {
     <>
       <PageHeader
         title="Phân phối cổ tức"
-        subtitle="Chia mUSDC theo tỷ lệ số dư token tại block snapshot; ví phát hành, ví bị đóng băng hoặc mất KYC được loại."
+        subtitle="Chia mUSDC theo tỷ lệ số dư token tại block snapshot. Merkle: nạp một lần, nhà đầu tư tự nhận bằng proof; ví bị đóng băng hoặc mất KYC chỉ nhận được sau khi được gỡ chặn."
       />
       <div className="grid items-start gap-5 lg:grid-cols-3">
         <Card
@@ -226,6 +297,29 @@ function IssuerDividends() {
                 }}
               />
             </Field>
+            <Field label="Cách chia">
+              <select
+                className="input"
+                value={form.mode}
+                onChange={(e) => {
+                  setForm({ ...form, mode: e.target.value });
+                  setPlan(null);
+                }}
+              >
+                <option value="merkle">Merkle: nạp một lần, nhà đầu tư tự nhận</option>
+                <option value="push">Chuyển trực tiếp từng ví (cách cũ)</option>
+              </select>
+            </Field>
+            {merkle && (
+              <Field label="Hạn nhận (ngày)">
+                <input
+                  className="input"
+                  inputMode="numeric"
+                  value={form.days}
+                  onChange={(e) => setForm({ ...form, days: e.target.value })}
+                />
+              </Field>
+            )}
             <Field label="Kỳ">
               <input
                 className="input"
@@ -241,7 +335,13 @@ function IssuerDividends() {
               {busy === "preview" ? "Đang tính…" : "Xem trước phân bổ"}
             </button>
             <button className="btn" type="button" disabled={!plan || !!busy} onClick={() => void distribute()}>
-              {busy === "distribute" ? "Đang chuyển mUSDC…" : "Xác nhận chia cổ tức"}
+              {busy === "distribute"
+                ? merkle
+                  ? "Đang nạp mUSDC + root…"
+                  : "Đang chuyển mUSDC…"
+                : merkle
+                  ? "Tạo đợt chia Merkle"
+                  : "Xác nhận chia cổ tức"}
             </button>
           </form>
         </Card>
@@ -254,6 +354,12 @@ function IssuerDividends() {
                 <Stat label="Sẽ chi" value={usdc(plan.distributed_amount)} hint={`Dư làm tròn ${usdc(plan.dust)}`} />
                 <Stat label="Người nhận" value={plan.payouts.length} hint={`${plan.excluded.length} ví bị loại`} />
               </div>
+              {plan.mode === "merkle" && (
+                <div className="border-t border-[var(--line)] px-4 py-2 text-xs text-[var(--muted)]">
+                  <span className="mono break-all">root {plan.merkle_root}</span> · {plan.leaves} lá · snapshot kiểm bằng{" "}
+                  {plan.snapshot_check === "events+eth_call" ? "sự kiện Transfer + balanceOf tại khối" : "sự kiện Transfer"}
+                </div>
+              )}
               {plan.payouts.length === 0 ? (
                 <Empty>Không có nhà đầu tư hợp lệ để chia</Empty>
               ) : (
@@ -274,7 +380,12 @@ function IssuerDividends() {
                         </td>
                         <td className="text-right tabular-nums">{tokens(p.balance)}</td>
                         <td className="text-right tabular-nums">{pct(p.share_bps)}</td>
-                        <td className="text-right font-medium tabular-nums">{usdc(p.amount)}</td>
+                        <td className="text-right font-medium tabular-nums">
+                          {usdc(p.amount)}
+                          {p.claim_blocked && (
+                            <div className="text-xs font-normal text-[var(--muted)]">{p.claim_blocked}</div>
+                          )}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -293,7 +404,7 @@ function IssuerDividends() {
             </Card>
           )}
           {openId != null && <DistributionDetail key={openId} id={openId} onClose={() => setOpenId(null)} />}
-          <History key={historyKey} onOpen={(d) => setOpenId(d.id)} />
+          <History key={historyKey} canReclaim onOpen={(d) => setOpenId(d.id)} />
         </div>
       </div>
     </>
@@ -301,17 +412,31 @@ function IssuerDividends() {
 }
 
 function InvestorDividends() {
-  const { notify, fail } = useShell();
-  const mine = useData(api.myDividends, fail).data;
+  const { notify, fail, refreshUsdc } = useShell();
+  const data = useData(api.myDividends, fail);
+  const mine = data.data;
+  const { busy, run } = useBusy();
+  const claim = (distId: number) =>
+    run(`claim-${distId}`, async () => {
+      try {
+        const res = await api.claimDividend(distId);
+        notify(`Đã nhận ${usdc(res.amount)} về ví`, "ok");
+        await data.reload();
+        await refreshUsdc();
+      } catch (err) {
+        notify(friendlyError(err), "err");
+      }
+    });
   return (
     <>
       <PageHeader
         title="Cổ tức của tôi"
-        subtitle="mUSDC nhận được theo tỷ lệ token nắm giữ tại block snapshot của từng đợt."
+        subtitle="mUSDC theo tỷ lệ token nắm giữ tại block snapshot. Đợt Merkle: bấm «Nhận cổ tức» trước hạn để rút phần của bạn."
         actions={<ExportCsvButton path="/export/my-dividends.csv" filename="my-dividends.csv" onError={(m) => notify(m, "err")} />}
       />
       <div className="mb-5 grid gap-3 sm:grid-cols-3">
         <Stat label="Tổng đã nhận" value={mine ? usdc(mine.total_received) : "…"} />
+        <Stat label="Chờ nhận" value={mine ? usdc(mine.total_claimable ?? "0") : "…"} />
         <Stat label="Số lần nhận" value={mine ? mine.items.length : "…"} />
       </div>
       <Card title="Lịch sử nhận cổ tức" flush>
@@ -329,6 +454,7 @@ function InvestorDividends() {
                 <th className="text-right">Tỷ lệ</th>
                 <th className="text-right">Nhận</th>
                 <th>Trạng thái</th>
+                <th />
               </tr>
             </thead>
             <tbody>
@@ -344,6 +470,18 @@ function InvestorDividends() {
                   <td className="text-right font-medium tabular-nums">{usdc(p.amount)}</td>
                   <td>
                     <Badge tone={statusTone(p.status)}>{STATUS_LABEL[p.status] ?? p.status}</Badge>
+                    {p.status === "claimable" && (
+                      <div className="mt-1 text-xs text-[var(--muted)]">
+                        {p.claim_note ?? `Hạn ${deadlineText(p.deadline)}`}
+                      </div>
+                    )}
+                  </td>
+                  <td className="text-right whitespace-nowrap">
+                    {p.status === "claimable" && p.dist_status === "open" && (
+                      <button className="btn btn-sm" disabled={!!busy} onClick={() => void claim(p.distribution_id)}>
+                        {busy === `claim-${p.distribution_id}` ? "Đang nhận…" : "Nhận cổ tức"}
+                      </button>
+                    )}
                   </td>
                 </tr>
               ))}

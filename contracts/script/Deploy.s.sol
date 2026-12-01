@@ -9,6 +9,7 @@ import {Marketplace} from "../src/Marketplace.sol";
 import {PrimarySale} from "../src/PrimarySale.sol";
 import {DocumentRegistry} from "../src/DocumentRegistry.sol";
 import {RiskAnchor} from "../src/RiskAnchor.sol";
+import {DividendDistributor} from "../src/DividendDistributor.sol";
 
 /// @notice Deploys the lab stack and writes the addresses to a deployments JSON.
 /// Anvil (default) -> ../deployments/local.json; Besu QBFT -> DEPLOY_OUT=../deployments/besu.json.
@@ -37,6 +38,8 @@ contract Deploy is Script {
         DocumentRegistry documents = new DocumentRegistry(address(registry));
         // AML: Compliance neo hash quyết định (bỏ qua / nâng cấp / đóng băng) lên chain.
         RiskAnchor risk = new RiskAnchor(address(registry));
+        // Cổ tức kiểu pull: issuer nạp mUSDC + Merkle root, nhà đầu tư tự claim bằng proof.
+        DividendDistributor dividends = new DividendDistributor(address(usdc), address(registry));
 
         vm.stopBroadcast();
 
@@ -70,6 +73,13 @@ contract Deploy is Script {
             '",\n',
             '  "RiskAnchor": "',
             vm.toString(address(risk)),
+            '",\n'
+        );
+        // Second concat: one string.concat with every entry runs out of stack slots.
+        json = string.concat(
+            json,
+            '  "DividendDistributor": "',
+            vm.toString(address(dividends)),
             '",\n',
             '  "accounts": {\n',
             '    "admin": "',
@@ -94,5 +104,6 @@ contract Deploy is Script {
         console2.log("PrimarySale", address(sale));
         console2.log("DocumentRegistry", address(documents));
         console2.log("RiskAnchor", address(risk));
+        console2.log("DividendDistributor", address(dividends));
     }
 }

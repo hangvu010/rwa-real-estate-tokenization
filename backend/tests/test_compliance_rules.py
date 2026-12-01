@@ -7,6 +7,7 @@ Unit part runs without a chain. The live part needs a running demo-up lab
 from __future__ import annotations
 
 import json
+import os
 import unittest
 import urllib.error
 import urllib.request
@@ -69,7 +70,8 @@ class RulesValidation(unittest.TestCase):
                 self.assertEqual(res.status_code, 422, res.text)
 
 
-API = "http://127.0.0.1:8000"
+# LAB_API_URL lets the live suites target a second lab (e.g. an isolated Anvil + API on another port).
+API = os.environ.get("LAB_API_URL", "http://127.0.0.1:8000")
 
 
 def _call(method: str, path: str, body=None, token: str | None = None):

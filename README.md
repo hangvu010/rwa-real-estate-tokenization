@@ -14,13 +14,14 @@
 - **Marketplace**: sổ lệnh giá cố định; mua một phần hoặc toàn bộ, hủy lệnh; thanh toán atomic token ↔ mUSDC, cùng mô hình allowance.
 - **DocumentRegistry** (EIP-712): neo chữ ký có cấu trúc trên chuỗi. Issuer ký `DocumentAttestation` (`ISSUER_ATTEST`), Tuân thủ ký `COMPLIANCE_REVIEW`; nhà đầu tư đã KYC ký `PurchaseAck` trước khi mua sơ cấp. Backend mặc định bật cổng `DOC_SIGNING_GATE`: mở bán sơ cấp cần đủ hai chữ ký trên hồ sơ pháp lý mới nhất; mua sơ cấp cần `PurchaseAck` hợp lệ, đúng số lượng / giá / hash hồ sơ, còn hạn và dùng một lần.
 - **RiskAnchor**: Tuân thủ neo hash báo cáo rủi ro AML lên chuỗi cùng quyết định (0 = bỏ qua, 1 = nâng cấp, 2 = đóng băng). Hợp đồng không chạy mô hình và không tự đóng băng ví.
+- **DividendDistributor**: chia cổ tức kiểu *pull* bằng Merkle proof. Issuer nạp đủ mUSDC một lần kèm Merkle root của bảng phân bổ (snapshot số dư tại một khối); mỗi nhà đầu tư tự `claim` với proof, chống nhận hai lần; chỉ ví đã KYC và không bị đóng băng mới nhận được; quá hạn thì issuer thu hồi phần chưa nhận (`reclaim`). Xem [docs/co-tuc-merkle.md](docs/co-tuc-merkle.md).
 - **MockUSDC**: token thanh toán lab, 6 số thập phân, có `faucet`.
 
 `forcedTransfer` (agent recovery kiểu ERC-3643) do Tuân thủ gọi, bỏ qua whitelist / đóng băng / tạm dừng / ba luật tuân thủ, nhưng vẫn cập nhật đúng số người nắm giữ và tỷ lệ sở hữu nước ngoài. Backend kiểm tra lý do, số dư và điều kiện ví nhận trước khi gửi giao dịch.
 
 ### Backend (FastAPI)
 
-API ký giao dịch phía server bằng khóa lab. Lưu cache và hồ sơ trên SQLite (Alembic), tài liệu bất động sản trên Kubo local. Các nhóm chính: xác thực / tự đăng ký, KYC, tài sản và hồ sơ, faucet mUSDC, bán sơ cấp, thị trường, vai trò và tạm dừng, luật tuân thủ, chuyển cưỡng chế, chữ ký EIP-712, cổ tức (chia mUSDC theo số dư tại block snapshot), thông báo, đối chiếu chain–DB, nhật ký kiểm toán, xuất CSV, OCR và AML.
+API ký giao dịch phía server bằng khóa lab. Lưu cache và hồ sơ trên SQLite (Alembic), tài liệu bất động sản trên Kubo local. Các nhóm chính: xác thực / tự đăng ký, KYC, tài sản và hồ sơ, faucet mUSDC, bán sơ cấp, thị trường, vai trò và tạm dừng, luật tuân thủ, chuyển cưỡng chế, chữ ký EIP-712, cổ tức (chia mUSDC theo số dư tại block snapshot: mặc định Merkle/pull qua DividendDistributor, giữ cách chuyển trực tiếp cũ để so sánh), thông báo, đối chiếu chain–DB, nhật ký kiểm toán, xuất CSV, OCR và AML.
 
 Số CCCD được mã hóa AES-256-GCM (`PII_ENC_KEY` hoặc dẫn xuất từ `JWT_SECRET`); giao diện chỉ hiện 4 số cuối. Ảnh CCCD không pin lên IPFS và không ghi lên chuỗi.
 
@@ -61,6 +62,7 @@ flowchart LR
     MP[Marketplace]
     DR[DocumentRegistry]
     RA[RiskAnchor]
+    DD[DividendDistributor]
     USDC[MockUSDC]
   end
   RPC --- OnChain
@@ -88,7 +90,7 @@ frontend/     Next.js — giao diện theo vai trò
 besu/         Mạng Besu QBFT: docker-compose.yml, genesis.json, khóa node lab
 scripts/      demo-up/down/reset, besu-*, install-kubo.sh, smoke và các script minh họa
 deployments/  local.json (Anvil), besu.json (Besu)
-docs/         Tài liệu OCR, AML, EIP-712
+docs/         Tài liệu OCR, AML, EIP-712, cổ tức Merkle
 ```
 
 ## Hướng dẫn cài đặt và chạy
@@ -211,6 +213,7 @@ python scripts/ocr_demo.py --samples /tmp/ocr-samples
 python scripts/aml_demo.py                    # in metric đã lưu, không cần chain
 python scripts/aml_demo.py --live             # (*) cấy anomaly trên lab rồi quét cảnh báo
 python scripts/train_aml.py                   # huấn luyện lại Isolation Forest, ghi docs/aml-metrics.json
+bash scripts/dividend-merkle-demo.sh          # (*) cổ tức Merkle bằng curl + cast (cần jq; WARP=1 trên Anvil để thử thu hồi)
 ```
 
 Artifact AML: `backend/data/aml/iforest.joblib` và `meta.json`. Màn Tuân thủ: http://127.0.0.1:3000/dashboard/aml (đăng nhập `compliance` / `lab`).
@@ -233,3 +236,4 @@ Test live (EIP-712, chuyển cưỡng chế, luật tuân thủ, tính năng c�
 - [Chữ ký số EIP-712](docs/eip712-chu-ky-so.md)
 - [OCR hồ sơ pháp lý và CCCD](docs/ocr-kyc.md)
 - [Phát hiện giao dịch bất thường (AML)](docs/aml-phat-hien-giao-dich-bat-thuong.md)
+- [Chia cổ tức bằng Merkle proof (pull)](docs/co-tuc-merkle.md)

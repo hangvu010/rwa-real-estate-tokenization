@@ -201,7 +201,36 @@ export const api = {
   distributions: (assetId?: number) =>
     request<Distribution[]>(`/dividends${assetId != null ? `?asset_id=${assetId}` : ""}`),
   distribution: (id: number) => request<Distribution>(`/dividends/${id}`),
-  myDividends: () => request<{ total_received: string; items: MyPayout[] }>("/dividends/mine"),
+  myDividends: () =>
+    request<{ total_received: string; total_claimable?: string; items: MyPayout[] }>("/dividends/mine"),
+  // Merkle (pull) dividends: DividendDistributor holds the funds, investors claim with a proof.
+  merklePreview: (assetId: number, totalAmount: string) =>
+    request<DividendPlan>(
+      `/dividends/merkle/preview?asset_id=${assetId}&total_amount=${encodeURIComponent(totalAmount)}`
+    ),
+  createMerkleDividend: (body: {
+    asset_id: number;
+    total_amount: string;
+    period_label: string;
+    notes?: string;
+    claim_days?: number;
+  }) => request<Distribution>("/dividends/merkle", { method: "POST", body: JSON.stringify(body) }),
+  claimDividend: (id: number) =>
+    request<{ tx_hash: string; status: string; amount: string; distribution_id: number }>(`/dividends/${id}/claim`, {
+      method: "POST",
+    }),
+  reclaimDividend: (id: number) => request<Distribution>(`/dividends/${id}/reclaim`, { method: "POST" }),
+  dividendProof: (id: number) =>
+    request<{
+      distributor: string;
+      distribution_id: number;
+      account: string;
+      amount: string;
+      proof: string[];
+      merkle_root: string;
+      deadline: number;
+      status: string;
+    }>(`/dividends/${id}/proof`),
   paymentConfig: () =>
     request<{ otp_mode: string; otp_required: boolean; smtp: boolean; email_masked: string | null }>(
       "/payments/config"
@@ -863,7 +892,19 @@ export type DividendPlan = {
   total_amount: string;
   distributed_amount: string;
   dust: string;
-  payouts: { address: string; user_id: number | null; display_name: string | null; balance: string; share_bps: number; amount: string }[];
+  mode?: "merkle";
+  merkle_root?: string | null;
+  snapshot_check?: "events+eth_call" | "events";
+  leaves?: number;
+  payouts: {
+    address: string;
+    user_id: number | null;
+    display_name: string | null;
+    balance: string;
+    share_bps: number;
+    amount: string;
+    claim_blocked?: string | null;
+  }[];
   excluded: { address: string; user_id: number | null; display_name: string | null; balance: string; reason: string }[];
 };
 
@@ -883,6 +924,15 @@ export type Distribution = {
   excluded: DividendPlan["excluded"];
   status: string;
   created_at: string | null;
+  mode?: "push" | "merkle";
+  onchain_id?: number | null;
+  distributor_address?: string | null;
+  merkle_root?: string | null;
+  deadline?: number | null;
+  create_tx?: string | null;
+  claimed_amount?: string;
+  reclaimed_amount?: string | null;
+  reclaim_tx?: string | null;
   payouts?: {
     id: number;
     investor_id: number | null;
@@ -911,6 +961,11 @@ export type MyPayout = {
   tx_hash: string | null;
   status: string;
   created_at: string | null;
+  mode?: "push" | "merkle";
+  deadline?: number | null;
+  dist_status?: string | null;
+  claim_note?: string | null;
+  claimable?: string;
 };
 
 export type OtpTicket = {

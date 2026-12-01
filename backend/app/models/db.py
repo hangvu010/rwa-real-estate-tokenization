@@ -217,9 +217,22 @@ class DividendDistribution(Base):
     eligible_supply: Mapped[str] = mapped_column(String(80))  # raw token units held by paid holders
     recipients_count: Mapped[int] = mapped_column(Integer, default=0)
     excluded_json: Mapped[str] = mapped_column(Text, default="[]")
-    status: Mapped[str] = mapped_column(String(20), default="pending")  # pending|done|partial
+    # push: pending|done|partial. merkle: open (claim window) | closed (deadline passed) | reclaimed
+    status: Mapped[str] = mapped_column(String(20), default="pending")
     distributed_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    # push = old per-holder MockUSDC.transfer; merkle = DividendDistributor (pull, Merkle proof)
+    mode: Mapped[str] = mapped_column(String(16), default="push", server_default="push")
+    onchain_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    distributor_address: Mapped[str | None] = mapped_column(String(42), nullable=True)
+    merkle_root: Mapped[str | None] = mapped_column(String(66), nullable=True)
+    deadline: Mapped[int | None] = mapped_column(Integer, nullable=True)  # unix seconds
+    create_tx: Mapped[str | None] = mapped_column(String(66), nullable=True)
+    create_block: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    claimed_amount: Mapped[str] = mapped_column(String(80), default="0", server_default="0")
+    reclaimed_amount: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    reclaim_tx: Mapped[str | None] = mapped_column(String(66), nullable=True)
+    tree_json: Mapped[str | None] = mapped_column(Text, nullable=True)  # OZ standard-v1 dump
 
 
 class DividendPayout(Base):
@@ -233,9 +246,12 @@ class DividendPayout(Base):
     share_bps: Mapped[int] = mapped_column(Integer, default=0)  # share of eligible supply, 1/10000
     amount: Mapped[str] = mapped_column(String(80))  # raw mUSDC
     tx_hash: Mapped[str | None] = mapped_column(String(66), nullable=True)
-    status: Mapped[str] = mapped_column(String(20), default="pending")  # pending|paid|failed
+    # push: pending|paid|failed. merkle: claimable|claimed (tx_hash = claim tx)
+    status: Mapped[str] = mapped_column(String(20), default="pending")
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    proof_json: Mapped[str | None] = mapped_column(Text, nullable=True)  # merkle: ["0x..", ...]
+    claimed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
 class EmailLog(Base):

@@ -7,6 +7,7 @@ runs against a demo-up lab and checks the contracts refuse the same things.
 from __future__ import annotations
 
 import json
+import os
 import unittest
 import urllib.error
 import urllib.request
@@ -89,7 +90,7 @@ class ApiRoleRefusals(unittest.TestCase):
         self.assert_refused("investor", ADMIN_ONLY + COMPLIANCE_ONLY + ISSUER_ONLY)
 
 
-API = "http://127.0.0.1:8000"
+API = os.environ.get("LAB_API_URL", "http://127.0.0.1:8000")
 
 
 def _call(method: str, path: str, body=None, token: str | None = None):

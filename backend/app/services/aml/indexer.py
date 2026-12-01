@@ -225,6 +225,49 @@ def _event_specs(db: Session):
             "InvestorNationality",
             lambda ev: dict(to_addr=ev["args"]["account"], payload={"foreign": bool(ev["args"]["foreign"])}),
         ))
+    if deps.get("DividendDistributor"):
+        dd = contract("DividendDistributor")
+        # Merkle dividends: claims are marked in dividend_payouts from these rows
+        # (app/api/dividends.py apply_dividend_events). Not AML trades: events_to_trades ignores them.
+        specs.append((
+            f"DividendCreated:{dd.address}",
+            dd.address,
+            dd.events.DistributionCreated(),
+            "DividendCreated",
+            lambda ev: dict(
+                token=ev["args"]["assetToken"],
+                from_addr=ev["args"]["issuer"],
+                amount=ev["args"]["total"],
+                payload={
+                    "distributionId": int(ev["args"]["distributionId"]),
+                    "merkleRoot": _hx(ev["args"]["merkleRoot"]),
+                    "snapshotBlock": int(ev["args"]["snapshotBlock"]),
+                    "deadline": int(ev["args"]["deadline"]),
+                },
+            ),
+        ))
+        specs.append((
+            f"DividendClaimed:{dd.address}",
+            dd.address,
+            dd.events.Claimed(),
+            "DividendClaimed",
+            lambda ev: dict(
+                to_addr=ev["args"]["account"],
+                amount=ev["args"]["amount"],
+                payload={"distributionId": int(ev["args"]["distributionId"])},
+            ),
+        ))
+        specs.append((
+            f"DividendReclaimed:{dd.address}",
+            dd.address,
+            dd.events.Reclaimed(),
+            "DividendReclaimed",
+            lambda ev: dict(
+                to_addr=ev["args"]["issuer"],
+                amount=ev["args"]["amount"],
+                payload={"distributionId": int(ev["args"]["distributionId"])},
+            ),
+        ))
 
     for addr, asset_id in list(assets.items()):
         try:
@@ -323,12 +366,17 @@ def _persist_collected(db: Session, *, chain_id: int, collected: list, assets: d
     return {"head": head, "scanned_logs": scanned, "inserted": inserted, "chain_id": chain_id}
 
 
-def index_from_chain(db: Session) -> dict:
-    """Pull new logs from the last cursor to head. Returns counts."""
+def index_from_chain(db: Session, only_prefixes: tuple[str, ...] | None = None) -> dict:
+    """Pull new logs from the last cursor to head. Returns counts.
+
+    `only_prefixes` limits the run to specs whose cursor key starts with one of them
+    (e.g. ("Dividend",) to sync Merkle dividend claims without a full AML catch-up)."""
     w3 = get_web3()
     chain_id = int(w3.eth.chain_id)
     head = int(w3.eth.block_number)
     specs, assets = _event_specs(db)
+    if only_prefixes:
+        specs = [sp for sp in specs if sp[0].startswith(only_prefixes)]
     times: dict[int, int] = {}
     seen_blocks: set[int] = set()
     collected: list[tuple] = []

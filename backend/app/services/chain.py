@@ -47,6 +47,18 @@ REVERT_MESSAGES: dict[str, str] = {
     "ECDSAInvalidSignature()": "Chữ ký ECDSA không hợp lệ",
     "ECDSAInvalidSignatureLength(uint256)": "Chữ ký ECDSA sai độ dài",
     "ECDSAInvalidSignatureS(bytes32)": "Chữ ký ECDSA có s không hợp lệ (malleable)",
+    # DividendDistributor (cổ tức Merkle, kiểu pull)
+    "EmptyDistribution()": "Tổng cổ tức phải lớn hơn 0",
+    "ZeroMerkleRoot()": "Thiếu Merkle root của đợt chia",
+    "InvalidSnapshot(uint256)": "Khối snapshot phải là khối đã qua",
+    "InvalidDeadline(uint64)": "Hạn nhận cổ tức không hợp lệ (từ 1 giờ đến 10 năm)",
+    "UnknownDistribution(uint256)": "Không có đợt chia cổ tức này trên chain",
+    "ClaimClosed(uint256,uint64)": "Đã quá hạn nhận cổ tức của đợt này",
+    "AlreadyClaimed(uint256,address)": "Ví này đã nhận cổ tức của đợt này rồi",
+    "InvalidProof()": "Merkle proof không hợp lệ (sai ví, sai số tiền hoặc sai đợt)",
+    "ExceedsDistribution(uint256)": "Số tiền claim vượt quá số còn lại của đợt",
+    "ClaimStillOpen(uint256,uint64)": "Đợt chia vẫn đang trong hạn nhận, chưa được thu hồi",
+    "AlreadyReclaimed(uint256)": "Phần cổ tức chưa nhận của đợt này đã được thu hồi",
 }
 REVERT_SELECTORS: dict[str, str] = {
     "0x" + Web3.keccak(text=sig)[:4].hex().removeprefix("0x"): text for sig, text in REVERT_MESSAGES.items()

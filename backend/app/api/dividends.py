@@ -1,5 +1,11 @@
 """Rental income / dividend distribution in MockUSDC, pro rata to on-chain balances.
 
+Two modes:
+- merkle (default in the UI): POST /dividends/merkle. The issuer funds DividendDistributor once
+  with the whole amount and a Merkle root; each investor claims with a proof (pull). See
+  app/services/dividends_merkle.py and docs/co-tuc-merkle.md.
+- push (legacy, kept for comparison and old rows): POST /dividends/distribute, described below.
+
 1. Snapshot: pick the latest block, rebuild the holder list from Transfer events and read
    every balanceOf at that block.
 2. Eligibility: ISSUER_ROLE wallets (the treasury) are skipped; frozen or no-longer-verified
@@ -20,13 +26,24 @@ from web3 import Web3
 from app.api.units import fmt_tokens, fmt_usdc, parse_positive_int
 from app.models.db import DividendDistribution, DividendPayout, RealEstate, User, get_db
 from app.services.auth import get_current_user, require_role
-from app.services.chain import ChainError, asset_token, contract, get_web3, send_address_tx
-from app.services.holders import holders_at
+from app.services.chain import (
+    ChainError,
+    asset_token,
+    contract,
+    ensure_allowance,
+    get_web3,
+    load_deployments,
+    revert_detail,
+    send_address_tx,
+)
+from app.services.dividends_merkle import mark_claimed, merkle_plan, sync_dividends
+from app.services.holders import SnapshotError, holders_at
 from app.services.notify import notify, user_by_address
 
 router = APIRouter(prefix="/dividends", tags=["dividends"])
 
 BPS = 10_000
+DEADLINE_PAD = 300  # seconds
 
 
 class DistributeBody(BaseModel):
@@ -34,6 +51,13 @@ class DistributeBody(BaseModel):
     total_amount: str  # raw mUSDC (6 decimals)
     period_label: str = Field(min_length=2, max_length=120)
     notes: str = ""
+
+
+class MerkleBody(DistributeBody):
+    snapshot_block: int | None = None  # default: latest block
+    claim_days: int = Field(default=30, ge=1, le=3650)
+    # Lab demo only: a shorter window in seconds (>= 1 hour, the contract minimum).
+    claim_seconds: int | None = Field(default=None, ge=3600, le=3650 * 86400)
 
 
 def pro_rata(total: int, balances: dict[str, int]) -> dict[str, tuple[int, int]]:
@@ -205,6 +229,326 @@ def distribute(
     return _dist_dict(dist, db, with_payouts=True)
 
 
+# ------------------------------------------------------------------ Merkle (pull) dividends
+
+
+def _distributor():
+    if not load_deployments().get("DividendDistributor"):
+        raise HTTPException(
+            status_code=503,
+            detail="Chưa deploy DividendDistributor trên chain này. Chạy lại make demo-up để bổ sung.",
+        )
+    return contract("DividendDistributor")
+
+
+def _wait_past_block(w3, block: int, timeout: float = 12.0) -> None:
+    """createDistribution requires snapshotBlock < block.number, and eth_estimateGas runs on top of
+    the latest block. Besu seals a block every ~2 s, so wait; Anvil only mines on a tx, so mine one."""
+    import time
+
+    deadline = time.monotonic() + timeout
+    while int(w3.eth.block_number) <= block:
+        if "anvil" in str(w3.client_version).lower():
+            w3.provider.make_request("evm_mine", [])
+            continue
+        if time.monotonic() > deadline:
+            raise HTTPException(status_code=503, detail="Chain chưa sinh khối mới sau khối snapshot, thử lại sau")
+        time.sleep(0.5)
+
+
+def _merkle_plan_or_400(row: RealEstate, total: int, db: Session, snapshot_block: int | None) -> dict:
+    try:
+        return merkle_plan(row, total, db, snapshot_block)
+    except (ValueError, SnapshotError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+def _public_plan(p: dict) -> dict:
+    return {k: v for k, v in p.items() if not k.startswith("_")}
+
+
+@router.get("/merkle/preview")
+def merkle_preview(
+    asset_id: int,
+    total_amount: str,
+    snapshot_block: int | None = None,
+    _: User = Depends(require_role("issuer")),
+    db: Session = Depends(get_db),
+):
+    total = parse_positive_int(total_amount, "total_amount")
+    return _public_plan(_merkle_plan_or_400(_asset(asset_id, db), total, db, snapshot_block))
+
+
+@router.post("/merkle")
+def create_merkle_distribution(
+    body: MerkleBody,
+    issuer: User = Depends(require_role("issuer")),
+    db: Session = Depends(get_db),
+):
+    row = _asset(body.asset_id, db)
+    if row.issuer_id != issuer.id:
+        raise HTTPException(status_code=403, detail="Chỉ nhà phát hành của tài sản mới được chia cổ tức")
+    total = parse_positive_int(body.total_amount, "total_amount")
+    dd = _distributor()
+    p = _merkle_plan_or_400(row, total, db, body.snapshot_block)
+    if not p["merkle_root"]:
+        raise HTTPException(
+            status_code=400,
+            detail="Không có nhà đầu tư nào nắm giữ token tại khối snapshot (ngoài ví phát hành) để chia",
+        )
+    usdc = contract("MockUSDC")
+    issuer_cs = Web3.to_checksum_address(issuer.address)
+    balance = int(usdc.functions.balanceOf(issuer_cs).call())
+    if balance < total:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Ví phát hành có {fmt_usdc(balance)}, cần {fmt_usdc(total)}. Hãy nhận thêm mUSDC trước.",
+        )
+    w3 = get_web3()
+    _wait_past_block(w3, int(p["snapshot_block"]))
+    now = int(w3.eth.get_block("latest")["timestamp"])  # chain time (Anvil may be warped)
+    # +5 minutes: the tx lands in a later block, and the contract wants deadline >= block.timestamp + 1 hour.
+    deadline = now + (body.claim_seconds or body.claim_days * 86400) + DEADLINE_PAD
+    try:
+        ensure_allowance(
+            token=usdc,
+            owner=issuer_cs,
+            spender=dd.address,
+            amount=total,
+            role_label=issuer.role_label,
+            user_id=issuer.id,
+            action="approveDividendDistributor",
+            contract_name="MockUSDC",
+            db=db,
+        )
+        tx_hash = send_address_tx(
+            address=issuer.address,
+            role_label=issuer.role_label,
+            user_id=issuer.id,
+            action="createDividendDistribution",
+            contract_name="DividendDistributor",
+            fn=dd.functions.createDistribution(
+                Web3.to_checksum_address(row.token_address),
+                bytes.fromhex(p["merkle_root"].removeprefix("0x")),
+                total,
+                int(p["snapshot_block"]),
+                deadline,
+            ),
+            db=db,
+        )
+    except (ChainError, RuntimeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    receipt = w3.eth.get_transaction_receipt(tx_hash)
+    created = dd.events.DistributionCreated().process_receipt(receipt)
+    if not created:
+        raise HTTPException(status_code=500, detail="Không đọc được sự kiện DistributionCreated")
+    onchain_id = int(created[0]["args"]["distributionId"])
+
+    dist = DividendDistribution(
+        real_estate_id=row.id,
+        token_address=row.token_address,
+        period_label=body.period_label.strip(),
+        notes=body.notes.strip(),
+        total_amount=str(total),
+        distributed_amount=p["distributed_amount"],
+        snapshot_block=p["snapshot_block"],
+        eligible_supply=p["eligible_supply"],
+        recipients_count=p["leaves"],
+        excluded_json=json.dumps(p["excluded"], ensure_ascii=False),
+        status="open",
+        distributed_by=issuer.id,
+        mode="merkle",
+        onchain_id=onchain_id,
+        distributor_address=dd.address,
+        merkle_root=p["merkle_root"],
+        deadline=deadline,
+        create_tx=tx_hash,
+        create_block=int(receipt["blockNumber"]),
+        claimed_amount="0",
+        tree_json=json.dumps(p["_tree"].dump()),
+    )
+    db.add(dist)
+    db.commit()
+    db.refresh(dist)
+    for item in p["payouts"]:
+        if int(item["amount"]) <= 0:
+            continue
+        db.add(
+            DividendPayout(
+                distribution_id=dist.id,
+                investor_id=item["user_id"],
+                investor_address=item["address"],
+                balance=item["balance"],
+                share_bps=item["share_bps"],
+                amount=item["amount"],
+                status="claimable",
+                error=item["claim_blocked"],
+                proof_json=json.dumps(item["proof"]),
+            )
+        )
+    db.commit()
+    for item in p["payouts"]:
+        if int(item["amount"]) <= 0:
+            continue
+        notify(
+            db,
+            item["user_id"],
+            "dividend",
+            f"Có cổ tức {row.symbol} chờ nhận ({dist.period_label})",
+            f"Bạn được chia {fmt_usdc(item['amount'])} từ «{row.title}», tương ứng "
+            f"{fmt_tokens(item['balance'], row.symbol)} tại khối #{dist.snapshot_block}. "
+            "Vào trang Cổ tức và bấm «Nhận cổ tức» trước hạn.",
+            tx_hash=tx_hash,
+            link="/dashboard/dividends",
+        )
+    return _dist_dict(dist, db, with_payouts=True)
+
+
+def _my_merkle_payout(dist_id: int, user: User, db: Session) -> tuple[DividendDistribution, DividendPayout]:
+    d = db.get(DividendDistribution, dist_id)
+    if d is None or d.mode != "merkle":
+        raise HTTPException(status_code=404, detail="Không tìm thấy đợt chia cổ tức Merkle")
+    p = (
+        db.query(DividendPayout)
+        .filter(
+            DividendPayout.distribution_id == d.id,
+            DividendPayout.investor_address == Web3.to_checksum_address(user.address),
+        )
+        .one_or_none()
+    )
+    if p is None:
+        raise HTTPException(status_code=404, detail="Ví của bạn không có phần trong đợt chia này")
+    return d, p
+
+
+def _claim_args(d: DividendDistribution, p: DividendPayout) -> dict:
+    return {
+        "distributor": d.distributor_address,
+        "distribution_id": d.onchain_id,
+        "account": p.investor_address,
+        "amount": p.amount,
+        "proof": json.loads(p.proof_json or "[]"),
+        "merkle_root": d.merkle_root,
+        "deadline": d.deadline,
+    }
+
+
+@router.get("/{dist_id}/proof")
+def my_proof(dist_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Everything needed to call DividendDistributor.claim yourself (cast, wallet)."""
+    d, p = _my_merkle_payout(dist_id, user, db)
+    return {**_claim_args(d, p), "status": p.status, "claim_tx": p.tx_hash}
+
+
+@router.post("/{dist_id}/claim")
+def claim(dist_id: int, user: User = Depends(require_role("investor")), db: Session = Depends(get_db)):
+    d, p = _my_merkle_payout(dist_id, user, db)
+    if p.status == "claimed":
+        raise HTTPException(status_code=400, detail=revert_detail("AlreadyClaimed(uint256,address)"))
+    dd = _distributor()
+    account = Web3.to_checksum_address(p.investor_address)
+    if bool(dd.functions.isClaimed(int(d.onchain_id), account).call()):
+        sync_dividends(db)
+        raise HTTPException(status_code=400, detail=revert_detail("AlreadyClaimed(uint256,address)"))
+    w3 = get_web3()
+    if d.deadline is not None and int(w3.eth.get_block("latest")["timestamp"]) > int(d.deadline):
+        raise HTTPException(status_code=400, detail=revert_detail("ClaimClosed(uint256,uint64)"))
+    if not contract("IdentityRegistry").functions.isVerified(account).call():
+        raise HTTPException(status_code=400, detail=revert_detail("NotVerified(address)"))
+    if asset_token(d.token_address).functions.isFrozen(account).call():
+        raise HTTPException(status_code=400, detail=revert_detail("AccountFrozen(address)"))
+    args = _claim_args(d, p)
+    try:
+        tx_hash = send_address_tx(
+            address=user.address,
+            role_label=user.role_label,
+            user_id=user.id,
+            action="claimDividend",
+            contract_name="DividendDistributor",
+            fn=dd.functions.claim(
+                int(d.onchain_id),
+                account,
+                int(p.amount),
+                [bytes.fromhex(x.removeprefix("0x")) for x in args["proof"]],
+            ),
+            db=db,
+        )
+    except (ChainError, RuntimeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    # Index this receipt (chain_events) and mark the claim from its Claimed event.
+    receipt = w3.eth.get_transaction_receipt(tx_hash)
+    ts = int(w3.eth.get_block(receipt["blockNumber"])["timestamp"])
+    for ev in dd.events.Claimed().process_receipt(receipt):
+        mark_claimed(db, d, ev["args"]["account"], int(ev["args"]["amount"]), tx_hash, ts)
+    db.commit()
+    try:
+        from app.services.aml.indexer import index_receipt
+
+        index_receipt(db, receipt)
+    except Exception:  # noqa: BLE001 - bookkeeping only, the claim itself succeeded
+        db.rollback()
+    asset = db.get(RealEstate, d.real_estate_id)
+    notify(
+        db,
+        user.id,
+        "dividend",
+        f"Đã nhận cổ tức {asset.symbol if asset else ''} ({d.period_label})".strip(),
+        f"{fmt_usdc(p.amount)} đã về ví của bạn (claim bằng Merkle proof).",
+        tx_hash=tx_hash,
+        link="/dashboard/dividends",
+    )
+    db.refresh(p)
+    return {"tx_hash": tx_hash, "status": p.status, "amount": p.amount, "distribution_id": d.id}
+
+
+@router.post("/{dist_id}/reclaim")
+def reclaim(dist_id: int, issuer: User = Depends(require_role("issuer")), db: Session = Depends(get_db)):
+    d = db.get(DividendDistribution, dist_id)
+    if d is None or d.mode != "merkle" or d.distributed_by != issuer.id:
+        raise HTTPException(status_code=404, detail="Không tìm thấy đợt chia cổ tức Merkle của bạn")
+    if d.status == "reclaimed":
+        raise HTTPException(status_code=400, detail=revert_detail("AlreadyReclaimed(uint256)"))
+    dd = _distributor()
+    w3 = get_web3()
+    if d.deadline is not None and int(w3.eth.get_block("latest")["timestamp"]) <= int(d.deadline):
+        raise HTTPException(status_code=400, detail=revert_detail("ClaimStillOpen(uint256,uint64)"))
+    try:
+        tx_hash = send_address_tx(
+            address=issuer.address,
+            role_label=issuer.role_label,
+            user_id=issuer.id,
+            action="reclaimDividend",
+            contract_name="DividendDistributor",
+            fn=dd.functions.reclaim(int(d.onchain_id)),
+            db=db,
+        )
+    except (ChainError, RuntimeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    receipt = w3.eth.get_transaction_receipt(tx_hash)
+    for ev in dd.events.Reclaimed().process_receipt(receipt):
+        d.reclaimed_amount = str(int(ev["args"]["amount"]))
+    d.status = "reclaimed"
+    d.reclaim_tx = tx_hash
+    db.commit()
+    return _dist_dict(d, db, with_payouts=True)
+
+
+@router.post("/sync")
+def sync(_: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Pull DividendDistributor events into chain_events and mark claims (also claims sent with cast)."""
+    if not load_deployments().get("DividendDistributor"):
+        return {"inserted": 0, "changed": 0}
+    return sync_dividends(db)
+
+
+def _try_sync(db: Session) -> None:
+    try:
+        if load_deployments().get("DividendDistributor"):
+            sync_dividends(db)
+    except Exception:  # noqa: BLE001 - listing must still work when the chain is down
+        db.rollback()
+
+
 def _dist_dict(d: DividendDistribution, db: Session, with_payouts: bool = False) -> dict:
     asset = db.get(RealEstate, d.real_estate_id)
     out = {
@@ -223,6 +567,15 @@ def _dist_dict(d: DividendDistribution, db: Session, with_payouts: bool = False)
         "excluded": json.loads(d.excluded_json or "[]"),
         "status": d.status,
         "created_at": d.created_at.isoformat() + "Z" if d.created_at else None,
+        "mode": d.mode or "push",
+        "onchain_id": d.onchain_id,
+        "distributor_address": d.distributor_address,
+        "merkle_root": d.merkle_root,
+        "deadline": d.deadline,
+        "create_tx": d.create_tx,
+        "claimed_amount": d.claimed_amount or "0",
+        "reclaimed_amount": d.reclaimed_amount,
+        "reclaim_tx": d.reclaim_tx,
     }
     if with_payouts:
         rows = db.query(DividendPayout).filter(DividendPayout.distribution_id == d.id).order_by(DividendPayout.id).all()
@@ -239,6 +592,7 @@ def _dist_dict(d: DividendDistribution, db: Session, with_payouts: bool = False)
                 "tx_hash": r.tx_hash,
                 "status": r.status,
                 "error": r.error,
+                "claimed_at": r.claimed_at.isoformat() + "Z" if r.claimed_at else None,
             }
             for r in rows
         ]
@@ -251,6 +605,7 @@ def list_distributions(
     user: User = Depends(require_role("issuer", "admin", "compliance")),
     db: Session = Depends(get_db),
 ):
+    _try_sync(db)
     q = db.query(DividendDistribution)
     if asset_id is not None:
         q = q.filter(DividendDistribution.real_estate_id == asset_id)
@@ -261,6 +616,7 @@ def list_distributions(
 
 @router.get("/mine")
 def my_payouts(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    _try_sync(db)
     rows = (
         db.query(DividendPayout)
         .filter(DividendPayout.investor_address == Web3.to_checksum_address(user.address))
@@ -269,11 +625,16 @@ def my_payouts(user: User = Depends(get_current_user), db: Session = Depends(get
     )
     out = []
     total = 0
+    pending = 0
     for r in rows:
         d = db.get(DividendDistribution, r.distribution_id)
         asset = db.get(RealEstate, d.real_estate_id) if d else None
-        if r.status == "paid":
+        if r.status in ("paid", "claimed"):
             total += int(r.amount)
+        claimable = 0
+        if r.status == "claimable":
+            claimable = int(r.amount)
+            pending += claimable
         out.append(
             {
                 "id": r.id,
@@ -289,9 +650,14 @@ def my_payouts(user: User = Depends(get_current_user), db: Session = Depends(get
                 "tx_hash": r.tx_hash,
                 "status": r.status,
                 "created_at": r.created_at.isoformat() + "Z" if r.created_at else None,
+                "mode": (d.mode if d else None) or "push",
+                "deadline": d.deadline if d else None,
+                "dist_status": d.status if d else None,
+                "claim_note": r.error if r.status == "claimable" else None,
+                "claimable": str(claimable),
             }
         )
-    return {"total_received": str(total), "items": out}
+    return {"total_received": str(total), "total_claimable": str(pending), "items": out}
 
 
 @router.get("/{dist_id}")
@@ -303,4 +669,16 @@ def distribution_detail(
     d = db.get(DividendDistribution, dist_id)
     if d is None or (user.role_label == "issuer" and d.distributed_by != user.id):
         raise HTTPException(status_code=404, detail="Không tìm thấy đợt chia cổ tức")
+    if d.mode == "merkle":
+        _try_sync(db)
+        db.refresh(d)
     return _dist_dict(d, db, with_payouts=True)
+
+
+@router.get("/{dist_id}/tree")
+def distribution_tree(dist_id: int, _: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Full Merkle tree (OpenZeppelin standard-v1 JSON): anyone logged in can recompute the root."""
+    d = db.get(DividendDistribution, dist_id)
+    if d is None or d.mode != "merkle" or not d.tree_json:
+        raise HTTPException(status_code=404, detail="Không tìm thấy cây Merkle của đợt này")
+    return json.loads(d.tree_json)

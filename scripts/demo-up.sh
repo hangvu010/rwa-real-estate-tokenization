@@ -318,6 +318,39 @@ else
   echo "==> SKIP RiskAnchor: $risk has code"
 fi
 
+# Merkle dividends (added after OCR): a lab deployed earlier keeps all its contracts and data;
+# only DividendDistributor is added next to the existing MockUSDC and IdentityRegistry.
+divd="$(json_addr "$DEPLOY_JSON" DividendDistributor || true)"
+divd_rc=1
+if [[ -n "$divd" ]]; then
+  contract_has_code "$divd" && divd_rc=0 || divd_rc=$?
+  [[ "$divd_rc" -eq 2 ]] && exit 1
+fi
+if [[ "$divd_rc" -ne 0 ]]; then
+  echo "==> deploy DividendDistributor (Merkle dividend claims)"
+  registry="$(json_addr "$DEPLOY_JSON" IdentityRegistry)"
+  usdc_addr="$(json_addr "$DEPLOY_JSON" MockUSDC)"
+  cd "$ROOT/contracts"
+  forge build
+  extra=()
+  [[ "$CHAIN" == besu ]] && extra+=(--slow)
+  divd_out="$ROOT/deployments/.dividends-$CHAIN.txt"
+  IDENTITY_REGISTRY="$registry" MOCK_USDC="$usdc_addr" DIVIDENDS_OUT="$divd_out" \
+    forge script script/DeployDividendDistributor.s.sol:DeployDividendDistributor \
+    --rpc-url "$ANVIL_RPC" --broadcast --non-interactive "${extra[@]}" -vv
+  cd "$ROOT"
+  "$PY" -c 'import json, sys
+path, addr_file = sys.argv[1], sys.argv[2]
+data = json.load(open(path))
+data["DividendDistributor"] = open(addr_file).read().strip()
+json.dump(data, open(path, "w"), indent=2)
+open(path, "a").write("\n")
+print("    DividendDistributor", data["DividendDistributor"])' "$DEPLOY_JSON" "$divd_out"
+  rm -f "$divd_out"
+else
+  echo "==> SKIP DividendDistributor: $divd has code"
+fi
+
 IPFS_API="${IPFS_API_URL:-http://127.0.0.1:5001}"
 IPFS_BIN=""
 if [[ -x "$RUN/bin/ipfs" ]]; then
