@@ -93,6 +93,10 @@ class RealEstate(Base):
     status: Mapped[str] = mapped_column(String(32), default="tokenized")
     # Cache of AssetToken.valuation (raw mUSDC, 6 decimals); "" = not valued. The chain is the source.
     valuation: Mapped[str] = mapped_column(String(80), default="")
+    # Optional property cover photo: static path (/properties/...) or local IPFS CID.
+    cover_image: Mapped[str] = mapped_column(String(256), default="")
+    cover_cid: Mapped[str] = mapped_column(String(128), default="")
+    cover_mime: Mapped[str] = mapped_column(String(64), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 

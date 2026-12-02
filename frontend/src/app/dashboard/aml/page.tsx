@@ -163,47 +163,51 @@ function AmlPage() {
           ) : items.length === 0 ? (
             <Empty>Không có cảnh báo nào trong bộ lọc này. Nhấn “Quét & chấm điểm giao dịch” sau khi có giao dịch mới.</Empty>
           ) : (
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>Điểm rủi ro</th>
-                  <th>Loại giao dịch</th>
-                  <th>Tài khoản</th>
-                  <th>Bất động sản</th>
-                  <th>Dấu hiệu</th>
-                  <th>Trạng thái</th>
-                </tr>
-              </thead>
-              <tbody>
-                {items.map((row) => (
-                  <tr
-                    key={row.id}
-                    className={`cursor-pointer ${current?.id === row.id ? "bg-[#EAE5DA]/80" : ""}`}
-                    onClick={() => {
-                      setSelected(row);
-                      setNote(row.note ?? "");
-                    }}
-                  >
-                    <td>
-                      <Badge tone={scoreTone(row.risk_score)}>{row.risk_score.toFixed(0)}</Badge>
-                    </td>
-                    <td>{KIND_LABEL[row.kind] ?? row.kind}</td>
-                    <td>
-                      <Who name={row.wallet_name || shortAddr(row.wallet)} address={row.wallet} />
-                    </td>
-                    <td>{row.symbol ?? "—"}</td>
-                    <td className="max-w-[12rem] truncate text-xs">
-                      {row.rule_flags.length
-                        ? row.rule_flags.map((f) => labelAmlRule(f.code, f.label)).join("; ")
-                        : labelAmlRule("IF")}
-                    </td>
-                    <td>
-                      <Badge tone={STATUS_TONE[row.status] ?? "plain"}>{STATUS_LABEL[row.status] ?? row.status}</Badge>
-                    </td>
+            <div className="overflow-x-auto">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>Điểm rủi ro</th>
+                    <th>Loại giao dịch</th>
+                    <th>Tài khoản</th>
+                    <th>Trạng thái</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {items.map((row) => (
+                    <tr
+                      key={row.id}
+                      className={`cursor-pointer ${current?.id === row.id ? "bg-[#EAE5DA]/80" : ""}`}
+                      onClick={() => {
+                        setSelected(row);
+                        setNote(row.note ?? "");
+                      }}
+                    >
+                      <td>
+                        <Badge tone={scoreTone(row.risk_score)}>{row.risk_score.toFixed(0)}</Badge>
+                      </td>
+                      <td>
+                        <div className="font-medium text-[#141413]">
+                          {KIND_LABEL[row.kind] ?? row.kind}
+                          {row.symbol ? <span className="ml-1.5 font-mono text-xs text-[#8F622C]">{row.symbol}</span> : null}
+                        </div>
+                        <div className="max-w-[14rem] truncate text-xs text-[var(--muted)]">
+                          {row.rule_flags.length
+                            ? row.rule_flags.map((f) => labelAmlRule(f.code, f.label)).join("; ")
+                            : labelAmlRule("IF")}
+                        </div>
+                      </td>
+                      <td>
+                        <Who name={row.wallet_name || shortAddr(row.wallet)} address={row.wallet} />
+                      </td>
+                      <td className="whitespace-nowrap">
+                        <Badge tone={STATUS_TONE[row.status] ?? "plain"}>{STATUS_LABEL[row.status] ?? row.status}</Badge>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
         </Card>
         <Card className="lg:col-span-2" title={current ? `Chi tiết cảnh báo #${current.id}` : "Chi tiết cảnh báo"}>

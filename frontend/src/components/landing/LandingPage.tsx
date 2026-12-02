@@ -13,6 +13,7 @@ import { LandingNavbar } from "./LandingNavbar";
 import { MagneticButton } from "./MagneticButton";
 import { FeatureArtifacts } from "./FeatureArtifacts";
 import { ProtocolStack } from "./ProtocolStack";
+import { FeaturedProperties } from "./FeaturedProperties";
 
 gsap.registerPlugin(ScrollTrigger);
 
@@ -331,7 +332,7 @@ export function LandingPage() {
           <div className="space-y-10">
             <p className="font-jakarta text-2xl sm:text-4xl lg:text-[42px] font-semibold tracking-tight text-[#F4F1EA]/45 leading-[1.4] flex flex-wrap gap-x-3.5 gap-y-3">
               {legacyWords.map((word, idx) => (
-                <span key={`${langKey}-l-${idx}`} className="overflow-hidden inline-block py-1.5 -my-1.5">
+                <span key={`${langKey}-l-${idx}`} className="overflow-hidden inline-block py-2.5 -my-2.5 px-1.5 -mx-1.5">
                   <span className="manifesto-word inline-block">{word}</span>
                 </span>
               ))}
@@ -339,15 +340,15 @@ export function LandingPage() {
 
             <h2 className="leading-[1.3] flex flex-wrap items-baseline gap-x-4 gap-y-3.5">
               {protocolWords.map((word, idx) => (
-                <span key={`${langKey}-p-${idx}`} className="overflow-hidden inline-block py-2 -my-2">
+                <span key={`${langKey}-p-${idx}`} className="overflow-hidden inline-block py-3 -my-3 px-1.5 -mx-1.5">
                   <span className="manifesto-word inline-block font-sans text-3xl sm:text-5xl lg:text-[56px] font-extrabold tracking-[-0.025em] text-[#F4F1EA]">
                     {word}
                   </span>
                 </span>
               ))}
               {emphasisWords.map((word, idx) => (
-                <span key={`${langKey}-e-${idx}`} className="overflow-hidden inline-block py-2 -my-2">
-                  <span className="manifesto-word inline-block font-cormorant italic font-semibold text-4xl sm:text-5xl lg:text-[64px] text-[#D7BC8D]">
+                <span key={`${langKey}-e-${idx}`} className="overflow-hidden inline-block py-3 -my-3 px-3 -mx-3">
+                  <span className="manifesto-word inline-block font-cormorant italic font-semibold text-4xl sm:text-5xl lg:text-[64px] text-[#D7BC8D] pr-1">
                     {word}
                   </span>
                 </span>
@@ -376,6 +377,8 @@ export function LandingPage() {
       </section>
 
       <ProtocolStack />
+
+      <FeaturedProperties />
 
       <section id="portals" className="portals-section relative py-24 sm:py-32 px-5 sm:px-8 max-w-7xl mx-auto">
         <div className="text-center max-w-2xl mx-auto mb-16 space-y-3">
@@ -541,6 +544,11 @@ export function LandingPage() {
                   <Link href="/dashboard" className="hover:text-[#F4F1EA] transition-colors">
                     {isEn ? "Dashboard" : "Bảng điều khiển"}
                   </Link>
+                </li>
+                <li>
+                  <a href="#properties" className="hover:text-[#F4F1EA] transition-colors">
+                    {isEn ? "Featured Properties" : "Dự án bất động sản"}
+                  </a>
                 </li>
                 <li>
                   <a href="#instruments" className="hover:text-[#F4F1EA] transition-colors">

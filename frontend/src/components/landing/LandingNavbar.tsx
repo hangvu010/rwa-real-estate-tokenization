@@ -75,6 +75,14 @@ export function LandingNavbar() {
             {isEn ? "How It Works" : "Quy trình đầu tư"}
           </a>
           <a
+            href="#properties"
+            className={`transition-colors ${
+              scrolled ? "text-[#1B2A24]/80 hover:text-[#1B2A24]" : "text-[#F4F1EA]/80 hover:text-white"
+            }`}
+          >
+            {isEn ? "Properties" : "Dự án"}
+          </a>
+          <a
             href="#portals"
             className={`transition-colors ${
               scrolled ? "text-[#1B2A24]/80 hover:text-[#1B2A24]" : "text-[#F4F1EA]/80 hover:text-white"

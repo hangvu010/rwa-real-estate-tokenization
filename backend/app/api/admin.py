@@ -13,6 +13,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from web3 import Web3
 
+from app.api.assets import cover_url_for
 from app.models.db import KycApplication, MarketListing, PrimarySaleRow, RealEstate, User, get_db
 from app.services.auth import require_role
 from app.services.chain import asset_token, contract, get_web3, send_role_tx
@@ -75,6 +76,7 @@ def overview(_: User = Depends(require_role("admin")), db: Session = Depends(get
                 "total_supply": supply,
                 "status": row.status or ("tokenized" if row.token_address else "draft"),
                 "valuation": row.valuation or "",
+                "cover_url": cover_url_for(row),
             }
         )
     return {

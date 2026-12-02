@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from web3 import Web3
 
 from app.api.units import fmt_tokens, fmt_usdc, parse_positive_int
+from app.api.assets import cover_url_for
 from app.models.db import MarketListing, RealEstate, User, get_db
 from app.services.auth import get_current_user, require_role
 from app.services.chain import asset_token, contract, ensure_allowance, revert_detail, send_address_tx
@@ -63,7 +64,11 @@ def _asset_for_token(db: Session, token_address: str) -> RealEstate | None:
 
 
 def _payload(
-    row: MarketListing, asset: RealEstate | None, seller_name: str | None, seller_display: str | None = None
+    row: MarketListing,
+    asset: RealEstate | None,
+    seller_name: str | None,
+    seller_display: str | None = None,
+    total_supply: str = "0",
 ) -> dict:
     return {
         "id": row.id,
@@ -72,6 +77,8 @@ def _payload(
         "title": asset.title if asset else "",
         "symbol": asset.symbol if asset else "",
         "subtype": asset.subtype if asset else "",
+        "location": asset.location if asset else "",
+        "cover_url": cover_url_for(asset),
         "token_address": row.token_address,
         "seller": row.seller_address,
         "seller_username": seller_name,
@@ -79,9 +86,19 @@ def _payload(
         "amount": row.amount,
         "remaining": row.remaining,
         "price_per_token": row.price_per_token,
+        "total_supply": total_supply,
         "active": row.active,
         "list_tx_hash": row.list_tx_hash,
     }
+
+
+def _total_supply_for(asset: RealEstate | None) -> str:
+    if not asset or not asset.token_address:
+        return "0"
+    try:
+        return str(int(asset_token(asset.token_address).functions.totalSupply().call()))
+    except Exception:
+        return "0"
 
 
 def _refresh(row: MarketListing, market) -> None:
@@ -98,13 +115,19 @@ def list_listings(db: Session = Depends(get_db), _: User = Depends(get_current_u
     rows = db.query(MarketListing).order_by(MarketListing.chain_id.desc()).all()
     market = contract("Marketplace")
     out = []
+    supply_cache: dict[int, str] = {}
     for row in rows:
         try:
             _refresh(row, market)
         except Exception:
             pass
         asset = db.get(RealEstate, row.real_estate_id)
-        out.append(_payload(row, asset, *_names(db, row.seller_address)))
+        sup = "0"
+        if asset is not None:
+            if asset.id not in supply_cache:
+                supply_cache[asset.id] = _total_supply_for(asset)
+            sup = supply_cache[asset.id]
+        out.append(_payload(row, asset, *_names(db, row.seller_address), sup))
     db.commit()
     return out
 

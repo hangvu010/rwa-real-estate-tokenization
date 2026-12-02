@@ -68,6 +68,7 @@ export const UI_STRINGS: Record<string, { vi: string; en: string }> = {
   "notif.header": { vi: "Thông báo", en: "Notifications" },
   "notif.unread": { vi: "chưa đọc", en: "unread" },
   "notif.markAll": { vi: "Đánh dấu đã đọc", en: "Mark all read" },
+  "notif.clearAll": { vi: "Xóa tất cả", en: "Clear all" },
   "notif.empty": {
     vi: "Chưa có thông báo nào cho tài khoản này.",
     en: "No notifications for this account yet.",

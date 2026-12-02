@@ -1,5 +1,6 @@
 import hashlib
 import json
+import re
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
@@ -10,7 +11,16 @@ from web3 import Web3
 
 from app.api.units import fmt_usdc, parse_address, parse_positive_int
 from app.core.config import get_settings
-from app.models.db import AuditSign, MarketListing, PrimarySaleRow, PropertyDocument, RealEstate, User, get_db
+from app.models.db import (
+    AuditSign,
+    ChainEvent,
+    MarketListing,
+    PrimarySaleRow,
+    PropertyDocument,
+    RealEstate,
+    User,
+    get_db,
+)
 from app.services.auth import get_current_user, require_role
 from app.services.chain import (
     asset_token,
@@ -53,6 +63,40 @@ class CreateAsset(BaseModel):
     legal_status: str = ""
     # Appraised value of the whole property, raw mUSDC (6 decimals). Optional.
     valuation: str | None = None
+    # Optional static bundled cover path (/properties/...); defaults by subtype.
+    cover_image: str = ""
+
+
+SUBTYPE_DEFAULT_COVER = {
+    "apartment": "/properties/apartment.jpg",
+    "land": "/properties/land.jpg",
+    "house": "/properties/house.jpg",
+    "building": "/properties/building.jpg",
+}
+COVER_MIME_TYPES = {"image/jpeg", "image/png", "image/webp"}
+MAX_COVER_BYTES = 5 * 1024 * 1024
+_SAFE_COVER_RE = re.compile(r"^/properties/[a-zA-Z0-9._-]+\.(jpg|jpeg|png|webp)$")
+
+
+def _sanitize_cover_image(val: str | None) -> str:
+    raw = (val or "").strip()
+    if not raw:
+        return ""
+    if not _SAFE_COVER_RE.match(raw):
+        raise HTTPException(status_code=400, detail="Đường dẫn ảnh đại diện không hợp lệ")
+    return raw
+
+
+def cover_url_for(row: RealEstate | None) -> str:
+    if row is None:
+        return "/properties/apartment.jpg"
+    cid = getattr(row, "cover_cid", "") or ""
+    if cid:
+        return f"/assets/{row.id}/cover?v={cid[:12]}"
+    img = getattr(row, "cover_image", "") or ""
+    if img:
+        return img
+    return SUBTYPE_DEFAULT_COVER.get((row.subtype or "").lower(), "/properties/apartment.jpg")
 
 
 class ValuationBody(BaseModel):
@@ -109,9 +153,111 @@ def _asset_dict(row: RealEstate) -> dict:
         "create_tx_hash": row.create_tx_hash,
         "status": row.status or ("tokenized" if row.token_address else "draft"),
         "valuation": row.valuation or "",
+        "cover_cid": getattr(row, "cover_cid", "") or "",
+        "cover_url": cover_url_for(row),
         "issuer_id": row.issuer_id,
         "created_at": row.created_at.isoformat() + "Z" if row.created_at else None,
     }
+
+
+@router.get("/public")
+def list_public_assets(db: Session = Depends(get_db)):
+    """Public read-only catalog of tokenized properties for the landing page (no PII, no drafts)."""
+    rows = (
+        db.query(RealEstate)
+        .filter(RealEstate.token_address.isnot(None))
+        .order_by(RealEstate.id.desc())
+        .all()
+    )
+    sales_by_asset = {s.real_estate_id: s for s in db.query(PrimarySaleRow).all()}
+    sale_contract = None
+    try:
+        sale_contract = contract("PrimarySale")
+    except Exception:
+        sale_contract = None
+
+    out = []
+    for row in rows:
+        total_supply = "0"
+        val_per_token = "0"
+        valuation = row.valuation or ""
+        paused = False
+        foreign_cap_bps = 3000
+        foreign_share_bps = 0
+        holder_count = 0
+        max_holders = 50
+        lockup_seconds = 0
+
+        try:
+            token = asset_token(row.token_address)
+            total_supply = str(int(token.functions.totalSupply().call()))
+            val_onchain = int(token.functions.valuation().call())
+            if val_onchain > 0:
+                valuation = str(val_onchain)
+            val_per_token = str(int(token.functions.valuationPerToken().call()))
+            paused = bool(token.functions.paused().call())
+            foreign_cap_bps = int(token.functions.foreignCapBps().call())
+            foreign_held = int(token.functions.foreignHeld().call())
+            sup_int = int(total_supply)
+            foreign_share_bps = (foreign_held * 10000 // sup_int) if sup_int > 0 else 0
+            holder_count = int(token.functions.holderCount().call())
+            max_holders = int(token.functions.maxHolders().call())
+            lockup_seconds = int(token.functions.lockupPeriod().call())
+        except Exception:
+            pass
+
+        sale_info = None
+        sale_row = sales_by_asset.get(row.id)
+        if sale_row is not None:
+            s_open = bool(sale_row.open)
+            s_price = sale_row.price_per_token
+            s_inv = sale_row.inventory
+            if sale_contract is not None:
+                try:
+                    _seller, price, _recv, inv, is_open = sale_contract.functions.sales(
+                        Web3.to_checksum_address(row.token_address)
+                    ).call()
+                    s_open = bool(is_open)
+                    s_price = str(price)
+                    s_inv = str(inv)
+                except Exception:
+                    pass
+            sale_info = {"open": s_open, "price_per_token": s_price, "inventory": s_inv}
+
+        deed = current_deed(row, db)
+        deed_signed = False
+        if deed is not None:
+            try:
+                deed_signed = bool(document_signatures(row, deed, db).get("complete"))
+            except Exception:
+                deed_signed = False
+
+        out.append(
+            {
+                "id": row.id,
+                "title": row.title,
+                "subtype": row.subtype,
+                "location": row.location,
+                "description": row.description,
+                "area_m2": row.area_m2,
+                "legal_status": row.legal_status or "",
+                "symbol": row.symbol,
+                "valuation": valuation,
+                "valuation_per_token": val_per_token,
+                "total_supply": total_supply,
+                "paused": paused,
+                "cover_url": cover_url_for(row),
+                "sale": sale_info,
+                "foreign_cap_bps": foreign_cap_bps,
+                "foreign_share_bps": foreign_share_bps,
+                "holder_count": holder_count,
+                "max_holders": max_holders,
+                "lockup_seconds": lockup_seconds,
+                "deed_signed": deed_signed,
+                "created_at": row.created_at.isoformat() + "Z" if row.created_at else None,
+            }
+        )
+    return out
 
 
 @router.get("")
@@ -200,6 +346,7 @@ def create_asset(
     """Create and tokenize in one step (metadata pinned before createAssetWithHash)."""
     subtype = _validate_fields(body)
     valuation = _parse_valuation(body.valuation)
+    cover_image = _sanitize_cover_image(body.cover_image)
     row = RealEstate(
         title=body.title,
         subtype=subtype,
@@ -211,6 +358,7 @@ def create_asset(
         issuer_id=issuer.id,
         status="draft",
         valuation=str(valuation) if valuation else "",
+        cover_image=cover_image,
     )
     result = _tokenize(row, issuer, db)
     db.add(row)
@@ -223,6 +371,7 @@ def create_asset(
         "metadata_cid": row.metadata_cid,
         "metadata_sha256": row.metadata_sha256,
         "valuation": row.valuation,
+        "cover_url": cover_url_for(row),
         **result,
     }
 
@@ -236,6 +385,7 @@ def create_draft(
     """Off-chain draft: nothing is pinned or signed until the issuer tokenizes it."""
     subtype = _validate_fields(body)
     valuation = _parse_valuation(body.valuation)
+    cover_image = _sanitize_cover_image(body.cover_image)
     row = RealEstate(
         title=body.title,
         subtype=subtype,
@@ -247,6 +397,7 @@ def create_draft(
         issuer_id=issuer.id,
         status="draft",
         valuation=str(valuation) if valuation else "",
+        cover_image=cover_image,
     )
     db.add(row)
     db.commit()
@@ -282,6 +433,8 @@ def update_draft(
     row.legal_status = body.legal_status
     row.symbol = body.symbol
     row.valuation = str(valuation) if valuation else ""
+    if body.cover_image is not None:
+        row.cover_image = _sanitize_cover_image(body.cover_image)
     db.commit()
     return _asset_dict(row)
 
@@ -491,6 +644,128 @@ def valuation_history(asset_id: int, db: Session = Depends(get_db), _: User = De
     return out
 
 
+def _unit_price(amount_str: str | None, cost_str: str | None, fallback: str | None = None) -> str:
+    if fallback and fallback != "0":
+        return str(fallback)
+    try:
+        amt = int(amount_str or "0")
+        cost = int(cost_str or "0")
+        if amt > 0 and cost >= 0:
+            return str((cost * 10**18) // amt)
+    except Exception:
+        pass
+    return "0"
+
+
+@router.get("/{asset_id}/trades")
+def asset_trades(
+    asset_id: int,
+    limit: int = 100,
+    db: Session = Depends(get_db),
+    _: User = Depends(get_current_user),
+):
+    """Primary Sale and Secondary Marketplace trade history for one tokenized property.
+
+    Auto-indexes fresh on-chain logs incrementally on read and returns anonymized
+    wallet addresses only (no display names or personal data).
+    """
+    row = db.get(RealEstate, asset_id)
+    if not row or not row.token_address:
+        raise HTTPException(status_code=404, detail="Không tìm thấy tài sản hoặc token")
+
+    capped = max(1, min(limit, 500))
+    try:
+        from app.services.aml.indexer import index_from_chain
+
+        index_from_chain(db)
+    except Exception:
+        pass
+
+    token_lower = row.token_address.lower()
+    sale_row = db.query(PrimarySaleRow).filter(PrimarySaleRow.real_estate_id == row.id).first()
+    primary_seller = sale_row.seller_address if sale_row else None
+
+    # Resolve Marketplace listing_id -> (seller_address, listed_price) for this asset
+    asset_listings: dict[int, tuple[str | None, str | None]] = {}
+    for lst in db.query(MarketListing).filter(MarketListing.real_estate_id == row.id).all():
+        asset_listings[int(lst.chain_id)] = (lst.seller_address, lst.price_per_token)
+    listed_events = (
+        db.query(ChainEvent)
+        .filter(ChainEvent.event_name == "Listed")
+        .all()
+    )
+    for ev in listed_events:
+        if ev.listing_id is None:
+            continue
+        matches_asset = ev.real_estate_id == row.id or (
+            ev.token_address and ev.token_address.lower() == token_lower
+        )
+        if matches_asset and int(ev.listing_id) not in asset_listings:
+            asset_listings[int(ev.listing_id)] = (ev.from_addr, ev.price_per_token)
+
+    trades: list[dict] = []
+
+    primary_events = (
+        db.query(ChainEvent)
+        .filter(ChainEvent.event_name == "PrimaryPurchased")
+        .all()
+    )
+    for ev in primary_events:
+        matches = ev.real_estate_id == row.id or (
+            ev.token_address and ev.token_address.lower() == token_lower
+        )
+        if not matches:
+            continue
+        trades.append(
+            {
+                "id": ev.id,
+                "tx_hash": ev.tx_hash,
+                "log_index": ev.log_index,
+                "kind": "primary",
+                "block_number": ev.block_number,
+                "timestamp": ev.block_timestamp,
+                "amount": ev.amount or "0",
+                "cost": ev.cost or "0",
+                "price_per_token": _unit_price(ev.amount, ev.cost, ev.price_per_token),
+                "buyer": ev.to_addr or "",
+                "seller": primary_seller or ev.from_addr or "",
+                "listing_id": None,
+            }
+        )
+
+    if asset_listings:
+        market_events = (
+            db.query(ChainEvent)
+            .filter(
+                ChainEvent.event_name == "MarketPurchased",
+                ChainEvent.listing_id.in_(list(asset_listings.keys())),
+            )
+            .all()
+        )
+        for ev in market_events:
+            lid = int(ev.listing_id) if ev.listing_id is not None else None
+            seller, listed_price = asset_listings.get(lid, (None, None)) if lid is not None else (None, None)
+            trades.append(
+                {
+                    "id": ev.id,
+                    "tx_hash": ev.tx_hash,
+                    "log_index": ev.log_index,
+                    "kind": "market",
+                    "block_number": ev.block_number,
+                    "timestamp": ev.block_timestamp,
+                    "amount": ev.amount or "0",
+                    "cost": ev.cost or "0",
+                    "price_per_token": _unit_price(ev.amount, ev.cost, listed_price),
+                    "buyer": ev.to_addr or "",
+                    "seller": seller or "",
+                    "listing_id": lid,
+                }
+            )
+
+    trades.sort(key=lambda t: (t["block_number"], t["log_index"]), reverse=True)
+    return trades[:capped]
+
+
 @router.post("/{asset_id}/documents")
 async def upload_documents(
     asset_id: int,
@@ -558,6 +833,57 @@ async def upload_documents(
             for doc in docs
         ],
     }
+
+
+@router.post("/{asset_id}/cover")
+async def upload_cover(
+    asset_id: int,
+    file: UploadFile = File(...),
+    issuer: User = Depends(require_role("issuer")),
+    db: Session = Depends(get_db),
+):
+    """Upload a property cover image (JPEG/PNG/WebP <= 5MB) and pin it to local IPFS."""
+    row = _asset_row(asset_id, issuer, db)
+    if row.issuer_id != issuer.id:
+        raise HTTPException(status_code=403, detail="Chỉ nhà phát hành của tài sản mới được cập nhật ảnh đại diện")
+    mime = (file.content_type or "").split(";")[0].strip().lower()
+    if mime not in COVER_MIME_TYPES:
+        raise HTTPException(status_code=400, detail="Ảnh đại diện chỉ hỗ trợ định dạng JPG, PNG hoặc WebP")
+    data = await file.read()
+    if not data:
+        raise HTTPException(status_code=400, detail="Tệp ảnh bị rỗng")
+    if len(data) > MAX_COVER_BYTES:
+        raise HTTPException(status_code=400, detail="Ảnh đại diện tối đa 5MB")
+    filename = safe_filename(file.filename or "cover.jpg")
+    cid = add_bytes(data, filename)
+    row.cover_cid = cid
+    row.cover_mime = mime
+    db.add(
+        AuditSign(
+            user_id=issuer.id,
+            role_label=issuer.role_label,
+            action="uploadCover",
+            contract="off-chain",
+            tx_hash="",
+            payload=json.dumps({"asset_id": row.id, "cid": cid, "size": len(data)}),
+        )
+    )
+    db.commit()
+    return {"id": row.id, "cover_cid": cid, "cover_url": cover_url_for(row)}
+
+
+@router.get("/{asset_id}/cover")
+def get_cover(asset_id: int, db: Session = Depends(get_db)):
+    """Serve an uploaded property cover image directly from local IPFS (public for <img> tags)."""
+    row = db.get(RealEstate, asset_id)
+    if not row or not getattr(row, "cover_cid", ""):
+        raise HTTPException(status_code=404, detail="Không tìm thấy ảnh đại diện")
+    data = cat(row.cover_cid)
+    return Response(
+        content=data,
+        media_type=row.cover_mime or "image/jpeg",
+        headers={"Cache-Control": "public, max-age=3600"},
+    )
 
 
 @router.get("/{asset_id}/documents/{cid}")

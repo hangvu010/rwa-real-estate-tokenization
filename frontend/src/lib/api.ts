@@ -52,6 +52,22 @@ export type OcrExtraction = {
 
 export const API_URL = API_BASE;
 
+const DEFAULT_COVER_BY_SUBTYPE: Record<string, string> = {
+  apartment: "/properties/apartment.jpg",
+  house: "/properties/house.jpg",
+  land: "/properties/land.jpg",
+  building: "/properties/building.jpg",
+};
+
+/** Resolve either a bundled Next.js cover (/properties/*.jpg) or a backend IPFS cover (/assets/{id}/cover). */
+export function resolveCoverUrl(url?: string | null, subtype?: string | null): string {
+  const clean = (url || "").trim();
+  if (clean.startsWith("/assets/")) return `${API_BASE}${clean}`;
+  if (clean.startsWith("/properties/")) return clean;
+  const key = (subtype || "").trim().toLowerCase();
+  return DEFAULT_COVER_BY_SUBTYPE[key] ?? DEFAULT_COVER_BY_SUBTYPE.apartment;
+}
+
 /** RFC 6266: prefer filename*=UTF-8''<percent-encoded>, then the ASCII filename=. */
 export function filenameFromContentDisposition(header: string | null, fallback: string): string {
   if (!header) return fallback;
@@ -151,11 +167,13 @@ export const api = {
     request<{ unread_count: number; items: NotificationItem[] }>(`/notifications?limit=${limit}`),
   readNotification: (id: number) => request<{ ok: boolean }>(`/notifications/${id}/read`, { method: "POST" }),
   readAllNotifications: () => request<{ ok: boolean; updated: number }>("/notifications/read-all", { method: "POST" }),
+  clearNotifications: () => request<{ ok: boolean; deleted: number }>("/notifications", { method: "DELETE" }),
   syncStatus: () => request<SyncReport>("/system/sync-status"),
   reconcile: () =>
     request<{ reconciled_records: number; before: SyncReport; sync_report: SyncReport }>("/system/reconcile", {
       method: "POST",
     }),
+  demoSeed: () => request<DemoSeedResult>("/system/demo-seed", { method: "POST" }),
   auditLog: (limit = 200) => request<AuditRow[]>(`/system/audit?limit=${limit}`),
   createDraft: (body: AssetInput) =>
     request<Asset>("/assets/drafts", { method: "POST", body: JSON.stringify(body) }),
@@ -173,6 +191,7 @@ export const api = {
       body: JSON.stringify({ valuation }),
     }),
   valuations: (id: number) => request<ValuationEvent[]>(`/assets/${id}/valuations`),
+  assetTrades: (id: number, limit = 100) => request<AssetTrade[]>(`/assets/${id}/trades?limit=${limit}`),
   generateDeed: (id: number) =>
     request<{ document: StoredDocument; tx_hash: string | null; metadata_sha256: string }>(
       `/assets/${id}/documents/deed`,
@@ -303,6 +322,7 @@ export const api = {
   rules: (assetId: number) => request<AssetRules>(`/rules/${assetId}`),
   setRules: (assetId: number, body: { foreign_cap_bps: number; max_holders: number; lockup_seconds: number }) =>
     request<AssetRules>(`/rules/${assetId}`, { method: "PUT", body: JSON.stringify(body) }),
+  publicAssets: () => request<PublicAsset[]>("/assets/public"),
   listAssets: () =>
     request<
       {
@@ -320,9 +340,19 @@ export const api = {
         issuer_id?: number;
         area_m2?: number | null;
         legal_status?: string;
+        cover_cid?: string;
+        cover_url?: string;
         created_at?: string | null;
       }[]
     >("/assets"),
+  uploadCover: (assetId: number, file: File) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    return request<{ id: number; cover_cid: string; cover_url: string }>(`/assets/${assetId}/cover`, {
+      method: "POST",
+      body: fd,
+    });
+  },
   createAsset: (body: AssetInput) =>
     request<{ id: number; token_address: string; metadata_uri: string; tx_hash: string }>(
       "/assets",
@@ -536,6 +566,7 @@ export type AdminOverview = {
     total_supply: string | null;
     status?: string;
     valuation?: string;
+    cover_url?: string;
   }[];
 };
 
@@ -565,7 +596,7 @@ export type RuleState = {
   foreign_held: string;
   foreign_cap: string;
   foreign_share_bps: number;
-  mine?: { locked: string; locked_until: number; transferable: string };
+  mine?: { locked: string; locked_until: number; transferable: string; is_foreign?: boolean };
 };
 
 export type AssetRules = RuleState & { asset_id: number; title: string; symbol: string; token_address: string };
@@ -596,6 +627,8 @@ export type AssetDetail = {
   status?: "draft" | "tokenized";
   valuation?: string;
   issuer_id?: number;
+  cover_cid?: string;
+  cover_url?: string;
   chain: {
     valuation: string;
     valuation_updated_at: number;
@@ -627,6 +660,8 @@ export type PrimarySale = {
   title: string;
   symbol: string;
   subtype: string;
+  location?: string;
+  cover_url?: string;
   token_address: string | null;
   seller: string;
   seller_username: string | null;
@@ -636,6 +671,10 @@ export type PrimarySale = {
   tx_hash?: string;
   /** The seller wallet is frozen on this token: buys are refused until compliance unfreezes it. */
   seller_frozen?: boolean;
+  total_supply?: string;
+  foreign_cap_bps?: number;
+  foreign_held?: string;
+  lockup_seconds?: number;
 };
 
 export type Listing = {
@@ -644,6 +683,10 @@ export type Listing = {
   asset_id: number;
   title: string;
   symbol: string;
+  subtype?: string;
+  location?: string;
+  cover_url?: string;
+  total_supply?: string;
   seller: string;
   seller_username: string | null;
   seller_display_name?: string | null;
@@ -653,6 +696,38 @@ export type Listing = {
   price_per_token: string;
   active: boolean;
   tx_hash?: string;
+};
+
+export type PublicAsset = {
+  id: number;
+  title: string;
+  subtype: string;
+  location: string;
+  description: string;
+  area_m2: number | null;
+  legal_status: string;
+  symbol: string;
+  valuation: string;
+  total_supply: string;
+  valuation_per_token: string;
+  cover_url: string;
+  deed_signed: boolean;
+  sale: { open: boolean; price_per_token: string; inventory: string } | null;
+  foreign_cap_bps: number;
+  foreign_share_bps: number;
+};
+
+export type DemoSeedResult = {
+  ok: boolean;
+  already_seeded: boolean;
+  created: string[];
+  counts: {
+    properties: number;
+    open_sales: number;
+    active_listings: number;
+    dividends: number;
+    aml_alerts: number;
+  };
 };
 
 export type AssetInput = {
@@ -665,6 +740,7 @@ export type AssetInput = {
   legal_status?: string;
   /** Raw mUSDC (6 decimals) for the whole property. */
   valuation?: string | null;
+  cover_image?: string | null;
 };
 
 export type RegisterBody = {
@@ -852,6 +928,21 @@ export type ValuationEvent = {
   block: number;
   timestamp: number;
   tx_hash: string;
+};
+
+export type AssetTrade = {
+  id: number;
+  tx_hash: string;
+  log_index: number;
+  kind: "primary" | "market";
+  block_number: number;
+  timestamp: number;
+  amount: string;
+  cost: string;
+  price_per_token: string;
+  buyer: string;
+  seller: string;
+  listing_id: number | null;
 };
 
 export type DividendPlan = {

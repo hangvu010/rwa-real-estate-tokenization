@@ -94,6 +94,7 @@ export const AUDIT_ACTION_LABEL: Record<string, string> = {
   syncForeignStatus: "Đồng bộ trạng thái quốc tịch",
   transfer: "Chuyển nhượng cổ phần trực tiếp",
   updateValuation: "Cập nhật định giá bất động sản",
+  uploadCover: "Cập nhật ảnh đại diện dự án",
 };
 
 export const AML_FEATURE_LABEL: Record<string, string> = {
@@ -286,6 +287,132 @@ export function friendlyBackendText(raw: string): string {
   return s.replace(/\s{2,}/g, " ").trim();
 }
 
+/** Format and localize dynamic backend notification titles and bodies cleanly for VI or EN. */
+export function formatNotificationText(raw: string, lang: "vi" | "en"): string {
+  const cleaned = friendlyBackendText(raw);
+  if (lang !== "en" || !cleaned) return cleaned;
+
+  const translatePeriod = (p: string) => p.replace(/Quý\s*([1-4])\s*\/\s*(\d{4})/gi, "Q$1/$2");
+  const enPatterns: Array<[RegExp, (...args: string[]) => string]> = [
+    // Primary sale (buyer & seller)
+    [/^Mua sơ cấp\s+(.+?)\s+thành công$/i, (_, sym) => `Primary purchase of ${sym} succeeded`],
+    [/^Đợt bán\s+(.+?)\s+có giao dịch mới$/i, (_, sym) => `New primary sale order for ${sym}`],
+    [
+      /^Bạn đã mua\s+(.+?)\s+của\s+[«"](.+?)[»"]\s+với giá\s+(.+?)\.?$/i,
+      (_, amt, title, cost) => `You purchased ${amt} of “${title}” for ${cost}.`,
+    ],
+    [
+      /^(.+?)\s+đã mua\s+(.+?)\s+của\s+[«"](.+?)[»"]\s+với giá\s+(.+?)\.?$/i,
+      (_, buyer, amt, title, cost) => `${buyer} purchased ${amt} of “${title}” for ${cost}.`,
+    ],
+
+    // Secondary marketplace (buyer & seller)
+    [/^Mua thứ cấp\s+(.+?)\s+thành công$/i, (_, sym) => `Marketplace purchase of ${sym} succeeded`],
+    [/^Lệnh bán\s+(.+?)\s+đã được khớp$/i, (_, sym) => `${sym} marketplace listing filled`],
+    [
+      /^Bạn đã mua\s+(.+?)\s+\(lệnh\s+#(\d+)\)\s+với giá\s+(.+?)\.?$/i,
+      (_, amt, id, cost) => `You purchased ${amt} (listing #${id}) for ${cost}.`,
+    ],
+    [
+      /^(.+?)\s+đã mua\s+(.+?)\s+\(lệnh\s+#(\d+)\)\s+với giá\s+(.+?)\.?$/i,
+      (_, buyer, amt, id, cost) => `${buyer} purchased ${amt} (listing #${id}) for ${cost}.`,
+    ],
+
+    // Dividends
+    [
+      /^Nhận cổ tức\s+(.+?)\s+\((.+?)\)$/i,
+      (_, sym, period) => `Dividend received for ${sym} (${translatePeriod(period)})`,
+    ],
+    [
+      /^Bạn nhận\s+(.+?)\s+từ\s+[«"](.+?)[»"],\s*tương ứng\s+(.+?)\s+\((.+?)%\s+phần hợp lệ\)\s+tại khối\s+#(\d+)\.?$/i,
+      (_, usdcAmt, title, tokAmt, pctVal, blk) =>
+        `You received ${usdcAmt} from “${title}” for ${tokAmt} (${pctVal}% eligible share) at snapshot #${blk}.`,
+    ],
+
+    // Valuation updates
+    [/^Định giá mới cho\s+(.+)$/i, (_, sym) => `New valuation for ${sym}`],
+    [
+      /^[«"](.+?)[»"]\s+được định giá lại:\s*(.+?)\s*→\s*(.+?)\.?$/i,
+      (_, title, oldV, newV) =>
+        `“${title}” was revalued: ${/^chưa định giá$/i.test(oldV) ? "unvalued" : oldV} → ${newV}.`,
+    ],
+
+    // Onboarding & KYC
+    [/^Chào mừng bạn đến với RWA Bất động sản$/i, () => "Welcome to RWA Real Estate"],
+    [
+      /^Tài khoản đã được cấp\s+.+?\s+(0x[0-9a-fA-F]+)\.\s*Hồ sơ KYC đang chờ bộ phận tuân thủ duyệt\.?$/i,
+      (_, addr) => `Your account has been assigned wallet ${addr}. Your KYC application is pending Compliance review.`,
+    ],
+    [/^Hồ sơ KYC mới chờ duyệt$/i, () => "New KYC application pending"],
+    [
+      /^(.+?)\s+vừa tự đăng ký và nộp hồ sơ KYC\.?$/i,
+      (_, who) => `${who} registered and submitted a KYC application.`,
+    ],
+    [/^(.+?)\s+vừa nộp hồ sơ KYC\.?$/i, (_, who) => `${who} submitted a KYC application.`],
+    [/^Hồ sơ KYC đã được duyệt$/i, () => "KYC application approved"],
+    [
+      /^Ví của bạn đã vào\s+.+?,\s*bạn có thể mua và nhận token\.?$/i,
+      () => "Your account is KYC-verified — you can now purchase and receive property tokens.",
+    ],
+    [/^Hồ sơ KYC bị từ chối$/i, () => "KYC application rejected"],
+    [
+      /^Bộ phận tuân thủ đã từ chối hồ sơ\.\s*Hãy kiểm tra thông tin và nộp lại\.?$/i,
+      () => "Compliance rejected your application. Please review your details and resubmit.",
+    ],
+    [/^Ví đã bị gỡ khỏi\s+.+$/i, () => "Account verification revoked"],
+    [
+      /^Bộ phận tuân thủ đã gỡ ví của bạn khỏi\s+.+?;\s*bạn tạm thời không giao dịch được\.?$/i,
+      () => "Compliance removed your account from the verified list; trading is temporarily disabled.",
+    ],
+
+    // Freeze / Unfreeze / AML Freeze
+    [/^Ví bị đóng băng với\s+(.+)$/i, (_, sym) => `Account frozen for ${sym}`],
+    [/^Ví được mở băng với\s+(.+)$/i, (_, sym) => `Account unfrozen for ${sym}`],
+    [
+      /^Bộ phận tuân thủ đã đóng băng ví của bạn với tài sản\s+[«"](.+?)[»"]\.?$/i,
+      (_, title) => `Compliance froze your account for property “${title}”.`,
+    ],
+    [
+      /^Bộ phận tuân thủ đã đóng băng ví của bạn sau cảnh báo AML\s+#(\d+)\.?$/i,
+      (_, id) => `Compliance froze your account following AML alert #${id}.`,
+    ],
+    [
+      /^Ví của bạn đã giao dịch lại được với tài sản\s+[«"](.+?)[»"]\.?$/i,
+      (_, title) => `Your account can now trade property “${title}” again.`,
+    ],
+
+    // Forced transfer
+    [/^Chuyển giao cưỡng chế\s+(.+)$/i, (_, sym) => `Forced recovery transfer for ${sym}`],
+    [/^Nhận chuyển giao cưỡng chế\s+(.+)$/i, (_, sym) => `Received forced recovery transfer for ${sym}`],
+    [
+      /^Bộ phận tuân thủ đã chuyển\s+(.+?)\s+khỏi ví của bạn\.\s*Lý do:\s*(.+)$/i,
+      (_, amt, reason) => `Compliance transferred ${amt} from your account. Reason: ${reason}`,
+    ],
+    [
+      /^Ví của bạn nhận\s+(.+?)\s+theo quyết định của bộ phận tuân thủ\.\s*Lý do:\s*(.+)$/i,
+      (_, amt, reason) => `Your account received ${amt} by Compliance decision. Reason: ${reason}`,
+    ],
+
+    // Legal deed signing
+    [/^(.+?):\s*hồ sơ chờ thẩm định$/i, (_, sym) => `${sym}: legal deed pending review`],
+    [/^(.+?):\s*Compliance đã ký thẩm định$/i, (_, sym) => `${sym}: Compliance countersigned deed`],
+    [
+      /^Issuer đã ký\s+.+?\s+tệp\s+(.+?)\.\s*Hãy kiểm tra và ký thẩm định\.?$/i,
+      (_, file) => `Issuer digitally signed ${file}. Please review and countersign.`,
+    ],
+    [
+      /^Tệp\s+(.+?)\s+đã đủ chữ ký Issuer \+ Compliance\.?$/i,
+      (_, file) => `${file} now carries both Issuer and Compliance signatures.`,
+    ],
+  ];
+
+  for (const [re, fmt] of enPatterns) {
+    const m = cleaned.match(re);
+    if (m) return fmt(...m);
+  }
+  return translatePeriod(cleaned);
+}
+
 export function friendlyError(err: unknown): string {
   const text = err instanceof Error ? err.message : String(err);
   const lower = text.toLowerCase();
@@ -325,15 +452,28 @@ export function duration(seconds: number): string {
   return parts.join(" ");
 }
 
-/** Unix seconds to dd/mm/yyyy hh:mm (local time). */
-export function dateTime(unix: number): string {
-  return new Date(unix * 1000).toLocaleString("vi-VN", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
+/** Split locale-aware date and HH:mm:ss time for compact 2-line table cells. */
+export function dateParts(unix: number, lang: "vi" | "en" = "vi"): { date: string; time: string } {
+  if (!unix) return { date: "—", time: "" };
+  const d = new Date(unix * 1000);
+  const date =
+    lang === "en"
+      ? d.toLocaleString("en-US", { month: "short", day: "2-digit", year: "numeric" })
+      : d.toLocaleString("vi-VN", { day: "2-digit", month: "2-digit", year: "numeric" });
+  const time = d.toLocaleTimeString(lang === "en" ? "en-US" : "vi-VN", {
     hour: "2-digit",
     minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
   });
+  return { date, time };
+}
+
+/** Unix seconds to locale-aware date + time with seconds (consistent across VI & EN). */
+export function dateTime(unix: number, lang: "vi" | "en" = "vi"): string {
+  if (!unix) return "—";
+  const { date, time } = dateParts(unix, lang);
+  return `${date}, ${time}`;
 }
 
 /** ISO timestamp from the API (UTC, with or without Z) shown in the user's locale. */

@@ -1,10 +1,11 @@
 "use client";
+/* eslint-disable @next/next/no-img-element */
 
 import Link from "next/link";
-import { FormEvent } from "react";
+import { FormEvent, Fragment, useMemo, useState } from "react";
 import { AppShell, useShell } from "@/components/AppShell";
 import { Badge, Card, Empty, Field, PageHeader } from "@/components/ui";
-import { api, type PrimarySale } from "@/lib/api";
+import { api, resolveCoverUrl, type PrimarySale } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { TOKEN_DECIMALS, USDC_DECIMALS, toRaw, tokens, usdc } from "@/lib/format";
 import { useBusy, useData } from "@/lib/useData";
@@ -12,19 +13,74 @@ import { useHoldings } from "@/lib/useHoldings";
 import { usePaymentOtp } from "@/components/ui/PaymentOtpModal";
 import { usePurchaseAck } from "@/components/ui/PurchaseAckModal";
 import { ExportCsvButton } from "@/components/ui/ExportCsvButton";
+import { PurchaseCalculator } from "@/components/ui/PurchaseCalculator";
+import { TableFilterBar, matchesPriceRange, matchesSearch, type FilterOption } from "@/components/ui/TableFilterBar";
+
+const SALE_SORT_OPTIONS: FilterOption[] = [
+  { value: "newest", vi: "Mới nhất", en: "Newest" },
+  { value: "price_asc", vi: "Giá thấp → cao", en: "Price: Low → High" },
+  { value: "price_desc", vi: "Giá cao → thấp", en: "Price: High → Low" },
+  { value: "inventory_desc", vi: "Còn lại nhiều nhất", en: "Most available" },
+];
+
+const SALE_STATUS_OPTIONS: FilterOption[] = [
+  { value: "all", vi: "Tất cả trạng thái", en: "All statuses" },
+  { value: "open", vi: "Đang mở", en: "Open" },
+  { value: "closed", vi: "Đã đóng", en: "Closed" },
+];
 
 function SalePage() {
   const { user } = useAuth();
-  const { role, notify, fail, refreshUsdc } = useShell();
+  const { role, notify, fail, usdcRaw, refreshUsdc } = useShell();
   const sales = useData(api.listSales, fail);
   const holdings = useHoldings(fail);
+  const kyc = useData(api.kycStatus);
   const { busy, run } = useBusy();
   const otp = usePaymentOtp();
   const ack = usePurchaseAck();
   const isIssuer = role === "issuer";
   const me = user?.address.toLowerCase();
+  const [buyQty, setBuyQty] = useState<Record<number, string>>({});
+  const [query, setQuery] = useState("");
+  const [subtype, setSubtype] = useState("all");
+  const [status, setStatus] = useState("all");
+  const [minPrice, setMinPrice] = useState("");
+  const [maxPrice, setMaxPrice] = useState("");
+  const [sort, setSort] = useState("newest");
 
-  const rows = (sales.data ?? []).filter((s) => (isIssuer ? s.seller.toLowerCase() === me : s.open));
+  const baseRows = useMemo(
+    () => (sales.data ?? []).filter((s) => (isIssuer ? s.seller.toLowerCase() === me : s.open)),
+    [sales.data, isIssuer, me]
+  );
+
+  const rows = useMemo(() => {
+    const filtered = baseRows.filter((s) => {
+      if (!matchesSearch([s.title, s.symbol, s.location], query)) return false;
+      if (subtype !== "all" && s.subtype.toLowerCase() !== subtype) return false;
+      if (isIssuer && status !== "all") {
+        if (status === "open" && !s.open) return false;
+        if (status === "closed" && s.open) return false;
+      }
+      if (!matchesPriceRange(s.price_per_token, minPrice, maxPrice)) return false;
+      return true;
+    });
+    return [...filtered].sort((a, b) => {
+      if (sort === "price_asc") return Number(BigInt(a.price_per_token) - BigInt(b.price_per_token));
+      if (sort === "price_desc") return Number(BigInt(b.price_per_token) - BigInt(a.price_per_token));
+      if (sort === "inventory_desc") return BigInt(b.inventory) > BigInt(a.inventory) ? 1 : BigInt(b.inventory) < BigInt(a.inventory) ? -1 : 0;
+      return b.id - a.id;
+    });
+  }, [baseRows, query, subtype, isIssuer, status, minPrice, maxPrice, sort]);
+
+  const hasFilters = Boolean(query.trim() || subtype !== "all" || (isIssuer && status !== "all") || minPrice.trim() || maxPrice.trim() || sort !== "newest");
+  const resetFilters = () => {
+    setQuery("");
+    setSubtype("all");
+    setStatus("all");
+    setMinPrice("");
+    setMaxPrice("");
+    setSort("newest");
+  };
 
   function onOpen(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -64,6 +120,7 @@ function SalePage() {
           await otp.guard({ tx_type: "PRIMARY_BUY", target_id: s.asset_id, amount: raw }, async (code) => {
             const res = await api.buySale(s.asset_id, raw, code);
             notify(`Đã mua ${qty} ${s.symbol} · ${usdc(res.cost)}`);
+            setBuyQty((prev) => ({ ...prev, [s.asset_id]: "" }));
             form.reset();
             await Promise.all([sales.reload(), refreshUsdc()]);
           });
@@ -87,10 +144,34 @@ function SalePage() {
 
   const table = (
     <Card title={isIssuer ? "Đợt mở bán của bạn" : "Dự án đang mở bán"} className={isIssuer ? "lg:col-span-2" : ""} flush>
+      {baseRows.length > 0 && (
+        <TableFilterBar
+          query={query}
+          onQueryChange={setQuery}
+          subtype={subtype}
+          onSubtypeChange={setSubtype}
+          status={isIssuer ? status : undefined}
+          onStatusChange={isIssuer ? setStatus : undefined}
+          statusOptions={isIssuer ? SALE_STATUS_OPTIONS : undefined}
+          minPrice={minPrice}
+          maxPrice={maxPrice}
+          onMinPriceChange={setMinPrice}
+          onMaxPriceChange={setMaxPrice}
+          sort={sort}
+          onSortChange={setSort}
+          sortOptions={SALE_SORT_OPTIONS}
+          totalCount={baseRows.length}
+          shownCount={rows.length}
+          hasActiveFilters={hasFilters}
+          onReset={resetFilters}
+        />
+      )}
       {!sales.data ? (
         <Empty>Đang tải…</Empty>
-      ) : rows.length === 0 ? (
+      ) : baseRows.length === 0 ? (
         <Empty>Hiện chưa có đợt mở bán nào</Empty>
+      ) : rows.length === 0 ? (
+        <Empty>Không có đợt mở bán nào phù hợp với bộ lọc hiện tại</Empty>
       ) : (
         <table className="table">
           <thead>
@@ -103,57 +184,95 @@ function SalePage() {
             </tr>
           </thead>
           <tbody>
-            {rows.map((s) => (
-              <tr key={s.id}>
-                <td>
-                  <Link className="font-medium hover:text-[var(--accent)]" href={`/dashboard/assets/${s.asset_id}`}>
-                    {s.title}
-                  </Link>
-                  <div className="mono text-[var(--muted)]">{s.symbol}</div>
-                  {s.open && s.seller_frozen && (
-                    <div className="mt-1 text-xs font-medium text-[var(--danger)]">
-                      {isIssuer
-                        ? "Tài khoản của bạn đang bị tạm khóa với bất động sản này: nhà đầu tư chưa thể mua cho đến khi Bộ phận tuân thủ mở khóa."
-                        : "Tài khoản bên bán đang bị tạm khóa: tạm thời chưa thể mua trong đợt mở bán này."}
-                    </div>
+            {rows.map((s) => {
+              const qtyVal = buyQty[s.asset_id] ?? "";
+              return (
+                <Fragment key={s.id}>
+                  <tr>
+                    <td>
+                      <div className="flex items-center gap-3">
+                        <img
+                          src={resolveCoverUrl(s.cover_url, s.subtype)}
+                          alt={s.title}
+                          className="h-9 w-12 shrink-0 rounded-lg object-cover border border-[#1B2A24]/10"
+                        />
+                        <div>
+                          <Link className="font-medium hover:text-[var(--accent)]" href={`/dashboard/assets/${s.asset_id}`}>
+                            {s.title}
+                          </Link>
+                          <div className="mono text-[var(--muted)]">
+                            {s.symbol}
+                            {s.location ? ` · ${s.location}` : ""}
+                          </div>
+                        </div>
+                      </div>
+                      {s.open && s.seller_frozen && (
+                        <div className="mt-1 text-xs font-medium text-[var(--danger)]">
+                          {isIssuer
+                            ? "Tài khoản của bạn đang bị tạm khóa với bất động sản này: nhà đầu tư chưa thể mua cho đến khi Bộ phận tuân thủ mở khóa."
+                            : "Tài khoản bên bán đang bị tạm khóa: tạm thời chưa thể mua trong đợt mở bán này."}
+                        </div>
+                      )}
+                    </td>
+                    <td className="text-right tabular-nums">{usdc(s.price_per_token)}</td>
+                    <td className="text-right tabular-nums">{tokens(s.inventory)}</td>
+                    {isIssuer && <td>{s.open ? <Badge tone="ok">Đang mở</Badge> : <Badge>Đã đóng</Badge>}</td>}
+                    <td className="text-right">
+                      {isIssuer ? (
+                        s.open && (
+                          <button
+                            className="btn btn-danger btn-sm"
+                            disabled={busy === `close-${s.asset_id}`}
+                            onClick={() => void close(s)}
+                          >
+                            Đóng bán
+                          </button>
+                        )
+                      ) : (
+                        <form className="flex justify-end gap-2" onSubmit={(e) => onBuy(s, e)}>
+                          <input
+                            className="input w-24"
+                            name="amount"
+                            value={qtyVal}
+                            onChange={(e) => setBuyQty((prev) => ({ ...prev, [s.asset_id]: e.target.value }))}
+                            required
+                            inputMode="decimal"
+                            placeholder="Số cổ phần"
+                            aria-label="Số cổ phần mua"
+                          />
+                          <button
+                            className="btn btn-sm h-9"
+                            type="submit"
+                            disabled={busy === `buy-${s.asset_id}` || !!s.seller_frozen}
+                          >
+                            {busy === `buy-${s.asset_id}` ? "…" : "Mua ngay"}
+                          </button>
+                        </form>
+                      )}
+                    </td>
+                  </tr>
+                  {!isIssuer && qtyVal.trim() !== "" && (
+                    <tr className="bg-[#FAF8F4]/70">
+                      <td colSpan={4} className="pt-0 pb-3">
+                        <PurchaseCalculator
+                          amountInput={qtyVal}
+                          pricePerTokenRaw={s.price_per_token}
+                          symbol={s.symbol}
+                          availableRaw={s.inventory}
+                          usdcBalanceRaw={usdcRaw}
+                          totalSupplyRaw={s.total_supply}
+                          foreignCapBps={s.foreign_cap_bps}
+                          foreignHeldRaw={s.foreign_held}
+                          isForeignBuyer={kyc.data?.foreign}
+                          lockupSeconds={s.lockup_seconds}
+                          compact
+                        />
+                      </td>
+                    </tr>
                   )}
-                </td>
-                <td className="text-right tabular-nums">{usdc(s.price_per_token)}</td>
-                <td className="text-right tabular-nums">{tokens(s.inventory)}</td>
-                {isIssuer && <td>{s.open ? <Badge tone="ok">Đang mở</Badge> : <Badge>Đã đóng</Badge>}</td>}
-                <td className="text-right">
-                  {isIssuer ? (
-                    s.open && (
-                      <button
-                        className="btn btn-danger btn-sm"
-                        disabled={busy === `close-${s.asset_id}`}
-                        onClick={() => void close(s)}
-                      >
-                        Đóng bán
-                      </button>
-                    )
-                  ) : (
-                    <form className="flex justify-end gap-2" onSubmit={(e) => onBuy(s, e)}>
-                      <input
-                        className="input w-24"
-                        name="amount"
-                        required
-                        inputMode="decimal"
-                        placeholder="Số cổ phần"
-                        aria-label="Số cổ phần mua"
-                      />
-                      <button
-                        className="btn btn-sm h-9"
-                        type="submit"
-                        disabled={busy === `buy-${s.asset_id}` || !!s.seller_frozen}
-                      >
-                        {busy === `buy-${s.asset_id}` ? "…" : "Mua ngay"}
-                      </button>
-                    </form>
-                  )}
-                </td>
-              </tr>
-            ))}
+                </Fragment>
+              );
+            })}
           </tbody>
         </table>
       )}

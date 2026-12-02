@@ -1,26 +1,66 @@
 "use client";
+/* eslint-disable @next/next/no-img-element */
 
 import Link from "next/link";
-import { FormEvent } from "react";
+import { FormEvent, Fragment, useMemo, useState } from "react";
 import { AppShell, useShell } from "@/components/AppShell";
 import { Card, Empty, Field, PageHeader } from "@/components/ui";
-import { api, type Listing } from "@/lib/api";
+import { api, resolveCoverUrl, type Listing } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { TOKEN_DECIMALS, USDC_DECIMALS, toRaw, tokens, usdc } from "@/lib/format";
 import { useBusy, useData } from "@/lib/useData";
 import { useHoldings } from "@/lib/useHoldings";
 import { usePaymentOtp } from "@/components/ui/PaymentOtpModal";
 import { ExportCsvButton } from "@/components/ui/ExportCsvButton";
+import { PurchaseCalculator } from "@/components/ui/PurchaseCalculator";
+import { TableFilterBar, matchesPriceRange, matchesSearch, type FilterOption } from "@/components/ui/TableFilterBar";
+
+const MARKET_SORT_OPTIONS: FilterOption[] = [
+  { value: "newest", vi: "Mới nhất", en: "Newest" },
+  { value: "price_asc", vi: "Giá thấp → cao", en: "Price: Low → High" },
+  { value: "price_desc", vi: "Giá cao → thấp", en: "Price: High → Low" },
+  { value: "remaining_desc", vi: "Còn lại nhiều nhất", en: "Most available" },
+];
 
 function MarketPage() {
   const { user } = useAuth();
-  const { notify, fail, refreshUsdc } = useShell();
+  const { notify, fail, usdcRaw, refreshUsdc } = useShell();
   const listings = useData(api.listListings, fail);
   const holdings = useHoldings(fail);
   const { busy, run } = useBusy();
   const otp = usePaymentOtp();
   const me = user?.address.toLowerCase();
-  const active = (listings.data ?? []).filter((l) => l.active);
+  const [buyQty, setBuyQty] = useState<Record<number, string>>({});
+  const [query, setQuery] = useState("");
+  const [subtype, setSubtype] = useState("all");
+  const [minPrice, setMinPrice] = useState("");
+  const [maxPrice, setMaxPrice] = useState("");
+  const [sort, setSort] = useState("newest");
+
+  const active = useMemo(() => (listings.data ?? []).filter((l) => l.active), [listings.data]);
+  const visibleListings = useMemo(() => {
+    const filtered = active.filter((l) => {
+      if (!matchesSearch([l.title, l.symbol, l.location, `#${l.chain_id}`], query)) return false;
+      if (subtype !== "all" && (l.subtype || "").toLowerCase() !== subtype) return false;
+      if (!matchesPriceRange(l.price_per_token, minPrice, maxPrice)) return false;
+      return true;
+    });
+    return [...filtered].sort((a, b) => {
+      if (sort === "price_asc") return Number(BigInt(a.price_per_token) - BigInt(b.price_per_token));
+      if (sort === "price_desc") return Number(BigInt(b.price_per_token) - BigInt(a.price_per_token));
+      if (sort === "remaining_desc") return BigInt(b.remaining) > BigInt(a.remaining) ? 1 : BigInt(b.remaining) < BigInt(a.remaining) ? -1 : 0;
+      return b.chain_id - a.chain_id;
+    });
+  }, [active, query, subtype, minPrice, maxPrice, sort]);
+
+  const hasFilters = Boolean(query.trim() || subtype !== "all" || minPrice.trim() || maxPrice.trim() || sort !== "newest");
+  const resetFilters = () => {
+    setQuery("");
+    setSubtype("all");
+    setMinPrice("");
+    setMaxPrice("");
+    setSort("newest");
+  };
   const owned = (holdings.data ?? []).filter((h) => BigInt(h.balance) > BigInt(0));
   // What can still be listed: unlocked balance minus what my other active listings already promise.
   const listable = (assetId: number, transferable: string) => {
@@ -63,6 +103,7 @@ function MarketPage() {
         await otp.guard({ tx_type: "MARKET_BUY", target_id: l.chain_id, amount: raw }, async (code) => {
           const res = await api.buyListing(l.chain_id, raw, code);
           notify(`Đã mua ${qty} ${l.symbol} · ${usdc(res.cost)}`);
+          setBuyQty((prev) => ({ ...prev, [l.chain_id]: "" }));
           form.reset();
           await reloadAll();
         });
@@ -93,10 +134,31 @@ function MarketPage() {
       {otp.modal}
       <div className="grid items-start gap-5 lg:grid-cols-3">
         <Card title="Lệnh đang chào bán" className="lg:col-span-2" flush>
+          {active.length > 0 && (
+            <TableFilterBar
+              query={query}
+              onQueryChange={setQuery}
+              subtype={subtype}
+              onSubtypeChange={setSubtype}
+              minPrice={minPrice}
+              maxPrice={maxPrice}
+              onMinPriceChange={setMinPrice}
+              onMaxPriceChange={setMaxPrice}
+              sort={sort}
+              onSortChange={setSort}
+              sortOptions={MARKET_SORT_OPTIONS}
+              totalCount={active.length}
+              shownCount={visibleListings.length}
+              hasActiveFilters={hasFilters}
+              onReset={resetFilters}
+            />
+          )}
           {!listings.data ? (
             <Empty>Đang tải…</Empty>
           ) : active.length === 0 ? (
             <Empty>Hiện chưa có lệnh chào bán nào</Empty>
+          ) : visibleListings.length === 0 ? (
+            <Empty>Không có lệnh bán nào phù hợp với bộ lọc hiện tại</Empty>
           ) : (
             <table className="table">
               <thead>
@@ -109,47 +171,76 @@ function MarketPage() {
                 </tr>
               </thead>
               <tbody>
-                {active.map((l) => {
+                {visibleListings.map((l) => {
                   const mine = l.seller.toLowerCase() === me;
+                  const qtyVal = buyQty[l.chain_id] ?? "";
                   return (
-                    <tr key={l.chain_id}>
-                      <td>
-                        <Link className="font-medium hover:text-[var(--accent)]" href={`/dashboard/assets/${l.asset_id}`}>
-                          {l.title}
-                        </Link>
-                        <div className="mono text-[var(--muted)]">
-                          Lệnh #{l.chain_id} · {l.symbol}
-                        </div>
-                      </td>
-                      <td>{mine ? "Bạn" : l.seller_display_name || l.seller_username || l.seller.slice(0, 8)}</td>
-                      <td className="text-right tabular-nums">{usdc(l.price_per_token)}</td>
-                      <td className="text-right tabular-nums">{tokens(l.remaining)}</td>
-                      <td className="text-right">
-                        {mine ? (
-                          <button
-                            className="btn btn-danger btn-sm"
-                            disabled={busy === `cancel-${l.chain_id}`}
-                            onClick={() => void cancel(l)}
-                          >
-                            Hủy lệnh
-                          </button>
-                        ) : (
-                          <form className="flex justify-end gap-2" onSubmit={(e) => onBuy(l, e)}>
-                            <input
-                              className="input w-24"
-                              name="amount"
-                              required
-                              inputMode="decimal"
-                              placeholder="Số cổ phần"
-                              aria-label="Số cổ phần mua"
+                    <Fragment key={l.chain_id}>
+                      <tr>
+                        <td>
+                          <div className="flex items-center gap-3">
+                            <img
+                              src={resolveCoverUrl(l.cover_url, l.subtype)}
+                              alt={l.title}
+                              className="h-9 w-12 shrink-0 rounded-lg object-cover border border-[#1B2A24]/10"
                             />
-                            <button className="btn btn-sm h-9" type="submit" disabled={busy === `buy-${l.chain_id}`}>
-                              {busy === `buy-${l.chain_id}` ? "…" : "Mua ngay"}
+                            <div>
+                              <Link className="font-medium hover:text-[var(--accent)]" href={`/dashboard/assets/${l.asset_id}`}>
+                                {l.title}
+                              </Link>
+                              <div className="mono text-[var(--muted)]">
+                                Lệnh #{l.chain_id} · {l.symbol}
+                              </div>
+                            </div>
+                          </div>
+                        </td>
+                        <td>{mine ? "Bạn" : l.seller_display_name || l.seller_username || l.seller.slice(0, 8)}</td>
+                        <td className="text-right tabular-nums">{usdc(l.price_per_token)}</td>
+                        <td className="text-right tabular-nums">{tokens(l.remaining)}</td>
+                        <td className="text-right">
+                          {mine ? (
+                            <button
+                              className="btn btn-danger btn-sm"
+                              disabled={busy === `cancel-${l.chain_id}`}
+                              onClick={() => void cancel(l)}
+                            >
+                              Hủy lệnh
                             </button>
-                          </form>
-                        )}
-                      </td>
-                    </tr>
+                          ) : (
+                            <form className="flex justify-end gap-2" onSubmit={(e) => onBuy(l, e)}>
+                              <input
+                                className="input w-24"
+                                name="amount"
+                                value={qtyVal}
+                                onChange={(e) => setBuyQty((prev) => ({ ...prev, [l.chain_id]: e.target.value }))}
+                                required
+                                inputMode="decimal"
+                                placeholder="Số cổ phần"
+                                aria-label="Số cổ phần mua"
+                              />
+                              <button className="btn btn-sm h-9" type="submit" disabled={busy === `buy-${l.chain_id}`}>
+                                {busy === `buy-${l.chain_id}` ? "…" : "Mua ngay"}
+                              </button>
+                            </form>
+                          )}
+                        </td>
+                      </tr>
+                      {!mine && qtyVal.trim() !== "" && (
+                        <tr className="bg-[#FAF8F4]/70">
+                          <td colSpan={5} className="pt-0 pb-3">
+                            <PurchaseCalculator
+                              amountInput={qtyVal}
+                              pricePerTokenRaw={l.price_per_token}
+                              symbol={l.symbol}
+                              availableRaw={l.remaining}
+                              usdcBalanceRaw={usdcRaw}
+                              totalSupplyRaw={l.total_supply}
+                              compact
+                            />
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
                   );
                 })}
               </tbody>

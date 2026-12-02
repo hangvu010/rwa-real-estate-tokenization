@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from web3 import Web3
 
 from app.api.units import fmt_tokens, fmt_usdc, parse_positive_int
+from app.api.assets import cover_url_for
 from app.models.db import PrimarySaleRow, RealEstate, User, get_db
 from app.services.auth import get_current_user, require_role
 from app.services.chain import asset_token, contract, ensure_allowance, revert_detail, send_address_tx
@@ -49,14 +50,21 @@ def _seller_frozen(asset: RealEstate, seller: str) -> bool:
 
 
 def _sale_payload(
-    row: PrimarySaleRow, asset: RealEstate, seller_name: str | None, seller_frozen: bool = False
+    row: PrimarySaleRow,
+    asset: RealEstate,
+    seller_name: str | None,
+    seller_frozen: bool = False,
+    metrics: dict | None = None,
 ) -> dict:
+    m = metrics or {}
     return {
         "id": row.id,
         "asset_id": asset.id,
         "title": asset.title,
         "symbol": asset.symbol,
         "subtype": asset.subtype,
+        "location": asset.location,
+        "cover_url": cover_url_for(asset),
         "token_address": asset.token_address,
         "seller": row.seller_address,
         "seller_username": seller_name,
@@ -66,7 +74,24 @@ def _sale_payload(
         "open": row.open,
         "tx_hash": row.tx_hash,
         "seller_frozen": seller_frozen,
+        "total_supply": m.get("total_supply", "0"),
+        "foreign_cap_bps": m.get("foreign_cap_bps", 3000),
+        "foreign_held": m.get("foreign_held", "0"),
+        "lockup_seconds": m.get("lockup_seconds", 0),
     }
+
+
+def _sale_metrics(asset: RealEstate) -> dict:
+    try:
+        token = asset_token(asset.token_address)
+        return {
+            "total_supply": str(int(token.functions.totalSupply().call())),
+            "foreign_cap_bps": int(token.functions.foreignCapBps().call()),
+            "foreign_held": str(int(token.functions.foreignHeld().call())),
+            "lockup_seconds": int(token.functions.lockupPeriod().call()),
+        }
+    except Exception:
+        return {}
 
 
 def _name_for(db: Session, address: str) -> str | None:
@@ -99,7 +124,7 @@ def list_sales(db: Session = Depends(get_db), _: User = Depends(get_current_user
         except Exception:
             pass
         frozen = _seller_frozen(asset, row.seller_address) if row.open else False
-        out.append(_sale_payload(row, asset, _name_for(db, row.seller_address), frozen))
+        out.append(_sale_payload(row, asset, _name_for(db, row.seller_address), frozen, _sale_metrics(asset)))
     db.commit()
     return out
 

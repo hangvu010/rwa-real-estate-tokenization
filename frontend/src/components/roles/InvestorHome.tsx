@@ -1,13 +1,21 @@
 "use client";
+/* eslint-disable @next/next/no-img-element */
 
 import Link from "next/link";
-import { FormEvent, useRef, useState, type ReactNode } from "react";
+import { FormEvent, useMemo, useRef, useState, type ReactNode } from "react";
 import { useShell } from "@/components/AppShell";
 import { Badge, Card, Empty, Field, PageHeader, Stat } from "@/components/ui";
-import { api, type OcrExtraction } from "@/lib/api";
+import { TableFilterBar, matchesSearch, type FilterOption } from "@/components/ui/TableFilterBar";
+import { api, resolveCoverUrl, type OcrExtraction } from "@/lib/api";
 import { SUBTYPE_LABEL, USDC_DECIMALS, friendlyBackendText, toRaw, tokens, usdc } from "@/lib/format";
 import { useBusy, useData } from "@/lib/useData";
 import { useHoldings } from "@/lib/useHoldings";
+
+const INVESTOR_SORT_OPTIONS: FilterOption[] = [
+  { value: "balance_desc", vi: "Cổ phần nhiều nhất", en: "Highest holdings" },
+  { value: "name_asc", vi: "Tên A → Z", en: "Name A → Z" },
+  { value: "newest", vi: "Mới nhất", en: "Newest" },
+];
 
 export function InvestorHome() {
   const { notify, fail, usdcRaw, refreshUsdc } = useShell();
@@ -16,11 +24,35 @@ export function InvestorHome() {
   const flags = useData(api.myFlags, fail);
   const { busy, run } = useBusy();
   const [ocr, setOcr] = useState<OcrExtraction | null>(null);
+  const [query, setQuery] = useState("");
+  const [subtype, setSubtype] = useState("all");
+  const [sort, setSort] = useState("balance_desc");
   const frontRef = useRef<HTMLInputElement>(null);
   const backRef = useRef<HTMLInputElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
 
-  const owned = (holdings.data ?? []).filter((h) => BigInt(h.balance) > BigInt(0));
+  const owned = useMemo(() => (holdings.data ?? []).filter((h) => BigInt(h.balance) > BigInt(0)), [holdings.data]);
+  const visibleOwned = useMemo(() => {
+    const filtered = owned.filter((h) => {
+      if (!matchesSearch([h.title, h.symbol, h.location], query)) return false;
+      if (subtype !== "all" && (h.subtype || "").toLowerCase() !== subtype) return false;
+      return true;
+    });
+    return [...filtered].sort((a, b) => {
+      if (sort === "name_asc") return a.title.localeCompare(b.title, "vi");
+      if (sort === "newest") return b.id - a.id;
+      const ba = BigInt(a.balance || "0");
+      const bb = BigInt(b.balance || "0");
+      return bb > ba ? 1 : bb < ba ? -1 : 0;
+    });
+  }, [owned, query, subtype, sort]);
+
+  const hasFilters = Boolean(query.trim() || subtype !== "all" || sort !== "balance_desc");
+  const resetFilters = () => {
+    setQuery("");
+    setSubtype("all");
+    setSort("balance_desc");
+  };
 
   const faucet = () =>
     run("faucet", async () => {
@@ -106,6 +138,21 @@ export function InvestorHome() {
 
       <div className="grid items-start gap-5 lg:grid-cols-3">
         <Card title="Cổ phần đang nắm giữ" className={k && !k.verified ? "lg:col-span-2" : "lg:col-span-3"} flush>
+          {owned.length > 0 && (
+            <TableFilterBar
+              query={query}
+              onQueryChange={setQuery}
+              subtype={subtype}
+              onSubtypeChange={setSubtype}
+              sort={sort}
+              onSortChange={setSort}
+              sortOptions={INVESTOR_SORT_OPTIONS}
+              totalCount={owned.length}
+              shownCount={visibleOwned.length}
+              hasActiveFilters={hasFilters}
+              onReset={resetFilters}
+            />
+          )}
           {!holdings.data ? (
             <Empty>Đang tải…</Empty>
           ) : owned.length === 0 ? (
@@ -115,6 +162,8 @@ export function InvestorHome() {
                 Xem đợt mở bán lần đầu
               </Link>
             </Empty>
+          ) : visibleOwned.length === 0 ? (
+            <Empty>Không có cổ phần nào phù hợp với bộ lọc hiện tại</Empty>
           ) : (
             <table className="table">
               <thead>
@@ -126,11 +175,20 @@ export function InvestorHome() {
                 </tr>
               </thead>
               <tbody>
-                {owned.map((h) => (
+                {visibleOwned.map((h) => (
                   <tr key={h.id}>
                     <td>
-                      <div className="font-medium">{h.title}</div>
-                      <div className="text-xs text-[var(--muted)]">{h.location}</div>
+                      <div className="flex items-center gap-3">
+                        <img
+                          src={resolveCoverUrl(h.cover_url, h.subtype)}
+                          alt={h.title}
+                          className="h-9 w-12 shrink-0 rounded-lg object-cover border border-[#1B2A24]/10"
+                        />
+                        <div>
+                          <div className="font-medium">{h.title}</div>
+                          <div className="text-xs text-[var(--muted)]">{h.location}</div>
+                        </div>
+                      </div>
                     </td>
                     <td>{SUBTYPE_LABEL[h.subtype] ?? h.subtype}</td>
                     <td className="text-right tabular-nums">{tokens(h.balance, h.symbol)}</td>
