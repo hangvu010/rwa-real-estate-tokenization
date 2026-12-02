@@ -452,15 +452,28 @@ export function duration(seconds: number): string {
   return parts.join(" ");
 }
 
-/** Unix seconds to dd/mm/yyyy hh:mm (local time). */
-export function dateTime(unix: number): string {
-  return new Date(unix * 1000).toLocaleString("vi-VN", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
+/** Split locale-aware date and HH:mm:ss time for compact 2-line table cells. */
+export function dateParts(unix: number, lang: "vi" | "en" = "vi"): { date: string; time: string } {
+  if (!unix) return { date: "—", time: "" };
+  const d = new Date(unix * 1000);
+  const date =
+    lang === "en"
+      ? d.toLocaleString("en-US", { month: "short", day: "2-digit", year: "numeric" })
+      : d.toLocaleString("vi-VN", { day: "2-digit", month: "2-digit", year: "numeric" });
+  const time = d.toLocaleTimeString(lang === "en" ? "en-US" : "vi-VN", {
     hour: "2-digit",
     minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
   });
+  return { date, time };
+}
+
+/** Unix seconds to locale-aware date + time with seconds (consistent across VI & EN). */
+export function dateTime(unix: number, lang: "vi" | "en" = "vi"): string {
+  if (!unix) return "—";
+  const { date, time } = dateParts(unix, lang);
+  return `${date}, ${time}`;
 }
 
 /** ISO timestamp from the API (UTC, with or without Z) shown in the user's locale. */

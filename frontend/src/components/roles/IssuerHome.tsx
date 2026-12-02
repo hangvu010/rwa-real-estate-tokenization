@@ -2,19 +2,28 @@
 /* eslint-disable @next/next/no-img-element */
 
 import Link from "next/link";
-import { FormEvent, useRef } from "react";
+import { FormEvent, useMemo, useRef, useState } from "react";
 import { FileClock, Trash2 } from "lucide-react";
 import { useShell } from "@/components/AppShell";
 import { Card, Empty, Field, PageHeader, Stat } from "@/components/ui";
 import { DemoSeedButton } from "@/components/ui/DemoSeedButton";
 import { ExportCsvButton } from "@/components/ui/ExportCsvButton";
 import { StatusBadge } from "@/components/ui/StatusBadge";
+import { TableFilterBar, matchesSearch, type FilterOption } from "@/components/ui/TableFilterBar";
 import { api, resolveCoverUrl, type AssetInput } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useLanguage } from "@/context/LanguageContext";
 import { SUBTYPE_LABEL, USDC_DECIMALS, toRaw, tokens, usdc } from "@/lib/format";
 import { useBusy, useData } from "@/lib/useData";
 import { useHoldings } from "@/lib/useHoldings";
+
+const ISSUER_SORT_OPTIONS: FilterOption[] = [
+  { value: "newest", vi: "Mới nhất", en: "Newest" },
+  { value: "valuation_desc", vi: "Định giá cao → thấp", en: "Valuation: High → Low" },
+  { value: "valuation_asc", vi: "Định giá thấp → cao", en: "Valuation: Low → High" },
+  { value: "balance_desc", vi: "Đang nắm giữ nhiều nhất", en: "Highest balance" },
+  { value: "name_asc", vi: "Tên A → Z", en: "Name A → Z" },
+];
 
 export function IssuerHome() {
   const { user } = useAuth();
@@ -24,10 +33,49 @@ export function IssuerHome() {
   const all = useData(api.listAssets, fail);
   const { busy, run } = useBusy();
   const mode = useRef<"draft" | "tokenize">("tokenize");
+  const [query, setQuery] = useState("");
+  const [subtype, setSubtype] = useState("all");
+  const [sort, setSort] = useState("newest");
 
   const mine = (all.data ?? []).filter((a) => a.issuer_id === user?.id);
   const drafts = mine.filter((a) => a.status === "draft");
-  const tokenized = (holdings.data ?? []).filter((a) => a.issuer_id == null || a.issuer_id === user?.id);
+  const tokenized = useMemo(
+    () => (holdings.data ?? []).filter((a) => a.issuer_id == null || a.issuer_id === user?.id),
+    [holdings.data, user?.id]
+  );
+  const visibleTokenized = useMemo(() => {
+    const filtered = tokenized.filter((a) => {
+      if (!matchesSearch([a.title, a.symbol, a.location], query)) return false;
+      if (subtype !== "all" && (a.subtype || "").toLowerCase() !== subtype) return false;
+      return true;
+    });
+    return [...filtered].sort((a, b) => {
+      if (sort === "valuation_desc") {
+        const va = BigInt(a.valuation || "0");
+        const vb = BigInt(b.valuation || "0");
+        return vb > va ? 1 : vb < va ? -1 : 0;
+      }
+      if (sort === "valuation_asc") {
+        const va = BigInt(a.valuation || "0");
+        const vb = BigInt(b.valuation || "0");
+        return va > vb ? 1 : va < vb ? -1 : 0;
+      }
+      if (sort === "balance_desc") {
+        const ba = BigInt(a.balance || "0");
+        const bb = BigInt(b.balance || "0");
+        return bb > ba ? 1 : bb < ba ? -1 : 0;
+      }
+      if (sort === "name_asc") return a.title.localeCompare(b.title, "vi");
+      return b.id - a.id;
+    });
+  }, [tokenized, query, subtype, sort]);
+
+  const hasFilters = Boolean(query.trim() || subtype !== "all" || sort !== "newest");
+  const resetFilters = () => {
+    setQuery("");
+    setSubtype("all");
+    setSort("newest");
+  };
   const totalValuation = tokenized.reduce((sum, a) => sum + BigInt(a.valuation || "0"), BigInt(0));
 
   const reload = () => Promise.all([holdings.reload(), all.reload()]);
@@ -180,6 +228,21 @@ export function IssuerHome() {
           )}
 
           <Card title="Dự án đã phát hành" flush>
+            {tokenized.length > 0 && (
+              <TableFilterBar
+                query={query}
+                onQueryChange={setQuery}
+                subtype={subtype}
+                onSubtypeChange={setSubtype}
+                sort={sort}
+                onSortChange={setSort}
+                sortOptions={ISSUER_SORT_OPTIONS}
+                totalCount={tokenized.length}
+                shownCount={visibleTokenized.length}
+                hasActiveFilters={hasFilters}
+                onReset={resetFilters}
+              />
+            )}
             {!holdings.data ? (
               <Empty>Đang tải…</Empty>
             ) : tokenized.length === 0 ? (
@@ -191,6 +254,8 @@ export function IssuerHome() {
                   </div>
                 )}
               </div>
+            ) : visibleTokenized.length === 0 ? (
+              <Empty>Không có dự án nào phù hợp với bộ lọc hiện tại</Empty>
             ) : (
               <table className="table">
                 <thead>
@@ -204,7 +269,7 @@ export function IssuerHome() {
                   </tr>
                 </thead>
                 <tbody>
-                  {tokenized.map((a) => (
+                  {visibleTokenized.map((a) => (
                     <tr key={a.id}>
                       <td>
                         <div className="flex items-center gap-3">

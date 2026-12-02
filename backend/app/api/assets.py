@@ -11,7 +11,16 @@ from web3 import Web3
 
 from app.api.units import fmt_usdc, parse_address, parse_positive_int
 from app.core.config import get_settings
-from app.models.db import AuditSign, MarketListing, PrimarySaleRow, PropertyDocument, RealEstate, User, get_db
+from app.models.db import (
+    AuditSign,
+    ChainEvent,
+    MarketListing,
+    PrimarySaleRow,
+    PropertyDocument,
+    RealEstate,
+    User,
+    get_db,
+)
 from app.services.auth import get_current_user, require_role
 from app.services.chain import (
     asset_token,
@@ -633,6 +642,128 @@ def valuation_history(asset_id: int, db: Session = Depends(get_db), _: User = De
         )
     out.reverse()
     return out
+
+
+def _unit_price(amount_str: str | None, cost_str: str | None, fallback: str | None = None) -> str:
+    if fallback and fallback != "0":
+        return str(fallback)
+    try:
+        amt = int(amount_str or "0")
+        cost = int(cost_str or "0")
+        if amt > 0 and cost >= 0:
+            return str((cost * 10**18) // amt)
+    except Exception:
+        pass
+    return "0"
+
+
+@router.get("/{asset_id}/trades")
+def asset_trades(
+    asset_id: int,
+    limit: int = 100,
+    db: Session = Depends(get_db),
+    _: User = Depends(get_current_user),
+):
+    """Primary Sale and Secondary Marketplace trade history for one tokenized property.
+
+    Auto-indexes fresh on-chain logs incrementally on read and returns anonymized
+    wallet addresses only (no display names or personal data).
+    """
+    row = db.get(RealEstate, asset_id)
+    if not row or not row.token_address:
+        raise HTTPException(status_code=404, detail="Không tìm thấy tài sản hoặc token")
+
+    capped = max(1, min(limit, 500))
+    try:
+        from app.services.aml.indexer import index_from_chain
+
+        index_from_chain(db)
+    except Exception:
+        pass
+
+    token_lower = row.token_address.lower()
+    sale_row = db.query(PrimarySaleRow).filter(PrimarySaleRow.real_estate_id == row.id).first()
+    primary_seller = sale_row.seller_address if sale_row else None
+
+    # Resolve Marketplace listing_id -> (seller_address, listed_price) for this asset
+    asset_listings: dict[int, tuple[str | None, str | None]] = {}
+    for lst in db.query(MarketListing).filter(MarketListing.real_estate_id == row.id).all():
+        asset_listings[int(lst.chain_id)] = (lst.seller_address, lst.price_per_token)
+    listed_events = (
+        db.query(ChainEvent)
+        .filter(ChainEvent.event_name == "Listed")
+        .all()
+    )
+    for ev in listed_events:
+        if ev.listing_id is None:
+            continue
+        matches_asset = ev.real_estate_id == row.id or (
+            ev.token_address and ev.token_address.lower() == token_lower
+        )
+        if matches_asset and int(ev.listing_id) not in asset_listings:
+            asset_listings[int(ev.listing_id)] = (ev.from_addr, ev.price_per_token)
+
+    trades: list[dict] = []
+
+    primary_events = (
+        db.query(ChainEvent)
+        .filter(ChainEvent.event_name == "PrimaryPurchased")
+        .all()
+    )
+    for ev in primary_events:
+        matches = ev.real_estate_id == row.id or (
+            ev.token_address and ev.token_address.lower() == token_lower
+        )
+        if not matches:
+            continue
+        trades.append(
+            {
+                "id": ev.id,
+                "tx_hash": ev.tx_hash,
+                "log_index": ev.log_index,
+                "kind": "primary",
+                "block_number": ev.block_number,
+                "timestamp": ev.block_timestamp,
+                "amount": ev.amount or "0",
+                "cost": ev.cost or "0",
+                "price_per_token": _unit_price(ev.amount, ev.cost, ev.price_per_token),
+                "buyer": ev.to_addr or "",
+                "seller": primary_seller or ev.from_addr or "",
+                "listing_id": None,
+            }
+        )
+
+    if asset_listings:
+        market_events = (
+            db.query(ChainEvent)
+            .filter(
+                ChainEvent.event_name == "MarketPurchased",
+                ChainEvent.listing_id.in_(list(asset_listings.keys())),
+            )
+            .all()
+        )
+        for ev in market_events:
+            lid = int(ev.listing_id) if ev.listing_id is not None else None
+            seller, listed_price = asset_listings.get(lid, (None, None)) if lid is not None else (None, None)
+            trades.append(
+                {
+                    "id": ev.id,
+                    "tx_hash": ev.tx_hash,
+                    "log_index": ev.log_index,
+                    "kind": "market",
+                    "block_number": ev.block_number,
+                    "timestamp": ev.block_timestamp,
+                    "amount": ev.amount or "0",
+                    "cost": ev.cost or "0",
+                    "price_per_token": _unit_price(ev.amount, ev.cost, listed_price),
+                    "buyer": ev.to_addr or "",
+                    "seller": seller or "",
+                    "listing_id": lid,
+                }
+            )
+
+    trades.sort(key=lambda t: (t["block_number"], t["log_index"]), reverse=True)
+    return trades[:capped]
 
 
 @router.post("/{asset_id}/documents")

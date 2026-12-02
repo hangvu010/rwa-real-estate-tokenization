@@ -167,6 +167,7 @@ export const api = {
     request<{ unread_count: number; items: NotificationItem[] }>(`/notifications?limit=${limit}`),
   readNotification: (id: number) => request<{ ok: boolean }>(`/notifications/${id}/read`, { method: "POST" }),
   readAllNotifications: () => request<{ ok: boolean; updated: number }>("/notifications/read-all", { method: "POST" }),
+  clearNotifications: () => request<{ ok: boolean; deleted: number }>("/notifications", { method: "DELETE" }),
   syncStatus: () => request<SyncReport>("/system/sync-status"),
   reconcile: () =>
     request<{ reconciled_records: number; before: SyncReport; sync_report: SyncReport }>("/system/reconcile", {
@@ -190,6 +191,7 @@ export const api = {
       body: JSON.stringify({ valuation }),
     }),
   valuations: (id: number) => request<ValuationEvent[]>(`/assets/${id}/valuations`),
+  assetTrades: (id: number, limit = 100) => request<AssetTrade[]>(`/assets/${id}/trades?limit=${limit}`),
   generateDeed: (id: number) =>
     request<{ document: StoredDocument; tx_hash: string | null; metadata_sha256: string }>(
       `/assets/${id}/documents/deed`,
@@ -681,6 +683,7 @@ export type Listing = {
   asset_id: number;
   title: string;
   symbol: string;
+  subtype?: string;
   location?: string;
   cover_url?: string;
   total_supply?: string;
@@ -925,6 +928,21 @@ export type ValuationEvent = {
   block: number;
   timestamp: number;
   tx_hash: string;
+};
+
+export type AssetTrade = {
+  id: number;
+  tx_hash: string;
+  log_index: number;
+  kind: "primary" | "market";
+  block_number: number;
+  timestamp: number;
+  amount: string;
+  cost: string;
+  price_per_token: string;
+  buyer: string;
+  seller: string;
+  listing_id: number | null;
 };
 
 export type DividendPlan = {

@@ -61,3 +61,21 @@ def mark_read(notif_id: int, user: User = Depends(get_current_user), db: Session
     row.is_read = True
     db.commit()
     return {"ok": True, "id": row.id}
+
+
+@router.delete("")
+def clear_my_notifications(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Delete all notifications belonging to the currently logged-in user."""
+    deleted = db.query(Notification).filter(Notification.user_id == user.id).delete(synchronize_session=False)
+    db.commit()
+    return {"ok": True, "deleted": deleted}
+
+
+@router.delete("/{notif_id}")
+def delete_notification(notif_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    row = db.get(Notification, notif_id)
+    if row is None or row.user_id != user.id:
+        raise HTTPException(status_code=404, detail="Không tìm thấy thông báo")
+    db.delete(row)
+    db.commit()
+    return {"ok": True, "id": notif_id}

@@ -24,6 +24,7 @@ import platform
 import queue
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tarfile
@@ -47,6 +48,20 @@ _LOG_SINK = None
 
 class RunnerError(RuntimeError):
     pass
+
+
+def rmtree_force(path: Path) -> None:
+    if not path.exists():
+        return
+
+    def _on_err(func, p, _exc_info):
+        try:
+            os.chmod(p, stat.S_IWRITE)
+            func(p)
+        except OSError:
+            pass
+
+    shutil.rmtree(path, onerror=_on_err)
 
 
 def log(msg: str) -> None:
@@ -609,7 +624,8 @@ def init_and_start_ipfs(ipfs_exe: str, ipfs_api: str, env: dict[str, str]) -> su
     ipfs_env = env.copy()
     ipfs_env["IPFS_PATH"] = str(ipfs_path)
 
-    if not (ipfs_path / "config").is_file():
+    if not ((ipfs_path / "config").is_file() and (ipfs_path / "blocks" / "SHARDING").is_file()):
+        rmtree_force(ipfs_path)
         log(f"Initializing offline IPFS repo at {ipfs_path}")
         subprocess.run([ipfs_exe, "init", "--profile", "server"], env=ipfs_env, check=True)
         subprocess.run([ipfs_exe, "config", "Addresses.API", "/ip4/127.0.0.1/tcp/5001"], env=ipfs_env, check=True)
@@ -700,8 +716,8 @@ def cmd_reset(args: argparse.Namespace) -> None:
             ROOT / "deployments" / "besu.json",
         ]:
             p.unlink(missing_ok=True)
-        shutil.rmtree(RUN_DIR / "ipfs", ignore_errors=True)
-        shutil.rmtree(ROOT / "contracts" / "broadcast", ignore_errors=True)
+        rmtree_force(RUN_DIR / "ipfs")
+        rmtree_force(ROOT / "contracts" / "broadcast")
         log("Besu lab reset complete.")
         return
 
@@ -714,8 +730,8 @@ def cmd_reset(args: argparse.Namespace) -> None:
         ROOT / "deployments" / "local.json",
     ]:
         p.unlink(missing_ok=True)
-    shutil.rmtree(RUN_DIR / "ipfs", ignore_errors=True)
-    shutil.rmtree(ROOT / "contracts" / "broadcast", ignore_errors=True)
+    rmtree_force(RUN_DIR / "ipfs")
+    rmtree_force(ROOT / "contracts" / "broadcast")
     log("Anvil lab reset complete.")
 
 

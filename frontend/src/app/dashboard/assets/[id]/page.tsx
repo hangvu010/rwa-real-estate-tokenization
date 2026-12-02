@@ -30,6 +30,8 @@ import { useRouter } from "next/navigation";
 import { Camera, Eye, FilePlus2, FileSignature, MapPin, TrendingUp } from "lucide-react";
 import { DocxViewerModal } from "@/components/ui/DocxViewerModal";
 import { PurchaseCalculator } from "@/components/ui/PurchaseCalculator";
+import { ValuationChart } from "@/components/ui/ValuationChart";
+import { TradeHistoryCard } from "@/components/ui/TradeHistoryCard";
 import { usePaymentOtp } from "@/components/ui/PaymentOtpModal";
 import { usePurchaseAck } from "@/components/ui/PurchaseAckModal";
 import { SignatureBadges } from "@/components/ui/DocSignatures";
@@ -70,10 +72,11 @@ function AssetPage() {
     if (!Number.isInteger(assetId) || assetId <= 0) throw new Error("Mã tài sản không hợp lệ");
     const asset = await api.assetDetail(assetId);
     const tokenized = asset.status !== "draft";
-    const [sales, bal, valuations] = await Promise.all([
+    const [sales, bal, valuations, trades] = await Promise.all([
       tokenized ? api.listSales() : Promise.resolve([]),
       user && tokenized ? api.balance(assetId, user.address).catch(() => null) : Promise.resolve(null),
       tokenized ? api.valuations(assetId).catch(() => []) : Promise.resolve([]),
+      tokenized ? api.assetTrades(assetId).catch(() => []) : Promise.resolve([]),
     ]);
     setLoadError(null);
     return {
@@ -81,6 +84,7 @@ function AssetPage() {
       sale: sales.find((s) => s.asset_id === assetId) ?? null,
       balance: bal?.balance ?? "0",
       valuations,
+      trades,
     };
   }, (err) => setLoadError(friendlyError(err)));
 
@@ -423,7 +427,8 @@ function AssetPage() {
                 <dd className="tabular-nums">{tokens(d.balance)}</dd>
                 {locked && (
                   <dd className="text-xs text-[var(--muted)]">
-                    Hạn chế chuyển {tokens(locked.locked)} đến {dateTime(locked.locked_until)}
+                    Hạn chế chuyển {tokens(locked.locked)} đến{" "}
+                    <span data-no-i18n="true">{dateTime(locked.locked_until, lang)}</span>
                   </dd>
                 )}
               </div>
@@ -455,7 +460,9 @@ function AssetPage() {
                     {chain && chain.valuation !== "0" ? usdc(chain.valuation) : "Chưa định giá"}
                   </div>
                   {chain && chain.valuation_updated_at > 0 && (
-                    <div className="text-xs text-[var(--muted)]">Cập nhật {dateTime(chain.valuation_updated_at)}</div>
+                    <div className="text-xs text-[var(--muted)]">
+                      Cập nhật <span data-no-i18n="true">{dateTime(chain.valuation_updated_at, lang)}</span>
+                    </div>
                   )}
                 </div>
                 <div>
@@ -470,7 +477,9 @@ function AssetPage() {
                 </div>
               </div>
               {d.valuations.length > 0 && (
-                <table className="table mt-4">
+                <>
+                  <ValuationChart events={d.valuations} totalSupplyRaw={chain?.total_supply} />
+                  <table className="table mt-4">
                   <thead>
                     <tr>
                       <th>Thời điểm</th>
@@ -482,7 +491,9 @@ function AssetPage() {
                   <tbody>
                     {d.valuations.map((v) => (
                       <tr key={v.tx_hash}>
-                        <td>{dateTime(v.timestamp)}</td>
+                        <td data-no-i18n="true" className="tabular-nums whitespace-nowrap text-xs">
+                          {dateTime(v.timestamp, lang)}
+                        </td>
                         <td className="tabular-nums text-[var(--muted)]">{v.old_valuation === "0" ? "—" : usdc(v.old_valuation)}</td>
                         <td className="font-medium tabular-nums">{usdc(v.valuation)}</td>
                         <td className="mono" title={v.tx_hash}>
@@ -492,6 +503,7 @@ function AssetPage() {
                     ))}
                   </tbody>
                 </table>
+                </>
               )}
               {isOwner && (
                 <form className="mt-4 flex flex-wrap items-end gap-2 border-t border-[var(--line)] pt-4" onSubmit={onValuation}>
@@ -509,6 +521,14 @@ function AssetPage() {
             </Card>
           )}
 
+          {!isDraft && (
+            <TradeHistoryCard
+              trades={d.trades}
+              symbol={asset.symbol}
+              valuationPerTokenRaw={chain?.valuation_per_token}
+            />
+          )}
+
           <Card
             title="Hồ sơ pháp lý"
             flush
@@ -524,43 +544,30 @@ function AssetPage() {
             {asset.stored_documents.length === 0 ? (
               <Empty>Chưa có tài liệu nào</Empty>
             ) : (
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th>Tài liệu</th>
-                    <th>Kích thước</th>
-                    <th>Đối chiếu</th>
-                    {!isDraft && <th>Xác nhận điện tử</th>}
-                    <th />
-                  </tr>
-                </thead>
-                <tbody>
-                  {asset.stored_documents.map((doc) => {
-                    const checked = asset.verification?.documents.find((x) => x.cid === doc.cid);
-                    return (
-                      <tr key={doc.id}>
-                        <td className="font-medium">
-                          {doc.filename}
-                          {doc.doc_type === "legal_deed" && (
-                            <div className="text-[11px] font-normal text-[#8F622C]">Hồ sơ pháp lý chính</div>
-                          )}
-                        </td>
-                        <td className="text-[var(--muted)]">{sizeLabel(doc.size_bytes)}</td>
-                        <td>
-                          <span title={`Mã xác thực: ${doc.sha256}`}>
-                            {isDraft ? (
-                              <Badge>Chưa công bố</Badge>
-                            ) : (
-                              <Badge tone={tone(checked?.status)}>{verifyLabel(checked?.status || "missing")}</Badge>
+              <div className="divide-y divide-[var(--line)]">
+                {asset.stored_documents.map((doc) => {
+                  const checked = asset.verification?.documents.find((x) => x.cid === doc.cid);
+                  return (
+                    <div key={doc.id} className="flex flex-col gap-3 px-5 py-4">
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="min-w-0 flex-1">
+                          <div className="break-all text-sm font-medium text-[#141413]">{doc.filename}</div>
+                          <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-[var(--muted)]">
+                            {doc.doc_type === "legal_deed" && (
+                              <span className="font-medium text-[#8F622C]">Hồ sơ pháp lý chính</span>
                             )}
-                          </span>
-                        </td>
-                        {!isDraft && (
-                          <td>
-                            <SignatureBadges sigs={doc.signatures} />
-                          </td>
-                        )}
-                        <td className="space-x-2 text-right whitespace-nowrap">
+                            <span className="tabular-nums">{sizeLabel(doc.size_bytes)}</span>
+                            <span title={`Mã xác thực: ${doc.sha256}`}>
+                              {isDraft ? (
+                                <Badge>Chưa công bố</Badge>
+                              ) : (
+                                <Badge tone={tone(checked?.status)}>{verifyLabel(checked?.status || "missing")}</Badge>
+                              )}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
                           {!isDraft && isOwner && doc.signatures && !doc.signatures.error && !doc.signatures.issuer && (
                             <button
                               className="btn btn-sm"
@@ -608,12 +615,18 @@ function AssetPage() {
                           >
                             {busy === `dl-${doc.cid}` ? "…" : "Tải xuống"}
                           </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                        </div>
+                      </div>
+
+                      {!isDraft && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <SignatureBadges sigs={doc.signatures} />
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             )}
             {ocr && (
               <div className="border-t border-[var(--line)] px-4 py-3 text-[13px]">

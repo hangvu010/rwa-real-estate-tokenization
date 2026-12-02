@@ -2,7 +2,7 @@
 /* eslint-disable @next/next/no-img-element */
 
 import Link from "next/link";
-import { FormEvent, Fragment, useState } from "react";
+import { FormEvent, Fragment, useMemo, useState } from "react";
 import { AppShell, useShell } from "@/components/AppShell";
 import { Badge, Card, Empty, Field, PageHeader } from "@/components/ui";
 import { api, resolveCoverUrl, type PrimarySale } from "@/lib/api";
@@ -14,6 +14,20 @@ import { usePaymentOtp } from "@/components/ui/PaymentOtpModal";
 import { usePurchaseAck } from "@/components/ui/PurchaseAckModal";
 import { ExportCsvButton } from "@/components/ui/ExportCsvButton";
 import { PurchaseCalculator } from "@/components/ui/PurchaseCalculator";
+import { TableFilterBar, matchesPriceRange, matchesSearch, type FilterOption } from "@/components/ui/TableFilterBar";
+
+const SALE_SORT_OPTIONS: FilterOption[] = [
+  { value: "newest", vi: "Mới nhất", en: "Newest" },
+  { value: "price_asc", vi: "Giá thấp → cao", en: "Price: Low → High" },
+  { value: "price_desc", vi: "Giá cao → thấp", en: "Price: High → Low" },
+  { value: "inventory_desc", vi: "Còn lại nhiều nhất", en: "Most available" },
+];
+
+const SALE_STATUS_OPTIONS: FilterOption[] = [
+  { value: "all", vi: "Tất cả trạng thái", en: "All statuses" },
+  { value: "open", vi: "Đang mở", en: "Open" },
+  { value: "closed", vi: "Đã đóng", en: "Closed" },
+];
 
 function SalePage() {
   const { user } = useAuth();
@@ -27,8 +41,46 @@ function SalePage() {
   const isIssuer = role === "issuer";
   const me = user?.address.toLowerCase();
   const [buyQty, setBuyQty] = useState<Record<number, string>>({});
+  const [query, setQuery] = useState("");
+  const [subtype, setSubtype] = useState("all");
+  const [status, setStatus] = useState("all");
+  const [minPrice, setMinPrice] = useState("");
+  const [maxPrice, setMaxPrice] = useState("");
+  const [sort, setSort] = useState("newest");
 
-  const rows = (sales.data ?? []).filter((s) => (isIssuer ? s.seller.toLowerCase() === me : s.open));
+  const baseRows = useMemo(
+    () => (sales.data ?? []).filter((s) => (isIssuer ? s.seller.toLowerCase() === me : s.open)),
+    [sales.data, isIssuer, me]
+  );
+
+  const rows = useMemo(() => {
+    const filtered = baseRows.filter((s) => {
+      if (!matchesSearch([s.title, s.symbol, s.location], query)) return false;
+      if (subtype !== "all" && s.subtype.toLowerCase() !== subtype) return false;
+      if (isIssuer && status !== "all") {
+        if (status === "open" && !s.open) return false;
+        if (status === "closed" && s.open) return false;
+      }
+      if (!matchesPriceRange(s.price_per_token, minPrice, maxPrice)) return false;
+      return true;
+    });
+    return [...filtered].sort((a, b) => {
+      if (sort === "price_asc") return Number(BigInt(a.price_per_token) - BigInt(b.price_per_token));
+      if (sort === "price_desc") return Number(BigInt(b.price_per_token) - BigInt(a.price_per_token));
+      if (sort === "inventory_desc") return BigInt(b.inventory) > BigInt(a.inventory) ? 1 : BigInt(b.inventory) < BigInt(a.inventory) ? -1 : 0;
+      return b.id - a.id;
+    });
+  }, [baseRows, query, subtype, isIssuer, status, minPrice, maxPrice, sort]);
+
+  const hasFilters = Boolean(query.trim() || subtype !== "all" || (isIssuer && status !== "all") || minPrice.trim() || maxPrice.trim() || sort !== "newest");
+  const resetFilters = () => {
+    setQuery("");
+    setSubtype("all");
+    setStatus("all");
+    setMinPrice("");
+    setMaxPrice("");
+    setSort("newest");
+  };
 
   function onOpen(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -92,10 +144,34 @@ function SalePage() {
 
   const table = (
     <Card title={isIssuer ? "Đợt mở bán của bạn" : "Dự án đang mở bán"} className={isIssuer ? "lg:col-span-2" : ""} flush>
+      {baseRows.length > 0 && (
+        <TableFilterBar
+          query={query}
+          onQueryChange={setQuery}
+          subtype={subtype}
+          onSubtypeChange={setSubtype}
+          status={isIssuer ? status : undefined}
+          onStatusChange={isIssuer ? setStatus : undefined}
+          statusOptions={isIssuer ? SALE_STATUS_OPTIONS : undefined}
+          minPrice={minPrice}
+          maxPrice={maxPrice}
+          onMinPriceChange={setMinPrice}
+          onMaxPriceChange={setMaxPrice}
+          sort={sort}
+          onSortChange={setSort}
+          sortOptions={SALE_SORT_OPTIONS}
+          totalCount={baseRows.length}
+          shownCount={rows.length}
+          hasActiveFilters={hasFilters}
+          onReset={resetFilters}
+        />
+      )}
       {!sales.data ? (
         <Empty>Đang tải…</Empty>
-      ) : rows.length === 0 ? (
+      ) : baseRows.length === 0 ? (
         <Empty>Hiện chưa có đợt mở bán nào</Empty>
+      ) : rows.length === 0 ? (
+        <Empty>Không có đợt mở bán nào phù hợp với bộ lọc hiện tại</Empty>
       ) : (
         <table className="table">
           <thead>

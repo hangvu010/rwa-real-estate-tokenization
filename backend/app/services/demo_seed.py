@@ -19,7 +19,16 @@ from fastapi import HTTPException
 from sqlalchemy.orm import Session
 from web3 import Web3
 
-from app.api.assets import CreateAsset, MintBody, create_asset, create_draft, generate_deed, mint_tokens
+from app.api.assets import (
+    CreateAsset,
+    MintBody,
+    ValuationBody,
+    create_asset,
+    create_draft,
+    generate_deed,
+    mint_tokens,
+    update_valuation,
+)
 from app.api.dividends import DistributeBody, distribute
 from app.api.kyc import whitelist_lab_wallet
 from app.api.market import BuyBody, ListBody, buy_listing, create_listing
@@ -33,9 +42,21 @@ from app.services.ipfs import is_up
 
 TOKEN = 10**18
 USDC = 10**6
+ONE_DAY = 24 * 3600
 
 # Prevent concurrent double-clicks from racing on nonce / duplicate assets.
 _SEED_LOCK = threading.Lock()
+
+
+def _advance_chain_time(seconds: int = ONE_DAY) -> None:
+    """Advance local Anvil block timestamp by `seconds` (24h by default) and mine a tick block
+    so latest.timestamp reflects the new time before EIP-712 deadlines are computed."""
+    try:
+        w3 = get_web3()
+        w3.provider.make_request("evm_increaseTime", [int(seconds)])
+        w3.provider.make_request("evm_mine", [])
+    except Exception:
+        pass
 
 
 def _user_by_username(db: Session, username: str) -> User:
@@ -102,7 +123,7 @@ def _run_seed(db: Session) -> dict:
     _ensure_usdc(investor_a, 100_000, db)
     _ensure_usdc(investor_b, 100_000, db)
 
-    # 3. Property 1: LMR — Luxury Apartment (Issued + Sale + Listing + Dividend)
+    # 3. Property 1: LMR — Luxury Apartment (6 appraisals + Primary Sale + Secondary Trades + Active Listing + Dividend)
     lmr = _find_by_symbol(db, "LMR")
     if lmr is None:
         res = create_asset(
@@ -114,7 +135,7 @@ def _run_seed(db: Session) -> dict:
                 symbol="LMR",
                 area_m2=245.0,
                 legal_status="Sổ hồng riêng, đã thẩm định pháp lý",
-                valuation=str(2_500_000 * USDC),
+                valuation=str(1_950_000 * USDC),
                 cover_image="/properties/apartment.jpg",
             ),
             issuer=issuer,
@@ -123,6 +144,10 @@ def _run_seed(db: Session) -> dict:
         lmr = db.get(RealEstate, res["id"])
         assert lmr is not None
         mint_tokens(lmr.id, MintBody(to=issuer.address, amount=str(10_000 * TOKEN)), issuer=issuer, db=db)
+        # Realistic multi-point on-chain appraisal history ($1.95M -> $2.50M), 24h apart
+        for appraisal in (2_100_000, 2_220_000, 2_180_000, 2_380_000, 2_500_000):
+            _advance_chain_time(ONE_DAY)
+            update_valuation(lmr.id, ValuationBody(valuation=str(appraisal * USDC)), issuer=issuer, db=db)
         deed = generate_deed(lmr.id, issuer=issuer, db=db)["document"]
         sign_document(lmr.id, deed["cid"], SignBody(purpose="issuer_attest"), user=issuer, db=db)
         sign_document(lmr.id, deed["cid"], SignBody(purpose="compliance_review"), user=compliance, db=db)
@@ -131,10 +156,28 @@ def _run_seed(db: Session) -> dict:
             issuer=issuer,
             db=db,
         )
-        # Investor A buys 120 LMR ($30,000) in Primary Sale
+        # Primary Sale purchases at $250/token (24h apart)
+        _advance_chain_time(ONE_DAY)
         acknowledge_purchase(lmr.id, AckBody(amount=str(120 * TOKEN)), user=investor_a, db=db)
         buy_sale(lmr.id, BuySaleBody(amount=str(120 * TOKEN)), user=investor_a, db=db)
-        # Investor A lists 30 LMR at $265 on Secondary Marketplace (stays active for demo!)
+        _advance_chain_time(ONE_DAY)
+        acknowledge_purchase(lmr.id, AckBody(amount=str(40 * TOKEN)), user=investor_b, db=db)
+        buy_sale(lmr.id, BuySaleBody(amount=str(40 * TOKEN)), user=investor_b, db=db)
+        # Secondary Marketplace price discovery ($258 -> $262, 24h apart) + active listing at $265
+        _advance_chain_time(ONE_DAY)
+        lst1 = create_listing(
+            ListBody(asset_id=lmr.id, amount=str(10 * TOKEN), price_per_token=str(258 * USDC)),
+            user=investor_a,
+            db=db,
+        )
+        buy_listing(lst1["chain_id"], BuyBody(amount=str(10 * TOKEN)), user=investor_b, db=db)
+        _advance_chain_time(ONE_DAY)
+        lst2 = create_listing(
+            ListBody(asset_id=lmr.id, amount=str(10 * TOKEN), price_per_token=str(262 * USDC)),
+            user=investor_b,
+            db=db,
+        )
+        buy_listing(lst2["chain_id"], BuyBody(amount=str(10 * TOKEN)), user=investor_a, db=db)
         create_listing(
             ListBody(asset_id=lmr.id, amount=str(30 * TOKEN), price_per_token=str(265 * USDC)),
             user=investor_a,
@@ -153,7 +196,7 @@ def _run_seed(db: Session) -> dict:
         )
         created.append("LMR")
 
-    # 4. Property 2: TTM — Commercial Land Plot (Issued + Sale + Foreign Buy + Flagged AML Alert)
+    # 4. Property 2: TTM — Commercial Land Plot (4 appraisals + Primary Sale + Secondary Trade + Flagged AML Alert)
     ttm = _find_by_symbol(db, "TTM")
     if ttm is None:
         res = create_asset(
@@ -165,7 +208,7 @@ def _run_seed(db: Session) -> dict:
                 symbol="TTM",
                 area_m2=480.0,
                 legal_status="Giấy CN QSDĐ đất thương mại dịch vụ",
-                valuation=str(1_800_000 * USDC),
+                valuation=str(1_450_000 * USDC),
                 cover_image="/properties/land.jpg",
             ),
             issuer=issuer,
@@ -174,6 +217,10 @@ def _run_seed(db: Session) -> dict:
         ttm = db.get(RealEstate, res["id"])
         assert ttm is not None
         mint_tokens(ttm.id, MintBody(to=issuer.address, amount=str(10_000 * TOKEN)), issuer=issuer, db=db)
+        # Realistic multi-point on-chain appraisal history ($1.45M -> $1.80M), 24h apart
+        for appraisal in (1_600_000, 1_550_000, 1_800_000):
+            _advance_chain_time(ONE_DAY)
+            update_valuation(ttm.id, ValuationBody(valuation=str(appraisal * USDC)), issuer=issuer, db=db)
         deed = generate_deed(ttm.id, issuer=issuer, db=db)["document"]
         sign_document(ttm.id, deed["cid"], SignBody(purpose="issuer_attest"), user=issuer, db=db)
         sign_document(ttm.id, deed["cid"], SignBody(purpose="compliance_review"), user=compliance, db=db)
@@ -182,10 +229,23 @@ def _run_seed(db: Session) -> dict:
             issuer=issuer,
             db=db,
         )
-        # Investor B (foreign) buys 200 TTM ($36,000 -> populates Foreign Ownership meter)
+        # Primary Sale purchases: Investor B (foreign) buys 200 TTM, Investor A buys 50 TTM (24h apart)
+        _advance_chain_time(ONE_DAY)
         acknowledge_purchase(ttm.id, AckBody(amount=str(200 * TOKEN)), user=investor_b, db=db)
         buy_sale(ttm.id, BuySaleBody(amount=str(200 * TOKEN)), user=investor_b, db=db)
+        _advance_chain_time(ONE_DAY)
+        acknowledge_purchase(ttm.id, AckBody(amount=str(50 * TOKEN)), user=investor_a, db=db)
+        buy_sale(ttm.id, BuySaleBody(amount=str(50 * TOKEN)), user=investor_a, db=db)
+        # Normal secondary market trade at $190 (+5.5% over valuation, 24h later)
+        _advance_chain_time(ONE_DAY)
+        lst_normal = create_listing(
+            ListBody(asset_id=ttm.id, amount=str(15 * TOKEN), price_per_token=str(190 * USDC)),
+            user=investor_b,
+            db=db,
+        )
+        buy_listing(lst_normal["chain_id"], BuyBody(amount=str(15 * TOKEN)), user=investor_a, db=db)
         # Off-valuation secondary trade ($420 vs $180 valuation -> +133% deviation -> genuine AML alert)
+        _advance_chain_time(ONE_DAY)
         lst = create_listing(
             ListBody(asset_id=ttm.id, amount=str(20 * TOKEN), price_per_token=str(420 * USDC)),
             user=investor_b,

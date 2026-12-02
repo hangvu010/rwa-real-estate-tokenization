@@ -12,6 +12,7 @@ import {
   Copy,
   Info,
   ShieldCheck,
+  Trash2,
   TrendingUp,
 } from "lucide-react";
 import { api, type NotificationItem } from "@/lib/api";
@@ -97,6 +98,14 @@ export function NotificationBell() {
     setItems((prev) => prev.map((n) => ({ ...n, is_read: true })));
     setUnread(0);
     await api.readAllNotifications().catch(() => undefined);
+    pingNotifications();
+  };
+
+  const clearAll = async () => {
+    setItems([]);
+    setUnread(0);
+    await api.clearNotifications().catch(() => undefined);
+    pingNotifications();
   };
 
   const copyTx = async (id: number, hash: string) => {
@@ -131,25 +140,42 @@ export function NotificationBell() {
 
       {open && (
         <div className="absolute right-0 z-50 mt-2 w-80 overflow-hidden rounded-2xl border border-[#1B2A24]/15 bg-white shadow-[0_20px_50px_-18px_rgba(20,20,19,0.28)] sm:w-96">
-          <div className="flex items-center justify-between border-b border-[#1B2A24]/10 bg-[#F4F1EA]/90 px-4 py-3">
+          <div
+            data-no-i18n="true"
+            className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1B2A24]/10 bg-[#F4F1EA]/90 px-4 py-3"
+          >
             <div className="text-xs font-semibold text-[#141413] tabular-nums">
               {t("notif.header")} ({unread} {t("notif.unread")})
             </div>
-            {unread > 0 && (
-              <button
-                type="button"
-                onClick={markAllRead}
-                className="inline-flex items-center gap-1 text-xs font-semibold text-[#B8844A] transition-colors hover:text-[#1B2A24]"
-              >
-                <CheckCheck className="h-3.5 w-3.5" strokeWidth={1.75} />
-                <span>{t("notif.markAll")}</span>
-              </button>
-            )}
+            <div className="flex items-center gap-3">
+              {unread > 0 && (
+                <button
+                  type="button"
+                  onClick={markAllRead}
+                  className="inline-flex cursor-pointer items-center gap-1 text-xs font-semibold text-[#B8844A] transition-colors hover:text-[#1B2A24]"
+                >
+                  <CheckCheck className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  <span>{t("notif.markAll")}</span>
+                </button>
+              )}
+              {items.length > 0 && (
+                <button
+                  type="button"
+                  onClick={clearAll}
+                  className="inline-flex cursor-pointer items-center gap-1 text-xs font-semibold text-[#A63A3A]/85 transition-colors hover:text-[#A63A3A]"
+                >
+                  <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  <span>{t("notif.clearAll")}</span>
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="max-h-80 divide-y divide-[#1B2A24]/8 overflow-y-auto">
             {items.length === 0 ? (
-              <div className="px-4 py-8 text-center text-xs text-[#141413]/55">{t("notif.empty")}</div>
+              <div data-no-i18n="true" className="px-4 py-8 text-center text-xs text-[#141413]/55">
+                {t("notif.empty")}
+              </div>
             ) : (
               items.map((item) => (
                 <div

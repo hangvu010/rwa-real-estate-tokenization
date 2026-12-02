@@ -383,7 +383,7 @@ export function AppShell({ allow, children }: { allow?: Role[]; children: ReactN
 
           <footer className="flex flex-wrap items-center justify-center gap-2 border-t border-[#1B2A24]/10 bg-[#EAE5DA]/50 px-6 py-3 text-center text-[11px] text-[#141413]/55">
             <ShieldAlert className="h-3.5 w-3.5 text-[#B8844A]" strokeWidth={1.75} />
-            <span>{t("footer.disclaimerBody")}</span>
+            <span data-no-i18n="true">{t("footer.disclaimerBody")}</span>
           </footer>
         </div>
 

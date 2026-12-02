@@ -1,6 +1,6 @@
 "use client";
 
-import { CheckCheck } from "lucide-react";
+import { CheckCheck, Trash2 } from "lucide-react";
 import { AppShell, useShell } from "@/components/AppShell";
 import { Card, Empty, PageHeader } from "@/components/ui";
 import { formatNotifTime, notificationIcon, pingNotifications } from "@/components/ui/NotificationBell";
@@ -10,7 +10,7 @@ import { formatNotificationText, shortAddr } from "@/lib/format";
 import { useData } from "@/lib/useData";
 
 function NotificationsPage() {
-  const { fail } = useShell();
+  const { notify, fail } = useShell();
   const { lang } = useLanguage();
   const list = useData(() => api.notifications(100), fail);
   const d = list.data;
@@ -19,6 +19,17 @@ function NotificationsPage() {
     try {
       await api.readAllNotifications();
       pingNotifications();
+      await list.reload();
+    } catch (err) {
+      fail(err);
+    }
+  };
+
+  const clearAll = async () => {
+    try {
+      await api.clearNotifications();
+      pingNotifications();
+      notify("Đã xóa tất cả thông báo");
       await list.reload();
     } catch (err) {
       fail(err);
@@ -37,10 +48,17 @@ function NotificationsPage() {
         title="Thông báo"
         subtitle="Cập nhật về xác minh danh tính, trạng thái tài khoản, giao dịch, cổ tức và định giá liên quan đến tài khoản của bạn."
         actions={
-          d && d.unread_count > 0 ? (
-            <button className="btn btn-ghost" onClick={() => void markAll()}>
-              <CheckCheck className="h-3.5 w-3.5" strokeWidth={1.75} /> Đánh dấu đã đọc ({d.unread_count})
-            </button>
+          d && d.items.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-2">
+              {d.unread_count > 0 && (
+                <button className="btn btn-ghost" onClick={() => void markAll()}>
+                  <CheckCheck className="h-3.5 w-3.5" strokeWidth={1.75} /> Đánh dấu đã đọc ({d.unread_count})
+                </button>
+              )}
+              <button className="btn btn-danger" onClick={() => void clearAll()}>
+                <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} /> Xóa thông báo
+              </button>
+            </div>
           ) : null
         }
       />
