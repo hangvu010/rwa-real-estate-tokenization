@@ -10,6 +10,7 @@ import { useAuth } from "@/lib/auth";
 import { ROLE_LABEL, friendlyError, shortAddr } from "@/lib/format";
 import { LanguageSwitcher } from "@/components/ui/LanguageSwitcher";
 import { StatusBadge, type BadgeVariant } from "@/components/ui/StatusBadge";
+import { DemoSeedButton } from "@/components/ui/DemoSeedButton";
 
 const ROLE_BADGE_VARIANT: Record<string, BadgeVariant> = {
   admin: "purple",
@@ -132,6 +133,10 @@ export default function LoginPage() {
                 </div>
               </button>
             ))}
+          </div>
+
+          <div className="mt-5">
+            <DemoSeedButton compact />
           </div>
 
           <div className="mt-6 font-mono text-[10.5px] font-semibold tracking-[0.16em] text-[#141413]/55 uppercase">

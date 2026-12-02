@@ -367,3 +367,11 @@ def audit_log(
         }
         for r in rows
     ]
+
+
+@router.post("/demo-seed")
+def demo_seed(db: Session = Depends(get_db)):
+    """Populate the 3-property demo showcase idempotently (lab environment only)."""
+    from app.services.demo_seed import seed_demo_scenario
+
+    return seed_demo_scenario(db)

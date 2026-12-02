@@ -1,13 +1,15 @@
 "use client";
+/* eslint-disable @next/next/no-img-element */
 
 import Link from "next/link";
 import { FormEvent, useRef } from "react";
 import { FileClock, Trash2 } from "lucide-react";
 import { useShell } from "@/components/AppShell";
 import { Card, Empty, Field, PageHeader, Stat } from "@/components/ui";
+import { DemoSeedButton } from "@/components/ui/DemoSeedButton";
 import { ExportCsvButton } from "@/components/ui/ExportCsvButton";
 import { StatusBadge } from "@/components/ui/StatusBadge";
-import { api, type AssetInput } from "@/lib/api";
+import { api, resolveCoverUrl, type AssetInput } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useLanguage } from "@/context/LanguageContext";
 import { SUBTYPE_LABEL, USDC_DECIMALS, toRaw, tokens, usdc } from "@/lib/format";
@@ -46,16 +48,23 @@ export function IssuerHome() {
       legal_status: String(fd.get("legal_status") || ""),
       valuation: valuation ? toRaw(valuation, USDC_DECIMALS) : null,
     };
+    const coverEntry = fd.get("cover_file");
+    const coverFile = coverEntry instanceof File && coverEntry.size > 0 ? coverEntry : null;
     const asDraft = mode.current === "draft";
     void run("create", async () => {
       try {
+        let createdId: number;
         if (asDraft) {
-          await api.createDraft(body);
-          notify("Đã lưu bản nháp dự án");
+          const created = await api.createDraft(body);
+          createdId = created.id;
         } else {
-          await api.createAsset(body);
-          notify("Đã tạo và phát hành dự án bất động sản");
+          const created = await api.createAsset(body);
+          createdId = created.id;
         }
+        if (coverFile) {
+          await api.uploadCover(createdId, coverFile);
+        }
+        notify(asDraft ? "Đã lưu bản nháp dự án" : "Đã tạo và phát hành dự án bất động sản");
         form.reset();
         await reload();
       } catch (err) {
@@ -129,8 +138,17 @@ export function IssuerHome() {
                   {drafts.map((a) => (
                     <tr key={a.id}>
                       <td>
-                        <div className="font-medium">{a.title}</div>
-                        <div className="text-xs text-[var(--muted)]">{a.location}</div>
+                        <div className="flex items-center gap-3">
+                          <img
+                            src={resolveCoverUrl(a.cover_url, a.subtype)}
+                            alt={a.title}
+                            className="h-9 w-12 shrink-0 rounded-lg object-cover border border-[#1B2A24]/10"
+                          />
+                          <div>
+                            <div className="font-medium">{a.title}</div>
+                            <div className="text-xs text-[var(--muted)]">{a.location}</div>
+                          </div>
+                        </div>
                       </td>
                       <td className="mono">{a.symbol}</td>
                       <td>
@@ -165,7 +183,14 @@ export function IssuerHome() {
             {!holdings.data ? (
               <Empty>Đang tải…</Empty>
             ) : tokenized.length === 0 ? (
-              <Empty>Chưa có dự án nào</Empty>
+              <div className="space-y-4 p-6">
+                <Empty>Chưa có dự án nào</Empty>
+                {drafts.length === 0 && (
+                  <div className="mx-auto max-w-xl">
+                    <DemoSeedButton onSeeded={() => void reload()} />
+                  </div>
+                )}
+              </div>
             ) : (
               <table className="table">
                 <thead>
@@ -182,8 +207,17 @@ export function IssuerHome() {
                   {tokenized.map((a) => (
                     <tr key={a.id}>
                       <td>
-                        <div className="font-medium">{a.title}</div>
-                        <div className="text-xs text-[var(--muted)]">{a.location}</div>
+                        <div className="flex items-center gap-3">
+                          <img
+                            src={resolveCoverUrl(a.cover_url, a.subtype)}
+                            alt={a.title}
+                            className="h-9 w-12 shrink-0 rounded-lg object-cover border border-[#1B2A24]/10"
+                          />
+                          <div>
+                            <div className="font-medium">{a.title}</div>
+                            <div className="text-xs text-[var(--muted)]">{a.location}</div>
+                          </div>
+                        </div>
                       </td>
                       <td>{SUBTYPE_LABEL[a.subtype] ?? a.subtype}</td>
                       <td className="mono">{a.symbol}</td>
@@ -230,6 +264,9 @@ export function IssuerHome() {
             </Field>
             <Field label="Định giá dự kiến (USD, tùy chọn)" className="col-span-2">
               <input className="input" name="valuation" inputMode="decimal" placeholder="5000000" />
+            </Field>
+            <Field label="Ảnh đại diện dự án (JPG, PNG, WebP — tùy chọn)" className="col-span-2">
+              <input className="input" name="cover_file" type="file" accept="image/jpeg,image/png,image/webp" />
             </Field>
             <Field label="Mô tả" className="col-span-2">
               <textarea className="input" name="description" rows={2} />

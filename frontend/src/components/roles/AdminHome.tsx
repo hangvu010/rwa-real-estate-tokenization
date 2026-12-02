@@ -1,9 +1,11 @@
 "use client";
+/* eslint-disable @next/next/no-img-element */
 
 import { useShell } from "@/components/AppShell";
 import { Badge, Card, Empty, PageHeader, Stat } from "@/components/ui";
+import { DemoSeedButton } from "@/components/ui/DemoSeedButton";
 import { ExportCsvButton } from "@/components/ui/ExportCsvButton";
-import { api } from "@/lib/api";
+import { api, resolveCoverUrl } from "@/lib/api";
 import { SUBTYPE_LABEL, shortAddr, tokens, usdc } from "@/lib/format";
 import { useBusy, useData } from "@/lib/useData";
 
@@ -47,7 +49,12 @@ export function AdminHome() {
         {!data ? (
           <Empty>Đang tải…</Empty>
         ) : data.assets.length === 0 ? (
-          <Empty>Chưa có bất động sản nào</Empty>
+          <div className="space-y-4 p-6">
+            <Empty>Chưa có bất động sản nào</Empty>
+            <div className="mx-auto max-w-xl">
+              <DemoSeedButton onSeeded={() => void reload()} />
+            </div>
+          </div>
         ) : (
           <table className="table">
             <thead>
@@ -64,7 +71,16 @@ export function AdminHome() {
             <tbody>
               {data.assets.map((a) => (
                 <tr key={a.id}>
-                  <td className="font-medium">{a.title}</td>
+                  <td>
+                    <div className="flex items-center gap-3">
+                      <img
+                        src={resolveCoverUrl(a.cover_url, a.subtype)}
+                        alt={a.title}
+                        className="h-9 w-12 shrink-0 rounded-lg object-cover border border-[#1B2A24]/10"
+                      />
+                      <span className="font-medium">{a.title}</span>
+                    </div>
+                  </td>
                   <td>{SUBTYPE_LABEL[a.subtype] ?? a.subtype}</td>
                   <td className="mono">
                     {a.symbol} · {shortAddr(a.token_address)}

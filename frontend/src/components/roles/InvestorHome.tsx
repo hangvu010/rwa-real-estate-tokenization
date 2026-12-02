@@ -1,10 +1,11 @@
 "use client";
+/* eslint-disable @next/next/no-img-element */
 
 import Link from "next/link";
 import { FormEvent, useRef, useState, type ReactNode } from "react";
 import { useShell } from "@/components/AppShell";
 import { Badge, Card, Empty, Field, PageHeader, Stat } from "@/components/ui";
-import { api, type OcrExtraction } from "@/lib/api";
+import { api, resolveCoverUrl, type OcrExtraction } from "@/lib/api";
 import { SUBTYPE_LABEL, USDC_DECIMALS, friendlyBackendText, toRaw, tokens, usdc } from "@/lib/format";
 import { useBusy, useData } from "@/lib/useData";
 import { useHoldings } from "@/lib/useHoldings";
@@ -129,8 +130,17 @@ export function InvestorHome() {
                 {owned.map((h) => (
                   <tr key={h.id}>
                     <td>
-                      <div className="font-medium">{h.title}</div>
-                      <div className="text-xs text-[var(--muted)]">{h.location}</div>
+                      <div className="flex items-center gap-3">
+                        <img
+                          src={resolveCoverUrl(h.cover_url, h.subtype)}
+                          alt={h.title}
+                          className="h-9 w-12 shrink-0 rounded-lg object-cover border border-[#1B2A24]/10"
+                        />
+                        <div>
+                          <div className="font-medium">{h.title}</div>
+                          <div className="text-xs text-[var(--muted)]">{h.location}</div>
+                        </div>
+                      </div>
                     </td>
                     <td>{SUBTYPE_LABEL[h.subtype] ?? h.subtype}</td>
                     <td className="text-right tabular-nums">{tokens(h.balance, h.symbol)}</td>

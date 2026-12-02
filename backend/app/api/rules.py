@@ -12,7 +12,7 @@ from web3 import Web3
 
 from app.models.db import RealEstate, User, get_db
 from app.services.auth import get_current_user, require_role
-from app.services.chain import asset_token, send_role_tx
+from app.services.chain import asset_token, contract, send_role_tx
 
 router = APIRouter(prefix="/rules", tags=["rules"])
 
@@ -35,10 +35,16 @@ def rule_state(token, address: str | None = None) -> dict:
     }
     if address:
         addr = Web3.to_checksum_address(address)
+        is_foreign = False
+        try:
+            is_foreign = bool(contract("IdentityRegistry").functions.isForeign(addr).call())
+        except Exception:
+            is_foreign = False
         state["mine"] = {
             "locked": str(f.lockedBalanceOf(addr).call()),
             "locked_until": int(f.lockedUntil(addr).call()),
             "transferable": str(f.transferableBalanceOf(addr).call()),
+            "is_foreign": is_foreign,
         }
     return state
 

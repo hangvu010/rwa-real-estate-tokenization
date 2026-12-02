@@ -1,11 +1,12 @@
 "use client";
+/* eslint-disable @next/next/no-img-element */
 
 import Link from "next/link";
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import { AppShell, useShell } from "@/components/AppShell";
 import { Badge, Card, Empty, Field } from "@/components/ui";
-import { api, type OcrExtraction, type SignPurpose } from "@/lib/api";
+import { api, resolveCoverUrl, type OcrExtraction, type SignPurpose } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useLanguage } from "@/context/LanguageContext";
 import {
@@ -26,8 +27,9 @@ import {
 } from "@/lib/format";
 import { useBusy, useData } from "@/lib/useData";
 import { useRouter } from "next/navigation";
-import { Eye, FilePlus2, FileSignature, TrendingUp } from "lucide-react";
+import { Camera, Eye, FilePlus2, FileSignature, MapPin, TrendingUp } from "lucide-react";
 import { DocxViewerModal } from "@/components/ui/DocxViewerModal";
+import { PurchaseCalculator } from "@/components/ui/PurchaseCalculator";
 import { usePaymentOtp } from "@/components/ui/PaymentOtpModal";
 import { usePurchaseAck } from "@/components/ui/PurchaseAckModal";
 import { SignatureBadges } from "@/components/ui/DocSignatures";
@@ -52,7 +54,7 @@ function AssetPage() {
   const assetId = Number(params.id);
   const { user } = useAuth();
   const { lang } = useLanguage();
-  const { role, notify, fail, refreshUsdc } = useShell();
+  const { role, notify, fail, usdcRaw, refreshUsdc } = useShell();
   const { busy, run } = useBusy();
   const otp = usePaymentOtp();
   const ack = usePurchaseAck();
@@ -60,6 +62,8 @@ function AssetPage() {
   const isIssuer = role === "issuer";
   const [viewing, setViewing] = useState<{ cid: string; filename: string } | null>(null);
   const [ocr, setOcr] = useState<OcrExtraction | null>(null);
+  const [buyQty, setBuyQty] = useState("");
+  const coverInputRef = useRef<HTMLInputElement>(null);
 
   const [loadError, setLoadError] = useState<string | null>(null);
   const detail = useData(async () => {
@@ -171,6 +175,7 @@ function AssetPage() {
           await otp.guard({ tx_type: "PRIMARY_BUY", target_id: assetId, amount: raw }, async (code) => {
             const res = await api.buySale(assetId, raw, code);
             notify(`Đã mua ${qty} ${asset?.symbol ?? ""} · ${usdc(res.cost)}`);
+            setBuyQty("");
             form.reset();
             await Promise.all([detail.reload(), refreshUsdc()]);
           });
@@ -263,6 +268,19 @@ function AssetPage() {
       }
     });
 
+  const onCoverUpload = (file: File) =>
+    void run("cover", async () => {
+      try {
+        await api.uploadCover(assetId, file);
+        notify("Đã cập nhật ảnh đại diện dự án");
+        await detail.reload();
+      } catch (err) {
+        fail(err);
+      } finally {
+        if (coverInputRef.current) coverInputRef.current.value = "";
+      }
+    });
+
   if (!asset) {
     if (loadError) {
       return (
@@ -292,32 +310,81 @@ function AssetPage() {
   return (
     <>
       <div className="mb-5">
-        <Link href="/dashboard" className="text-xs text-[var(--muted)] hover:text-[var(--ink)]">
-          ← Quay lại
-        </Link>
-        <div className="mt-1 flex flex-wrap items-center gap-3">
-          <h1 className="text-xl font-bold tracking-tight text-[#141413]">{asset.title}</h1>
-          <Badge>{SUBTYPE_LABEL[asset.subtype] ?? asset.subtype}</Badge>
-          {isDraft ? (
-            <StatusBadge variant="warning" dot>
-              Bản nháp
-            </StatusBadge>
-          ) : (
-            <Badge tone={tone(status)}>{verifyLabel(status)}</Badge>
+        <div className="mb-2 flex items-center justify-between gap-3">
+          <Link href="/dashboard" className="text-xs text-[var(--muted)] hover:text-[var(--ink)]">
+            ← Quay lại
+          </Link>
+          {!isDraft && isOwner && (
+            <ExportCsvButton
+              path={`/export/holders/${assetId}.csv`}
+              filename={`holders-${asset.symbol}.csv`}
+              label="Xuất danh sách nhà đầu tư"
+              onError={(m) => notify(m, "err")}
+            />
           )}
         </div>
-      </div>
 
-      {!isDraft && isOwner && (
-        <div className="-mt-3 mb-5 flex justify-end">
-          <ExportCsvButton
-            path={`/export/holders/${assetId}.csv`}
-            filename={`holders-${asset.symbol}.csv`}
-            label="Xuất danh sách nhà đầu tư"
-            onError={(m) => notify(m, "err")}
+        <div className="relative h-52 sm:h-64 w-full overflow-hidden rounded-2xl border border-[#1B2A24]/15 bg-[#1B2A24] shadow-sm">
+          <img
+            src={resolveCoverUrl(asset.cover_url, asset.subtype)}
+            alt={asset.title}
+            className="h-full w-full object-cover"
           />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#141413]/85 via-[#141413]/30 to-transparent"
+          />
+
+          <div className="absolute top-3.5 left-4 right-4 flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="rounded-lg bg-[#F4F1EA]/95 px-2.5 py-1 font-mono text-xs font-bold tracking-wider text-[#1B2A24]">
+                {asset.symbol}
+              </span>
+              <Badge>{SUBTYPE_LABEL[asset.subtype] ?? asset.subtype}</Badge>
+              {isDraft ? (
+                <StatusBadge variant="warning" dot>
+                  Bản nháp
+                </StatusBadge>
+              ) : (
+                <Badge tone={tone(status)}>{verifyLabel(status)}</Badge>
+              )}
+            </div>
+
+            {isOwner && (
+              <>
+                <input
+                  ref={coverInputRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) onCoverUpload(f);
+                  }}
+                />
+                <button
+                  type="button"
+                  disabled={busy === "cover"}
+                  onClick={() => coverInputRef.current?.click()}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-white/25 bg-[#141413]/70 px-3 py-1.5 text-xs font-medium text-[#F4F1EA] backdrop-blur-md transition-colors hover:bg-[#141413]/90 disabled:opacity-60"
+                >
+                  <Camera className="h-3.5 w-3.5 text-[#D7BC8D]" strokeWidth={1.8} />
+                  {busy === "cover" ? "Đang tải ảnh…" : "Đổi ảnh đại diện"}
+                </button>
+              </>
+            )}
+          </div>
+
+          <div className="absolute bottom-4 left-4 right-4 text-[#F4F1EA]">
+            <h1 className="text-xl sm:text-2xl font-bold tracking-tight drop-shadow-sm">{asset.title}</h1>
+            <p className="mt-1 flex items-center gap-1.5 text-xs sm:text-[13px] text-[#F4F1EA]/85">
+              <MapPin className="h-3.5 w-3.5 shrink-0 text-[#D7BC8D]" strokeWidth={1.8} />
+              <span>{asset.location}</span>
+              {asset.area_m2 != null && <span className="text-[#F4F1EA]/65">· {asset.area_m2} m²</span>}
+            </p>
+          </div>
         </div>
-      )}
+      </div>
 
       {isDraft && isOwner && (
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#B8844A]/35 bg-[#F8EFE2] px-4 py-3 text-[13px] text-[#8F622C]">
@@ -640,12 +707,35 @@ function AssetPage() {
                 </form>
               )}
               {role === "investor" && sale?.open && (
-                <form className="flex gap-2" onSubmit={onBuy}>
-                  <input className="input" name="amount" required inputMode="decimal" placeholder="Số cổ phần" aria-label="Số cổ phần mua" />
-                  <button className="btn" type="submit" disabled={busy === "buy"}>
-                    {busy === "buy" ? "…" : "Mua ngay"}
-                  </button>
-                </form>
+                <div>
+                  <form className="flex gap-2" onSubmit={onBuy}>
+                    <input
+                      className="input"
+                      name="amount"
+                      value={buyQty}
+                      onChange={(e) => setBuyQty(e.target.value)}
+                      required
+                      inputMode="decimal"
+                      placeholder="Số cổ phần"
+                      aria-label="Số cổ phần mua"
+                    />
+                    <button className="btn" type="submit" disabled={busy === "buy"}>
+                      {busy === "buy" ? "…" : "Mua ngay"}
+                    </button>
+                  </form>
+                  <PurchaseCalculator
+                    amountInput={buyQty}
+                    pricePerTokenRaw={sale.price_per_token}
+                    symbol={asset.symbol}
+                    availableRaw={sale.inventory}
+                    usdcBalanceRaw={usdcRaw}
+                    totalSupplyRaw={chain?.total_supply}
+                    foreignCapBps={rules?.foreign_cap_bps}
+                    foreignHeldRaw={rules?.foreign_held}
+                    isForeignBuyer={rules?.mine?.is_foreign}
+                    lockupSeconds={rules?.lockup_seconds}
+                  />
+                </div>
               )}
             </Card>
           )}

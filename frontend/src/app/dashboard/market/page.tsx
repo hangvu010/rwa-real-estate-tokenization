@@ -1,25 +1,28 @@
 "use client";
+/* eslint-disable @next/next/no-img-element */
 
 import Link from "next/link";
-import { FormEvent } from "react";
+import { FormEvent, Fragment, useState } from "react";
 import { AppShell, useShell } from "@/components/AppShell";
 import { Card, Empty, Field, PageHeader } from "@/components/ui";
-import { api, type Listing } from "@/lib/api";
+import { api, resolveCoverUrl, type Listing } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { TOKEN_DECIMALS, USDC_DECIMALS, toRaw, tokens, usdc } from "@/lib/format";
 import { useBusy, useData } from "@/lib/useData";
 import { useHoldings } from "@/lib/useHoldings";
 import { usePaymentOtp } from "@/components/ui/PaymentOtpModal";
 import { ExportCsvButton } from "@/components/ui/ExportCsvButton";
+import { PurchaseCalculator } from "@/components/ui/PurchaseCalculator";
 
 function MarketPage() {
   const { user } = useAuth();
-  const { notify, fail, refreshUsdc } = useShell();
+  const { notify, fail, usdcRaw, refreshUsdc } = useShell();
   const listings = useData(api.listListings, fail);
   const holdings = useHoldings(fail);
   const { busy, run } = useBusy();
   const otp = usePaymentOtp();
   const me = user?.address.toLowerCase();
+  const [buyQty, setBuyQty] = useState<Record<number, string>>({});
   const active = (listings.data ?? []).filter((l) => l.active);
   const owned = (holdings.data ?? []).filter((h) => BigInt(h.balance) > BigInt(0));
   // What can still be listed: unlocked balance minus what my other active listings already promise.
@@ -63,6 +66,7 @@ function MarketPage() {
         await otp.guard({ tx_type: "MARKET_BUY", target_id: l.chain_id, amount: raw }, async (code) => {
           const res = await api.buyListing(l.chain_id, raw, code);
           notify(`Đã mua ${qty} ${l.symbol} · ${usdc(res.cost)}`);
+          setBuyQty((prev) => ({ ...prev, [l.chain_id]: "" }));
           form.reset();
           await reloadAll();
         });
@@ -111,45 +115,74 @@ function MarketPage() {
               <tbody>
                 {active.map((l) => {
                   const mine = l.seller.toLowerCase() === me;
+                  const qtyVal = buyQty[l.chain_id] ?? "";
                   return (
-                    <tr key={l.chain_id}>
-                      <td>
-                        <Link className="font-medium hover:text-[var(--accent)]" href={`/dashboard/assets/${l.asset_id}`}>
-                          {l.title}
-                        </Link>
-                        <div className="mono text-[var(--muted)]">
-                          Lệnh #{l.chain_id} · {l.symbol}
-                        </div>
-                      </td>
-                      <td>{mine ? "Bạn" : l.seller_display_name || l.seller_username || l.seller.slice(0, 8)}</td>
-                      <td className="text-right tabular-nums">{usdc(l.price_per_token)}</td>
-                      <td className="text-right tabular-nums">{tokens(l.remaining)}</td>
-                      <td className="text-right">
-                        {mine ? (
-                          <button
-                            className="btn btn-danger btn-sm"
-                            disabled={busy === `cancel-${l.chain_id}`}
-                            onClick={() => void cancel(l)}
-                          >
-                            Hủy lệnh
-                          </button>
-                        ) : (
-                          <form className="flex justify-end gap-2" onSubmit={(e) => onBuy(l, e)}>
-                            <input
-                              className="input w-24"
-                              name="amount"
-                              required
-                              inputMode="decimal"
-                              placeholder="Số cổ phần"
-                              aria-label="Số cổ phần mua"
+                    <Fragment key={l.chain_id}>
+                      <tr>
+                        <td>
+                          <div className="flex items-center gap-3">
+                            <img
+                              src={resolveCoverUrl(l.cover_url)}
+                              alt={l.title}
+                              className="h-9 w-12 shrink-0 rounded-lg object-cover border border-[#1B2A24]/10"
                             />
-                            <button className="btn btn-sm h-9" type="submit" disabled={busy === `buy-${l.chain_id}`}>
-                              {busy === `buy-${l.chain_id}` ? "…" : "Mua ngay"}
+                            <div>
+                              <Link className="font-medium hover:text-[var(--accent)]" href={`/dashboard/assets/${l.asset_id}`}>
+                                {l.title}
+                              </Link>
+                              <div className="mono text-[var(--muted)]">
+                                Lệnh #{l.chain_id} · {l.symbol}
+                              </div>
+                            </div>
+                          </div>
+                        </td>
+                        <td>{mine ? "Bạn" : l.seller_display_name || l.seller_username || l.seller.slice(0, 8)}</td>
+                        <td className="text-right tabular-nums">{usdc(l.price_per_token)}</td>
+                        <td className="text-right tabular-nums">{tokens(l.remaining)}</td>
+                        <td className="text-right">
+                          {mine ? (
+                            <button
+                              className="btn btn-danger btn-sm"
+                              disabled={busy === `cancel-${l.chain_id}`}
+                              onClick={() => void cancel(l)}
+                            >
+                              Hủy lệnh
                             </button>
-                          </form>
-                        )}
-                      </td>
-                    </tr>
+                          ) : (
+                            <form className="flex justify-end gap-2" onSubmit={(e) => onBuy(l, e)}>
+                              <input
+                                className="input w-24"
+                                name="amount"
+                                value={qtyVal}
+                                onChange={(e) => setBuyQty((prev) => ({ ...prev, [l.chain_id]: e.target.value }))}
+                                required
+                                inputMode="decimal"
+                                placeholder="Số cổ phần"
+                                aria-label="Số cổ phần mua"
+                              />
+                              <button className="btn btn-sm h-9" type="submit" disabled={busy === `buy-${l.chain_id}`}>
+                                {busy === `buy-${l.chain_id}` ? "…" : "Mua ngay"}
+                              </button>
+                            </form>
+                          )}
+                        </td>
+                      </tr>
+                      {!mine && qtyVal.trim() !== "" && (
+                        <tr className="bg-[#FAF8F4]/70">
+                          <td colSpan={5} className="pt-0 pb-3">
+                            <PurchaseCalculator
+                              amountInput={qtyVal}
+                              pricePerTokenRaw={l.price_per_token}
+                              symbol={l.symbol}
+                              availableRaw={l.remaining}
+                              usdcBalanceRaw={usdcRaw}
+                              totalSupplyRaw={l.total_supply}
+                              compact
+                            />
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
                   );
                 })}
               </tbody>
