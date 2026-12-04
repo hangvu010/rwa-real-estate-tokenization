@@ -737,6 +737,44 @@ export const EN_OURS_MAP: Array<[string, string]> = [
   ["Không có dự án nào phù hợp với bộ lọc hiện tại", "No projects match your current filters"],
   ["Không có cổ phần nào phù hợp với bộ lọc hiện tại", "No holdings match your current filters"],
 
+  // Paused / Frozen UX & Fail-fast buy prechecks (PR #4)
+  [
+    "đang tạm dừng giao dịch theo quyết định của quản trị hệ thống",
+    "is paused for trading by system administration",
+  ],
+  ["Cổ phần ", "Token "],
+  ["Số cổ phần phải lớn hơn 0", "Token quantity must be greater than 0"],
+  ["Lệnh bán chỉ còn", "Listing only has remaining:"],
+  ["Đợt bán chỉ còn", "Primary sale only has remaining:"],
+  [", ví chỉ có ", ", account only has "],
+  [". Hãy nhận thêm USD trước.", ". Please claim test funds first."],
+  ["Cần ", "Requires "],
+  ["Người bán hiện chỉ còn", "Seller currently only has"],
+  ["có thể chuyển, không đủ cho lệnh này", "transferable, not enough for this listing"],
+  ["Tài sản đang tạm dừng giao dịch", "Trading is currently paused for this property"],
+  ["Tài khoản đang bị tạm khóa giao dịch với", "Account is frozen for trading on"],
+  ["tài sản:", "properties:"],
+  ["Thu gọn", "Collapse"],
+  ["Chi tiết (", "Details ("],
+  [
+    "tạm thời chưa thể mua, bán hay chuyển nhượng cho đến khi Bộ phận tuân thủ mở khóa.",
+    "buying, selling, and transferring are temporarily disabled until Compliance unfreezes your account.",
+  ],
+  ["tài sản bạn đang nắm giữ tạm dừng giao dịch", "held property paused for trading"],
+  ["· và", "· and"],
+  ["tài sản khác trên thị trường", "other market properties"],
+  ["tài sản trên thị trường đang tạm dừng:", "market properties currently paused:"],
+  ["Ẩn thông báo tạm dừng", "Dismiss paused notice"],
+  ["Tạm dừng theo quyết định quản trị hệ thống", "Paused by system administration"],
+  [
+    "Giao dịch cổ phần đang tạm dừng theo quyết định của quản trị hệ thống",
+    "Token trading is paused by system administration",
+  ],
+  [
+    "Tài khoản của bạn đang bị tạm khóa đối với cổ phần này",
+    "Your account is frozen for this property token",
+  ],
+
   // Charts & Search/Filter/Sort Toolbar
   ["Biểu đồ lịch sử định giá bất động sản", "Property valuation history chart"],
   ["Biểu đồ lịch sử định giá", "Appraisal Trend"],
