@@ -3,6 +3,7 @@
 
 import Link from "next/link";
 import { FormEvent, useMemo, useRef, useState, type ReactNode } from "react";
+import { ChevronDown, ChevronUp, PauseCircle, Snowflake, X } from "lucide-react";
 import { useShell } from "@/components/AppShell";
 import { Badge, Card, Empty, Field, PageHeader, Stat } from "@/components/ui";
 import { TableFilterBar, matchesSearch, type FilterOption } from "@/components/ui/TableFilterBar";
@@ -27,11 +28,28 @@ export function InvestorHome() {
   const [query, setQuery] = useState("");
   const [subtype, setSubtype] = useState("all");
   const [sort, setSort] = useState("balance_desc");
+  const [pausedExpanded, setPausedExpanded] = useState(false);
+  const [pausedDismissed, setPausedDismissed] = useState(false);
+  const [frozenExpanded, setFrozenExpanded] = useState(false);
   const frontRef = useRef<HTMLInputElement>(null);
   const backRef = useRef<HTMLInputElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
 
   const owned = useMemo(() => (holdings.data ?? []).filter((h) => BigInt(h.balance) > BigInt(0)), [holdings.data]);
+  const ownedIds = useMemo(() => new Set(owned.map((h) => h.id)), [owned]);
+  const flagByAsset = useMemo(() => {
+    const m = new Map<number, { paused: boolean; frozen: boolean }>();
+    for (const f of flags.data ?? []) m.set(f.asset_id, { paused: f.paused, frozen: f.frozen });
+    return m;
+  }, [flags.data]);
+  const frozenFlags = useMemo(() => (flags.data ?? []).filter((f) => f.frozen), [flags.data]);
+  const pausedFlags = useMemo(() => {
+    const list = (flags.data ?? []).filter((f) => f.paused);
+    // Prioritize assets the investor actually holds first (Binance portfolio notice pattern)
+    return [...list].sort((a, b) => Number(ownedIds.has(b.asset_id)) - Number(ownedIds.has(a.asset_id)));
+  }, [flags.data, ownedIds]);
+  const ownedPaused = useMemo(() => pausedFlags.filter((f) => ownedIds.has(f.asset_id)), [pausedFlags, ownedIds]);
+  const otherPausedCount = pausedFlags.length - ownedPaused.length;
   const visibleOwned = useMemo(() => {
     const filtered = owned.filter((h) => {
       if (!matchesSearch([h.title, h.symbol, h.location], query)) return false;
@@ -116,20 +134,131 @@ export function InvestorHome() {
           Tài khoản của bạn đã bị Bộ phận tuân thủ thu hồi quyền giao dịch: hiện chưa thể mua, bán hay chuyển nhượng cổ phần. Vui lòng gửi lại hồ sơ xác minh danh tính bên dưới để được xét duyệt lại.
         </Banner>
       )}
-      {(flags.data ?? [])
-        .filter((f) => f.frozen)
-        .map((f) => (
-          <Banner key={`fz-${f.asset_id}`}>
-            Tài khoản của bạn đang bị tạm khóa đối với {f.title} ({f.symbol}): tạm thời chưa thể mua, bán hay chuyển nhượng cổ phần này cho đến khi Bộ phận tuân thủ mở khóa.
-          </Banner>
-        ))}
-      {(flags.data ?? [])
-        .filter((f) => f.paused)
-        .map((f) => (
-          <Banner key={`ps-${f.asset_id}`} tone="warn">
-            Giao dịch cổ phần {f.title} ({f.symbol}) đang tạm dừng theo quyết định của quản trị hệ thống.
-          </Banner>
-        ))}
+      {frozenFlags.length > 0 && (
+        <div
+          role="alert"
+          className="mb-3 rounded-lg border border-[var(--danger)]/40 bg-[#fdf1f0] px-3.5 py-2 text-[12.5px] text-[var(--danger)]"
+        >
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-2">
+              <Snowflake className="h-4 w-4 shrink-0" strokeWidth={1.9} />
+              <span className="truncate font-medium">
+                {frozenFlags.length === 1
+                  ? `Tài khoản của bạn đang bị tạm khóa đối với ${frozenFlags[0].title} (${frozenFlags[0].symbol}).`
+                  : `Tài khoản đang bị tạm khóa giao dịch với ${frozenFlags.length} tài sản: ${frozenFlags.map((f) => f.symbol).join(", ")}`}
+              </span>
+            </div>
+            {frozenFlags.length > 1 && (
+              <button
+                type="button"
+                onClick={() => setFrozenExpanded((v) => !v)}
+                className="inline-flex shrink-0 items-center gap-1 rounded px-2 py-0.5 text-[12px] font-medium hover:bg-[var(--danger)]/10"
+              >
+                {frozenExpanded ? (
+                  <>
+                    Thu gọn <ChevronUp className="h-3.5 w-3.5" />
+                  </>
+                ) : (
+                  <>
+                    Chi tiết <ChevronDown className="h-3.5 w-3.5" />
+                  </>
+                )}
+              </button>
+            )}
+          </div>
+          {frozenExpanded && frozenFlags.length > 1 && (
+            <ul className="mt-2 space-y-1 border-t border-[var(--danger)]/20 pt-2 text-[12px]">
+              {frozenFlags.map((f) => (
+                <li key={`fz-${f.asset_id}`} className="flex items-center justify-between gap-2">
+                  <span>
+                    <Link className="font-medium underline hover:opacity-80" href={`/dashboard/assets/${f.asset_id}`}>
+                      {f.title} ({f.symbol})
+                    </Link>
+                    {" — "}tạm thời chưa thể mua, bán hay chuyển nhượng cho đến khi Bộ phận tuân thủ mở khóa.
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+      {pausedFlags.length > 0 && !pausedDismissed && (
+        <div
+          role="status"
+          className="mb-4 rounded-lg border border-[#e0b44a]/60 bg-[#fdf7e8] px-3.5 py-2 text-[12.5px] text-[#7a5a12]"
+        >
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-2">
+              <PauseCircle className="h-4 w-4 shrink-0 text-[#b07d19]" strokeWidth={1.9} />
+              <span className="truncate">
+                {ownedPaused.length > 0 ? (
+                  <>
+                    <strong className="font-semibold">
+                      {ownedPaused.length} tài sản bạn đang nắm giữ tạm dừng giao dịch
+                    </strong>
+                    {" ("}
+                    {ownedPaused.map((f) => f.symbol).join(", ")}
+                    {")"}
+                    {otherPausedCount > 0 ? ` · và ${otherPausedCount} tài sản khác trên thị trường` : ""}
+                  </>
+                ) : (
+                  <>
+                    <strong className="font-semibold">{pausedFlags.length} tài sản trên thị trường đang tạm dừng:</strong>{" "}
+                    {pausedFlags.map((f) => f.symbol).join(", ")}
+                  </>
+                )}
+              </span>
+            </div>
+            <div className="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setPausedExpanded((v) => !v)}
+                className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[12px] font-medium hover:bg-[#e0b44a]/20"
+              >
+                {pausedExpanded ? (
+                  <>
+                    Thu gọn <ChevronUp className="h-3.5 w-3.5" />
+                  </>
+                ) : (
+                  <>
+                    Chi tiết ({pausedFlags.length}) <ChevronDown className="h-3.5 w-3.5" />
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                aria-label="Ẩn thông báo tạm dừng"
+                onClick={() => setPausedDismissed(true)}
+                className="rounded p-1 hover:bg-[#e0b44a]/20"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+          {pausedExpanded && (
+            <ul className="mt-2 space-y-1.5 border-t border-[#e0b44a]/35 pt-2 text-[12px]">
+              {pausedFlags.map((f) => {
+                const isMine = ownedIds.has(f.asset_id);
+                return (
+                  <li key={`ps-${f.asset_id}`} className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Link className="font-medium underline hover:opacity-80" href={`/dashboard/assets/${f.asset_id}`}>
+                        {f.title} ({f.symbol})
+                      </Link>
+                      {isMine && (
+                        <span className="rounded-full bg-[#e0b44a]/25 px-2 py-0.5 text-[10.5px] font-semibold text-[#6b4d0e]">
+                          Đang nắm giữ
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-[11.5px] opacity-85">Tạm dừng theo quyết định quản trị hệ thống</span>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+      )}
       <div className="mb-5 grid grid-cols-2 gap-3 md:grid-cols-3">
         <Stat label="Số dư USD" value={usdcRaw == null ? "…" : usdc(usdcRaw)} />
         <Stat label="Bất động sản sở hữu" value={holdings.data ? owned.length : "…"} />
@@ -175,30 +304,51 @@ export function InvestorHome() {
                 </tr>
               </thead>
               <tbody>
-                {visibleOwned.map((h) => (
-                  <tr key={h.id}>
-                    <td>
-                      <div className="flex items-center gap-3">
-                        <img
-                          src={resolveCoverUrl(h.cover_url, h.subtype)}
-                          alt={h.title}
-                          className="h-9 w-12 shrink-0 rounded-lg object-cover border border-[#1B2A24]/10"
-                        />
-                        <div>
-                          <div className="font-medium">{h.title}</div>
-                          <div className="text-xs text-[var(--muted)]">{h.location}</div>
+                {visibleOwned.map((h) => {
+                  const flag = flagByAsset.get(h.id);
+                  return (
+                    <tr key={h.id} className={flag?.paused || flag?.frozen ? "bg-[#FAF8F4]/60" : undefined}>
+                      <td>
+                        <div className="flex items-center gap-3">
+                          <img
+                            src={resolveCoverUrl(h.cover_url, h.subtype)}
+                            alt={h.title}
+                            className="h-9 w-12 shrink-0 rounded-lg object-cover border border-[#1B2A24]/10"
+                          />
+                          <div>
+                            <div className="flex flex-wrap items-center gap-1.5 font-medium">
+                              <span>{h.title}</span>
+                              {flag?.paused && (
+                                <span
+                                  title="Giao dịch cổ phần đang tạm dừng theo quyết định của quản trị hệ thống"
+                                  className="inline-flex items-center gap-1 rounded-full bg-[#fdf7e8] px-2 py-0.5 text-[11px] font-semibold text-[#8a6110] border border-[#e0b44a]/60"
+                                >
+                                  Tạm dừng
+                                </span>
+                              )}
+                              {flag?.frozen && (
+                                <span
+                                  title="Tài khoản của bạn đang bị tạm khóa đối với cổ phần này"
+                                  className="inline-flex items-center gap-1 rounded-full bg-[#fdf1f0] px-2 py-0.5 text-[11px] font-semibold text-[var(--danger)] border border-[var(--danger)]/35"
+                                >
+                                  Tạm khóa
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-xs text-[var(--muted)]">{h.location}</div>
+                          </div>
                         </div>
-                      </div>
-                    </td>
-                    <td>{SUBTYPE_LABEL[h.subtype] ?? h.subtype}</td>
-                    <td className="text-right tabular-nums">{tokens(h.balance, h.symbol)}</td>
-                    <td className="text-right">
-                      <Link className="btn btn-ghost btn-sm" href={`/dashboard/assets/${h.id}`}>
-                        Hồ sơ
-                      </Link>
-                    </td>
-                  </tr>
-                ))}
+                      </td>
+                      <td>{SUBTYPE_LABEL[h.subtype] ?? h.subtype}</td>
+                      <td className="text-right tabular-nums">{tokens(h.balance, h.symbol)}</td>
+                      <td className="text-right">
+                        <Link className="btn btn-ghost btn-sm" href={`/dashboard/assets/${h.id}`}>
+                          Hồ sơ
+                        </Link>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           )}

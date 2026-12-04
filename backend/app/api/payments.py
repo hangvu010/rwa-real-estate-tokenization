@@ -1,15 +1,14 @@
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
-from web3 import Web3
 
 from app.api.units import fmt_tokens, fmt_usdc, parse_positive_int
 from app.core.config import get_settings
 from app.models.db import EmailLog, MarketListing, RealEstate, User, get_db
 from app.services.auth import get_current_user, require_role
-from app.services.chain import contract
 from app.services.mailer import mask_email, smtp_configured
 from app.services.otp import issue_otp, otp_required
+from app.services.trade_checks import validate_market_buy, validate_primary_buy
 
 router = APIRouter(prefix="/payments", tags=["payments"])
 
@@ -41,20 +40,15 @@ def request_otp(
         asset = db.get(RealEstate, body.target_id)
         if not asset or not asset.token_address:
             raise HTTPException(status_code=404, detail="Không tìm thấy tài sản hoặc token")
-        sale = contract("PrimarySale")
-        _seller, price, _r, _inv, is_open = sale.functions.sales(Web3.to_checksum_address(asset.token_address)).call()
-        if not is_open:
-            raise HTTPException(status_code=400, detail="Đợt bán đã đóng")
-        cost = int(sale.functions.quote(amount, int(price)).call())
+        _seller, _price, cost = validate_primary_buy(asset, user, amount)
         summary = f"Mua sơ cấp {fmt_tokens(amount, asset.symbol)} của «{asset.title}», tổng {fmt_usdc(cost)}."
     elif body.tx_type == "MARKET_BUY":
         row = db.query(MarketListing).filter(MarketListing.chain_id == body.target_id).one_or_none()
         if row is None:
             raise HTTPException(status_code=404, detail="Không tìm thấy lệnh niêm yết")
-        market = contract("Marketplace")
-        cost = int(market.functions.quote(amount, int(row.price_per_token)).call())
         asset = db.get(RealEstate, row.real_estate_id)
         symbol = asset.symbol if asset else ""
+        _seller, _token_addr, _price, cost = validate_market_buy(body.target_id, symbol, user, amount)
         summary = f"Mua thứ cấp {fmt_tokens(amount, symbol)} (lệnh #{body.target_id}), tổng {fmt_usdc(cost)}."
     else:
         raise HTTPException(status_code=400, detail="Loại thanh toán không hợp lệ")

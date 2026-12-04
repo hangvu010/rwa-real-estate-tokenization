@@ -2,7 +2,15 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useState,
+  type ReactNode,
+} from "react";
 import {
   ArrowLeftRight,
   BadgeDollarSign,
@@ -147,15 +155,27 @@ function currentLabel(role: Role, path: string): string {
   return "Tổng quan";
 }
 
+const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
+
+// Persist across AppShell remounts during client-side navigation so the sidebar
+// never flashes expanded -> collapsed or resets balance/config text on route change.
+let cachedCollapsed: boolean | null = null;
+let cachedConfig: PublicConfig | null = null;
+let cachedUsdcRaw: string | null = null;
+let cachedUsdcOwner: string | null = null;
+
 export function AppShell({ allow, children }: { allow?: Role[]; children: ReactNode }) {
   const { user, loading, logout } = useAuth();
   const { t } = useLanguage();
   const router = useRouter();
   const path = usePathname();
   const [toast, setToast] = useState<Toast>(null);
-  const [usdcRaw, setUsdcRaw] = useState<string | null>(null);
-  const [config, setConfig] = useState<PublicConfig | null>(null);
-  const [collapsed, setCollapsed] = useState(false);
+  const [usdcRaw, setUsdcRaw] = useState<string | null>(() =>
+    user && cachedUsdcOwner === user.address ? cachedUsdcRaw : null
+  );
+  const [config, setConfig] = useState<PublicConfig | null>(() => cachedConfig);
+  const [collapsed, setCollapsed] = useState<boolean>(() => cachedCollapsed ?? false);
+  const [animateSidebar, setAnimateSidebar] = useState(false);
   const [fauceting, setFauceting] = useState(false);
   const role = (user?.role_label ?? "investor") as Role;
   const holdsFunds = HOLDS_FUNDS.includes(role);
@@ -164,8 +184,10 @@ export function AppShell({ allow, children }: { allow?: Role[]; children: ReactN
   const refreshUsdc = useCallback(async () => {
     if (!holdsFunds) return;
     const bal = await api.usdcMe();
+    cachedUsdcRaw = bal.balance;
+    cachedUsdcOwner = user?.address ?? null;
     setUsdcRaw(bal.balance);
-  }, [holdsFunds]);
+  }, [holdsFunds, user?.address]);
 
   useEffect(() => {
     if (!loading && !user) router.replace("/login");
@@ -176,10 +198,21 @@ export function AppShell({ allow, children }: { allow?: Role[]; children: ReactN
     if (user && holdsFunds) void refreshUsdc().catch(() => setUsdcRaw(null));
   }, [user, holdsFunds, refreshUsdc]);
 
+  useIsomorphicLayoutEffect(() => {
+    const stored = localStorage.getItem("rwa_sidebar_collapsed") === "1";
+    cachedCollapsed = stored;
+    setCollapsed(stored);
+  }, []);
+
   useEffect(() => {
     // Chain id / RPC / network come from the backend, never hardcoded in the UI.
-    void api.config().then(setConfig).catch(() => setConfig(null));
-    setCollapsed(localStorage.getItem("rwa_sidebar_collapsed") === "1");
+    void api
+      .config()
+      .then((c) => {
+        cachedConfig = c;
+        setConfig(c);
+      })
+      .catch(() => setConfig(null));
   }, []);
 
   useEffect(() => {
@@ -195,9 +228,12 @@ export function AppShell({ allow, children }: { allow?: Role[]; children: ReactN
   const fail = useCallback((err: unknown) => setToast({ text: friendlyError(err), kind: "err" }), []);
 
   const toggleCollapsed = () => {
+    setAnimateSidebar(true);
     setCollapsed((prev) => {
-      localStorage.setItem("rwa_sidebar_collapsed", prev ? "0" : "1");
-      return !prev;
+      const next = !prev;
+      cachedCollapsed = next;
+      localStorage.setItem("rwa_sidebar_collapsed", next ? "1" : "0");
+      return next;
     });
   };
 
@@ -232,7 +268,9 @@ export function AppShell({ allow, children }: { allow?: Role[]; children: ReactN
         <aside
           className={`${
             collapsed ? "w-[72px]" : "w-[264px]"
-          } shrink-0 border-r border-[#F4F1EA]/10 bg-[#1B2A24] text-[#F4F1EA]/70 transition-all duration-200 select-none`}
+          } shrink-0 border-r border-[#F4F1EA]/10 bg-[#1B2A24] text-[#F4F1EA]/70 ${
+            animateSidebar ? "transition-[width] duration-200" : ""
+          } select-none`}
         >
           <div className="sticky top-0 flex h-screen flex-col">
             <div className="flex items-center justify-between gap-2 border-b border-[#F4F1EA]/10 bg-[#14201B]/60 px-3.5 py-3.5">

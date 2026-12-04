@@ -12,6 +12,7 @@ from app.services.auth import get_current_user, require_role
 from app.services.chain import asset_token, contract, ensure_allowance, revert_detail, send_address_tx
 from app.services.notify import notify, notify_address
 from app.services.otp import check_otp, send_receipt
+from app.services.trade_checks import validate_primary_buy
 from app.api.signatures import consume_purchase_ack, require_signed_deed_for_sale
 
 router = APIRouter(prefix="/sales", tags=["sales"])
@@ -225,27 +226,10 @@ def buy_sale(
     amount = parse_positive_int(body.amount, "amount")
     sale = contract("PrimarySale")
     token_addr = Web3.to_checksum_address(asset.token_address)
-    seller, price, _receiver, inventory, is_open = sale.functions.sales(token_addr).call()
-    if not is_open:
-        raise HTTPException(status_code=400, detail="Đợt bán đã đóng")
-    if amount > int(inventory):
-        raise HTTPException(status_code=400, detail=f"Đợt bán chỉ còn {fmt_tokens(inventory, asset.symbol)}")
-    # Same order as PrimarySale.buy: name the frozen party before any payment check.
-    token = asset_token(asset.token_address)
-    if _is_frozen(token, seller):
-        raise HTTPException(status_code=400, detail=revert_detail("SellerFrozen(address)"))
-    if _is_frozen(token, user.address):
-        raise HTTPException(status_code=400, detail=revert_detail("BuyerFrozen(address)"))
-    cost = int(sale.functions.quote(amount, int(price)).call())
+    seller, price, cost = validate_primary_buy(asset, user, amount)
     usdc = contract("MockUSDC")
-    usdc_bal = int(usdc.functions.balanceOf(Web3.to_checksum_address(user.address)).call())
-    if usdc_bal < cost:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Cần {fmt_usdc(cost)}, ví chỉ có {fmt_usdc(usdc_bal)}. Hãy nhận thêm mUSDC trước.",
-        )
     # EIP-712 PurchaseAck (read the signed deed, this amount, this price) before OTP and payment.
-    ack = consume_purchase_ack(asset, user, amount, int(price), db)
+    ack = consume_purchase_ack(asset, user, amount, price, db)
     check_otp(
         db, user, tx_type="PRIMARY_BUY", target_id=asset.id, amount=amount, otp_id=body.otp_id, otp_code=body.otp_code
     )

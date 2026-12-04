@@ -68,7 +68,18 @@ def _rng(seed: int | str) -> random.Random:
 def _font(path: Path, size: int):
     from PIL import ImageFont
 
-    return ImageFont.truetype(str(path), size)
+    if path.exists():
+        return ImageFont.truetype(str(path), size)
+    is_bold = "bold" in path.name.lower()
+    win_candidates = (
+        [Path("C:/Windows/Fonts/arialbd.ttf"), Path("C:/Windows/Fonts/segoeui.ttf")]
+        if is_bold
+        else [Path("C:/Windows/Fonts/arial.ttf"), Path("C:/Windows/Fonts/segoeui.ttf")]
+    )
+    for cand in win_candidates:
+        if cand.exists():
+            return ImageFont.truetype(str(cand), size)
+    return ImageFont.load_default()
 
 
 def random_person(rng: random.Random) -> Person:

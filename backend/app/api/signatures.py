@@ -28,6 +28,7 @@ from app.services.auth import get_current_user
 from app.services.chain import ChainError, contract, key_for_address, send_address_tx
 from app.services.ipfs import IpfsError, IpfsUnavailable, cat
 from app.services.notify import notify
+from app.services.trade_checks import validate_primary_buy
 
 router = APIRouter(tags=["signatures"])
 
@@ -387,14 +388,6 @@ def pending_review(user: User = Depends(get_current_user), db: Session = Depends
 # ------------------------------------------------------------------ purchase acknowledgement
 
 
-def _sale_terms(row: RealEstate) -> tuple[int, bool]:
-    sale = contract("PrimarySale")
-    _seller, price, _receiver, _inventory, is_open = sale.functions.sales(
-        Web3.to_checksum_address(row.token_address)
-    ).call()
-    return int(price), bool(is_open)
-
-
 def _signed_deed_or_400(row: RealEstate, db: Session) -> PropertyDocument:
     deed = current_deed(row, db)
     if deed is None or not deed_fully_signed(row, deed):
@@ -427,9 +420,7 @@ def ack_typed_data(
 ):
     row = _asset(asset_id, db)
     value = parse_positive_int(amount, "amount")
-    price, is_open = _sale_terms(row)
-    if not is_open:
-        raise HTTPException(status_code=400, detail="Đợt bán đã đóng")
+    _seller, price, _cost = validate_primary_buy(row, user, value)
     deed = _signed_deed_or_400(row, db)
     typed = _ack_typed(row, deed, value, price, user.address, eip712.default_deadline())
     return {
@@ -451,9 +442,7 @@ def acknowledge_purchase(
         raise HTTPException(status_code=403, detail="Vai trò của bạn không được phép thao tác này")
     row = _asset(asset_id, db)
     amount = parse_positive_int(body.amount, "amount")
-    price, is_open = _sale_terms(row)
-    if not is_open:
-        raise HTTPException(status_code=400, detail="Đợt bán đã đóng")
+    _seller, price, _cost = validate_primary_buy(row, user, amount)
     deed = _signed_deed_or_400(row, db)
     registry = contract("IdentityRegistry")
     if not registry.functions.isVerified(Web3.to_checksum_address(user.address)).call():
