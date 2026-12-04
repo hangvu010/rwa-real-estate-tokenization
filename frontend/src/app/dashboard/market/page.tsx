@@ -4,7 +4,7 @@
 import Link from "next/link";
 import { FormEvent, Fragment, useMemo, useState } from "react";
 import { AppShell, useShell } from "@/components/AppShell";
-import { Card, Empty, Field, PageHeader } from "@/components/ui";
+import { Badge, Card, Empty, Field, PageHeader } from "@/components/ui";
 import { api, resolveCoverUrl, type Listing } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { TOKEN_DECIMALS, USDC_DECIMALS, toRaw, tokens, usdc } from "@/lib/format";
@@ -27,6 +27,11 @@ function MarketPage() {
   const { notify, fail, usdcRaw, refreshUsdc } = useShell();
   const listings = useData(api.listListings, fail);
   const holdings = useHoldings(fail);
+  const flags = useData(api.myFlags);
+  const pausedSet = useMemo(
+    () => new Set((flags.data ?? []).filter((f) => f.paused).map((f) => f.asset_id)),
+    [flags.data]
+  );
   const { busy, run } = useBusy();
   const otp = usePaymentOtp();
   const me = user?.address.toLowerCase();
@@ -95,11 +100,36 @@ function MarketPage() {
 
   function onBuy(l: Listing, e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (pausedSet.has(l.asset_id)) {
+      notify(`Cổ phần ${l.symbol} đang tạm dừng giao dịch theo quyết định của quản trị hệ thống`, "err");
+      return;
+    }
     const form = e.currentTarget;
     const qty = String(new FormData(form).get("amount") || "");
+    let raw: string;
+    try {
+      raw = toRaw(qty, TOKEN_DECIMALS);
+    } catch (err) {
+      fail(err);
+      return;
+    }
+    const qtyRaw = BigInt(raw);
+    if (qtyRaw <= BigInt(0)) {
+      notify("Số cổ phần phải lớn hơn 0", "err");
+      return;
+    }
+    const available = BigInt(l.remaining || "0");
+    if (qtyRaw > available) {
+      notify(`Lệnh bán chỉ còn ${tokens(l.remaining)} ${l.symbol}`, "err");
+      return;
+    }
+    const costRaw = (qtyRaw * BigInt(l.price_per_token || "0")) / BigInt("1000000000000000000");
+    if (usdcRaw != null && BigInt(usdcRaw) < costRaw) {
+      notify(`Cần ${usdc(costRaw.toString())}, ví chỉ có ${usdc(usdcRaw)}. Hãy nhận thêm USD trước.`, "err");
+      return;
+    }
     void run(`buy-${l.chain_id}`, async () => {
       try {
-        const raw = toRaw(qty, TOKEN_DECIMALS);
         await otp.guard({ tx_type: "MARKET_BUY", target_id: l.chain_id, amount: raw }, async (code) => {
           const res = await api.buyListing(l.chain_id, raw, code);
           notify(`Đã mua ${qty} ${l.symbol} · ${usdc(res.cost)}`);
@@ -174,9 +204,10 @@ function MarketPage() {
                 {visibleListings.map((l) => {
                   const mine = l.seller.toLowerCase() === me;
                   const qtyVal = buyQty[l.chain_id] ?? "";
+                  const isPaused = pausedSet.has(l.asset_id);
                   return (
                     <Fragment key={l.chain_id}>
-                      <tr>
+                      <tr className={isPaused ? "bg-[#FAF8F4]/60" : undefined}>
                         <td>
                           <div className="flex items-center gap-3">
                             <img
@@ -185,9 +216,12 @@ function MarketPage() {
                               className="h-9 w-12 shrink-0 rounded-lg object-cover border border-[#1B2A24]/10"
                             />
                             <div>
-                              <Link className="font-medium hover:text-[var(--accent)]" href={`/dashboard/assets/${l.asset_id}`}>
-                                {l.title}
-                              </Link>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <Link className="font-medium hover:text-[var(--accent)]" href={`/dashboard/assets/${l.asset_id}`}>
+                                  {l.title}
+                                </Link>
+                                {isPaused && <Badge tone="warn">Tạm dừng</Badge>}
+                              </div>
                               <div className="mono text-[var(--muted)]">
                                 Lệnh #{l.chain_id} · {l.symbol}
                               </div>
@@ -214,12 +248,18 @@ function MarketPage() {
                                 value={qtyVal}
                                 onChange={(e) => setBuyQty((prev) => ({ ...prev, [l.chain_id]: e.target.value }))}
                                 required
+                                disabled={isPaused}
                                 inputMode="decimal"
                                 placeholder="Số cổ phần"
                                 aria-label="Số cổ phần mua"
                               />
-                              <button className="btn btn-sm h-9" type="submit" disabled={busy === `buy-${l.chain_id}`}>
-                                {busy === `buy-${l.chain_id}` ? "…" : "Mua ngay"}
+                              <button
+                                className="btn btn-sm h-9"
+                                type="submit"
+                                disabled={busy === `buy-${l.chain_id}` || isPaused}
+                                title={isPaused ? "Tài sản đang tạm dừng giao dịch" : undefined}
+                              >
+                                {busy === `buy-${l.chain_id}` ? "…" : isPaused ? "Tạm dừng" : "Mua ngay"}
                               </button>
                             </form>
                           )}

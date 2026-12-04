@@ -179,9 +179,9 @@ class RoleGates(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
         self.tmp.close()
-        engine = create_engine(f"sqlite:///{self.tmp.name}", connect_args={"check_same_thread": False})
-        Base.metadata.create_all(engine)
-        self.Session = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+        self.engine = create_engine(f"sqlite:///{self.tmp.name}", connect_args={"check_same_thread": False})
+        Base.metadata.create_all(self.engine)
+        self.Session = sessionmaker(bind=self.engine, autoflush=False, autocommit=False)
         db = self.Session()
         self.users = {}
         for i, (name, role) in enumerate(
@@ -213,6 +213,7 @@ class RoleGates(unittest.TestCase):
 
     def tearDown(self):
         app.dependency_overrides.clear()
+        self.engine.dispose()
         os.unlink(self.tmp.name)
 
     def as_user(self, name):

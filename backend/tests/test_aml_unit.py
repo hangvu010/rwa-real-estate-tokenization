@@ -223,9 +223,9 @@ class ApiQueue(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
         self.tmp.close()
-        engine = create_engine(f"sqlite:///{self.tmp.name}", connect_args={"check_same_thread": False})
-        Base.metadata.create_all(engine)
-        Session = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+        self.engine = create_engine(f"sqlite:///{self.tmp.name}", connect_args={"check_same_thread": False})
+        Base.metadata.create_all(self.engine)
+        Session = sessionmaker(bind=self.engine, autoflush=False, autocommit=False)
         self.Session = Session
         db = Session()
         db.add(User(id=3, username="compliance", display_name="Compliance", role_label="compliance",
@@ -276,6 +276,7 @@ class ApiQueue(unittest.TestCase):
     def tearDown(self):
         self._dep_patch.stop()
         app.dependency_overrides.clear()
+        self.engine.dispose()
         os.unlink(self.tmp.name)
 
     def test_list_and_detail_and_dismiss_without_chain(self):

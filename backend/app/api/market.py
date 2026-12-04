@@ -12,6 +12,7 @@ from app.services.auth import get_current_user, require_role
 from app.services.chain import asset_token, contract, ensure_allowance, revert_detail, send_address_tx
 from app.services.notify import notify, notify_address
 from app.services.otp import check_otp, send_receipt
+from app.services.trade_checks import validate_market_buy
 
 router = APIRouter(prefix="/market", tags=["market"])
 
@@ -221,31 +222,10 @@ def buy_listing(
         raise HTTPException(status_code=404, detail="Không tìm thấy lệnh bán")
     amount = parse_positive_int(body.amount, "amount")
     market = contract("Marketplace")
-    seller, token_addr, remaining, price, active = market.functions.listings(chain_id).call()
-    row_asset = _asset_for_token(db, str(token_addr))
+    row_asset = db.get(RealEstate, row.real_estate_id)
     row_symbol = row_asset.symbol if row_asset else ""
-    if not active:
-        raise HTTPException(status_code=400, detail="Lệnh bán đã kết thúc")
-    if amount > int(remaining):
-        raise HTTPException(status_code=400, detail=f"Lệnh bán chỉ còn {fmt_tokens(remaining, row_symbol)}")
-    if user.address.lower() == str(seller).lower():
-        raise HTTPException(status_code=400, detail="Không thể mua lệnh bán của chính mình")
-    cost = int(market.functions.quote(amount, int(price)).call())
+    seller, token_addr, price, cost = validate_market_buy(chain_id, row_symbol, user, amount)
     usdc = contract("MockUSDC")
-    usdc_bal = int(usdc.functions.balanceOf(Web3.to_checksum_address(user.address)).call())
-    if usdc_bal < cost:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Cần {fmt_usdc(cost)}, ví chỉ có {fmt_usdc(usdc_bal)}. Hãy nhận thêm mUSDC trước.",
-        )
-    # The seller may have moved tokens away since listing: say so before any payment.
-    seller_token = asset_token(str(token_addr))
-    seller_free = int(seller_token.functions.transferableBalanceOf(Web3.to_checksum_address(str(seller))).call())
-    if seller_free < amount:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Người bán hiện chỉ còn {fmt_tokens(seller_free, row_symbol)} có thể chuyển, không đủ cho lệnh này",
-        )
     check_otp(db, user, tx_type="MARKET_BUY", target_id=chain_id, amount=amount, otp_id=body.otp_id, otp_code=body.otp_code)
     ensure_allowance(
         token=usdc,

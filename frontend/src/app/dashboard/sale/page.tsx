@@ -35,6 +35,11 @@ function SalePage() {
   const sales = useData(api.listSales, fail);
   const holdings = useHoldings(fail);
   const kyc = useData(api.kycStatus);
+  const flags = useData(api.myFlags);
+  const pausedSet = useMemo(
+    () => new Set((flags.data ?? []).filter((f) => f.paused).map((f) => f.asset_id)),
+    [flags.data]
+  );
   const { busy, run } = useBusy();
   const otp = usePaymentOtp();
   const ack = usePurchaseAck();
@@ -104,6 +109,10 @@ function SalePage() {
 
   function onBuy(s: PrimarySale, e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (pausedSet.has(s.asset_id)) {
+      notify(`Cổ phần ${s.symbol} đang tạm dừng giao dịch theo quyết định của quản trị hệ thống`, "err");
+      return;
+    }
     const form = e.currentTarget;
     const qty = String(new FormData(form).get("amount") || "");
     let raw: string;
@@ -111,6 +120,21 @@ function SalePage() {
       raw = toRaw(qty, TOKEN_DECIMALS);
     } catch (err) {
       fail(err);
+      return;
+    }
+    const qtyRaw = BigInt(raw);
+    if (qtyRaw <= BigInt(0)) {
+      notify("Số cổ phần phải lớn hơn 0", "err");
+      return;
+    }
+    const available = BigInt(s.inventory || "0");
+    if (qtyRaw > available) {
+      notify(`Đợt bán chỉ còn ${tokens(s.inventory)} ${s.symbol}`, "err");
+      return;
+    }
+    const costRaw = (qtyRaw * BigInt(s.price_per_token || "0")) / BigInt("1000000000000000000");
+    if (usdcRaw != null && BigInt(usdcRaw) < costRaw) {
+      notify(`Cần ${usdc(costRaw.toString())}, ví chỉ có ${usdc(usdcRaw)}. Hãy nhận thêm USD trước.`, "err");
       return;
     }
     // Step 1: PurchaseAck (read the signed deed). Step 2: OTP + payment.
@@ -186,9 +210,10 @@ function SalePage() {
           <tbody>
             {rows.map((s) => {
               const qtyVal = buyQty[s.asset_id] ?? "";
+              const isPaused = pausedSet.has(s.asset_id);
               return (
                 <Fragment key={s.id}>
-                  <tr>
+                  <tr className={isPaused ? "bg-[#FAF8F4]/60" : undefined}>
                     <td>
                       <div className="flex items-center gap-3">
                         <img
@@ -197,9 +222,12 @@ function SalePage() {
                           className="h-9 w-12 shrink-0 rounded-lg object-cover border border-[#1B2A24]/10"
                         />
                         <div>
-                          <Link className="font-medium hover:text-[var(--accent)]" href={`/dashboard/assets/${s.asset_id}`}>
-                            {s.title}
-                          </Link>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Link className="font-medium hover:text-[var(--accent)]" href={`/dashboard/assets/${s.asset_id}`}>
+                              {s.title}
+                            </Link>
+                            {isPaused && <Badge tone="warn">Tạm dừng</Badge>}
+                          </div>
                           <div className="mono text-[var(--muted)]">
                             {s.symbol}
                             {s.location ? ` · ${s.location}` : ""}
@@ -236,6 +264,7 @@ function SalePage() {
                             value={qtyVal}
                             onChange={(e) => setBuyQty((prev) => ({ ...prev, [s.asset_id]: e.target.value }))}
                             required
+                            disabled={isPaused}
                             inputMode="decimal"
                             placeholder="Số cổ phần"
                             aria-label="Số cổ phần mua"
@@ -243,9 +272,10 @@ function SalePage() {
                           <button
                             className="btn btn-sm h-9"
                             type="submit"
-                            disabled={busy === `buy-${s.asset_id}` || !!s.seller_frozen}
+                            disabled={busy === `buy-${s.asset_id}` || !!s.seller_frozen || isPaused}
+                            title={isPaused ? "Tài sản đang tạm dừng giao dịch" : undefined}
                           >
-                            {busy === `buy-${s.asset_id}` ? "…" : "Mua ngay"}
+                            {busy === `buy-${s.asset_id}` ? "…" : isPaused ? "Tạm dừng" : "Mua ngay"}
                           </button>
                         </form>
                       )}

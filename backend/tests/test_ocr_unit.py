@@ -238,9 +238,9 @@ class ApiOcrWithoutEngine(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
         self.tmp.close()
-        engine = create_engine(f"sqlite:///{self.tmp.name}", connect_args={"check_same_thread": False})
-        Base.metadata.create_all(engine)
-        self.Session = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+        self.engine = create_engine(f"sqlite:///{self.tmp.name}", connect_args={"check_same_thread": False})
+        Base.metadata.create_all(self.engine)
+        self.Session = sessionmaker(bind=self.engine, autoflush=False, autocommit=False)
         from app.main import app
         from app.services.crypto import hash_password
 
@@ -272,6 +272,7 @@ class ApiOcrWithoutEngine(unittest.TestCase):
         from app.main import app
 
         app.dependency_overrides.clear()
+        self.engine.dispose()
         Path(self.tmp.name).unlink(missing_ok=True)
 
     def test_status_endpoint(self):
