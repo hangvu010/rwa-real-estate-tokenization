@@ -28,63 +28,91 @@ contract DeployGovernance is Script {
     address constant BOARD_1 = 0xBcd4042DE499D14e55001CcbB24a551F3b954096;
     address constant BOARD_2 = 0x71bE63f3384f5fb98995898A86B02Fb2426c5788;
 
-    function run() external {
-        uint256 deployerKey = vm.envOr(
-            "DEPLOYER_PRIVATE_KEY", uint256(0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80)
-        );
-        address registry = vm.envAddress("IDENTITY_REGISTRY");
-        address factoryAddr = vm.envAddress("ASSET_FACTORY");
-        uint256 adminDelay = vm.envOr("ADMIN_TIMELOCK_DELAY", uint256(120));
-        AssetGovernanceFactory.Config memory cfg = AssetGovernanceFactory.Config({
+    struct Deployed {
+        address factory;
+        address legacy;
+        address multisig;
+        address adminTimelock;
+        address governorDeployer;
+        address timelockDeployer;
+        address govFactory;
+    }
+
+    function _config() internal view returns (AssetGovernanceFactory.Config memory) {
+        return AssetGovernanceFactory.Config({
             votingDelay: uint48(vm.envOr("GOV_VOTING_DELAY", uint256(1))),
             votingPeriod: uint32(vm.envOr("GOV_VOTING_PERIOD", uint256(20))),
             proposalThreshold: vm.envOr("GOV_PROPOSAL_THRESHOLD", uint256(1e18)),
             quorumPercent: vm.envOr("GOV_QUORUM_PERCENT", uint256(20)),
             timelockDelay: vm.envOr("GOV_TIMELOCK_DELAY", uint256(60))
         });
+    }
+
+    function run() external {
+        uint256 deployerKey = vm.envOr(
+            "DEPLOYER_PRIVATE_KEY", uint256(0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80)
+        );
+        address registry = vm.envAddress("IDENTITY_REGISTRY");
+        Deployed memory d;
+        d.factory = vm.envAddress("ASSET_FACTORY");
 
         bool factoryHasGovernance;
-        try AssetFactory(factoryAddr).assetPauser() returns (address) {
+        try AssetFactory(d.factory).assetPauser() returns (address) {
             factoryHasGovernance = true;
         } catch {}
 
         vm.startBroadcast(deployerKey);
-        address legacy;
         if (!factoryHasGovernance) {
-            legacy = factoryAddr;
-            factoryAddr = address(new AssetFactory(ADMIN, ISSUER, registry));
+            d.legacy = d.factory;
+            d.factory = address(new AssetFactory(ADMIN, ISSUER, registry));
         }
+        d.multisig = address(_multisig());
+        d.adminTimelock = address(_adminTimelock(d.multisig));
+        d.governorDeployer = address(new GovernorDeployer());
+        d.timelockDeployer = address(new TimelockDeployer());
+        d.govFactory = address(
+            new AssetGovernanceFactory(
+                ADMIN,
+                AssetFactory(d.factory),
+                GovernorDeployer(d.governorDeployer),
+                TimelockDeployer(d.timelockDeployer),
+                _config(),
+                d.multisig
+            )
+        );
+        vm.stopBroadcast();
+        _write(d);
+    }
+
+    function _multisig() internal returns (AdminMultisig) {
         address[] memory owners = new address[](3);
         owners[0] = ADMIN;
         owners[1] = BOARD_1;
         owners[2] = BOARD_2;
-        AdminMultisig multisig = new AdminMultisig(owners, 2);
+        return new AdminMultisig(owners, 2);
+    }
 
+    function _adminTimelock(address multisig) internal returns (TimelockController) {
         address[] memory proposers = new address[](1);
-        proposers[0] = address(multisig);
+        proposers[0] = multisig;
         address[] memory executors = new address[](1);
         executors[0] = address(0);
-        TimelockController adminTimelock = new TimelockController(adminDelay, proposers, executors, address(0));
+        return new TimelockController(vm.envOr("ADMIN_TIMELOCK_DELAY", uint256(120)), proposers, executors, address(0));
+    }
 
-        GovernorDeployer gd = new GovernorDeployer();
-        TimelockDeployer td = new TimelockDeployer();
-        AssetGovernanceFactory govFactory =
-            new AssetGovernanceFactory(ADMIN, AssetFactory(factoryAddr), gd, td, cfg, address(multisig));
-        vm.stopBroadcast();
-
+    function _write(Deployed memory d) internal {
         string memory k = "gov";
-        vm.serializeAddress(k, "AssetFactory", factoryAddr);
-        if (legacy != address(0)) vm.serializeAddress(k, "AssetFactoryLegacy", legacy);
-        vm.serializeAddress(k, "AdminMultisig", address(multisig));
-        vm.serializeAddress(k, "AdminTimelock", address(adminTimelock));
-        vm.serializeAddress(k, "GovernorDeployer", address(gd));
-        vm.serializeAddress(k, "TimelockDeployer", address(td));
-        string memory json = vm.serializeAddress(k, "AssetGovernanceFactory", address(govFactory));
+        vm.serializeAddress(k, "AssetFactory", d.factory);
+        if (d.legacy != address(0)) vm.serializeAddress(k, "AssetFactoryLegacy", d.legacy);
+        vm.serializeAddress(k, "AdminMultisig", d.multisig);
+        vm.serializeAddress(k, "AdminTimelock", d.adminTimelock);
+        vm.serializeAddress(k, "GovernorDeployer", d.governorDeployer);
+        vm.serializeAddress(k, "TimelockDeployer", d.timelockDeployer);
+        string memory json = vm.serializeAddress(k, "AssetGovernanceFactory", d.govFactory);
         vm.writeJson(json, vm.envString("GOVERNANCE_OUT"));
-
-        console2.log("AssetFactory", factoryAddr, legacy != address(0) ? "(new, old kept as legacy)" : "");
-        console2.log("AdminMultisig", address(multisig));
-        console2.log("AdminTimelock", address(adminTimelock));
-        console2.log("AssetGovernanceFactory", address(govFactory));
+        console2.log("AssetFactory", d.factory, d.legacy != address(0) ? "(new, old kept as legacy)" : "");
+        console2.log("AdminMultisig", d.multisig);
+        console2.log("AdminTimelock", d.adminTimelock);
+        console2.log("AssetGovernanceFactory", d.govFactory);
     }
 }
