@@ -237,3 +237,14 @@ class Migration0008(unittest.TestCase):
             run("downgrade", "0007")
             names = set(sa.inspect(sa.create_engine(url)).get_table_names())
             self.assertFalse(names & {"governance_assets", "governance_proposals", "governance_votes", "multisig_transactions"})
+
+
+class WrappedRevert(unittest.TestCase):
+    def test_multisig_call_failed_names_the_inner_error(self):
+        from app.services.chain import friendly_revert
+
+        inner = Web3.keccak(text="AccessControlUnauthorizedAccount(address,bytes32)")[:4] + bytes(64)
+        data = Web3.keccak(text="CallFailed(uint256,bytes)")[:4] + encode(["uint256", "bytes"], [3, inner])
+        text = friendly_revert(f"execution reverted: custom error 0x{data.hex()}")
+        self.assertIn("Lệnh bên trong giao dịch multisig bị revert", text)
+        self.assertIn("không giữ vai trò", text)

@@ -386,6 +386,13 @@ contract AdminHandoverTest is GovernanceBase {
         assertTrue(t2.hasRole(t2.DEFAULT_ADMIN_ROLE(), address(adminTimelock)));
         assertTrue(t2.hasRole(t2.PAUSER_ROLE(), address(multisig)));
         assertFalse(t2.hasRole(t2.DEFAULT_ADMIN_ROLE(), admin));
+        // Found live: without GUARDIAN on assets created after handover, emergencyRevoke on them
+        // reverted and took the whole multisig batch down with it.
+        assertTrue(t2.hasRole(t2.GUARDIAN_ROLE(), address(multisig)));
+        bytes32 issuerRole = t2.ISSUER_ROLE();
+        vm.prank(address(multisig));
+        t2.emergencyRevoke(issuerRole, issuer);
+        assertFalse(t2.hasRole(issuerRole, issuer));
     }
 
     function test_operationalRolesStillWork() public {

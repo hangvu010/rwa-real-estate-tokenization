@@ -116,8 +116,12 @@ contract AssetToken is ERC20, SeparatedAccessControl, Pausable, IERC5805 {
 
         _grantRole(DEFAULT_ADMIN_ROLE, admin);
         _grantRole(ISSUER_ROLE, issuer);
-        // Optional: the factory passes its emergency pauser (admin multisig) once handover is done.
-        if (pauser != address(0)) _grantRole(PAUSER_ROLE, pauser);
+        // Optional: the factory passes the admin multisig as emergency role holder: it can pause at
+        // once and pull a leaked operational key (emergencyRevoke); granting still needs the timelock.
+        if (pauser != address(0)) {
+            _grantRole(PAUSER_ROLE, pauser);
+            _grantRole(GUARDIAN_ROLE, pauser);
+        }
     }
 
     modifier onlyCompliance() {

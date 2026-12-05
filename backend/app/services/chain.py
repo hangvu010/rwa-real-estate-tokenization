@@ -95,13 +95,27 @@ def revert_detail(signature: str) -> str:
     return f"{REVERT_MESSAGES[signature]} [{selector}]"
 
 
+WRAPPER_SELECTORS = {
+    "0x" + Web3.keccak(text=sig)[:4].hex().removeprefix("0x") for sig in ("CallFailed(uint256,bytes)", "BatchCallFailed(uint256,bytes)")
+}
+
+
 def friendly_revert(text: str) -> str | None:
-    """Vietnamese label for the first known custom error selector found in `text`."""
+    """Vietnamese label for the first known custom error selector found in `text`. A multisig
+    wrapper (CallFailed carries the inner revert data) is explained together with the inner error."""
     lower = text.lower()
-    for selector, label in REVERT_SELECTORS.items():
-        if selector in lower:
-            return f"{label} [{selector}]"
-    return None
+    hits = sorted((lower.find(sel), sel) for sel in REVERT_SELECTORS if sel in lower)
+    if not hits:
+        return None
+    pos, selector = hits[0]
+    label = REVERT_SELECTORS[selector]
+    if selector in WRAPPER_SELECTORS:
+        hex_tail = lower[pos + len(selector):]
+        inner = [(p, s) for p, s in sorted((hex_tail.find(s[2:]), s) for s in REVERT_SELECTORS if s not in WRAPPER_SELECTORS and s[2:] in hex_tail)]
+        if inner:
+            sel2 = inner[0][1]
+            return f"{label}: {REVERT_SELECTORS[sel2]} [{selector}/{sel2}]"
+    return f"{label} [{selector}]"
 
 
 def _revert_text(exc: Exception) -> str:
@@ -110,11 +124,11 @@ def _revert_text(exc: Exception) -> str:
     data = getattr(exc, "data", None)
     if data is not None and str(data) not in text:
         extra = str(data)
-        if len(extra) > 180:
-            extra = extra[:180] + "…"
+        if len(extra) > 600:  # room for a multisig CallFailed wrapper plus the inner selector
+            extra = extra[:600] + "…"
         text = f"{text} ({extra})" if text else extra
-    if len(text) > 700:
-        text = text[:700] + "…"
+    if len(text) > 1200:
+        text = text[:1200] + "…"
     return text or "transaction reverted"
 
 
