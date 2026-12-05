@@ -109,7 +109,8 @@ function ActionLine({ a }: { a: Proposal["actions"][number] }) {
 
 function timing(p: Proposal) {
   if (p.state === "Pending") return `Mở bỏ phiếu sau ${p.blocks_until_start} khối (snapshot khối #${p.snapshot_block})`;
-  if (p.state === "Active") return `Còn ${p.blocks_until_end} khối (đến khối #${p.deadline_block}) · snapshot #${p.snapshot_block}`;
+  if (p.state === "Active")
+    return `Còn ${p.blocks_until_end} khối (đến khối #${p.deadline_block}) · snapshot #${p.snapshot_block}`;
   if (p.state === "Queued" && p.eta) {
     const left = p.eta - p.now;
     return left > 0 ? `Thực thi được sau ${duration(left)} (${dateTime(p.eta)})` : "Đã hết thời gian khóa, thực thi được";
@@ -155,7 +156,15 @@ export function ProposalList({
 
   const rows = list.data;
   return (
-    <Card title="Đề xuất" flush actions={<button className="btn btn-ghost btn-sm" onClick={() => void list.reload()}>Tải lại</button>}>
+    <Card
+      title="Đề xuất"
+      flush
+      actions={
+        <button className="btn btn-ghost btn-sm" onClick={() => void list.reload()}>
+          Tải lại
+        </button>
+      }
+    >
       {!rows ? (
         <Empty>Đang tải…</Empty>
       ) : rows.length === 0 ? (
@@ -171,7 +180,9 @@ export function ProposalList({
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="mono text-xs text-[var(--muted)]">{p.symbol} · #{p.id}</span>
+                      <span className="mono text-xs text-[var(--muted)]">
+                        {p.symbol} · #{p.id}
+                      </span>
                       <Badge tone={stateTone(p.state)}>{STATE_LABEL[p.state]}</Badge>
                     </div>
                     <h3 className="mt-1 text-[15px] font-semibold text-[var(--ink)]">{p.title}</h3>
@@ -181,7 +192,17 @@ export function ProposalList({
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     {p.state === "Succeeded" && (
-                      <button className="btn btn-sm" disabled={!!busy} onClick={() => void act(`queue-${p.id}`, () => governanceApi.queue(p.id), () => "Đã đưa vào timelock; chờ hết thời gian khóa rồi thực thi")}>
+                      <button
+                        className="btn btn-sm"
+                        disabled={!!busy}
+                        onClick={() =>
+                          void act(
+                            `queue-${p.id}`,
+                            () => governanceApi.queue(p.id),
+                            () => "Đã đưa vào timelock; chờ hết thời gian khóa rồi thực thi",
+                          )
+                        }
+                      >
                         {busy === `queue-${p.id}` ? "Đang xếp hàng…" : "Đưa vào timelock"}
                       </button>
                     )}
@@ -191,28 +212,48 @@ export function ProposalList({
                         disabled={!!busy || (readyAt != null && readyAt > 0)}
                         title={readyAt != null && readyAt > 0 ? `Còn ${duration(readyAt)}` : undefined}
                         onClick={() =>
-                          void act(`exec-${p.id}`, () => governanceApi.execute(p.id), () => "Đã thực thi: lệnh trong đề xuất đã chạy on-chain").then(refreshUsdc)
+                          void act(
+                            `exec-${p.id}`,
+                            () => governanceApi.execute(p.id),
+                            () => "Đã thực thi: lệnh trong đề xuất đã chạy on-chain",
+                          ).then(refreshUsdc)
                         }
                       >
                         {busy === `exec-${p.id}` ? "Đang thực thi…" : "Thực thi"}
                       </button>
                     )}
                     {p.state === "Queued" && readyAt != null && readyAt > 0 && onAdvance && (
-                      <button className="btn btn-ghost btn-sm" disabled={!!busy} onClick={() => void run("advance", () => onAdvance(1, readyAt + 1).then(() => list.reload()))}>
+                      <button
+                        className="btn btn-ghost btn-sm"
+                        disabled={!!busy}
+                        onClick={() => void run("advance", () => onAdvance(1, readyAt + 1).then(() => list.reload()))}
+                      >
                         Tua {duration(readyAt)} (lab)
                       </button>
                     )}
                     {p.state === "Active" && onAdvance && (
-                      <button className="btn btn-ghost btn-sm" disabled={!!busy} onClick={() => void run("advance", () => onAdvance(p.blocks_until_end).then(() => list.reload()))}>
+                      <button
+                        className="btn btn-ghost btn-sm"
+                        disabled={!!busy}
+                        onClick={() => void run("advance", () => onAdvance(p.blocks_until_end).then(() => list.reload()))}
+                      >
                         Kết thúc kỳ bỏ phiếu (lab)
                       </button>
                     )}
                     {p.state === "Pending" && onAdvance && (
-                      <button className="btn btn-ghost btn-sm" disabled={!!busy} onClick={() => void run("advance", () => onAdvance(p.blocks_until_start).then(() => list.reload()))}>
+                      <button
+                        className="btn btn-ghost btn-sm"
+                        disabled={!!busy}
+                        onClick={() => void run("advance", () => onAdvance(p.blocks_until_start).then(() => list.reload()))}
+                      >
                         Mở bỏ phiếu (lab)
                       </button>
                     )}
-                    <button className="btn btn-ghost btn-sm" aria-expanded={open === p.id} onClick={() => setOpen(open === p.id ? null : p.id)}>
+                    <button
+                      className="btn btn-ghost btn-sm"
+                      aria-expanded={open === p.id}
+                      onClick={() => setOpen(open === p.id ? null : p.id)}
+                    >
                       {open === p.id ? "Thu gọn" : "Chi tiết"}
                     </button>
                   </div>
@@ -235,30 +276,48 @@ export function ProposalList({
                     {p.my_has_voted ? (
                       <span className="text-xs text-[var(--muted)]">Bạn đã bỏ phiếu cho đề xuất này.</span>
                     ) : big(p.my_votes) === BigInt(0) ? (
-                      <span className="text-xs text-[var(--muted)]">Ví của bạn không giữ token tại khối snapshot #{p.snapshot_block}, nên không có phiếu.</span>
+                      <span className="text-xs text-[var(--muted)]">
+                        Ví của bạn không giữ token tại khối snapshot #{p.snapshot_block}, nên không có phiếu.
+                      </span>
                     ) : (
-                      <>
-                        <span className="text-xs text-[var(--muted)]">Phiếu của bạn: {tokens(p.my_votes, p.symbol)}</span>
+                      <div className="grid w-full max-w-xl gap-2">
+                        <span className="text-xs text-[var(--muted)]">
+                          Phiếu của bạn tại snapshot: {tokens(p.my_votes, p.symbol)}
+                        </span>
                         <input
-                          className="input h-8 max-w-xs py-1 text-sm"
+                          className="input h-8 py-1 text-sm"
                           placeholder="Lý do (tùy chọn)"
                           aria-label="Lý do bỏ phiếu"
                           value={reason[p.id] ?? ""}
                           onChange={(e) => setReason({ ...reason, [p.id]: e.target.value })}
                         />
-                        {(["for", "against", "abstain"] as const).map((s) => (
-                          <button
-                            key={s}
-                            className={s === "for" ? "btn btn-sm" : s === "against" ? "btn btn-danger btn-sm" : "btn btn-ghost btn-sm"}
-                            disabled={!canCast || !!busy}
-                            onClick={() =>
-                              void act(voteKey(s), () => governanceApi.vote(p.id, s, reason[p.id] ?? ""), () => "Đã ghi phiếu on-chain")
-                            }
-                          >
-                            {busy === voteKey(s) ? "Đang gửi…" : s === "for" ? "Tán thành" : s === "against" ? "Phản đối" : "Bỏ phiếu trắng"}
-                          </button>
-                        ))}
-                      </>
+                        <div className="flex flex-wrap gap-2">
+                          {(["for", "against", "abstain"] as const).map((s) => (
+                            <button
+                              key={s}
+                              className={
+                                s === "for" ? "btn btn-sm" : s === "against" ? "btn btn-danger btn-sm" : "btn btn-ghost btn-sm"
+                              }
+                              disabled={!canCast || !!busy}
+                              onClick={() =>
+                                void act(
+                                  voteKey(s),
+                                  () => governanceApi.vote(p.id, s, reason[p.id] ?? ""),
+                                  () => "Đã ghi phiếu on-chain",
+                                )
+                              }
+                            >
+                              {busy === voteKey(s)
+                                ? "Đang gửi…"
+                                : s === "for"
+                                  ? "Tán thành"
+                                  : s === "against"
+                                    ? "Phản đối"
+                                    : "Bỏ phiếu trắng"}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
                     )}
                   </div>
                 )}
@@ -340,8 +399,8 @@ function ProposalDetail({ id, isAdmin }: { id: number; isAdmin: boolean }) {
       )}
       {isAdmin && d.state === "Queued" && (
         <p className="text-xs text-[var(--muted)]">
-          Admin không bỏ phiếu. Nếu đề xuất gây hại (ví dụ ai đó mua gom token khi mới bán ít), multisig có thể phủ quyết trong thời
-          gian khóa: tab Multisig → «Phủ quyết đề xuất».
+          Admin không bỏ phiếu. Nếu đề xuất gây hại (ví dụ ai đó mua gom token khi mới bán ít), multisig có thể phủ quyết trong
+          thời gian khóa: tab Multisig → «Phủ quyết đề xuất».
         </p>
       )}
     </div>
@@ -351,7 +410,13 @@ function ProposalDetail({ id, isAdmin }: { id: number; isAdmin: boolean }) {
 type Draft =
   | { type: "treasury_payout"; who: string; address: string; amount: string }
   | { type: "set_status"; status: PropertyStatus; note: string }
-  | { type: "set_manager"; who: string; address: string; name: string; note: string }
+  | {
+      type: "set_manager";
+      who: string;
+      address: string;
+      name: string;
+      note: string;
+    }
   | { type: "record_decision"; document_hash: string; note: string };
 
 const emptyDraft = (type: Draft["type"]): Draft =>
@@ -366,20 +431,43 @@ const emptyDraft = (type: Draft["type"]): Draft =>
 function toInput(d: Draft): GovActionInput {
   if (d.type === "treasury_payout")
     return d.who === "other"
-      ? { type: d.type, recipient: d.address.trim(), amount: toRaw(d.amount, USDC_DECIMALS) }
-      : { type: d.type, recipient_user_id: Number(d.who), amount: toRaw(d.amount, USDC_DECIMALS) };
+      ? {
+          type: d.type,
+          recipient: d.address.trim(),
+          amount: toRaw(d.amount, USDC_DECIMALS),
+        }
+      : {
+          type: d.type,
+          recipient_user_id: Number(d.who),
+          amount: toRaw(d.amount, USDC_DECIMALS),
+        };
   if (d.type === "set_status") return { type: d.type, status: d.status, note: d.note };
   if (d.type === "set_manager")
     return d.who === "other"
       ? { type: d.type, manager: d.address.trim(), name: d.name, note: d.note }
-      : { type: d.type, manager_user_id: Number(d.who), name: d.name, note: d.note };
+      : {
+          type: d.type,
+          manager_user_id: Number(d.who),
+          name: d.name,
+          note: d.note,
+        };
   return { type: d.type, document_hash: d.document_hash.trim(), note: d.note };
 }
 
-function WhoPicker({ value, address, accounts, onChange }: { value: string; address: string; accounts: LabUser[]; onChange: (who: string, address: string) => void }) {
+function WhoPicker({
+  value,
+  address,
+  accounts,
+  onChange,
+}: {
+  value: string;
+  address: string;
+  accounts: LabUser[];
+  onChange: (who: string, address: string) => void;
+}) {
   return (
     <div className="grid gap-2">
-      <select className="input" required value={value} onChange={(e) => onChange(e.target.value, address)}>
+      <select className="input" required aria-label="Ví nhận" value={value} onChange={(e) => onChange(e.target.value, address)}>
         <option value="" disabled>
           Chọn ví nhận
         </option>
@@ -391,7 +479,14 @@ function WhoPicker({ value, address, accounts, onChange }: { value: string; addr
         <option value="other">Địa chỉ khác (nhà thầu…)</option>
       </select>
       {value === "other" && (
-        <input className="input mono" required placeholder="0x…" value={address} onChange={(e) => onChange(value, e.target.value)} />
+        <input
+          className="input mono"
+          required
+          aria-label="Địa chỉ ví nhận"
+          placeholder="0x…"
+          value={address}
+          onChange={(e) => onChange(value, e.target.value)}
+        />
       )}
     </div>
   );
@@ -422,7 +517,12 @@ export function NewProposal({
     e.preventDefault();
     void run("propose", async () => {
       try {
-        const p = await governanceApi.propose({ asset_id: Number(assetId), title: title.trim(), body: body.trim(), actions: drafts.map(toInput) });
+        const p = await governanceApi.propose({
+          asset_id: Number(assetId),
+          title: title.trim(),
+          body: body.trim(),
+          actions: drafts.map(toInput),
+        });
         notify(`Đã tạo đề xuất #${p.id}; bỏ phiếu mở sau ${p.blocks_until_start} khối`, "ok");
         setTitle("");
         setBody("");
@@ -436,7 +536,9 @@ export function NewProposal({
   if (enabled.length === 0)
     return (
       <Card title="Đề xuất mới">
-        <p className="text-sm text-[var(--muted)]">Chưa có tài sản nào bật biểu quyết. Đơn vị phát hành bật ở bảng «Tài sản» bên cạnh.</p>
+        <p className="text-sm text-[var(--muted)]">
+          Chưa có tài sản nào bật biểu quyết. Đơn vị phát hành bật ở bảng «Tài sản» bên cạnh.
+        </p>
       </Card>
     );
 
@@ -462,7 +564,15 @@ export function NewProposal({
           </p>
         )}
         <Field label="Tiêu đề">
-          <input className="input" required minLength={4} maxLength={160} placeholder="Thay thang máy block A" value={title} onChange={(e) => setTitle(e.target.value)} />
+          <input
+            className="input"
+            required
+            minLength={4}
+            maxLength={160}
+            placeholder="Thay thang máy block A"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+          />
         </Field>
         <Field label="Lý do, báo giá (tùy chọn)">
           <textarea className="input min-h-[72px]" maxLength={4000} value={body} onChange={(e) => setBody(e.target.value)} />
@@ -474,12 +584,21 @@ export function NewProposal({
               <div className="flex items-center justify-between gap-2">
                 <legend className="text-xs font-semibold text-[var(--ink)]">Lệnh {i + 1}</legend>
                 {drafts.length > 1 && (
-                  <button type="button" className="text-xs text-[var(--danger)] underline-offset-2 hover:underline" onClick={() => setDrafts(drafts.filter((_, j) => j !== i))}>
+                  <button
+                    type="button"
+                    className="text-xs text-[var(--danger)] underline-offset-2 hover:underline"
+                    onClick={() => setDrafts(drafts.filter((_, j) => j !== i))}
+                  >
                     Bỏ lệnh
                   </button>
                 )}
               </div>
-              <select className="input" aria-label={`Loại lệnh ${i + 1}`} value={d.type} onChange={(e) => set(i, emptyDraft(e.target.value as Draft["type"]))}>
+              <select
+                className="input"
+                aria-label={`Loại lệnh ${i + 1}`}
+                value={d.type}
+                onChange={(e) => set(i, emptyDraft(e.target.value as Draft["type"]))}
+              >
                 <option value="treasury_payout">Chi tiền từ quỹ (mUSDC)</option>
                 <option value="set_status">Đổi trạng thái tài sản</option>
                 <option value="set_manager">Đổi đơn vị quản lý</option>
@@ -487,38 +606,91 @@ export function NewProposal({
               </select>
               {d.type === "treasury_payout" && (
                 <>
-                  <WhoPicker value={d.who} address={d.address} accounts={accounts} onChange={(who, address) => set(i, { ...d, who, address })} />
-                  <input className="input" required inputMode="decimal" placeholder="Số mUSDC, ví dụ 1500" value={d.amount} onChange={(e) => set(i, { ...d, amount: e.target.value })} />
+                  <WhoPicker
+                    value={d.who}
+                    address={d.address}
+                    accounts={accounts}
+                    onChange={(who, address) => set(i, { ...d, who, address })}
+                  />
+                  <input
+                    className="input"
+                    required
+                    inputMode="decimal"
+                    aria-label="Số mUSDC chi"
+                    placeholder="Số mUSDC, ví dụ 1500"
+                    value={d.amount}
+                    onChange={(e) => set(i, { ...d, amount: e.target.value })}
+                  />
                 </>
               )}
               {d.type === "set_status" && (
                 <>
-                  <select className="input" value={d.status} onChange={(e) => set(i, { ...d, status: e.target.value as PropertyStatus })}>
+                  <select
+                    className="input"
+                    aria-label="Trạng thái mới"
+                    value={d.status}
+                    onChange={(e) => set(i, { ...d, status: e.target.value as PropertyStatus })}
+                  >
                     {STATUS_OPTIONS.map((o) => (
                       <option key={o.value} value={o.value}>
                         {o.label}
                       </option>
                     ))}
                   </select>
-                  <input className="input" placeholder="Ghi chú" value={d.note} onChange={(e) => set(i, { ...d, note: e.target.value })} />
+                  <input
+                    className="input"
+                    aria-label="Ghi chú"
+                    placeholder="Ghi chú"
+                    value={d.note}
+                    onChange={(e) => set(i, { ...d, note: e.target.value })}
+                  />
                 </>
               )}
               {d.type === "set_manager" && (
                 <>
-                  <WhoPicker value={d.who} address={d.address} accounts={accounts} onChange={(who, address) => set(i, { ...d, who, address })} />
-                  <input className="input" required placeholder="Tên đơn vị quản lý" value={d.name} onChange={(e) => set(i, { ...d, name: e.target.value })} />
+                  <WhoPicker
+                    value={d.who}
+                    address={d.address}
+                    accounts={accounts}
+                    onChange={(who, address) => set(i, { ...d, who, address })}
+                  />
+                  <input
+                    className="input"
+                    required
+                    aria-label="Tên đơn vị quản lý"
+                    placeholder="Tên đơn vị quản lý"
+                    value={d.name}
+                    onChange={(e) => set(i, { ...d, name: e.target.value })}
+                  />
                 </>
               )}
               {d.type === "record_decision" && (
                 <>
-                  <input className="input mono" required placeholder="SHA-256 của biên bản (64 ký tự hex)" value={d.document_hash} onChange={(e) => set(i, { ...d, document_hash: e.target.value })} />
-                  <input className="input" placeholder="Ghi chú" value={d.note} onChange={(e) => set(i, { ...d, note: e.target.value })} />
+                  <input
+                    className="input mono"
+                    required
+                    aria-label="SHA-256 của biên bản"
+                    placeholder="SHA-256 của biên bản (64 ký tự hex)"
+                    value={d.document_hash}
+                    onChange={(e) => set(i, { ...d, document_hash: e.target.value })}
+                  />
+                  <input
+                    className="input"
+                    aria-label="Ghi chú"
+                    placeholder="Ghi chú"
+                    value={d.note}
+                    onChange={(e) => set(i, { ...d, note: e.target.value })}
+                  />
                 </>
               )}
             </fieldset>
           ))}
           {drafts.length < 5 && (
-            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setDrafts([...drafts, emptyDraft("record_decision")])}>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => setDrafts([...drafts, emptyDraft("record_decision")])}
+            >
               Thêm lệnh
             </button>
           )}

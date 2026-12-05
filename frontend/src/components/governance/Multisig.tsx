@@ -29,12 +29,17 @@ const ACTION_LABEL: Record<MultisigAction, string> = {
 /** Fast path (runs as soon as 2-of-3 sign) vs slow path (scheduled on AdminTimelock). */
 const FAST: MultisigAction[] = ["pause", "emergency_revoke", "cancel_proposal"];
 
-const SIGNER_NAME: Record<string, string> = { admin: "Admin", board1: "Thành viên HĐQT 1", board2: "Thành viên HĐQT 2" };
+const SIGNER_NAME: Record<string, string> = {
+  admin: "Admin",
+  board1: "Thành viên HĐQT 1",
+  board2: "Thành viên HĐQT 2",
+};
 
 function Handover({ ov, onDone }: { ov: Ready; onDone: () => void }) {
   const { notify } = useShell();
   const { busy, run } = useBusy();
   const [sure, setSure] = useState(false);
+  const [showAll, setShowAll] = useState(false);
   const h = ov.handover;
   if (!h) return null;
   const go = () =>
@@ -52,45 +57,66 @@ function Handover({ ov, onDone }: { ov: Ready; onDone: () => void }) {
       <div className="space-y-2 px-5 pt-4 text-sm text-[var(--ink)]">
         {h.done ? (
           <p>
-            <Badge tone="ok">Đã bàn giao</Badge> DEFAULT_ADMIN_ROLE của mọi hợp đồng nằm ở AdminTimelock ({duration(ov.admin_timelock.delay_seconds)});
-            chỉ multisig {ov.multisig.threshold}-of-{ov.multisig.owners.length} lên lịch được. Ví admin chỉ còn là một trong các chữ ký.
+            <Badge tone="ok">Đã bàn giao</Badge> DEFAULT_ADMIN_ROLE của mọi hợp đồng nằm ở AdminTimelock (
+            {duration(ov.admin_timelock.delay_seconds)}); chỉ multisig {ov.multisig.threshold}-of-{ov.multisig.owners.length} lên
+            lịch được. Ví admin chỉ còn là một trong các chữ ký.
           </p>
         ) : (
           <p className="text-[var(--muted)]">
-            Hiện ví admin (một khóa) vẫn giữ DEFAULT_ADMIN_ROLE. Bàn giao chuyển quyền này sang AdminTimelock, cấp GUARDIAN/PAUSER cho
-            multisig, rồi ví admin tự từ bỏ. Không quay lại được, trừ khi chính multisig + timelock cấp lại.
+            Hiện ví admin (một khóa) vẫn giữ DEFAULT_ADMIN_ROLE. Bàn giao chuyển quyền này sang AdminTimelock, cấp GUARDIAN/PAUSER
+            cho multisig, rồi ví admin tự từ bỏ. Không quay lại được, trừ khi chính multisig + timelock cấp lại.
           </p>
         )}
       </div>
-      <table className="table mt-3">
-        <thead>
-          <tr>
-            <th>Hợp đồng</th>
-            <th>Ví admin</th>
-            <th>AdminTimelock</th>
-          </tr>
-        </thead>
-        <tbody>
-          {h.contracts.map((c) => (
-            <tr key={c.contract + c.address}>
-              <td>
-                <div className="font-medium">{c.contract}</div>
-                <div className="mono text-xs text-[var(--muted)]">{shortAddr(c.address)}</div>
-              </td>
-              {c.error ? (
-                <td colSpan={2} className="text-xs text-[var(--danger)]">
-                  {c.error}
-                </td>
-              ) : (
-                <>
-                  <td>{c.admin_eoa ? <Badge tone="warn">còn quyền</Badge> : <span className="text-xs text-[var(--muted)]">không</span>}</td>
-                  <td>{c.admin_timelock ? <Badge tone="ok">giữ quyền</Badge> : <span className="text-xs text-[var(--muted)]">chưa</span>}</td>
-                </>
-              )}
+      {h.done && !showAll ? (
+        <div className="px-5 py-3">
+          <button className="btn btn-ghost btn-sm" aria-expanded={false} onClick={() => setShowAll(true)}>
+            Xem {h.contracts.length} hợp đồng đã bàn giao
+          </button>
+        </div>
+      ) : (
+        <table className="table mt-3">
+          <thead>
+            <tr>
+              <th>Hợp đồng</th>
+              <th>Ví admin</th>
+              <th>AdminTimelock</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {h.contracts.map((c) => (
+              <tr key={c.contract + c.address}>
+                <td>
+                  <div className="font-medium">{c.contract}</div>
+                  <div className="mono text-xs text-[var(--muted)]">{shortAddr(c.address)}</div>
+                </td>
+                {c.error ? (
+                  <td colSpan={2} className="text-xs text-[var(--danger)]">
+                    {c.error}
+                  </td>
+                ) : (
+                  <>
+                    <td>
+                      {c.admin_eoa ? (
+                        <Badge tone="warn">còn quyền</Badge>
+                      ) : (
+                        <span className="text-xs text-[var(--muted)]">không</span>
+                      )}
+                    </td>
+                    <td>
+                      {c.admin_timelock ? (
+                        <Badge tone="ok">giữ quyền</Badge>
+                      ) : (
+                        <span className="text-xs text-[var(--muted)]">chưa</span>
+                      )}
+                    </td>
+                  </>
+                )}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
       {!h.done && (
         <div className="flex flex-wrap items-center gap-3 border-t border-[var(--line)] px-5 py-3">
           <label className="flex items-center gap-2 text-sm">
@@ -227,32 +253,62 @@ function NewMultisigTx({
         {action === "set_governance_config" && (
           <div className="grid gap-3 sm:grid-cols-3">
             <Field label="Kỳ bỏ phiếu (khối)">
-              <input className="input" inputMode="numeric" value={cfg.voting_period_blocks} onChange={(e) => setCfg({ ...cfg, voting_period_blocks: e.target.value })} />
+              <input
+                className="input"
+                inputMode="numeric"
+                value={cfg.voting_period_blocks}
+                onChange={(e) => setCfg({ ...cfg, voting_period_blocks: e.target.value })}
+              />
             </Field>
             <Field label="Ngưỡng (%)">
-              <input className="input" inputMode="numeric" value={cfg.quorum_percent} onChange={(e) => setCfg({ ...cfg, quorum_percent: e.target.value })} />
+              <input
+                className="input"
+                inputMode="numeric"
+                value={cfg.quorum_percent}
+                onChange={(e) => setCfg({ ...cfg, quorum_percent: e.target.value })}
+              />
             </Field>
             <Field label="Khóa timelock (giây)">
-              <input className="input" inputMode="numeric" value={cfg.timelock_delay_seconds} onChange={(e) => setCfg({ ...cfg, timelock_delay_seconds: e.target.value })} />
+              <input
+                className="input"
+                inputMode="numeric"
+                value={cfg.timelock_delay_seconds}
+                onChange={(e) => setCfg({ ...cfg, timelock_delay_seconds: e.target.value })}
+              />
             </Field>
           </div>
         )}
         <Field label="Ghi chú cho người ký">
-          <input className="input" placeholder="Nghi lộ khóa của ví phát hành" value={note} onChange={(e) => setNote(e.target.value)} />
+          <input
+            className="input"
+            placeholder="Nghi lộ khóa của ví phát hành"
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+          />
         </Field>
         <button className="btn" type="submit" disabled={!!busy}>
           {busy === "submit" ? "Đang gửi…" : "Tạo và ký (Admin)"}
         </button>
         <p className="text-xs text-[var(--muted)]">
-          Thu hồi nhanh, cấp chậm: tạm dừng, thu hồi khẩn cấp và phủ quyết chạy ngay khi đủ {ov.multisig.threshold} chữ ký; cấp vai trò, gỡ
-          tạm dừng và đổi cấu hình phải chờ thêm {duration(ov.admin_timelock.delay_seconds)} trong AdminTimelock.
+          Thu hồi nhanh, cấp chậm: tạm dừng, thu hồi khẩn cấp và phủ quyết chạy ngay khi đủ {ov.multisig.threshold} chữ ký; cấp
+          vai trò, gỡ tạm dừng và đổi cấu hình phải chờ thêm {duration(ov.admin_timelock.delay_seconds)} trong AdminTimelock.
         </p>
       </form>
     </Card>
   );
 }
 
-function TxRow({ tx, now, onChanged, onAdvance }: { tx: MultisigTx; now: number; onChanged: () => void; onAdvance?: (blocks: number, seconds?: number) => Promise<void> }) {
+function TxRow({
+  tx,
+  now,
+  onChanged,
+  onAdvance,
+}: {
+  tx: MultisigTx;
+  now: number;
+  onChanged: () => void;
+  onAdvance?: (blocks: number, seconds?: number) => Promise<void>;
+}) {
   const { notify } = useShell();
   const { busy, run } = useBusy();
   const act = (key: string, fn: () => Promise<MultisigTx>, ok: string) =>
@@ -305,24 +361,52 @@ function TxRow({ tx, now, onChanged, onAdvance }: { tx: MultisigTx; now: number;
                   key={s.label}
                   className="btn btn-ghost btn-sm"
                   disabled={!!busy}
-                  title={s.label === "admin" ? "Ký on-chain bằng ví admin" : "Ký EIP-712 bằng khóa lab của thành viên; ví admin chuyển chữ ký lên chain"}
-                  onClick={() => void act(`c-${s.label}`, () => governanceApi.confirmMultisig(tx.id, s.label as "admin" | "board1" | "board2"), `${SIGNER_NAME[s.label]} đã ký`)}
+                  title={
+                    s.label === "admin"
+                      ? "Ký on-chain bằng ví admin"
+                      : "Ký EIP-712 bằng khóa lab của thành viên; ví admin chuyển chữ ký lên chain"
+                  }
+                  onClick={() =>
+                    void act(
+                      `c-${s.label}`,
+                      () => governanceApi.confirmMultisig(tx.id, s.label as "admin" | "board1" | "board2"),
+                      `${SIGNER_NAME[s.label]} đã ký`,
+                    )
+                  }
                 >
                   {busy === `c-${s.label}` ? "Đang ký…" : `Ký: ${SIGNER_NAME[s.label]}`}
                 </button>
               ))}
           {!tx.executed && (
-            <button className="btn btn-sm" disabled={!enough || !!busy} onClick={() => void act("exec", () => governanceApi.executeMultisig(tx.id), tl ? "Đã lên lịch trong AdminTimelock" : "Đã thực thi")}>
+            <button
+              className="btn btn-sm"
+              disabled={!enough || !!busy}
+              onClick={() =>
+                void act(
+                  "exec",
+                  () => governanceApi.executeMultisig(tx.id),
+                  tl ? "Đã lên lịch trong AdminTimelock" : "Đã thực thi",
+                )
+              }
+            >
               {busy === "exec" ? "Đang thực thi…" : tl ? "Thực thi (lên lịch timelock)" : "Thực thi"}
             </button>
           )}
           {tx.executed && tl && tl.state !== "Done" && (
             <>
-              <button className="btn btn-sm" disabled={tl.state !== "Ready" || !!busy} onClick={() => void act("tl", () => governanceApi.executeTimelock(tx.id), "AdminTimelock đã thực thi")}>
+              <button
+                className="btn btn-sm"
+                disabled={tl.state !== "Ready" || !!busy}
+                onClick={() => void act("tl", () => governanceApi.executeTimelock(tx.id), "AdminTimelock đã thực thi")}
+              >
                 {busy === "tl" ? "Đang thực thi…" : "Thực thi timelock"}
               </button>
               {wait > 0 && onAdvance && (
-                <button className="btn btn-ghost btn-sm" disabled={!!busy} onClick={() => void run("adv", () => onAdvance(1, wait + 1).then(onChanged))}>
+                <button
+                  className="btn btn-ghost btn-sm"
+                  disabled={!!busy}
+                  onClick={() => void run("adv", () => onAdvance(1, wait + 1).then(onChanged))}
+                >
                   Tua {duration(wait)} (lab)
                 </button>
               )}
@@ -417,8 +501,8 @@ export function MultisigPanel({
             ))}
           </ul>
           <p className="mt-3 text-xs text-[var(--muted)]">
-            Lab: khóa của 2 thành viên HĐQT nằm ở backend để demo được trên một máy; thực tế mỗi người ký EIP-712 trên ví riêng (MetaMask,
-            ví cứng) và chỉ gửi chữ ký.
+            Lab: khóa của 2 thành viên HĐQT nằm ở backend để demo được trên một máy; thực tế mỗi người ký EIP-712 trên ví riêng
+            (MetaMask, ví cứng) và chỉ gửi chữ ký.
           </p>
         </Card>
       </div>

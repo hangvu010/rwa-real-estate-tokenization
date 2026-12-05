@@ -11,10 +11,15 @@ import { useBusy, useData } from "@/lib/useData";
 
 type Ready = Extract<GovOverview, { available: true }>;
 
-function AssetsCard({ assets, role, onChanged }: { assets: GovAsset[]; role: string; onChanged: () => void }) {
+function AssetsCard({ assets: loaded, role, onChanged }: { assets: GovAsset[] | null; role: string; onChanged: () => void }) {
+  const assets = loaded ?? [];
   const { notify, refreshUsdc, usdcRaw } = useShell();
   const { busy, run } = useBusy();
   const [fund, setFund] = useState<Record<number, string>>({});
+  const [showOff, setShowOff] = useState(false);
+  const on = assets.filter((a) => a.enabled);
+  const off = assets.filter((a) => !a.enabled);
+  const shown = showOff || on.length === 0 ? [...on, ...off] : on;
   const canEnable = role === "issuer" || role === "admin";
   const enable = (a: GovAsset) =>
     run(`enable-${a.asset_id}`, async () => {
@@ -40,11 +45,13 @@ function AssetsCard({ assets, role, onChanged }: { assets: GovAsset[]; role: str
     });
   return (
     <Card title="Tài sản" flush>
-      {assets.length === 0 ? (
+      {loaded == null ? (
+        <Empty>Đang tải…</Empty>
+      ) : assets.length === 0 ? (
         <Empty>Chưa có tài sản đã token hóa.</Empty>
       ) : (
         <ul className="divide-y divide-[var(--line)]">
-          {assets.map((a) => (
+          {shown.map((a) => (
             <li key={a.asset_id} className="space-y-2 px-5 py-3.5">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
@@ -73,8 +80,8 @@ function AssetsCard({ assets, role, onChanged }: { assets: GovAsset[]; role: str
               </div>
               {a.enabled && (
                 <div className="text-xs text-[var(--muted)] tabular-nums">
-                  Phiếu bầu được {tokens(a.votable_supply, a.symbol)} / phát hành {tokens(a.total_supply, a.symbol)} (token chưa bán của đơn vị
-                  phát hành không có phiếu)
+                  Phiếu bầu được {tokens(a.votable_supply, a.symbol)} / phát hành {tokens(a.total_supply, a.symbol)} (token chưa
+                  bán của đơn vị phát hành không có phiếu)
                   {a.my_votes && a.my_votes !== "0" ? ` · bạn có ${tokens(a.my_votes, a.symbol)}` : ""}
                 </div>
               )}
@@ -102,6 +109,13 @@ function AssetsCard({ assets, role, onChanged }: { assets: GovAsset[]; role: str
               )}
             </li>
           ))}
+          {on.length > 0 && off.length > 0 && (
+            <li className="px-5 py-3">
+              <button className="btn btn-ghost btn-sm" aria-expanded={showOff} onClick={() => setShowOff(!showOff)}>
+                {showOff ? "Ẩn tài sản chưa bật" : `Xem ${off.length} tài sản chưa bật biểu quyết`}
+              </button>
+            </li>
+          )}
         </ul>
       )}
     </Card>
@@ -112,10 +126,18 @@ function Rules({ ov }: { ov: Ready }) {
   const c = ov.config;
   return (
     <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-      <Stat label="Kỳ bỏ phiếu" value={`${c.voting_period_blocks} khối`} hint={`mở sau ${c.voting_delay_blocks} khối (snapshot)`} />
+      <Stat
+        label="Kỳ bỏ phiếu"
+        value={`${c.voting_period_blocks} khối`}
+        hint={`mở sau ${c.voting_delay_blocks} khối (snapshot)`}
+      />
       <Stat label="Ngưỡng hợp lệ" value={`${c.quorum_percent}%`} hint="số phiếu bầu được tại snapshot" />
       <Stat label="Khóa trước khi chạy" value={duration(c.timelock_delay_seconds)} hint="timelock của tài sản" />
-      <Stat label="Khối hiện tại" value={`#${ov.current_block}`} hint={ov.lab_time_travel ? "Anvil: tua được" : "Besu: 2 giây mỗi khối"} />
+      <Stat
+        label="Khối hiện tại"
+        value={`#${ov.current_block}`}
+        hint={ov.lab_time_travel ? "Anvil: tua được" : "Besu: 2 giây mỗi khối"}
+      />
     </div>
   );
 }
@@ -125,9 +147,9 @@ function GovernancePage() {
   const [tab, setTab] = useState<"proposals" | "multisig">(role === "admin" ? "multisig" : "proposals");
   const [key, setKey] = useState(0);
   const ov = useData(() => governanceApi.overview(), fail);
-  const assets = useData(() => governanceApi.assets().catch(() => [] as GovAsset[]), fail);
+  const assets = useData(() => governanceApi.assets(), fail);
   const accounts = useData(() => api.accounts(), fail);
-  const proposals = useData(() => governanceApi.proposals().catch(() => []), fail);
+  const proposals = useData(() => governanceApi.proposals(), fail);
   const changed = () => {
     setKey((k) => k + 1);
     void ov.reload();
@@ -164,8 +186,8 @@ function GovernancePage() {
         <PageHeader title="Biểu quyết" />
         <Card>
           <p className="text-sm text-[var(--muted)]">
-            Lab này chưa triển khai hợp đồng quản trị. Chạy lại <span className="mono">bash scripts/demo-up.sh</span> để triển khai
-            AssetGovernanceFactory, AdminMultisig và AdminTimelock.
+            Lab này chưa triển khai hợp đồng quản trị. Chạy lại <span className="mono">bash scripts/demo-up.sh</span> để triển
+            khai AssetGovernanceFactory, AdminMultisig và AdminTimelock.
           </p>
         </Card>
       </>
@@ -178,7 +200,11 @@ function GovernancePage() {
         subtitle="Mỗi token là một phiếu, tính theo số dư tại khối snapshot. Chỉ ví đã KYC và không bị đóng băng được đề xuất hay bỏ phiếu; đề xuất thông qua chạy qua timelock của tài sản."
         actions={
           seesMultisig ? (
-            <div className="inline-flex rounded-lg border border-[var(--line)] bg-[var(--panel)] p-0.5" role="tablist" aria-label="Khu vực">
+            <div
+              className="inline-flex rounded-lg border border-[var(--line)] bg-[var(--panel)] p-0.5"
+              role="tablist"
+              aria-label="Khu vực"
+            >
               {(
                 [
                   ["proposals", "Đề xuất"],
@@ -214,11 +240,17 @@ function GovernancePage() {
           <Rules ov={ready} />
           <div className="grid items-start gap-5 lg:grid-cols-3">
             <div className="lg:col-span-2">
-              <ProposalList canVote={canVote} isAdmin={role === "admin"} onAdvance={advance} refreshKey={key} onChanged={changed} />
+              <ProposalList
+                canVote={canVote}
+                isAdmin={role === "admin"}
+                onAdvance={advance}
+                refreshKey={key}
+                onChanged={changed}
+              />
             </div>
             <div className="space-y-5">
-              <AssetsCard assets={assets.data ?? []} role={role} onChanged={changed} />
-              {canVote && (
+              <AssetsCard assets={assets.data} role={role} onChanged={changed} />
+              {canVote && assets.data && (
                 <NewProposal
                   assets={assets.data ?? []}
                   accounts={accounts.data ?? []}
