@@ -185,6 +185,27 @@ contract AdminMultisigTest is GovernanceBase {
         assertEq(multisig.threshold(), 3);
     }
 
+    function test_batchIsAtomicAndOnlySelf() public {
+        AdminMultisig.Call[] memory calls = new AdminMultisig.Call[](2);
+        calls[0] = AdminMultisig.Call(address(target), 0, abi.encodeCall(Target.set, (7)));
+        calls[1] = AdminMultisig.Call(address(target), 0, abi.encodeCall(Target.boom, ()));
+        vm.prank(owner1);
+        vm.expectRevert(AdminMultisig.OnlySelf.selector);
+        multisig.batch(calls);
+
+        uint256 id = _msSubmitAndApprove(address(multisig), abi.encodeCall(AdminMultisig.batch, (calls)));
+        vm.prank(owner1);
+        vm.expectRevert(); // second call fails -> whole batch reverts
+        multisig.execute(id);
+        assertEq(target.value(), 0);
+
+        calls[1] = AdminMultisig.Call(address(target), 0, abi.encodeCall(Target.set, (9)));
+        id = _msSubmitAndApprove(address(multisig), abi.encodeCall(AdminMultisig.batch, (calls)));
+        vm.prank(owner1);
+        multisig.execute(id);
+        assertEq(target.value(), 9);
+    }
+
     function test_removedOwnerConfirmationNoLongerCounts() public {
         uint256 pending = _submit(owner3); // owner3 confirmed
         uint256 id = _msSubmitAndApprove(address(multisig), abi.encodeCall(AdminMultisig.removeOwner, (owner3)));

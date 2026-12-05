@@ -26,6 +26,12 @@ contract AdminMultisig is EIP712, ReentrancyGuard {
         string description;
     }
 
+    struct Call {
+        address to;
+        uint256 value;
+        bytes data;
+    }
+
     bytes32 public constant CONFIRM_TYPEHASH =
         keccak256("Confirm(uint256 txId,address to,uint256 value,bytes32 dataHash)");
     uint256 public constant MAX_OWNERS = 20;
@@ -64,6 +70,7 @@ contract AdminMultisig is EIP712, ReentrancyGuard {
     error InvalidThreshold(uint256 threshold, uint256 owners);
     error InvalidSignature();
     error CallFailed(uint256 txId, bytes reason);
+    error BatchCallFailed(uint256 index, bytes reason);
 
     constructor(address[] memory owners_, uint256 threshold_) EIP712("AdminMultisig", "1") {
         if (owners_.length == 0 || owners_.length > MAX_OWNERS) revert InvalidThreshold(threshold_, owners_.length);
@@ -192,6 +199,15 @@ contract AdminMultisig is EIP712, ReentrancyGuard {
     }
 
     // ------------------------------------------------------------------ self-administration
+
+    /// @notice Several calls in one multisig transaction, all or nothing (e.g. revoke a leaked
+    /// issuer key on the factory, PrimarySale and every asset at once). Only via submit/execute.
+    function batch(Call[] calldata calls) external onlySelf {
+        for (uint256 i = 0; i < calls.length; i++) {
+            (bool ok, bytes memory ret) = calls[i].to.call{value: calls[i].value}(calls[i].data);
+            if (!ok) revert BatchCallFailed(i, ret);
+        }
+    }
 
     function addOwner(address owner) external onlySelf {
         if (_owners.length >= MAX_OWNERS) revert InvalidThreshold(threshold, _owners.length + 1);
