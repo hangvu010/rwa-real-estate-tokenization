@@ -80,6 +80,9 @@ contract DeployGovernance is Script {
                 d.multisig
             )
         );
+        // New assets get the multisig as PAUSER from day one (fast 2-of-3 emergency pause even
+        // before the admin handover); DEFAULT_ADMIN stays with the admin wallet until handover.
+        AssetFactory(d.factory).setAssetRoles(ADMIN, d.multisig);
         vm.stopBroadcast();
         _write(d);
     }

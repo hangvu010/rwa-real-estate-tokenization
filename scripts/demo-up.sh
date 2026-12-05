@@ -351,6 +351,42 @@ else
   echo "==> SKIP DividendDistributor: $divd has code"
 fi
 
+# Holder governance + admin multisig/timelock (added after Merkle dividends): a lab deployed earlier
+# keeps its contracts and data. If its AssetFactory predates vote checkpoints, a new factory is
+# deployed (the old one stays as AssetFactoryLegacy; its assets keep working but cannot vote).
+govf="$(json_addr "$DEPLOY_JSON" AssetGovernanceFactory || true)"
+govf_rc=1
+if [[ -n "$govf" ]]; then
+  contract_has_code "$govf" && govf_rc=0 || govf_rc=$?
+  [[ "$govf_rc" -eq 2 ]] && exit 1
+fi
+if [[ "$govf_rc" -ne 0 ]]; then
+  echo "==> deploy governance (AssetGovernanceFactory, AdminMultisig 2-of-3, AdminTimelock)"
+  registry="$(json_addr "$DEPLOY_JSON" IdentityRegistry)"
+  factory="$(json_addr "$DEPLOY_JSON" AssetFactory)"
+  cd "$ROOT/contracts"
+  forge build
+  extra=()
+  [[ "$CHAIN" == besu ]] && extra+=(--slow)
+  gov_out="$ROOT/deployments/.governance-$CHAIN.json"
+  IDENTITY_REGISTRY="$registry" ASSET_FACTORY="$factory" GOVERNANCE_OUT="$gov_out" \
+    forge script script/DeployGovernance.s.sol:DeployGovernance \
+    --rpc-url "$ANVIL_RPC" --broadcast --non-interactive "${extra[@]}" -vv
+  cd "$ROOT"
+  "$PY" -c 'import json, sys
+path, frag = sys.argv[1], sys.argv[2]
+data = json.load(open(path))
+new = json.load(open(frag))
+data.update(new)
+json.dump(data, open(path, "w"), indent=2)
+open(path, "a").write("\n")
+for k, v in new.items():
+    print("   ", k, v)' "$DEPLOY_JSON" "$gov_out"
+  rm -f "$gov_out"
+else
+  echo "==> SKIP governance: $govf has code"
+fi
+
 IPFS_API="${IPFS_API_URL:-http://127.0.0.1:5001}"
 IPFS_BIN=""
 if [[ -x "$RUN/bin/ipfs" ]]; then
@@ -440,7 +476,7 @@ for _ in $(seq 1 60); do
   curl -fs -o /dev/null http://127.0.0.1:3000/login && break
   sleep 1
 done
-for page in /dashboard /dashboard/roles /dashboard/rules /dashboard/freeze /dashboard/forced /dashboard/aml /dashboard/mint /dashboard/sale /dashboard/market /dashboard/transfer; do
+for page in /dashboard /dashboard/roles /dashboard/rules /dashboard/freeze /dashboard/forced /dashboard/aml /dashboard/mint /dashboard/sale /dashboard/market /dashboard/transfer /dashboard/governance; do
   curl -fs -o /dev/null --max-time 120 "http://127.0.0.1:3000$page" || true
 done
 
