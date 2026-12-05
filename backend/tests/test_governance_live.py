@@ -70,6 +70,15 @@ class LiveGovernance(unittest.TestCase):
         cls.contractor = "0x" + secrets.token_hex(20)
 
     def _advance(self, blocks=0, seconds=0):
+        if not self.anvil:  # Besu: real time, 2 s blocks
+            import time
+
+            if seconds:
+                time.sleep(seconds + 2)
+            target = self.w3.eth.block_number + max(blocks, 1)
+            while self.w3.eth.block_number < target:
+                time.sleep(1)
+            return {}
         status, body = _call("POST", "/governance/lab/advance", {"blocks": blocks, "seconds": seconds}, self.t["admin"])
         self.assertEqual(status, 200, body)
         return body
@@ -151,13 +160,11 @@ class LiveGovernance(unittest.TestCase):
 
         status, body = _call("POST", f"/governance/proposals/{pid}/queue", token=a)
         self.assertEqual(status, 409, body)  # still Active
-        if not self.anvil:
-            self.skipTest("the rest needs Anvil time travel")
         _, prop = _call("GET", f"/governance/proposals/{pid}", token=a)
         self.assertEqual((prop["for_votes"], prop["against_votes"]), (str(600 * TOKEN), str(300 * TOKEN)))
         self.assertEqual(prop["quorum"], str(180 * TOKEN))  # 20% of the 900 votable at the snapshot
         self.assertEqual([(x["voter_name"] is not None, x["weight"]) for x in prop["votes"]], [(True, str(600 * TOKEN)), (True, str(300 * TOKEN))])
-        self._advance(blocks=25)
+        self._advance(blocks=prop["blocks_until_end"] + 1)
         status, q = _call("POST", f"/governance/proposals/{pid}/queue", token=self.t["investorB"])
         self.assertEqual(status, 200, q)
         self.assertEqual(q["state"], "Queued")
