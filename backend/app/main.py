@@ -12,6 +12,7 @@ from app.api import (
     dividends,
     export,
     forced,
+    governance,
     kyc,
     market,
     notifications,
@@ -74,6 +75,7 @@ app.include_router(payments.router)
 app.include_router(system.router)
 app.include_router(export.router)
 app.include_router(signatures.router)
+app.include_router(governance.router)
 
 
 @app.exception_handler(ChainError)

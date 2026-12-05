@@ -123,6 +123,10 @@ class LiveRoleSeparation(unittest.TestCase):
             cls.tokens[name] = body["access_token"]
         status, accounts = _call("GET", "/auth/accounts")
         cls.ids = {a["username"]: a["id"] for a in accounts}
+        from tests.test_compliance_rules import admin_handed_over
+
+        if admin_handed_over(cls.tokens["admin"]):
+            raise unittest.SkipTest("admin rights handed over to multisig+timelock (see test_governance_live)")
 
     def test_roles_matrix_is_separated(self):
         status, rows = _call("GET", "/admin/roles", token=self.tokens["admin"])

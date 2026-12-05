@@ -45,6 +45,14 @@ class Settings(BaseSettings):
         "0x2a871d0798f97d79848a013d4936a73bf4cc922c825d33c1cf7073dff6d409c6"
     )
 
+    # Admin multisig board signers (public test mnemonic, index 10 and 11). They never send a
+    # transaction: in the lab the server signs their EIP-712 confirmation as if on their own device,
+    # and the admin wallet relays it (AdminMultisig.confirmBySig). Lab only.
+    board_private_keys: str = (
+        "0xf214f2b2cd398c806f84e317254e0f0b801d0643303237d97a22a48e01628897,"
+        "0x701b615bbdfb9de65240bc28bd21bbc0d996645a3dd57e7b12bc2bdf6f192c82"
+    )
+
     # AES-256-GCM key for CCCD numbers: 32 bytes as 64 hex chars or base64. Empty = derived from
     # JWT_SECRET (HKDF-SHA256), fine for the lab, never for production.
     pii_enc_key: str = ""

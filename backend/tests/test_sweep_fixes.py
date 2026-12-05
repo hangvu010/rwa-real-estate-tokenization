@@ -209,6 +209,10 @@ class LiveSweepFixes(unittest.TestCase):
     def test_my_flags_paused_and_frozen(self):
         admin, comp, inv = self.t["admin"], self.t["compliance"], self.t["investorA"]
         uid = self.acc["investorA"]["id"]
+        from tests.test_compliance_rules import admin_handed_over
+
+        if admin_handed_over(admin):
+            self.skipTest("admin pause moved to the multisig (see test_governance_live)")
         try:
             _call("POST", f"/admin/assets/{self.asset_id}/pause", token=admin)
             _call("POST", "/kyc/freeze", {"asset_id": self.asset_id, "user_id": uid, "frozen": True}, comp)

@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text, create_engine
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint, create_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
 
 from app.core.config import get_settings
@@ -252,6 +252,101 @@ class DividendPayout(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     proof_json: Mapped[str | None] = mapped_column(Text, nullable=True)  # merkle: ["0x..", ...]
     claimed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class GovernanceAsset(Base):
+    """Governor + Timelock + PropertyRecord of one asset (AssetGovernanceFactory.GovernanceCreated)."""
+
+    __tablename__ = "governance_assets"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    real_estate_id: Mapped[int] = mapped_column(ForeignKey("real_estates.id"), unique=True, index=True)
+    token_address: Mapped[str] = mapped_column(String(42))
+    governor_address: Mapped[str] = mapped_column(String(42), index=True)
+    timelock_address: Mapped[str] = mapped_column(String(42))
+    record_address: Mapped[str] = mapped_column(String(42))
+    factory_address: Mapped[str] = mapped_column(String(42))
+    create_tx: Mapped[str | None] = mapped_column(String(66), nullable=True)
+    create_block: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class GovernanceProposal(Base):
+    """Cache of a Governor proposal. The chain is the source: state and tallies are re-read live."""
+
+    __tablename__ = "governance_proposals"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    real_estate_id: Mapped[int] = mapped_column(ForeignKey("real_estates.id"), index=True)
+    governor_address: Mapped[str] = mapped_column(String(42), index=True)
+    proposal_id: Mapped[str] = mapped_column(String(80))  # uint256 as decimal string
+    proposer: Mapped[str] = mapped_column(String(42))
+    description: Mapped[str] = mapped_column(Text)
+    targets_json: Mapped[str] = mapped_column(Text)
+    values_json: Mapped[str] = mapped_column(Text)
+    calldatas_json: Mapped[str] = mapped_column(Text)
+    actions_json: Mapped[str] = mapped_column(Text, default="[]")  # decoded, human readable
+    vote_start: Mapped[int] = mapped_column(Integer)  # snapshot block
+    vote_end: Mapped[int] = mapped_column(Integer)  # last block of voting
+    eta: Mapped[int | None] = mapped_column(Integer, nullable=True)  # unix seconds, after queue
+    state: Mapped[str] = mapped_column(String(16), default="Pending")
+    for_votes: Mapped[str] = mapped_column(String(80), default="0")
+    against_votes: Mapped[str] = mapped_column(String(80), default="0")
+    abstain_votes: Mapped[str] = mapped_column(String(80), default="0")
+    create_tx: Mapped[str | None] = mapped_column(String(66), nullable=True)
+    create_block: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    queue_tx: Mapped[str | None] = mapped_column(String(66), nullable=True)
+    execute_tx: Mapped[str | None] = mapped_column(String(66), nullable=True)
+    cancel_tx: Mapped[str | None] = mapped_column(String(66), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+    __table_args__ = (UniqueConstraint("governor_address", "proposal_id", name="uq_gov_proposal"),)
+
+
+class GovernanceVote(Base):
+    __tablename__ = "governance_votes"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    proposal_row_id: Mapped[int] = mapped_column(ForeignKey("governance_proposals.id"), index=True)
+    voter: Mapped[str] = mapped_column(String(42), index=True)
+    support: Mapped[int] = mapped_column(Integer)  # 0 against, 1 for, 2 abstain
+    weight: Mapped[str] = mapped_column(String(80))
+    reason: Mapped[str] = mapped_column(Text, default="")
+    tx_hash: Mapped[str | None] = mapped_column(String(66), nullable=True)
+    block_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+    __table_args__ = (UniqueConstraint("proposal_row_id", "voter", name="uq_gov_vote"),)
+
+
+class MultisigTransaction(Base):
+    """Cache of AdminMultisig.Submitted (+ what the backend meant by it). Confirmations and the
+    executed flag are re-read from the chain."""
+
+    __tablename__ = "multisig_transactions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    multisig_address: Mapped[str] = mapped_column(String(42), index=True)
+    tx_id: Mapped[int] = mapped_column(Integer)
+    to_address: Mapped[str] = mapped_column(String(42))
+    value: Mapped[str] = mapped_column(String(80), default="0")
+    data: Mapped[str] = mapped_column(Text)
+    description: Mapped[str] = mapped_column(Text, default="")
+    proposer: Mapped[str] = mapped_column(String(42))
+    # pause | unpause | grant_role | revoke_role | emergency_revoke | cancel_proposal | custom ...
+    action: Mapped[str] = mapped_column(String(40), default="custom")
+    action_json: Mapped[str] = mapped_column(Text, default="{}")
+    # Set when the multisig transaction schedules an operation on the AdminTimelock.
+    timelock_op_id: Mapped[str | None] = mapped_column(String(66), nullable=True)
+    timelock_call_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    executed: Mapped[bool] = mapped_column(Boolean, default=False)
+    submit_tx: Mapped[str | None] = mapped_column(String(66), nullable=True)
+    execute_tx: Mapped[str | None] = mapped_column(String(66), nullable=True)
+    timelock_execute_tx: Mapped[str | None] = mapped_column(String(66), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+    __table_args__ = (UniqueConstraint("multisig_address", "tx_id", name="uq_multisig_tx"),)
 
 
 class EmailLog(Base):

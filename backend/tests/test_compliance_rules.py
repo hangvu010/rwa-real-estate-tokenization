@@ -87,6 +87,13 @@ def _call(method: str, path: str, body=None, token: str | None = None):
         return exc.code, json.loads(exc.read() or b"{}")
 
 
+def admin_handed_over(admin_token: str) -> bool:
+    """True once POST /governance/admin/handover ran on this lab: the admin wallet no longer holds
+    DEFAULT_ADMIN_ROLE, so tests of the direct admin flow do not apply (scripts/governance-demo.sh)."""
+    status, ov = _call("GET", "/governance/overview", token=admin_token)
+    return status == 200 and bool((ov.get("handover") or {}).get("done"))
+
+
 class LiveComplianceRules(unittest.TestCase):
     """Against a running lab: the token enforces the rules, the API explains them."""
 

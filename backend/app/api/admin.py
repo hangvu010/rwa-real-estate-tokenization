@@ -111,6 +111,23 @@ def list_roles(_: User = Depends(require_role("admin")), db: Session = Depends(g
     return out
 
 
+HANDED_OVER = (
+    "Quyền admin đã bàn giao cho multisig 2-of-3 + timelock (docs/quan-tri-timelock-multisig.md). "
+    "Vào Quản trị > Multisig để tạo giao dịch: tạm dừng khẩn cấp chạy ngay khi đủ 2 chữ ký, "
+    "cấp / thu hồi vai trò và gỡ tạm dừng phải chờ timelock."
+)
+
+
+def _require_admin_eoa(contracts: list) -> None:
+    """After the governance handover the admin wallet no longer holds DEFAULT_ADMIN_ROLE: refuse
+    with a pointer to the multisig instead of a raw AccessControl revert."""
+    from app.services.governance import admin_eoa_holds_admin
+
+    for c in contracts:
+        if not admin_eoa_holds_admin(c):
+            raise HTTPException(status_code=409, detail=HANDED_OVER)
+
+
 class RoleBody(BaseModel):
     user_id: int
     role: ManagedRole
@@ -132,6 +149,7 @@ def _change_role(body: RoleBody, admin: User, db: Session, grant: bool) -> dict:
         targets = _issuer_targets(db)
         role_name = "ISSUER_ROLE"
 
+    _require_admin_eoa([c for _, c in targets])
     txs = []
     for name, c in targets:
         role_id = _role_id(c, role_name)
@@ -167,6 +185,7 @@ def _set_paused(asset_id: int, paused: bool, admin: User, db: Session) -> dict:
     if not row or not row.token_address:
         raise HTTPException(status_code=404, detail="Không tìm thấy tài sản hoặc token")
     token = asset_token(row.token_address)
+    _require_admin_eoa([token])
     if bool(token.functions.paused().call()) == paused:
         return {"asset_id": row.id, "paused": paused, "tx_hash": None}
     tx_hash = send_role_tx(
