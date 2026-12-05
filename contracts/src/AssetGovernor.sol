@@ -1,0 +1,179 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.24;
+
+import {IGovernor, Governor} from "@openzeppelin/contracts/governance/Governor.sol";
+import {GovernorSettings} from "@openzeppelin/contracts/governance/extensions/GovernorSettings.sol";
+import {GovernorCountingSimple} from "@openzeppelin/contracts/governance/extensions/GovernorCountingSimple.sol";
+import {GovernorVotes} from "@openzeppelin/contracts/governance/extensions/GovernorVotes.sol";
+import {
+    GovernorVotesQuorumFraction
+} from "@openzeppelin/contracts/governance/extensions/GovernorVotesQuorumFraction.sol";
+import {GovernorTimelockControl} from "@openzeppelin/contracts/governance/extensions/GovernorTimelockControl.sol";
+import {TimelockController} from "@openzeppelin/contracts/governance/TimelockController.sol";
+import {IVotes} from "@openzeppelin/contracts/governance/utils/IVotes.sol";
+import {AssetToken} from "./AssetToken.sol";
+import {IdentityRegistry} from "./IdentityRegistry.sol";
+
+/// @title AssetGovernor — biểu quyết của người giữ token cho MỘT bất động sản
+/// @notice OpenZeppelin Governor, mỗi tài sản một bộ (governor + timelock + PropertyRecord):
+/// - Phiếu bầu = số dư token tại khối snapshot của đề xuất (AssetToken là nguồn phiếu IERC5805,
+///   tự ủy quyền cho chính mình). Mua thêm hay chuyển token sau snapshot không đổi số phiếu.
+/// - Chỉ ví đã KYC (IdentityRegistry.isVerified) và không bị đóng băng với tài sản này mới được
+///   đề xuất / bỏ phiếu; điều kiện tuân thủ xét tại thời điểm hành động.
+/// - Ví issuer (giữ hàng tồn chưa bán) không có phiếu, nhưng được quyền tạo đề xuất (đơn vị phát
+///   hành / quản lý trình phương án để người giữ token quyết), không cần đạt ngưỡng phiếu.
+/// - Quorum = phần trăm của "nguồn cung có quyền biểu quyết" (không tính token issuer giữ).
+/// - Đề xuất thông qua phải xếp hàng (queue) vào TimelockController và chỉ thực thi sau minDelay.
+contract AssetGovernor is
+    Governor,
+    GovernorSettings,
+    GovernorCountingSimple,
+    GovernorVotes,
+    GovernorVotesQuorumFraction,
+    GovernorTimelockControl
+{
+    bytes32 public constant ISSUER_ROLE = keccak256("ISSUER_ROLE");
+
+    AssetToken public immutable asset;
+    IdentityRegistry public immutable identityRegistry;
+
+    error VoterNotVerified(address account);
+    error VoterFrozen(address account);
+    error NoVotingPower(address account, uint256 snapshot);
+
+    constructor(
+        string memory name_,
+        AssetToken asset_,
+        TimelockController timelock_,
+        uint48 votingDelay_,
+        uint32 votingPeriod_,
+        uint256 proposalThreshold_,
+        uint256 quorumPercent_
+    )
+        Governor(name_)
+        GovernorSettings(votingDelay_, votingPeriod_, proposalThreshold_)
+        GovernorVotes(IVotes(address(asset_)))
+        GovernorVotesQuorumFraction(quorumPercent_)
+        GovernorTimelockControl(timelock_)
+    {
+        asset = asset_;
+        identityRegistry = asset_.identityRegistry();
+    }
+
+    /// @notice Ví có đủ điều kiện tuân thủ để tham gia biểu quyết lúc này không.
+    function isEligible(address account) public view returns (bool) {
+        return identityRegistry.isVerified(account) && !asset.isFrozen(account);
+    }
+
+    function _requireEligible(address account) internal view {
+        if (!identityRegistry.isVerified(account)) revert VoterNotVerified(account);
+        if (asset.isFrozen(account)) revert VoterFrozen(account);
+    }
+
+    /// @dev Issuer có thể trình đề xuất không cần ngưỡng phiếu; người giữ token phải KYC,
+    /// không bị đóng băng và đạt proposalThreshold (kiểm trong Governor.propose).
+    function propose(
+        address[] memory targets,
+        uint256[] memory values,
+        bytes[] memory calldatas,
+        string memory description
+    ) public override returns (uint256) {
+        address proposer = _msgSender();
+        _requireEligible(proposer);
+        if (asset.hasRole(ISSUER_ROLE, proposer)) {
+            if (!_isValidDescriptionForProposer(proposer, description)) revert GovernorRestrictedProposer(proposer);
+            return _propose(targets, values, calldatas, description, proposer);
+        }
+        return super.propose(targets, values, calldatas, description);
+    }
+
+    /// @dev Ví không đủ điều kiện tuân thủ có 0 phiếu (cả khi tính ngưỡng đề xuất).
+    function _getVotes(address account, uint256 timepoint, bytes memory params)
+        internal
+        view
+        override(Governor, GovernorVotes)
+        returns (uint256)
+    {
+        if (!isEligible(account)) return 0;
+        return super._getVotes(account, timepoint, params);
+    }
+
+    /// @dev Từ chối rõ ràng thay vì ghi một phiếu 0: ví chưa KYC, bị đóng băng, hoặc không có
+    /// token tại snapshot (ví dụ nhận token sau khi đề xuất mở).
+    function _castVote(uint256 proposalId, address account, uint8 support, string memory reason, bytes memory params)
+        internal
+        override
+        returns (uint256)
+    {
+        _requireEligible(account);
+        uint256 snapshot = proposalSnapshot(proposalId);
+        if (state(proposalId) == ProposalState.Active && _getVotes(account, snapshot, params) == 0) {
+            revert NoVotingPower(account, snapshot);
+        }
+        return super._castVote(proposalId, account, support, reason, params);
+    }
+
+    // ------------------------------------------------------------ required overrides
+
+    function votingDelay() public view override(Governor, GovernorSettings) returns (uint256) {
+        return super.votingDelay();
+    }
+
+    function votingPeriod() public view override(Governor, GovernorSettings) returns (uint256) {
+        return super.votingPeriod();
+    }
+
+    function quorum(uint256 blockNumber) public view override(Governor, GovernorVotesQuorumFraction) returns (uint256) {
+        return super.quorum(blockNumber);
+    }
+
+    function state(uint256 proposalId) public view override(Governor, GovernorTimelockControl) returns (ProposalState) {
+        return super.state(proposalId);
+    }
+
+    function proposalNeedsQueuing(uint256 proposalId)
+        public
+        view
+        override(Governor, GovernorTimelockControl)
+        returns (bool)
+    {
+        return super.proposalNeedsQueuing(proposalId);
+    }
+
+    function proposalThreshold() public view override(Governor, GovernorSettings) returns (uint256) {
+        return super.proposalThreshold();
+    }
+
+    function _queueOperations(
+        uint256 proposalId,
+        address[] memory targets,
+        uint256[] memory values,
+        bytes[] memory calldatas,
+        bytes32 descriptionHash
+    ) internal override(Governor, GovernorTimelockControl) returns (uint48) {
+        return super._queueOperations(proposalId, targets, values, calldatas, descriptionHash);
+    }
+
+    function _executeOperations(
+        uint256 proposalId,
+        address[] memory targets,
+        uint256[] memory values,
+        bytes[] memory calldatas,
+        bytes32 descriptionHash
+    ) internal override(Governor, GovernorTimelockControl) {
+        super._executeOperations(proposalId, targets, values, calldatas, descriptionHash);
+    }
+
+    function _cancel(
+        address[] memory targets,
+        uint256[] memory values,
+        bytes[] memory calldatas,
+        bytes32 descriptionHash
+    ) internal override(Governor, GovernorTimelockControl) returns (uint256) {
+        return super._cancel(targets, values, calldatas, descriptionHash);
+    }
+
+    function _executor() internal view override(Governor, GovernorTimelockControl) returns (address) {
+        return super._executor();
+    }
+}

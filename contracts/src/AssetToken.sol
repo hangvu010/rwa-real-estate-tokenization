@@ -5,6 +5,9 @@ import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import {SeparatedAccessControl} from "./SeparatedAccessControl.sol";
 import {Pausable} from "@openzeppelin/contracts/utils/Pausable.sol";
 import {IdentityRegistry} from "./IdentityRegistry.sol";
+import {IERC5805} from "@openzeppelin/contracts/interfaces/IERC5805.sol";
+import {Checkpoints} from "@openzeppelin/contracts/utils/structs/Checkpoints.sol";
+import {SafeCast} from "@openzeppelin/contracts/utils/math/SafeCast.sol";
 
 /// @title AssetToken — compliance-gated ERC-20 for one real-estate asset
 /// @notice Roles: DEFAULT_ADMIN_ROLE grants/revokes ISSUER_ROLE and may pause.
@@ -28,8 +31,22 @@ import {IdentityRegistry} from "./IdentityRegistry.sol";
 ///   to the locked amount and restarts the timer for the whole locked amount.
 /// Compliance forcedTransfer bypasses all rules (recovery must always work) but
 /// still keeps holder/foreign accounting exact.
-contract AssetToken is ERC20, SeparatedAccessControl, Pausable {
+///
+/// Holder governance (docs/quan-tri-timelock-multisig.md): the token is its own vote source
+/// (IERC5805, block-number clock). Voting power = balance, checkpointed on every transfer, so
+/// AssetGovernor reads votes at the proposal snapshot block (no flash-loan, no "vote, transfer,
+/// vote again"). Every holder is self-delegated automatically (no extra delegate tx, and no
+/// delegation to a wallet that never passed KYC). Wallets holding ISSUER_ROLE (issuer inventory,
+/// unsold tokens) have no voting power and are left out of the votable supply used for quorum,
+/// the same rule as the issuer exclusion in Merkle dividends.
+///
+/// Emergency stop: PAUSER_ROLE (the admin multisig after handover) may pause at once; only
+/// DEFAULT_ADMIN_ROLE (the admin timelock after handover) may unpause, so resuming is deliberate.
+contract AssetToken is ERC20, SeparatedAccessControl, Pausable, IERC5805 {
+    using Checkpoints for Checkpoints.Trace208;
+
     bytes32 public constant ISSUER_ROLE = keccak256("ISSUER_ROLE");
+    bytes32 public constant PAUSER_ROLE = keccak256("PAUSER_ROLE");
 
     IdentityRegistry public immutable identityRegistry;
     string public metadataURI;
@@ -56,6 +73,10 @@ contract AssetToken is ERC20, SeparatedAccessControl, Pausable {
     mapping(address => uint256) private _lockedAmount;
     mapping(address => uint64) private _lockedUntil;
 
+    /// @dev Voting power per holder and votable supply, one checkpoint per block that changed them.
+    mapping(address => Checkpoints.Trace208) private _voteCheckpoints;
+    Checkpoints.Trace208 private _votableSupplyCheckpoints;
+
     event Frozen(address indexed account, bool status);
     event MetadataURIUpdated(string uri);
     event MetadataUpdated(string uri, bytes32 contentHash);
@@ -73,6 +94,8 @@ contract AssetToken is ERC20, SeparatedAccessControl, Pausable {
     error TokensLocked(address holder, uint256 lockedUntil);
     error InvalidRule();
     error InvalidValuation();
+    error SelfDelegationOnly();
+    error ERC5805FutureLookup(uint256 timepoint, uint48 clock);
 
     constructor(
         string memory name_,
@@ -81,7 +104,8 @@ contract AssetToken is ERC20, SeparatedAccessControl, Pausable {
         address issuer,
         address identityRegistry_,
         string memory metadataURI_,
-        bytes32 metadataHash_
+        bytes32 metadataHash_,
+        address pauser
     ) ERC20(name_, symbol_) {
         require(admin != address(0) && issuer != address(0), "role=0");
         require(identityRegistry_ != address(0), "registry=0");
@@ -92,6 +116,8 @@ contract AssetToken is ERC20, SeparatedAccessControl, Pausable {
 
         _grantRole(DEFAULT_ADMIN_ROLE, admin);
         _grantRole(ISSUER_ROLE, issuer);
+        // Optional: the factory passes its emergency pauser (admin multisig) once handover is done.
+        if (pauser != address(0)) _grantRole(PAUSER_ROLE, pauser);
     }
 
     modifier onlyCompliance() {
@@ -149,10 +175,7 @@ contract AssetToken is ERC20, SeparatedAccessControl, Pausable {
     // ---------------------------------------------------------------- rules
 
     /// @notice Compliance sets the per-asset rules. capBps <= 10000, maxHolders 0 = unlimited.
-    function setComplianceRules(uint16 capBps, uint32 maxHolders_, uint64 lockupSeconds)
-        external
-        onlyCompliance
-    {
+    function setComplianceRules(uint16 capBps, uint32 maxHolders_, uint64 lockupSeconds) external onlyCompliance {
         if (capBps > BPS || lockupSeconds > MAX_LOCKUP) revert InvalidRule();
         foreignCapBps = capBps;
         maxHolders = maxHolders_;
@@ -192,7 +215,10 @@ contract AssetToken is ERC20, SeparatedAccessControl, Pausable {
         return balanceOf(account) - lockedBalanceOf(account);
     }
 
-    function pause() external onlyRole(DEFAULT_ADMIN_ROLE) {
+    /// @notice Emergency stop: PAUSER_ROLE (fast path, no timelock) or the admin.
+    /// Reverts like onlyRole(DEFAULT_ADMIN_ROLE) for anyone else.
+    function pause() external {
+        if (!hasRole(PAUSER_ROLE, msg.sender)) _checkRole(DEFAULT_ADMIN_ROLE);
         _pause();
     }
 
@@ -249,6 +275,7 @@ contract AssetToken is ERC20, SeparatedAccessControl, Pausable {
         bool newHolder = moving && to != address(0) && balanceOf(to) == 0;
 
         super._update(from, to, amount);
+        if (moving) _moveVotingPower(from, to, amount);
 
         if (moving && from != address(0) && balanceOf(from) == 0) holderCount -= 1;
         if (newHolder) holderCount += 1;
@@ -274,6 +301,104 @@ contract AssetToken is ERC20, SeparatedAccessControl, Pausable {
                 else _lockedAmount[to] += amount;
                 _lockedUntil[to] = until;
                 emit TokensLockedUntil(to, _lockedAmount[to], until);
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- votes (IERC5805)
+
+    /// @notice Issuer wallets (unsold inventory) do not vote and are not part of the votable supply.
+    function hasVotingRights(address account) public view returns (bool) {
+        return account != address(0) && !hasRole(ISSUER_ROLE, account);
+    }
+
+    function clock() public view returns (uint48) {
+        return SafeCast.toUint48(block.number);
+    }
+
+    // solhint-disable-next-line func-name-mixedcase
+    function CLOCK_MODE() public pure returns (string memory) {
+        return "mode=blocknumber&from=default";
+    }
+
+    function getVotes(address account) external view returns (uint256) {
+        return _voteCheckpoints[account].latest();
+    }
+
+    function getPastVotes(address account, uint256 timepoint) external view returns (uint256) {
+        return _voteCheckpoints[account].upperLookupRecent(_validateTimepoint(timepoint));
+    }
+
+    /// @notice Votable supply (totalSupply minus issuer-held tokens) at a past block; used for quorum.
+    function getPastTotalSupply(uint256 timepoint) external view returns (uint256) {
+        return _votableSupplyCheckpoints.upperLookupRecent(_validateTimepoint(timepoint));
+    }
+
+    function votableSupply() external view returns (uint256) {
+        return _votableSupplyCheckpoints.latest();
+    }
+
+    /// @notice Every holder is its own delegate (identity-bound votes, ERC-3643 style).
+    function delegates(address account) external view returns (address) {
+        return hasVotingRights(account) ? account : address(0);
+    }
+
+    function delegate(address) external pure {
+        revert SelfDelegationOnly();
+    }
+
+    function delegateBySig(address, uint256, uint256, uint8, bytes32, bytes32) external pure {
+        revert SelfDelegationOnly();
+    }
+
+    function _validateTimepoint(uint256 timepoint) internal view returns (uint48) {
+        uint48 current = clock();
+        if (timepoint >= current) revert ERC5805FutureLookup(timepoint, current);
+        return SafeCast.toUint48(timepoint);
+    }
+
+    function _moveVotingPower(address from, address to, uint256 amount) internal {
+        bool fromVotes = hasVotingRights(from);
+        bool toVotes = hasVotingRights(to);
+        if (fromVotes) _writeVotes(from, false, amount);
+        if (toVotes) _writeVotes(to, true, amount);
+        if (toVotes && !fromVotes) _writeSupply(true, amount);
+        else if (fromVotes && !toVotes) _writeSupply(false, amount);
+    }
+
+    function _writeVotes(address account, bool add, uint256 amount) internal {
+        Checkpoints.Trace208 storage ckpt = _voteCheckpoints[account];
+        uint256 oldVotes = ckpt.latest();
+        uint256 newVotes = add ? oldVotes + amount : oldVotes - amount;
+        ckpt.push(clock(), SafeCast.toUint208(newVotes));
+        emit DelegateVotesChanged(account, oldVotes, newVotes);
+    }
+
+    function _writeSupply(bool add, uint256 amount) internal {
+        uint256 old = _votableSupplyCheckpoints.latest();
+        _votableSupplyCheckpoints.push(clock(), SafeCast.toUint208(add ? old + amount : old - amount));
+    }
+
+    /// @dev Granting ISSUER_ROLE removes that wallet's voting power; revoking gives it back.
+    function _grantRole(bytes32 role, address account) internal override returns (bool granted) {
+        bool hadRights = hasVotingRights(account);
+        granted = super._grantRole(role, account);
+        if (granted && role == ISSUER_ROLE && hadRights) {
+            uint256 bal = balanceOf(account);
+            if (bal > 0) {
+                _writeVotes(account, false, bal);
+                _writeSupply(false, bal);
+            }
+        }
+    }
+
+    function _revokeRole(bytes32 role, address account) internal override returns (bool revoked) {
+        revoked = super._revokeRole(role, account);
+        if (revoked && role == ISSUER_ROLE && hasVotingRights(account)) {
+            uint256 bal = balanceOf(account);
+            if (bal > 0) {
+                _writeVotes(account, true, bal);
+                _writeSupply(true, bal);
             }
         }
     }

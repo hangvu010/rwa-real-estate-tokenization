@@ -13,7 +13,7 @@ import {Marketplace} from "../src/Marketplace.sol";
 /// @dev Exposes _burn so the burn path of _update can be tested.
 contract BurnableAssetToken is AssetToken {
     constructor(address admin, address issuer, address registry)
-        AssetToken("Burnable", "BRN", admin, issuer, registry, "ipfs://b", bytes32(0))
+        AssetToken("Burnable", "BRN", admin, issuer, registry, "ipfs://b", bytes32(0), address(0))
     {}
 
     function burn(address from, uint256 amount) external {

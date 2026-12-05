@@ -13,3 +13,8 @@ fs_permissions = [
 
 [rpc_endpoints]
 anvil = "http://127.0.0.1:8545"
+
+[invariant]
+# GovernanceInvariant: 64 runs x 200 calls keeps `forge test` fast; raise for a deeper audit run.
+runs = 64
+depth = 200
