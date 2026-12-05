@@ -15,6 +15,7 @@
 - **DocumentRegistry** (EIP-712): neo chữ ký có cấu trúc trên chuỗi. Issuer ký `DocumentAttestation` (`ISSUER_ATTEST`), Tuân thủ ký `COMPLIANCE_REVIEW`; nhà đầu tư đã KYC ký `PurchaseAck` trước khi mua sơ cấp. Backend mặc định bật cổng `DOC_SIGNING_GATE`: mở bán sơ cấp cần đủ hai chữ ký trên hồ sơ pháp lý mới nhất; mua sơ cấp cần `PurchaseAck` hợp lệ, đúng số lượng / giá / hash hồ sơ, còn hạn và dùng một lần.
 - **RiskAnchor**: Tuân thủ neo hash báo cáo rủi ro AML lên chuỗi cùng quyết định (0 = bỏ qua, 1 = nâng cấp, 2 = đóng băng). Hợp đồng không chạy mô hình và không tự đóng băng ví.
 - **DividendDistributor**: chia cổ tức kiểu *pull* bằng Merkle proof. Issuer nạp đủ mUSDC một lần kèm Merkle root của bảng phân bổ (snapshot số dư tại một khối); mỗi nhà đầu tư tự `claim` với proof, chống nhận hai lần; chỉ ví đã KYC và không bị đóng băng mới nhận được; quá hạn thì issuer thu hồi phần chưa nhận (`reclaim`). Xem [docs/co-tuc-merkle.md](docs/co-tuc-merkle.md).
+- **Quản trị**: người giữ token (đã KYC, không bị đóng băng) đề xuất và bỏ phiếu theo snapshot số dư (AssetGovernor + checkpoint trong AssetToken); đề xuất thông qua chạy qua timelock riêng của tài sản (chi quỹ, đổi trạng thái tài sản). Quyền admin nền tảng chuyển cho multisig 2-of-3 + AdminTimelock: tạm dừng / thu hồi khẩn cấp chạy ngay, cấp quyền phải chờ. Xem [docs/quan-tri-timelock-multisig.md](docs/quan-tri-timelock-multisig.md).
 - **MockUSDC**: token thanh toán lab, 6 số thập phân, có `faucet`.
 
 `forcedTransfer` (agent recovery kiểu ERC-3643) do Tuân thủ gọi, bỏ qua whitelist / đóng băng / tạm dừng / ba luật tuân thủ, nhưng vẫn cập nhật đúng số người nắm giữ và tỷ lệ sở hữu nước ngoài. Backend kiểm tra lý do, số dư và điều kiện ví nhận trước khi gửi giao dịch.
@@ -237,3 +238,4 @@ Test live (EIP-712, chuyển cưỡng chế, luật tuân thủ, tính năng c�
 - [OCR hồ sơ pháp lý và CCCD](docs/ocr-kyc.md)
 - [Phát hiện giao dịch bất thường (AML)](docs/aml-phat-hien-giao-dich-bat-thuong.md)
 - [Chia cổ tức bằng Merkle proof (pull)](docs/co-tuc-merkle.md)
+- [Biểu quyết, timelock và multisig](docs/quan-tri-timelock-multisig.md)
