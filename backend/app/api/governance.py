@@ -288,7 +288,8 @@ def propose(body: ProposeBody, user: User = Depends(require_role("investor", "is
         db.commit()
     asset = db.get(RealEstate, ga.real_estate_id)
     notify_role(db, "investor", "governance", f"Đề xuất mới cho {asset.symbol}", body.title, link="/dashboard/governance")
-    return _proposal_out(db, row, user) if row else {"tx_hash": tx}
+    gas = int(_receipt(tx)["gasUsed"])
+    return {"tx_hash": tx, "gas_used": gas, **_proposal_out(db, row, user)} if row else {"tx_hash": tx, "gas_used": gas}
 
 
 def _proposal_out(db: Session, row: GovernanceProposal, user: User | None, with_votes: bool = False) -> dict:

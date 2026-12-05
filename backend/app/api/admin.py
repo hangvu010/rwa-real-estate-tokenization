@@ -113,7 +113,7 @@ def list_roles(_: User = Depends(require_role("admin")), db: Session = Depends(g
 
 HANDED_OVER = (
     "Quyền admin đã bàn giao cho multisig 2-of-3 + timelock (docs/quan-tri-timelock-multisig.md). "
-    "Vào Quản trị > Multisig để tạo giao dịch: tạm dừng khẩn cấp chạy ngay khi đủ 2 chữ ký, "
+    "Vào trang «Multisig & biểu quyết» để tạo giao dịch: tạm dừng khẩn cấp chạy ngay khi đủ 2 chữ ký, "
     "cấp / thu hồi vai trò và gỡ tạm dừng phải chờ timelock."
 )
 

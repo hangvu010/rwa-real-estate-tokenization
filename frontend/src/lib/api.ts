@@ -1020,3 +1020,218 @@ export type AmlAlert = {
   freeze_tx_hash?: string;
 };
 
+
+// =========================================================================== governance
+// Holder voting (AssetGovernor + per-asset TimelockController) and the admin 2-of-3 multisig.
+
+export type GovConfig = {
+  voting_delay_blocks: number;
+  voting_period_blocks: number;
+  proposal_threshold: string;
+  quorum_percent: number;
+  timelock_delay_seconds: number;
+};
+
+export type HandoverRow = {
+  contract: string;
+  address: string;
+  admin_eoa?: boolean;
+  admin_timelock?: boolean;
+  error?: string;
+};
+
+export type GovOverview =
+  | { available: false; chain: string }
+  | {
+      available: true;
+      chain: string;
+      current_block: number;
+      now: number;
+      config: GovConfig;
+      factory: string;
+      multisig: { address: string; threshold: number; owners: { address: string; label: string }[] };
+      admin_timelock: { address: string; delay_seconds: number };
+      handover: { admin_eoa: string; admin_timelock: string; done: boolean; contracts: HandoverRow[] } | null;
+      lab_time_travel: boolean;
+    };
+
+export type PropertyStatus = "Active" | "ForSale" | "UnderRenovation" | "Sold";
+
+export type GovAsset = {
+  asset_id: number;
+  title: string;
+  symbol: string;
+  token_address: string;
+  enabled: boolean;
+  supports_votes: boolean;
+  governor?: string;
+  timelock?: string;
+  record?: string;
+  treasury_musdc?: string;
+  property_status?: PropertyStatus;
+  property_status_label?: string;
+  manager?: string;
+  manager_name?: string;
+  decision_count?: number;
+  votable_supply?: string;
+  total_supply?: string;
+  timelock_delay_seconds?: number;
+  guardian_can_cancel?: boolean;
+  my_votes?: string;
+};
+
+export type GovActionInput =
+  | { type: "treasury_payout"; recipient?: string; recipient_user_id?: number; amount: string }
+  | { type: "set_status"; status: PropertyStatus; note?: string }
+  | { type: "set_manager"; manager?: string; manager_user_id?: number; name: string; note?: string }
+  | { type: "record_decision"; document_hash: string; note?: string };
+
+export type GovAction = {
+  type: GovActionInput["type"];
+  recipient?: string;
+  recipient_name?: string | null;
+  amount?: string;
+  amount_display?: string;
+  status?: PropertyStatus;
+  status_label?: string;
+  manager?: string;
+  manager_name?: string | null;
+  name?: string;
+  note?: string;
+  document_hash?: string;
+};
+
+export type ProposalState =
+  | "Pending"
+  | "Active"
+  | "Canceled"
+  | "Defeated"
+  | "Succeeded"
+  | "Queued"
+  | "Expired"
+  | "Executed";
+
+export type GovVote = {
+  voter: string;
+  voter_name: string | null;
+  support: number;
+  support_label: string;
+  weight: string;
+  weight_display: string;
+  reason: string | null;
+  tx_hash: string;
+};
+
+export type Proposal = {
+  id: number;
+  asset_id: number;
+  symbol: string;
+  asset_title: string;
+  proposal_id: string;
+  proposer: string;
+  proposer_name: string | null;
+  title: string;
+  body: string;
+  actions: GovAction[];
+  create_tx: string | null;
+  queue_tx: string | null;
+  execute_tx: string | null;
+  cancel_tx: string | null;
+  governor: string;
+  timelock: string;
+  state: ProposalState;
+  for_votes: string;
+  against_votes: string;
+  abstain_votes: string;
+  quorum: string;
+  votable_supply_at_snapshot: string;
+  quorum_reached: boolean;
+  snapshot_block: number;
+  deadline_block: number;
+  current_block: number;
+  blocks_until_start: number;
+  blocks_until_end: number;
+  eta: number | null;
+  now: number;
+  my_has_voted?: boolean;
+  my_votes?: string | null;
+  votes?: GovVote[];
+  tx_hash?: string;
+  gas_used?: number;
+};
+
+export type MultisigAction =
+  | "pause"
+  | "unpause"
+  | "grant_role"
+  | "revoke_role"
+  | "emergency_revoke"
+  | "set_governance_config"
+  | "cancel_proposal";
+
+export type MultisigTx = {
+  id: number;
+  tx_id: number;
+  to: string;
+  description: string;
+  action: MultisigAction | null;
+  action_meta: Record<string, unknown>;
+  proposer: string;
+  submit_tx: string | null;
+  execute_tx: string | null;
+  timelock_execute_tx: string | null;
+  data: string;
+  confirmations: number;
+  threshold: number;
+  executed: boolean;
+  signers: { address: string; label: string; confirmed: boolean }[];
+  timelock: { operation_id: string; state: "Unset" | "Waiting" | "Ready" | "Done"; ready_at: number | null } | null;
+  tx_hash?: string;
+  gas_used?: number;
+  mode?: "on-chain" | "eip712";
+};
+
+export type MultisigActionBody = {
+  action: MultisigAction;
+  asset_id?: number;
+  user_id?: number;
+  role?: "issuer" | "compliance";
+  proposal_row_id?: number;
+  voting_delay_blocks?: number;
+  voting_period_blocks?: number;
+  proposal_threshold?: string;
+  quorum_percent?: number;
+  timelock_delay_seconds?: number;
+  note?: string;
+};
+
+const post = (body: unknown) => ({ method: "POST", body: JSON.stringify(body ?? {}) });
+
+export const governanceApi = {
+  overview: () => request<GovOverview>("/governance/overview"),
+  assets: () => request<GovAsset[]>("/governance/assets"),
+  enable: (assetId: number) => request<GovAsset & { tx_hash?: string; already?: boolean }>(`/governance/assets/${assetId}/enable`, post({})),
+  fundTreasury: (assetId: number, amount: string) =>
+    request<GovAsset & { tx_hash: string }>(`/governance/assets/${assetId}/treasury`, post({ amount })),
+  proposals: (assetId?: number) => request<Proposal[]>(`/governance/proposals${assetId != null ? `?asset_id=${assetId}` : ""}`),
+  proposal: (id: number) => request<Proposal>(`/governance/proposals/${id}`),
+  propose: (body: { asset_id: number; title: string; body?: string; actions: GovActionInput[] }) =>
+    request<Proposal>("/governance/proposals", post(body)),
+  vote: (id: number, support: "for" | "against" | "abstain", reason = "") =>
+    request<Proposal>(`/governance/proposals/${id}/vote`, post({ support, reason })),
+  queue: (id: number) => request<Proposal>(`/governance/proposals/${id}/queue`, post({})),
+  execute: (id: number) => request<Proposal>(`/governance/proposals/${id}/execute`, post({})),
+  advance: (blocks: number, seconds = 0) =>
+    request<{ current_block: number; now: number }>("/governance/lab/advance", post({ blocks, seconds })),
+  multisigTxs: () => request<MultisigTx[]>("/governance/multisig/transactions"),
+  submitMultisig: (body: MultisigActionBody) => request<MultisigTx>("/governance/multisig/transactions", post(body)),
+  confirmMultisig: (id: number, signer: "admin" | "board1" | "board2") =>
+    request<MultisigTx>(`/governance/multisig/transactions/${id}/confirm`, post({ signer })),
+  executeMultisig: (id: number) => request<MultisigTx>(`/governance/multisig/transactions/${id}/execute`, post({})),
+  executeTimelock: (id: number) => request<MultisigTx>(`/governance/multisig/transactions/${id}/timelock-execute`, post({})),
+  handover: () =>
+    request<{ transactions: { contract: string; action: string; tx_hash: string }[]; status: NonNullable<Extract<GovOverview, { available: true }>["handover"]> }>(
+      "/governance/admin/handover",
+      post({})
+    ),
+};
