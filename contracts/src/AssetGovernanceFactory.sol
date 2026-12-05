@@ -18,6 +18,9 @@ import {GovernorDeployer, TimelockDeployer} from "./GovernanceDeployers.sol";
 /// không còn admin nào (factory tự bỏ quyền) nên chỉ chính timelock (qua biểu quyết) đổi được vai trò.
 contract AssetGovernanceFactory is SeparatedAccessControl {
     bytes32 public constant ISSUER_ROLE = keccak256("ISSUER_ROLE");
+    /// @notice A timelock with no delay would let a passed proposal run before holders can react.
+    uint256 public constant MIN_TIMELOCK_DELAY = 60;
+    uint256 public constant MAX_TIMELOCK_DELAY = 30 days;
 
     struct Config {
         uint48 votingDelay; // khối, từ lúc đề xuất tới lúc mở bỏ phiếu (snapshot = khối đề xuất + delay)
@@ -92,7 +95,10 @@ contract AssetGovernanceFactory is SeparatedAccessControl {
     }
 
     function _setConfig(Config memory c) internal {
-        if (c.votingPeriod == 0 || c.quorumPercent == 0 || c.quorumPercent > 100 || c.timelockDelay > 30 days) {
+        if (
+            c.votingPeriod == 0 || c.quorumPercent == 0 || c.quorumPercent > 100 || c.timelockDelay < MIN_TIMELOCK_DELAY
+                || c.timelockDelay > MAX_TIMELOCK_DELAY
+        ) {
             revert InvalidConfig();
         }
         config = c;

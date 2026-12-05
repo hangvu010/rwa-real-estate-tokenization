@@ -387,3 +387,58 @@ contract AdminHandoverTest is GovernanceBase {
         adminTimelock.execute(address(token), 0, data, bytes32(0), bytes32(0));
     }
 }
+
+/// @notice "Revoke fast, grant slow": the multisig (GUARDIAN_ROLE) pulls a leaked operational key at once.
+contract EmergencyRevokeTest is GovernanceBase {
+    function setUp() public override {
+        super.setUp();
+        bytes32 guardian = token.GUARDIAN_ROLE();
+        vm.startPrank(admin);
+        registry.grantRole(guardian, address(multisig));
+        token.grantRole(guardian, address(multisig));
+        vm.stopPrank();
+    }
+
+    function test_leakedComplianceKey_revokedImmediately() public {
+        bytes32 role = registry.COMPLIANCE_ROLE();
+        // Pause stops trading, but compliance could still forcedTransfer: pull the key too.
+        uint256 id =
+            _msSubmitAndApprove(address(registry), abi.encodeCall(registry.emergencyRevoke, (role, compliance)));
+        vm.prank(owner1);
+        multisig.execute(id);
+        assertFalse(registry.hasRole(role, compliance));
+        vm.prank(compliance);
+        vm.expectRevert(abi.encodeWithSelector(AssetToken.NotCompliance.selector, compliance));
+        token.forcedTransfer(A, compliance, 1e18);
+    }
+
+    function test_emergencyRevokeIssuerRestoresItsVotes() public {
+        bytes32 role = token.ISSUER_ROLE();
+        uint256 id = _msSubmitAndApprove(address(token), abi.encodeCall(token.emergencyRevoke, (role, issuer)));
+        vm.prank(owner1);
+        multisig.execute(id);
+        assertEq(token.getVotes(issuer), 1000e18);
+        assertEq(token.votableSupply(), 1900e18);
+    }
+
+    function test_attack_guardianCannotRevokeAdminOrGuardian() public {
+        bytes32 adminRole = token.DEFAULT_ADMIN_ROLE();
+        bytes32 guardian = token.GUARDIAN_ROLE();
+        vm.startPrank(address(multisig));
+        vm.expectRevert(abi.encodeWithSignature("NotRevocableByGuardian(bytes32)", adminRole));
+        token.emergencyRevoke(adminRole, admin);
+        vm.expectRevert(abi.encodeWithSignature("NotRevocableByGuardian(bytes32)", guardian));
+        token.emergencyRevoke(guardian, address(multisig));
+        vm.stopPrank();
+    }
+
+    function test_attack_nonGuardianCannotEmergencyRevoke() public {
+        bytes32 role = token.ISSUER_ROLE();
+        vm.prank(owner1); // one owner alone is not the multisig
+        vm.expectRevert();
+        token.emergencyRevoke(role, issuer);
+        vm.prank(admin); // the admin itself must use the normal (timelocked) revokeRole
+        vm.expectRevert();
+        token.emergencyRevoke(role, issuer);
+    }
+}

@@ -294,7 +294,7 @@ contract AssetGovernorTest is GovernanceBase {
     }
 
     function test_factory_configOnlyAdmin_andBounded() public {
-        AssetGovernanceFactory.Config memory c = AssetGovernanceFactory.Config(1, 10, 0, 101, 0);
+        AssetGovernanceFactory.Config memory c = AssetGovernanceFactory.Config(1, 10, 0, 101, 60);
         vm.prank(admin);
         vm.expectRevert(AssetGovernanceFactory.InvalidConfig.selector);
         govFactory.setConfig(c);
