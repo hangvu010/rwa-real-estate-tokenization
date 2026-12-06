@@ -117,7 +117,10 @@ function NetworkPage() {
             <Card className="mb-5">
               <p className="text-[13px] text-[#141413]/70">
                 Lab đang chạy trên Anvil (một node, khối chỉ sinh khi có giao dịch). Để xem mạng 4 validator, chạy{" "}
-                <span className="mono" data-no-i18n="true">make demo-up CHAIN=besu</span>.
+                <span className="mono" data-no-i18n="true">
+                  make demo-up CHAIN=besu
+                </span>
+                .
               </p>
             </Card>
           )}
@@ -187,7 +190,9 @@ function NetworkPage() {
                           </div>
                         </td>
                         <td className="text-right tabular-nums">{v.proposed}</td>
-                        <td className="text-right tabular-nums">{v.last_proposed_block != null ? `#${v.last_proposed_block}` : "—"}</td>
+                        <td className="text-right tabular-nums">
+                          {v.last_proposed_block != null ? `#${v.last_proposed_block}` : "—"}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -204,21 +209,33 @@ function NetworkPage() {
                     <tr>
                       <th>Khối</th>
                       <th>Thời điểm</th>
+                      <th
+                        className="text-right"
+                        title="Thời gian từ khối trước. Lâu hơn chu kỳ khối nghĩa là có đổi round (proposer vắng mặt)."
+                      >
+                        Cách khối trước
+                      </th>
                       {qbft && <th>Người đề xuất</th>}
                       <th className="text-right">Giao dịch</th>
-                      <th className="text-right">Gas</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {r.recent_blocks.map((b) => (
-                      <tr key={b.number}>
-                        <td className="tabular-nums font-medium">#{b.number}</td>
-                        <td className="tabular-nums">{clock(b.timestamp)}</td>
-                        {qbft && <td>{b.proposer_name ?? shortAddr(b.proposer)}</td>}
-                        <td className="text-right tabular-nums">{b.tx_count}</td>
-                        <td className="text-right tabular-nums">{b.gas_used.toLocaleString("vi-VN")}</td>
-                      </tr>
-                    ))}
+                    {r.recent_blocks.map((b, i) => {
+                      const prev = r.recent_blocks[i + 1];
+                      const gap = prev && prev.number === b.number - 1 ? b.timestamp - prev.timestamp : null;
+                      const slow = gap != null && r.block_period_s != null && gap > r.block_period_s + 1;
+                      return (
+                        <tr key={b.number}>
+                          <td className="tabular-nums font-medium">#{b.number}</td>
+                          <td className="whitespace-nowrap tabular-nums">{clock(b.timestamp)}</td>
+                          <td className={`text-right whitespace-nowrap tabular-nums ${slow ? "font-semibold text-[#B7791F]" : ""}`}>
+                            {gap != null ? `${gap} giây` : "—"}
+                          </td>
+                          {qbft && <td className="whitespace-nowrap">{b.proposer_name ?? shortAddr(b.proposer)}</td>}
+                          <td className="text-right tabular-nums">{b.tx_count}</td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               )}

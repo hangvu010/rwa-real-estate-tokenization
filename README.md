@@ -88,10 +88,10 @@ Trên Besu, bốn validator minh họa mô hình liên minh (permissioned, QBFT,
 contracts/    Hợp đồng Foundry và ABI
 backend/      FastAPI, Alembic, dịch vụ chain / OCR / AML / EIP-712
 frontend/     Next.js — giao diện theo vai trò
-besu/         Mạng Besu QBFT: docker-compose.yml, genesis.json, khóa node lab
+besu/         Mạng Besu QBFT: docker-compose.yml, genesis.json, khóa node lab, blockscout/
 scripts/      demo-up/down/reset, besu-*, install-kubo.sh, smoke và các script minh họa
 deployments/  local.json (Anvil), besu.json (Besu)
-docs/         Tài liệu OCR, AML, EIP-712, cổ tức Merkle
+docs/         Tài liệu OCR, AML, EIP-712, cổ tức Merkle, quản trị, định giá, mạng Besu
 ```
 
 ## Hướng dẫn cài đặt và chạy
@@ -134,6 +134,8 @@ make demo-up CHAIN=besu
 `demo-up` khởi động chuỗi, biên dịch và deploy hợp đồng (bỏ qua nếu đã có code và gọi được), chạy Alembic, seed tài khoản lab, bật Kubo, API và frontend. Lần sau nạp lại state; `demo-down` gửi SIGTERM (không SIGKILL) để Anvil / Kubo ghi state. Mỗi mạng có file deploy và SQLite riêng (`deployments/local.json` + `backend/data/lab.db` hoặc `deployments/besu.json` + `backend/data/lab-besu.db`) nên đổi mạng không lẫn địa chỉ hợp đồng.
 
 Không có Docker nhưng có binary Besu (Java 25+): `BESU_MODE=native BESU_BIN=/đường/dẫn/besu make demo-up CHAIN=besu`.
+
+Demo tính chất mạng cho buổi bảo vệ (mạng phải đang chạy): `make besu-status`, `make besu-fault-demo` (tắt 1 rồi 2 validator, giao dịch AssetToken vẫn qua khi thiếu 1 node), `make besu-validator-vote` (bỏ phiếu thêm/bớt node thứ 5), `make blockscout-up` + `make blockscout-verify` (trình duyệt khối http://localhost:4000, cần Docker) và trang **Mạng** `/dashboard/network`. Xem [docs/mang-besu-qbft-demo.md](docs/mang-besu-qbft-demo.md).
 
 | Thành phần | URL |
 |---|---|
@@ -195,7 +197,7 @@ Luật trần 30% là mô hình giản lược theo hướng Luật Nhà ở 202
 
 ### Biến môi trường chính
 
-Sao chép từ `.env.example`. Khi chạy `make demo-up`, script tự export `LAB_CHAIN`, `CHAIN_RPC_URL`, `CHAIN_ID`, `DEPLOYMENTS_PATH`, `DATABASE_URL` theo mạng (ghi đè giá trị trong file). Backend từ chối ký nếu `CHAIN_ID` khác chainId của RPC. Một số biến hay dùng: `JWT_SECRET`, `PII_ENC_KEY`, `IPFS_API_URL`, `PAYMENT_OTP`, `OTP_TTL_SECONDS`, `SMTP_*`, `LAB_SHOW_OTP`, `NEXT_PUBLIC_API_URL`, `BESU_RPC_PORT`, `BESU_VERSION`. Không điền `PINATA_JWT` — lab không dùng Pinata.
+Sao chép từ `.env.example`. Khi chạy `make demo-up`, script tự export `LAB_CHAIN`, `CHAIN_RPC_URL`, `CHAIN_ID`, `DEPLOYMENTS_PATH`, `DATABASE_URL` theo mạng (ghi đè giá trị trong file). Backend từ chối ký nếu `CHAIN_ID` khác chainId của RPC. Một số biến hay dùng: `JWT_SECRET`, `PII_ENC_KEY`, `IPFS_API_URL`, `PAYMENT_OTP`, `OTP_TTL_SECONDS`, `SMTP_*`, `LAB_SHOW_OTP`, `NEXT_PUBLIC_API_URL`, `BESU_RPC_PORT`, `BESU_RPC_PORT_2..5`, `BESU_NODE_RPC_URLS`, `BESU_VERSION`, `BLOCKSCOUT_PORT`. Không điền `PINATA_JWT` — lab không dùng Pinata.
 
 ## Script minh họa
 
@@ -239,3 +241,4 @@ Test live (EIP-712, chuyển cưỡng chế, luật tuân thủ, tính năng c�
 - [Phát hiện giao dịch bất thường (AML)](docs/aml-phat-hien-giao-dich-bat-thuong.md)
 - [Chia cổ tức bằng Merkle proof (pull)](docs/co-tuc-merkle.md)
 - [Biểu quyết, timelock và multisig](docs/quan-tri-timelock-multisig.md)
+- [Demo mạng Besu QBFT: chịu lỗi, bỏ phiếu validator, Blockscout](docs/mang-besu-qbft-demo.md)
