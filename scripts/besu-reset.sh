@@ -7,7 +7,7 @@ source "$(dirname "$0")/besu-lib.sh"
 CHAIN=besu bash "$ROOT/scripts/demo-down.sh" || true
 bash "$ROOT/scripts/besu-down.sh"
 if [[ "$(besu_mode)" == docker ]]; then
-  compose down -v
+  COMPOSE_PROFILES=validator5 compose down -v
 fi
 rm -rf "$NATIVE_DATA"
 rm -f "$ROOT/backend/data/lab-besu.db" "$ROOT/backend/data/lab-besu.db-journal" \

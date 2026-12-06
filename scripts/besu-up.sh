@@ -14,33 +14,14 @@ case "$MODE" in
     BESU_RPC_PORT="$BESU_RPC_PORT" compose up -d
     ;;
   native)
-    BIN="${BESU_BIN:-$(command -v besu)}"
-    echo "==> Besu QBFT (native, $BIN)"
+    echo "==> Besu QBFT (native, $(native_bin))"
     if [[ -n "$(native_pids)" ]]; then
       echo "Besu nodes already running"
     else
-      enode1="enode://$(cut -c3- "$BESU_DIR/nodes/validator1/key.pub")@127.0.0.1:30303"
-      for i in 1 2 3 4; do
-        mkdir -p "$NATIVE_DATA/validator$i"
-        args=(
-          --genesis-file="$BESU_DIR/genesis.json"
-          --data-path="$NATIVE_DATA/validator$i"
-          --node-private-key-file="$BESU_DIR/nodes/validator$i/key"
-          --min-gas-price=0
-          --revert-reason-enabled=true
-          --p2p-host=127.0.0.1
-          --p2p-port=$((30302 + i))
-          --metrics-enabled=false
-        )
-        if [[ "$i" == 1 ]]; then
-          args+=(--rpc-http-enabled --rpc-http-host=127.0.0.1 --rpc-http-port="$BESU_RPC_PORT"
-            --rpc-http-api=ETH,NET,WEB3,QBFT,TXPOOL --rpc-http-cors-origins='*' --rpc-http-max-active-connections=500 --host-allowlist='*')
-        else
-          args+=(--bootnodes="$enode1" --rpc-http-enabled=false)
-        fi
-        BESU_OPTS="${BESU_OPTS:--Xmx384m}" nohup "$BIN" "${args[@]}" >"$NATIVE_DATA/validator$i.log" 2>&1 &
-        echo $! >"$NATIVE_DATA/validator$i.pid"
-      done
+      # Each node gets its own RPC (validator1 on $BESU_RPC_PORT, validatorN on 8545+N) so the
+      # network demos can ask every node for its view. validator5 is only started by
+      # scripts/besu-validator-vote.sh.
+      for i in 1 2 3 4; do native_start_node "$i"; done
     fi
     ;;
   *)

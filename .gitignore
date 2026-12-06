@@ -22,3 +22,5 @@ scripts/.run/anvil-state.json
 .DS_Store
 frontend/.env.local
 deployments/besu.json
+# Blockscout verify output (scripts/blockscout-verify.sh)
+deployments/verify/

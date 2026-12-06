@@ -5,7 +5,8 @@ set -euo pipefail
 source "$(dirname "$0")/besu-lib.sh"
 MODE="$(besu_mode)"
 if [[ "$MODE" == docker ]]; then
-  compose down
+  # validator5 lives in an optional profile; name it so `down` removes it as well.
+  COMPOSE_PROFILES=validator5 compose down
 fi
 mapfile -t pids < <(native_pids)
 if [[ ${#pids[@]} -gt 0 ]]; then

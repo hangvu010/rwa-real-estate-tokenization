@@ -17,7 +17,8 @@ x-besu: &besu
     - --rpc-http-enabled
     - --rpc-http-host=0.0.0.0
     - --rpc-http-port=8545
-    - --rpc-http-api=ETH,NET,WEB3,QBFT,TXPOOL
+    # TRACE/DEBUG: Blockscout (besu/blockscout/) reads internal transactions with trace_*.
+    - --rpc-http-api=ETH,NET,WEB3,QBFT,TXPOOL,TRACE,DEBUG
     - --rpc-http-cors-origins=*
     - --rpc-http-max-active-connections=500
     - --host-allowlist=*
@@ -55,6 +56,9 @@ services:
       - ./nodes/validator2/key:/config/key:ro
       - validator2-data:/opt/besu/data
     depends_on: [validator1]
+    ports:
+      # RPC riêng của từng node (chỉ localhost) để script demo hỏi từng node.
+      - "127.0.0.1:${BESU_RPC_PORT_2:-8547}:8545"
     networks:
       besu:
         ipv4_address: 172.28.0.12
@@ -67,6 +71,9 @@ services:
       - ./nodes/validator3/key:/config/key:ro
       - validator3-data:/opt/besu/data
     depends_on: [validator1]
+    ports:
+      # RPC riêng của từng node (chỉ localhost) để script demo hỏi từng node.
+      - "127.0.0.1:${BESU_RPC_PORT_3:-8548}:8545"
     networks:
       besu:
         ipv4_address: 172.28.0.13
@@ -79,9 +86,29 @@ services:
       - ./nodes/validator4/key:/config/key:ro
       - validator4-data:/opt/besu/data
     depends_on: [validator1]
+    ports:
+      # RPC riêng của từng node (chỉ localhost) để script demo hỏi từng node.
+      - "127.0.0.1:${BESU_RPC_PORT_4:-8549}:8545"
     networks:
       besu:
         ipv4_address: 172.28.0.14
+
+  # Node thứ 5: KHÔNG chạy mặc định (profile validator5). scripts/besu-validator-vote.sh bật nó
+  # lên như một full node rồi cho các validator bỏ phiếu thêm/bớt nó (qbft_proposeValidatorVote).
+  validator5:
+    <<: *besu
+    container_name: ttcs-besu-validator5
+    profiles: [validator5]
+    volumes:
+      - ./genesis.json:/config/genesis.json:ro
+      - ./nodes/validator5/key:/config/key:ro
+      - validator5-data:/opt/besu/data
+    depends_on: [validator1]
+    ports:
+      - "127.0.0.1:${BESU_RPC_PORT_5:-8550}:8545"
+    networks:
+      besu:
+        ipv4_address: 172.28.0.15
 
 networks:
   besu:
@@ -94,3 +121,4 @@ volumes:
   validator2-data:
   validator3-data:
   validator4-data:
+  validator5-data:

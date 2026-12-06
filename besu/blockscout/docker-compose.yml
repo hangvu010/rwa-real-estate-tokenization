@@ -1,0 +1,134 @@
+# Blockscout (trình duyệt khối) cho mạng Besu QBFT của lab — CHỈ DÙNG CHO LAB.
+# Cần mạng Besu đang chạy bằng Docker (make besu-up): Blockscout gắn vào mạng docker
+# "ttcs-besu_besu" và đọc RPC của validator1 (http://172.28.0.11:8545, dùng trace_* của Besu).
+# Chạy:  make blockscout-up      → mở http://localhost:4000   (lần đầu kéo image ~2–3 GB)
+#        make blockscout-verify  → xác minh mã nguồn các hợp đồng trong deployments/besu.json
+#        make blockscout-down    (thêm BLOCKSCOUT_WIPE=1 để xóa cả DB index)
+# Mật khẩu/secret dưới đây là giá trị lab công khai, Postgres không mở cổng ra ngoài.
+name: ttcs-blockscout
+
+services:
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    shm_size: 256m
+    command: postgres -c max_connections=200
+    environment:
+      POSTGRES_DB: blockscout
+      POSTGRES_USER: blockscout
+      POSTGRES_PASSWORD: blockscout-lab
+    volumes:
+      - blockscout-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U blockscout -d blockscout"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks: [explorer]
+
+  backend:
+    # Đổi phiên bản: BLOCKSCOUT_TAG=<tag> make blockscout-up (mặc định latest).
+    image: ghcr.io/blockscout/blockscout:${BLOCKSCOUT_TAG:-latest}
+    restart: unless-stopped
+    stop_grace_period: 1m
+    depends_on:
+      db:
+        condition: service_healthy
+    command: sh -c 'bin/blockscout eval "Elixir.Explorer.ReleaseTasks.create_and_migrate()" && bin/blockscout start'
+    environment:
+      ETHEREUM_JSONRPC_VARIANT: besu
+      ETHEREUM_JSONRPC_TRANSPORT: http
+      ETHEREUM_JSONRPC_HTTP_URL: http://172.28.0.11:8545/
+      ETHEREUM_JSONRPC_TRACE_URL: http://172.28.0.11:8545/
+      # Besu lưu state dạng Bonsai (không phải archive): không hỏi số dư ở khối cũ.
+      ETHEREUM_JSONRPC_DISABLE_ARCHIVE_BALANCES: "true"
+      INDEXER_DISABLE_PENDING_TRANSACTIONS_FETCHER: "true"
+      # Nếu log báo lỗi trace_* ở khối cũ (Bonsai chỉ giữ ~512 khối state), đặt "true".
+      INDEXER_DISABLE_INTERNAL_TRANSACTIONS_FETCHER: ${BLOCKSCOUT_NO_INTERNAL_TX:-false}
+      CHAIN_ID: "2026"
+      COIN: ETH
+      COIN_NAME: ETH
+      DISABLE_MARKET: "true"
+      DATABASE_URL: postgresql://blockscout:blockscout-lab@db:5432/blockscout
+      ECTO_SSL_MODE: disable
+      POOL_SIZE: "30"
+      POOL_SIZE_API: "10"
+      SECRET_KEY_BASE: 56NtB48ear7+wMSf0IQuWDAAazhpb31qyc7GiyspBP2vh7t5zlCsF5QDv76chXeN
+      PORT: "4000"
+      ACCOUNT_ENABLED: "false"
+      ADMIN_PANEL_ENABLED: "false"
+      RE_CAPTCHA_DISABLED: "true"
+      DISABLE_FILE_LOGGING: "true"
+      API_V1_READ_METHODS_DISABLED: "false"
+      API_V1_WRITE_METHODS_DISABLED: "false"
+      NFT_MEDIA_HANDLER_ENABLED: "false"
+      MICROSERVICE_VISUALIZE_SOL2UML_ENABLED: "false"
+      MICROSERVICE_SIG_PROVIDER_ENABLED: "false"
+      # Xác minh mã nguồn bằng smart-contract-verifier chạy cục bộ (tự tải solc từ binaries.soliditylang.org).
+      MICROSERVICE_SC_VERIFIER_ENABLED: "true"
+      MICROSERVICE_SC_VERIFIER_TYPE: sc_verifier
+      MICROSERVICE_SC_VERIFIER_URL: http://sc-verifier:8050/
+    networks: [explorer, besu]
+
+  sc-verifier:
+    image: ghcr.io/blockscout/smart-contract-verifier:${SC_VERIFIER_TAG:-v1.11.2}
+    restart: unless-stopped
+    environment:
+      SMART_CONTRACT_VERIFIER__SERVER__HTTP__ENABLED: "true"
+      SMART_CONTRACT_VERIFIER__SERVER__HTTP__ADDR: 0.0.0.0:8050
+      SMART_CONTRACT_VERIFIER__SERVER__GRPC__ENABLED: "false"
+      SMART_CONTRACT_VERIFIER__SOLIDITY__ENABLED: "true"
+      SMART_CONTRACT_VERIFIER__SOLIDITY__COMPILERS_DIR: /tmp/solidity-compilers
+      SMART_CONTRACT_VERIFIER__SOLIDITY__FETCHER__LIST__LIST_URL: https://binaries.soliditylang.org/linux-amd64/list.json
+      SMART_CONTRACT_VERIFIER__VYPER__ENABLED: "false"
+      SMART_CONTRACT_VERIFIER__SOURCIFY__ENABLED: "false"
+    networks: [explorer]
+
+  frontend:
+    image: ghcr.io/blockscout/frontend:${BLOCKSCOUT_FRONTEND_TAG:-latest}
+    restart: unless-stopped
+    depends_on: [backend]
+    environment:
+      NEXT_PUBLIC_API_HOST: localhost
+      NEXT_PUBLIC_API_PORT: ${BLOCKSCOUT_PORT:-4000}
+      NEXT_PUBLIC_API_PROTOCOL: http
+      NEXT_PUBLIC_API_WEBSOCKET_PROTOCOL: ws
+      NEXT_PUBLIC_API_BASE_PATH: /
+      NEXT_PUBLIC_APP_HOST: localhost
+      NEXT_PUBLIC_APP_PORT: ${BLOCKSCOUT_PORT:-4000}
+      NEXT_PUBLIC_APP_PROTOCOL: http
+      NEXT_PUBLIC_NETWORK_NAME: TTCS RWA Besu QBFT
+      NEXT_PUBLIC_NETWORK_SHORT_NAME: TTCS Besu
+      NEXT_PUBLIC_NETWORK_ID: "2026"
+      NEXT_PUBLIC_NETWORK_RPC_URL: http://localhost:${BESU_RPC_PORT:-8546}
+      NEXT_PUBLIC_NETWORK_CURRENCY_NAME: Ether
+      NEXT_PUBLIC_NETWORK_CURRENCY_SYMBOL: ETH
+      NEXT_PUBLIC_NETWORK_CURRENCY_DECIMALS: "18"
+      NEXT_PUBLIC_IS_TESTNET: "true"
+      NEXT_PUBLIC_HOMEPAGE_CHARTS: "[]"
+      NEXT_PUBLIC_AD_BANNER_PROVIDER: none
+      NEXT_PUBLIC_AD_TEXT_PROVIDER: none
+    networks: [explorer]
+
+  proxy:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    depends_on: [backend, frontend]
+    volumes:
+      - ./proxy:/etc/nginx/templates:ro
+    environment:
+      BACK_PROXY_PASS: http://backend:4000
+      FRONT_PROXY_PASS: http://frontend:3000
+    ports:
+      - "127.0.0.1:${BLOCKSCOUT_PORT:-4000}:80"
+    networks: [explorer]
+
+networks:
+  explorer: {}
+  besu:
+    # Mạng do besu/docker-compose.yml tạo (project "ttcs-besu", network "besu").
+    external: true
+    name: ttcs-besu_besu
+
+volumes:
+  blockscout-db:
