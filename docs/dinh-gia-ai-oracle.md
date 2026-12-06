@@ -225,7 +225,17 @@ Ngoài hợp đồng, backend còn bảo vệ thêm:
 
 ## 8. Gas đo thật (`scripts/valuation-demo.sh`, ngày 06/12/2026)
 
-{{GAS_TABLE}}
+| Thao tác | Anvil | Besu QBFT |
+|---|---:|---:|
+| AI estimate (off-chain) | 0 | 0 |
+| relay submitAppraisals (1 thẩm định viên) | 218.221 | 218.233 |
+| submitAppraisals bằng cast (ví ngoài, 1 thẩm định viên) | 129.919 | 129.919 |
+| relay submitAppraisals (lô 2 thẩm định viên, trung vị) | 169.237 | 169.237 |
+| governance execute (guard requireFreshAppraisal + setStatus) | 130.418 | 130.418 |
+| multisig execute (đình chỉ thẩm định viên) | 77.398 | 77.398 |
+| addAppraiser | 62.794 | 62.794 |
+
+Số liệu lấy từ hai lần chạy lại ngày 06/12/2026 (`GAS_OUT=...`). Chênh 12 gas ở lần relay đầu giữa hai mạng là do calldata khác nhau: chữ ký khác nên đúng một byte 0 thành khác 0 (16 − 4 = 12 gas).
 
 Ghi chú: `forge test --gas-report` cho triển khai ValuationOracle hết 2.808.654 gas (13.898 byte). Một lần relay gồm ecrecover khoảng 3k và 2 slot mới (nonce, `lastSignedIndex`) mỗi chữ ký. Lần ghi đầu cho một tài sản còn khởi tạo slot `Valuation`, nên lần đầu đắt hơn các lần sau. Trên Besu lab (`zeroBaseFee`) phí bằng 0. Ước tính AI chạy offline, 0 gas.
 
@@ -233,8 +243,8 @@ Ghi chú: `forge test --gas-report` cho triển khai ValuationOracle hết 2.808
 
 | Bộ test | Kết quả |
 |---|---|
-| `forge test` | {{FORGE}} |
-| `pytest` trên lab Anvil | {{PYTEST}} |
+| `forge test` | 239 passed (trước PR: 196; thêm 43 test ValuationOracle, gồm tấn công và fuzz) |
+| `pytest` trên lab Anvil | 177 passed, 3 skipped (trước PR: 153 passed, 3 skipped; thêm 17 unit + 7 live) |
 | `tests/test_valuation_unit.py` (17) | Mã băm artifact khớp file. Nguồn gốc dữ liệu (`synthetic: false`, revision cố định). Số đo và độ phủ khoảng 80/90%. Ridge tốt hơn mốc. Tính chất dự đoán (diện tích tăng thì giá tăng, đóng góp cộng đúng). Kiểm tra đầu vào, luật đọc chữ. Digest EIP-712 tính tay khớp từng byte. Ký / khôi phục, domain. JSON cho ví. Quy đổi VND. |
 | `tests/test_valuation_live.py` (7, cần lab) | Ước tính được lưu. Ký bằng khóa lab, nhà đầu tư nộp, phát lại bị chặn (eth_call). Luồng ví ngoài: chữ ký sai người bị 400. Đề xuất rao bán: bị chặn khi gắn cờ, thực thi được sau khi 2 người ký. Chặn giá bán sơ cấp. Multisig đình chỉ: bản ký trước đó không nộp được. Bản hết hạn không được nộp. |
 | `scripts/valuation-demo.sh` | Chạy hết trên Anvil và Besu QBFT (log ở mục 8). |

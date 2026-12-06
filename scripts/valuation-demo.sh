@@ -211,4 +211,7 @@ else
 fi
 
 step "Bảng gas ($GAS_OUT)"
-awk -F'\t' '{ printf "%-62s %10s\n", $1, $2 }' "$GAS_OUT"
+python3 -c 'import sys
+for l in open(sys.argv[1], encoding="utf-8"):
+    k, v = l.rstrip("\n").split("\t")
+    print(f"{k:<62} {v:>10}")' "$GAS_OUT"
