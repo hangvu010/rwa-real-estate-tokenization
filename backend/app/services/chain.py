@@ -83,6 +83,25 @@ REVERT_MESSAGES: dict[str, str] = {
     "GovernanceExists(address)": "Tài sản này đã bật biểu quyết",
     "NotRevocableByGuardian(bytes32)": "Guardian không được thu hồi vai trò admin / guardian",
     "NotGovernance(address)": "Chỉ timelock của tài sản (qua biểu quyết) được ghi sổ vận hành",
+    # ValuationOracle (thẩm định viên ký EIP-712)
+    "BadBatch(uint256,uint256,uint256)": "Số bản thẩm định không đủ (cần ít nhất số thẩm định viên tối thiểu) hoặc thiếu chữ ký",
+    "AssetMismatch(uint256)": "Các bản thẩm định trong lô phải cùng một tài sản",
+    "InvalidAppraisal(uint256)": "Bản thẩm định có số liệu không hợp lệ (giá, khoảng AI hoặc thời hạn)",
+    "Expired(uint256,uint64)": "Bản thẩm định đã hết hạn hiệu lực, thẩm định viên cần ký lại",
+    "NotYetIssued(uint256,uint64)": "Bản thẩm định ghi thời điểm ký ở tương lai",
+    "ValidityTooLong(uint256)": "Thời hạn hiệu lực dài hơn mức tối đa của oracle",
+    "NotAppraiser(address)": "Người ký không phải thẩm định viên đang có quyền (chưa đăng ký, bị đình chỉ, hoặc chữ ký sai tài sản / mạng / số liệu)",
+    "LicenseExpired(address,uint64)": "Giấy phép của thẩm định viên đã hết hạn",
+    "SignersNotSorted(uint256)": "Một thẩm định viên chỉ được tính một lần trong mỗi lô",
+    "NonceAlreadyUsed(address,uint256)": "Bản thẩm định này đã được ghi hoặc đã bị hủy (nonce đã dùng)",
+    "StaleAppraisal(uint256,uint64,uint64)": "Bản thẩm định cũ hơn bản đang ghi trên chain, không dùng để quay lui giá được",
+    "AppraisalsDisagree(uint256,uint256,uint256)": "Các thẩm định viên lệch nhau quá ngưỡng cho phép",
+    "ModelMismatch(uint256)": "Các bản thẩm định trong một lô phải tham chiếu cùng một mô hình AI (model hash)",
+    "InvalidParams()": "Thông số oracle hoặc giấy phép không hợp lệ",
+    "NoFreshAppraisal(address)": "Tài sản chưa có bản thẩm định còn hạn",
+    "AppraisalFlagged(address)": "Bản thẩm định đang bị gắn cờ (lệch khỏi khoảng AI), cần thêm một thẩm định viên độc lập",
+    "PriceOutsideBand(address,uint256,uint256,uint256)": "Giá lệch quá xa giá thẩm định",
+    "RoleConflict(address,bytes32)": "Một ví không được vừa là admin vừa giữ vai trò nghiệp vụ",
 }
 REVERT_SELECTORS: dict[str, str] = {
     "0x" + Web3.keccak(text=sig)[:4].hex().removeprefix("0x"): text for sig, text in REVERT_MESSAGES.items()

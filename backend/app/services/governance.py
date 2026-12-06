@@ -139,6 +139,8 @@ def handover_targets(db: Session) -> list[tuple[str, object]]:
         ("PrimarySale", contract("PrimarySale")),
         ("AssetGovernanceFactory", gov_factory()),
     ]
+    if deps.get("ValuationOracle"):
+        out.append(("ValuationOracle", contract("ValuationOracle")))
     if deps.get("AssetFactoryLegacy"):
         out.append(("AssetFactoryLegacy", contract("AssetFactory", deps["AssetFactoryLegacy"])))
     for row in db.query(RealEstate).filter(RealEstate.token_address.isnot(None)).order_by(RealEstate.id).all():
@@ -185,6 +187,8 @@ def build_actions(ga: GovernanceAsset, actions: list[dict]) -> tuple[list[str], 
         raise GovernanceError("Đề xuất cần ít nhất một hành động")
     if len(actions) > 5:
         raise GovernanceError("Tối đa 5 hành động mỗi đề xuất")
+    if sum(1 for a in actions if a.get("type") == "set_status" and a.get("status") == "ForSale") > 1:
+        raise GovernanceError("Mỗi đề xuất chỉ rao bán một lần")
     record = at("PropertyRecord", ga.record_address)
     usdc = _usdc()
     targets, values, calldatas, summary = [], [], [], []
@@ -202,6 +206,15 @@ def build_actions(ga: GovernanceAsset, actions: list[dict]) -> tuple[list[str], 
             status = a["status"]
             if status not in PROPERTY_STATUS:
                 raise GovernanceError("Trạng thái tài sản không hợp lệ")
+            if status == "ForSale" and deployed().get("ValuationOracle"):
+                # Sale guard (docs/dinh-gia-ai-oracle.md): the timelock calls the oracle first at
+                # execution time, so the sale only goes through with a fresh, unflagged appraisal.
+                oracle = contract("ValuationOracle")
+                guard = oracle.functions.requireFreshAppraisal(cs(ga.token_address))
+                targets.append(oracle.address)
+                values.append(0)
+                calldatas.append(bytes.fromhex(guard._encode_transaction_data().removeprefix("0x")))
+                summary.append({"type": "require_fresh_appraisal", "oracle": oracle.address})
             fn = record.functions.setStatus(PROPERTY_STATUS.index(status), a.get("note", ""))
             targets.append(record.address)
             summary.append({"type": kind, "status": status, "note": a.get("note", "")})
@@ -231,6 +244,8 @@ def decode_actions(ga: GovernanceAsset, targets: list[str], calldatas: list[str]
         ga.record_address.lower(): at("PropertyRecord", ga.record_address),
         ga.governor_address.lower(): governor_of(ga),
     }
+    if deployed().get("ValuationOracle"):
+        known[deployed()["ValuationOracle"].lower()] = contract("ValuationOracle")
     out = []
     for t, data in zip(targets, calldatas):
         c = known.get(t.lower())
@@ -245,6 +260,8 @@ def decode_actions(ga: GovernanceAsset, targets: list[str], calldatas: list[str]
                     item = {"type": "set_status", "status": PROPERTY_STATUS[int(args["newStatus"])], "note": args["note"]}
                 elif fn.fn_name == "setManager":
                     item = {"type": "set_manager", "manager": cs(args["newManager"]), "name": args["name"], "note": args["note"]}
+                elif fn.fn_name == "requireFreshAppraisal":
+                    item = {"type": "require_fresh_appraisal", "oracle": cs(t)}
                 elif fn.fn_name == "recordDecision":
                     item = {"type": "record_decision", "document_hash": "0x" + bytes(args["documentHash"]).hex(), "note": args["note"]}
             except Exception:  # noqa: BLE001

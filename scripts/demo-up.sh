@@ -53,7 +53,7 @@ set +a
 CHAIN="${CHAIN:-anvil}"
 case "$CHAIN" in
   anvil)
-    export ANVIL_RPC_URL="${ANVIL_RPC_URL:-http://127.0.0.1:8545}"
+    export ANVIL_RPC_URL="${ANVIL_RPC_URL:-http://127.0.0.1:${ANVIL_PORT:-8545}}"
     CHAIN_RPC="$ANVIL_RPC_URL"
     CHAIN_ID=31337
     DEPLOY_JSON="$ROOT/deployments/local.json"
@@ -111,7 +111,7 @@ anvil_state_pids() {
 if [[ "$CHAIN" == besu ]]; then
   bash "$ROOT/scripts/besu-up.sh"
 else
-echo "==> Starting Anvil on 127.0.0.1:8545"
+echo "==> Starting Anvil on 127.0.0.1:${ANVIL_PORT:-8545}"
 echo "    state file: $ANVIL_STATE (dump on SIGTERM, interval 15s)"
 if rpc_up; then
   mapfile -t existing < <(anvil_state_pids)
@@ -127,7 +127,7 @@ else
     echo "warning: lab.db and deployments/local.json exist but the Anvil state file does not." >&2
     echo "warning: contracts will be redeployed; old asset/KYC rows may 500. Use make demo-reset for a clean lab." >&2
   fi
-  anvil --host 127.0.0.1 --port 8545 --chain-id 31337 \
+  anvil --host 127.0.0.1 --port "${ANVIL_PORT:-8545}" --chain-id 31337 \
     --mnemonic "test test test test test test test test test test test junk" \
     --state "$ANVIL_STATE" \
     --state-interval 15 \
@@ -387,6 +387,37 @@ else
   echo "==> SKIP governance: $govf has code"
 fi
 
+# Appraiser oracle (added after governance): a lab deployed earlier keeps its contracts and data;
+# only ValuationOracle is added (admin = admin wallet until the handover, guardian = AdminMultisig).
+valo="$(json_addr "$DEPLOY_JSON" ValuationOracle || true)"
+valo_rc=1
+if [[ -n "$valo" ]]; then
+  contract_has_code "$valo" && valo_rc=0 || valo_rc=$?
+  [[ "$valo_rc" -eq 2 ]] && exit 1
+fi
+if [[ "$valo_rc" -ne 0 ]]; then
+  echo "==> deploy ValuationOracle (appraiser EIP-712 oracle)"
+  cd "$ROOT/contracts"
+  forge build
+  extra=()
+  [[ "$CHAIN" == besu ]] && extra+=(--slow)
+  valo_out="$ROOT/deployments/.valuation-$CHAIN.txt"
+  ADMIN_MULTISIG="$(json_addr "$DEPLOY_JSON" AdminMultisig || true)" VALUATION_OUT="$valo_out" \
+    forge script script/DeployValuationOracle.s.sol:DeployValuationOracle \
+    --rpc-url "$ANVIL_RPC" --broadcast --non-interactive "${extra[@]}" -vv
+  cd "$ROOT"
+  "$PY" -c 'import json, sys
+path, addr_file = sys.argv[1], sys.argv[2]
+data = json.load(open(path))
+data["ValuationOracle"] = open(addr_file).read().strip()
+json.dump(data, open(path, "w"), indent=2)
+open(path, "a").write("\n")
+print("    ValuationOracle", data["ValuationOracle"])' "$DEPLOY_JSON" "$valo_out"
+  rm -f "$valo_out"
+else
+  echo "==> SKIP ValuationOracle: $valo has code"
+fi
+
 IPFS_API="${IPFS_API_URL:-http://127.0.0.1:5001}"
 IPFS_BIN=""
 if [[ -x "$RUN/bin/ipfs" ]]; then
@@ -451,7 +482,7 @@ else
   (
     cd "$ROOT/backend"
     export PYTHONPATH="$ROOT/backend"
-    exec "$UVICORN" app.main:app --host 127.0.0.1 --port 8000
+    exec "$UVICORN" app.main:app --host 127.0.0.1 --port "${API_PORT:-8000}"
   ) >"$RUN/api.log" 2>&1 &
   echo $! >"$RUN/api.pid"
 fi
@@ -462,9 +493,9 @@ if [[ -f "$RUN/web.pid" ]] && kill -0 "$(cat "$RUN/web.pid")" 2>/dev/null; then
 else
   (
     cd "$ROOT/frontend"
-    export NEXT_PUBLIC_API_URL="${NEXT_PUBLIC_API_URL:-http://127.0.0.1:8000}"
+    export NEXT_PUBLIC_API_URL="${NEXT_PUBLIC_API_URL:-http://127.0.0.1:${API_PORT:-8000}}"
     export NEXT_PUBLIC_ANVIL_RPC="$CHAIN_RPC"
-    exec npm run dev -- --hostname 127.0.0.1 --port 3000
+    exec npm run dev -- --hostname 127.0.0.1 --port "${WEB_PORT:-3000}"
   ) >"$RUN/web.log" 2>&1 &
   echo $! >"$RUN/web.pid"
 fi
@@ -473,11 +504,11 @@ fi
 # on (or get interrupted by) `next dev` compiling /dashboard.
 echo "==> warming up pages"
 for _ in $(seq 1 60); do
-  curl -fs -o /dev/null http://127.0.0.1:3000/login && break
+  curl -fs -o /dev/null "http://127.0.0.1:${WEB_PORT:-3000}/login" && break
   sleep 1
 done
-for page in /dashboard /dashboard/roles /dashboard/rules /dashboard/freeze /dashboard/forced /dashboard/aml /dashboard/mint /dashboard/sale /dashboard/market /dashboard/transfer /dashboard/governance; do
-  curl -fs -o /dev/null --max-time 120 "http://127.0.0.1:3000$page" || true
+for page in /dashboard /dashboard/roles /dashboard/rules /dashboard/freeze /dashboard/forced /dashboard/aml /dashboard/mint /dashboard/sale /dashboard/market /dashboard/transfer /dashboard/governance /dashboard/valuation; do
+  curl -fs -o /dev/null --max-time 120 "http://127.0.0.1:${WEB_PORT:-3000}$page" || true
 done
 
 echo
@@ -485,8 +516,8 @@ echo "Lab is up:"
 echo "  Chain  $CHAIN ($CHAIN_RPC, chainId $CHAIN_ID)"
 if [[ "$CHAIN" == anvil ]]; then echo "  State  $ANVIL_STATE"; else echo "  Data   Besu volumes (make besu-down keeps them, make besu-reset wipes)"; fi
 echo "  IPFS   $IPFS_API   (repo $IPFS_PATH)"
-echo "  API    http://127.0.0.1:8000/health"
-echo "  Web    http://127.0.0.1:3000/login"
+echo "  API    http://127.0.0.1:${API_PORT:-8000}/health"
+echo "  Web    http://127.0.0.1:${WEB_PORT:-3000}/login"
 echo "  Smoke  make smoke"
 echo "  Stop   make demo-down   (SIGTERM so Anvil writes state)"
 echo "  Reset  make demo-reset"

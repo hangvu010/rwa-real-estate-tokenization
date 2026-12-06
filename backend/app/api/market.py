@@ -183,7 +183,16 @@ def create_listing(
     db.add(row)
     db.commit()
     db.refresh(row)
-    return _payload(row, asset, user.username, user.display_name) | {"tx_hash": tx_hash}
+    # Secondary market between verified holders: the appraisal is shown as a warning, never a block.
+    valuation_check = None
+    try:
+        from app.api.valuation import _price_check
+        from app.core.config import get_settings
+
+        valuation_check = _price_check(asset, price, get_settings().valuation_market_band)
+    except Exception:  # noqa: BLE001
+        valuation_check = None
+    return _payload(row, asset, user.username, user.display_name) | {"tx_hash": tx_hash, "valuation_check": valuation_check}
 
 
 @router.post("/listings/{chain_id}/buy")

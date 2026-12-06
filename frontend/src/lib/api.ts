@@ -1087,7 +1087,7 @@ export type GovActionInput =
   | { type: "record_decision"; document_hash: string; note?: string };
 
 export type GovAction = {
-  type: GovActionInput["type"];
+  type: GovActionInput["type"] | "require_fresh_appraisal";
   recipient?: string;
   recipient_name?: string | null;
   amount?: string;
@@ -1123,6 +1123,8 @@ export type GovVote = {
 };
 
 export type Proposal = {
+  /** ForSale action without the ValuationOracle guard before it (proposed straight on the Governor). */
+  missing_valuation_guard?: boolean;
   id: number;
   asset_id: number;
   symbol: string;
@@ -1167,7 +1169,10 @@ export type MultisigAction =
   | "revoke_role"
   | "emergency_revoke"
   | "set_governance_config"
-  | "cancel_proposal";
+  | "cancel_proposal"
+  | "add_appraiser"
+  | "remove_appraiser"
+  | "suspend_appraiser";
 
 export type MultisigTx = {
   id: number;
@@ -1202,6 +1207,9 @@ export type MultisigActionBody = {
   proposal_threshold?: string;
   quorum_percent?: number;
   timelock_delay_seconds?: number;
+  appraiser?: string;
+  license_id?: string;
+  license_days?: number;
   note?: string;
 };
 
@@ -1234,4 +1242,215 @@ export const governanceApi = {
       "/governance/admin/handover",
       post({})
     ),
+};
+
+// ---------------------------------------------------------------- AI valuation + appraiser oracle
+
+export type ValContribution = { factor: string; label: string; log_contribution: number; percent: number };
+
+export type ValuationInputs = {
+  property_type: string;
+  province: string;
+  district: string;
+  area_m2: number | string;
+  legal_status?: string;
+  location_kind?: string;
+  floors?: number | string | null;
+  bedrooms?: number | string | null;
+  frontage_m?: number | string | null;
+  road_width_m?: number | string | null;
+};
+
+export type AiValuation = {
+  id: number;
+  asset_id: number | null;
+  inputs: ValuationInputs;
+  estimate_vnd: string | number;
+  low_vnd: string | number;
+  high_vnd: string | number;
+  estimate_usdc: string;
+  low_usdc: string;
+  high_usdc: string;
+  vnd_per_usdc: number;
+  contributions: ValContribution[];
+  model_version: string;
+  model_hash: string;
+  created_at: string | null;
+  low90_vnd?: string;
+  high90_vnd?: string;
+  baseline_vnd?: string;
+};
+
+export type OnchainValuation = {
+  value_usdc: string;
+  ai_estimate_usdc: string;
+  issued_at: number;
+  valid_until: number;
+  recorded_at: number;
+  appraisers: number;
+  flagged: boolean;
+  model_hash: string;
+  report_hash: string;
+  fresh: boolean;
+  count: number;
+  deviation_from_ai_pct: number | null;
+};
+
+export type AppraisalRow = {
+  id: number;
+  asset_id: number;
+  ai_valuation_id: number | null;
+  appraiser: string;
+  appraiser_label: string | null;
+  value_usdc: string;
+  ai_estimate_usdc: string;
+  ai_low_usdc: string;
+  ai_high_usdc: string;
+  outside_ai_range: boolean;
+  model_hash: string;
+  report_hash: string;
+  report_cid: string;
+  issued_at: number;
+  valid_until: number;
+  nonce: string;
+  signature: string | null;
+  note: string;
+  status: "draft" | "pending" | "recorded" | "rejected" | "superseded" | string;
+  relay_tx: string | null;
+  error: string | null;
+};
+
+export type ValuationHistoryRow = {
+  index: number;
+  value_usdc: string;
+  ai_estimate_usdc: string;
+  appraisers: number;
+  flagged: boolean;
+  valid_until: number;
+  relayer: string;
+  tx_hash: string;
+  block: number;
+  timestamp: number;
+  signed_by: {
+    appraiser: string;
+    label: string | null;
+    nonce: string;
+    value_usdc: string;
+    report_cid: string;
+    report_hash: string;
+    ai_verified?: boolean;
+    current_model?: boolean;
+  }[];
+};
+
+export type OracleParams = { address: string; min_appraisers: number; max_spread_bps: number; max_validity_seconds: number };
+
+export type ValuationAsset = {
+  asset_id: number;
+  symbol: string;
+  title: string;
+  location: string;
+  subtype: string;
+  area_m2: number | null;
+  token_address: string;
+  issuer_id: number;
+  token_valuation: string;
+  ai: AiValuation | null;
+  onchain: OnchainValuation | null;
+  pending: number;
+};
+
+export type ValuationDetail = {
+  asset_id: number;
+  symbol: string;
+  title: string;
+  location: string;
+  token_address: string;
+  token_valuation: string;
+  ai_valuations: AiValuation[];
+  appraisals: AppraisalRow[];
+  oracle: OracleParams | null;
+  onchain: OnchainValuation | null;
+  history: ValuationHistoryRow[];
+  now?: number;
+};
+
+export type AppraiserEntry = {
+  address: string;
+  label: string | null;
+  lab_key: boolean;
+  status: "active" | "expired" | "suspended" | "unregistered";
+  license_id: string;
+  licensed_until: number;
+  active: boolean;
+};
+
+export type ModelCard = {
+  version: string;
+  model_hash: string;
+  algorithm: string;
+  trained_at: string;
+  data: {
+    name: string;
+    source: string;
+    revision: string;
+    license: string;
+    synthetic: boolean;
+    kind: string;
+    published_range: { train: [string, string]; out_of_time: [string, string] };
+    rows: Record<string, number>;
+  };
+  metrics: Record<"test" | "out_of_time", { n: number; mae_vnd: number; mape: number; median_ape: number; within_20pct: number; r2_log: number; coverage_80: number; coverage_90: number }>;
+  conformal: { q80: number; q90: number; n_calibration: number };
+  limits: string[];
+  options: {
+    property_types: Record<string, string>;
+    legal_statuses: Record<string, string>;
+    location_kinds: Record<string, string>;
+    districts: Record<string, string[]>;
+    area_range: [number, number];
+  };
+};
+
+export type PriceCheck = {
+  level: "none" | "warn" | "ok" | "outside";
+  message?: string;
+  appraised_per_token?: string;
+  deviation?: number;
+  band?: number;
+};
+
+export type SignedAppraisal = { appraisal: AppraisalRow; typed_data: Record<string, unknown>; digest: string };
+
+export type AppraisalDraftBody = {
+  asset_id: number;
+  ai_valuation_id: number;
+  value_usdc: string;
+  valid_days: number;
+  note?: string;
+  appraiser?: string;
+  appraiser_index?: number;
+};
+
+export const valuationApi = {
+  model: () => request<ModelCard>("/valuation/model"),
+  estimate: (inputs: ValuationInputs, assetId?: number) =>
+    request<AiValuation>("/valuation/estimate", post({ inputs, asset_id: assetId ?? null })),
+  assets: () => request<ValuationAsset[]>("/valuation/assets"),
+  asset: (id: number) => request<ValuationDetail>(`/valuation/assets/${id}`),
+  priceCheck: (id: number, pricePerToken: string, kind: "sale" | "market" = "sale") =>
+    request<PriceCheck>(`/valuation/assets/${id}/price-check?price_per_token=${encodeURIComponent(pricePerToken)}&kind=${kind}`),
+  appraisers: () =>
+    request<{ oracle: OracleParams; appraisers: AppraiserEntry[]; lab: { index: number; label: string; address: string }[] }>("/valuation/appraisers"),
+  addAppraiser: (address: string, license_id: string, license_days = 730) =>
+    request<{ tx_hash: string; gas_used: number }>("/valuation/appraisers", post({ address, license_id, license_days })),
+  labSign: (body: AppraisalDraftBody) => request<SignedAppraisal>("/valuation/appraisals/sign", post(body)),
+  prepare: (body: AppraisalDraftBody) => request<SignedAppraisal>("/valuation/appraisals/prepare", post(body)),
+  attachSignature: (id: number, signature: string) => request<AppraisalRow>(`/valuation/appraisals/${id}/signature`, post({ signature })),
+  relay: (assetId: number, ids?: number[]) =>
+    request<{ tx_hash: string; gas_used: number; appraisers: number; onchain: OnchainValuation }>(
+      `/valuation/assets/${assetId}/relay`,
+      post(ids?.length ? { appraisal_ids: ids } : {})
+    ),
+  syncToken: (assetId: number) => request<{ tx_hash: string; valuation: string }>(`/valuation/assets/${assetId}/sync-token`, post({})),
 };

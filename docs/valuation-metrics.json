@@ -1,0 +1,130 @@
+{
+  "model_hash": "0x9b1d8b23923c88025211539935f8bdf0ac6fa29e1f45ec46440dcef2de8fb7f3",
+  "version": "valuation-ridge-v1",
+  "alpha": 3.0,
+  "conformal": {
+    "q80": 0.47563,
+    "q90": 0.66024,
+    "n_calibration": 30763
+  },
+  "data": {
+    "name": "Tinix Vietnam Real Estate Listings 2025-2026",
+    "source": "https://huggingface.co/datasets/tinixai/vietnam-real-estates",
+    "revision": "ca3fedcbb089bf65f7e4cfb03316cce4bd0d779f",
+    "license": "CC BY-NC 4.0",
+    "synthetic": false,
+    "kind": "asking prices from sale listings (not transaction prices)",
+    "shards": {
+      "train_calibration_test": "shard_0000.parquet",
+      "out_of_time_test": "shard_0009.parquet"
+    },
+    "published_range": {
+      "train": [
+        "2025-06-01",
+        "2025-07-30"
+      ],
+      "out_of_time": [
+        "2026-03-01",
+        "2026-03-30"
+      ]
+    },
+    "filter": {
+      "provinces": [
+        "Hà Nội",
+        "Hồ Chí Minh"
+      ],
+      "property_types": [
+        "Nhà",
+        "Đất",
+        "Căn hộ chung cư",
+        "Biệt thự/Nhà liền kề",
+        "Shophouse"
+      ],
+      "price_vnd": [
+        300000000.0,
+        500000000000.0
+      ],
+      "area_m2": [
+        15.0,
+        2000.0
+      ],
+      "price_per_m2_vnd": [
+        10000000.0,
+        1500000000.0
+      ],
+      "min_rows_per_district": 50,
+      "dedupe": "name + price + area"
+    },
+    "rows": {
+      "shard_raw": 350075,
+      "after_filter": 205091,
+      "train": 143563,
+      "calibration": 30763,
+      "test": 30765,
+      "oot": 180712,
+      "oot_raw": 350074
+    }
+  },
+  "metrics": {
+    "ridge": {
+      "test": {
+        "n": 30765,
+        "mae_vnd": 6155631292.746308,
+        "median_ae_vnd": 2020295635.6945133,
+        "mape": 0.3429666056450813,
+        "median_ape": 0.2290628412448131,
+        "within_10pct": 0.23286201852754754,
+        "within_20pct": 0.44384852917276124,
+        "r2_log": 0.8089274144178984,
+        "coverage_80": 0.8017227368763205,
+        "coverage_90": 0.903754266211604
+      },
+      "oot": {
+        "n": 180712,
+        "mae_vnd": 6030195876.308297,
+        "median_ae_vnd": 1993792924.8210382,
+        "mape": 0.3153107227612893,
+        "median_ape": 0.2470184294005776,
+        "within_10pct": 0.2031962459604232,
+        "within_20pct": 0.407914250298818,
+        "r2_log": 0.79199488946319,
+        "coverage_80": 0.7832905396431892,
+        "coverage_90": 0.9015892691132852
+      }
+    },
+    "hist_gradient_boosting": {
+      "test": {
+        "n": 30765,
+        "mae_vnd": 5605887770.938421,
+        "median_ae_vnd": 1792637127.0324154,
+        "mape": 0.3062836327683634,
+        "median_ape": 0.2059170861467765,
+        "within_10pct": 0.26104339346660166,
+        "within_20pct": 0.48789208516170973,
+        "r2_log": 0.8400996676877416
+      },
+      "oot": {
+        "n": 180712,
+        "mae_vnd": 5665157590.819275,
+        "median_ae_vnd": 1830331604.3572795,
+        "mape": 0.2866388570689561,
+        "median_ape": 0.2219132117057314,
+        "within_10pct": 0.22823608836159193,
+        "within_20pct": 0.45314090929213335,
+        "r2_log": 0.8210821351601933
+      }
+    },
+    "baseline_district_ppm2": {
+      "test": {
+        "n": 30765,
+        "mae_vnd": 6427401035.70593,
+        "median_ae_vnd": 2010000000.0,
+        "mape": 0.3586388562410628,
+        "median_ape": 0.22875816993464046,
+        "within_10pct": 0.24011051519583942,
+        "within_20pct": 0.44817162359824475,
+        "r2_log": 0.7858626151605964
+      }
+    }
+  }
+}

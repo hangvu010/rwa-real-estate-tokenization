@@ -25,9 +25,12 @@ const ACTION_LABEL: Record<MultisigAction, string> = {
   emergency_revoke: "Thu hồi khẩn cấp vai trò",
   set_governance_config: "Đổi cấu hình biểu quyết",
   cancel_proposal: "Phủ quyết đề xuất",
+  suspend_appraiser: "Đình chỉ thẩm định viên",
+  add_appraiser: "Cấp quyền thẩm định viên",
+  remove_appraiser: "Gỡ quyền thẩm định viên",
 };
 /** Fast path (runs as soon as 2-of-3 sign) vs slow path (scheduled on AdminTimelock). */
-const FAST: MultisigAction[] = ["pause", "emergency_revoke", "cancel_proposal"];
+const FAST: MultisigAction[] = ["pause", "emergency_revoke", "cancel_proposal", "suspend_appraiser"];
 
 const SIGNER_NAME: Record<string, string> = {
   admin: "Admin",
@@ -157,6 +160,8 @@ function NewMultisigTx({
     quorum_percent: String(ov.config.quorum_percent),
     timelock_delay_seconds: String(ov.config.timelock_delay_seconds),
   });
+  const [appraiser, setAppraiser] = useState("");
+  const [licenseId, setLicenseId] = useState("");
   const [note, setNote] = useState("");
   const queued = proposals.filter((p) => p.state === "Queued");
 
@@ -177,7 +182,9 @@ function NewMultisigTx({
                     timelock_delay_seconds: Number(cfg.timelock_delay_seconds),
                     note,
                   }
-                : { action, user_id: Number(userId), role, note };
+                : action === "add_appraiser" || action === "remove_appraiser" || action === "suspend_appraiser"
+                  ? { action, appraiser: appraiser.trim(), license_id: licenseId.trim() || undefined, note }
+                  : { action, user_id: Number(userId), role, note };
         const tx = await governanceApi.submitMultisig(body);
         notify(`Đã tạo giao dịch multisig #${tx.tx_id} (${tx.confirmations}/${tx.threshold} chữ ký)`, "ok");
         setNote("");
@@ -235,6 +242,25 @@ function NewMultisigTx({
               </select>
             </Field>
           </>
+        )}
+        {(action === "add_appraiser" || action === "remove_appraiser" || action === "suspend_appraiser") && (
+          <div className="grid gap-3 sm:grid-cols-[2fr_1fr]">
+            <Field label="Địa chỉ ví thẩm định viên">
+              <input
+                className="input mono"
+                required
+                pattern="^0x[0-9a-fA-F]{40}$"
+                placeholder="0x…"
+                value={appraiser}
+                onChange={(e) => setAppraiser(e.target.value)}
+              />
+            </Field>
+            {action === "add_appraiser" && (
+              <Field label="Số giấy phép">
+                <input className="input" required value={licenseId} onChange={(e) => setLicenseId(e.target.value)} />
+              </Field>
+            )}
+          </div>
         )}
         {action === "cancel_proposal" && (
           <Field label="Đề xuất đang trong timelock">

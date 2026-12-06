@@ -29,12 +29,16 @@ add_matching() {
   dest+=("$pid")
 }
 
+# Only processes started from this checkout (cwd inside $ROOT): another worktree's lab on the
+# same machine (other ports) must survive our demo-down.
 scan_matching() {
-  local arr_name="$1" needle="$2" cmdf pid
+  local arr_name="$1" needle="$2" cmdf pid cwd
   for cmdf in /proc/[0-9]*/cmdline; do
     [[ -r "$cmdf" ]] || continue
     pid="${cmdf#/proc/}"
     pid="${pid%/cmdline}"
+    cwd="$(readlink "/proc/$pid/cwd" 2>/dev/null || true)"
+    [[ "$cwd" == "$ROOT" || "$cwd" == "$ROOT/"* ]] || continue
     add_matching "$arr_name" "$pid" "$needle"
   done
 }
@@ -101,7 +105,7 @@ if [[ -f "$RUN/anvil.pid" ]]; then
   add_matching anvil_pids "$(cat "$RUN/anvil.pid")" "anvil"
 fi
 scan_matching anvil_pids "$ANVIL_STATE"
-scan_matching anvil_pids "anvil --host 127.0.0.1 --port 8545"
+scan_matching anvil_pids "anvil --host 127.0.0.1 --port"
 
 if [[ -f "$RUN/api.pid" ]]; then
   add_matching api_pids "$(cat "$RUN/api.pid")" "uvicorn"

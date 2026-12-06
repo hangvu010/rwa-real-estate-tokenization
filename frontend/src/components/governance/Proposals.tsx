@@ -79,6 +79,12 @@ function Tally({ p }: { p: Proposal }) {
 }
 
 function ActionLine({ a }: { a: Proposal["actions"][number] }) {
+  if (a.type === "require_fresh_appraisal")
+    return (
+      <>
+        Kiểm tra on-chain: tài sản phải có <b>bản thẩm định còn hạn, không bị gắn cờ</b> trên ValuationOracle (tự thêm trước lệnh rao bán)
+      </>
+    );
   if (a.type === "treasury_payout")
     return (
       <>
@@ -259,6 +265,12 @@ export function ProposalList({
                   </div>
                 </div>
 
+                {p.missing_valuation_guard && (
+                  <p className="mt-2 rounded-md bg-[var(--danger-soft)] px-3 py-2 text-xs text-[var(--danger)]">
+                    Đề xuất rao bán này được tạo thẳng trên Governor, thiếu bước kiểm tra giá thẩm định on-chain. Hội đồng quản trị
+                    nên phủ quyết bằng multisig (Phủ quyết đề xuất) khi nó đang chờ trong timelock.
+                  </p>
+                )}
                 <ol className="mt-2 list-decimal space-y-0.5 pl-5 text-sm text-[var(--ink)]">
                   {p.actions.map((a, i) => (
                     <li key={i}>

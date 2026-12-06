@@ -53,6 +53,26 @@ class Settings(BaseSettings):
         "0x701b615bbdfb9de65240bc28bd21bbc0d996645a3dd57e7b12bc2bdf6f192c82"
     )
 
+    # Licensed appraisers for the ValuationOracle (public test mnemonic index 12, 13, 14). Like the
+    # board signers they never send a transaction: in the lab the server signs their EIP-712
+    # Appraisal as if on their own device and anyone relays it. #1 and #2 are registered at deploy,
+    # #3 is not (the demo adds it). Lab only: real appraisers sign in their own wallet and POST the
+    # signature (POST /valuation/appraisals).
+    appraiser_private_keys: str = (
+        "0xa267530f49f8280200edf313ee7af6b827f2a8bce2897751d06a843f644967b1,"
+        "0x47c99abed3324a2707c28affff1267e45918ec8c3f20b8aa892e8b065d2942dd,"
+        "0xc526ee95bf44d8fc405a158bb884d9d1238d99f0612e9f33d006bb0789009aaa"
+    )
+    # The model prices in VND; the chain settles in mUSDC (6 decimals). Lab conversion rate only,
+    # not a live exchange rate: change it in .env (VALUATION_VND_PER_USDC).
+    valuation_vnd_per_usdc: int = 26_000
+    # Primary sale price per token vs the latest fresh appraisal: off = no check, warn = answer with a
+    # warning, block = refuse beyond the band. Without a fresh appraisal the sale only gets a warning.
+    valuation_sale_gate: str = "block"
+    valuation_sale_band: float = 0.20
+    # Marketplace (secondary) listings: warning only beyond this band (free market between holders).
+    valuation_market_band: float = 0.30
+
     # AES-256-GCM key for CCCD numbers: 32 bytes as 64 hex chars or base64. Empty = derived from
     # JWT_SECRET (HKDF-SHA256), fine for the lab, never for production.
     pii_enc_key: str = ""

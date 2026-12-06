@@ -496,6 +496,58 @@ class OcrExtraction(Base):
 
 
 
+class AiValuation(Base):
+    """One run of the offline valuation model (0009)."""
+
+    __tablename__ = "ai_valuations"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    real_estate_id: Mapped[int | None] = mapped_column(ForeignKey("real_estates.id"), nullable=True, index=True)
+    requested_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    inputs_json: Mapped[str] = mapped_column(Text)
+    estimate_vnd: Mapped[str] = mapped_column(String(40))
+    low_vnd: Mapped[str] = mapped_column(String(40))
+    high_vnd: Mapped[str] = mapped_column(String(40))
+    estimate_usdc: Mapped[str] = mapped_column(String(80))
+    low_usdc: Mapped[str] = mapped_column(String(80))
+    high_usdc: Mapped[str] = mapped_column(String(80))
+    vnd_per_usdc: Mapped[int] = mapped_column(Integer)
+    contributions_json: Mapped[str] = mapped_column(Text)
+    model_version: Mapped[str] = mapped_column(String(64))
+    model_hash: Mapped[str] = mapped_column(String(66))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class Appraisal(Base):
+    """EIP-712 Appraisal signed by a licensed appraiser (0009). Recorded ones are re-read from the chain."""
+
+    __tablename__ = "appraisals"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    real_estate_id: Mapped[int] = mapped_column(ForeignKey("real_estates.id"), index=True)
+    ai_valuation_id: Mapped[int | None] = mapped_column(ForeignKey("ai_valuations.id"), nullable=True)
+    oracle_address: Mapped[str] = mapped_column(String(42))
+    asset_address: Mapped[str] = mapped_column(String(42))
+    appraiser: Mapped[str] = mapped_column(String(42))
+    value_usdc: Mapped[str] = mapped_column(String(80))
+    ai_estimate_usdc: Mapped[str] = mapped_column(String(80))
+    ai_low_usdc: Mapped[str] = mapped_column(String(80))
+    ai_high_usdc: Mapped[str] = mapped_column(String(80))
+    model_hash: Mapped[str] = mapped_column(String(66))
+    report_hash: Mapped[str] = mapped_column(String(66))
+    report_cid: Mapped[str] = mapped_column(String(128), default="")
+    issued_at: Mapped[int] = mapped_column(Integer)
+    valid_until: Mapped[int] = mapped_column(Integer)
+    nonce: Mapped[str] = mapped_column(String(80))
+    signature: Mapped[str] = mapped_column(String(140))
+    note: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(16), default="pending")
+    relay_tx: Mapped[str | None] = mapped_column(String(66), nullable=True)
+    relayed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
 def make_engine():
     settings = get_settings()
     connect_args = {"check_same_thread": False} if settings.database_url.startswith("sqlite") else {}

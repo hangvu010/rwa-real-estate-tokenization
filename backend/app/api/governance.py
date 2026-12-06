@@ -326,6 +326,16 @@ def _proposal_out(db: Session, row: GovernanceProposal, user: User | None, with_
             a["amount_display"] = fmt_usdc(a["amount"])
         if a.get("type") == "set_status":
             a["status_label"] = gov.PROPERTY_STATUS_VI.get(a["status"], a["status"])
+    # A holder can propose straight on the Governor and leave out the oracle guard the backend
+    # prepends to a ForSale action (docs/dinh-gia-ai-oracle.md, audit M-2): say so, so the board
+    # can veto it (cancel_proposal, fast path) while it waits in the timelock.
+    guarded = False
+    out["missing_valuation_guard"] = False
+    for a in out["actions"]:
+        if a.get("type") == "require_fresh_appraisal":
+            guarded = True
+        elif a.get("type") == "set_status" and a.get("status") == "ForSale" and not guarded:
+            out["missing_valuation_guard"] = True
     if with_votes:
         votes = db.query(GovernanceVote).filter(GovernanceVote.proposal_row_id == row.id).order_by(GovernanceVote.id).all()
         out["votes"] = []
@@ -510,7 +520,8 @@ def _supports(address: str, signature: str) -> bool:
 
 class MultisigActionBody(BaseModel):
     action: Literal[
-        "pause", "unpause", "grant_role", "revoke_role", "emergency_revoke", "set_governance_config", "cancel_proposal"
+        "pause", "unpause", "grant_role", "revoke_role", "emergency_revoke", "set_governance_config", "cancel_proposal",
+        "add_appraiser", "remove_appraiser", "suspend_appraiser",
     ]
     asset_id: int | None = None
     user_id: int | None = None
@@ -521,6 +532,10 @@ class MultisigActionBody(BaseModel):
     proposal_threshold: str | None = None
     quorum_percent: int | None = None
     timelock_delay_seconds: int | None = None
+    # ValuationOracle registry (docs/dinh-gia-ai-oracle.md)
+    appraiser: str | None = None
+    license_id: str | None = None
+    license_days: int | None = None
     note: str = ""
 
 
@@ -596,6 +611,33 @@ def _build_multisig_action(db: Session, body: MultisigActionBody) -> dict:
             to, data, tl_info = _schedule_on_admin_timelock([t for t, _ in calls], [d for _, d in calls])
             desc += " (qua timelock)"
         meta = {"user_id": target_user.id, "address": addr, "role": body.role, "calls": len(calls)}
+    elif body.action in ("add_appraiser", "remove_appraiser", "suspend_appraiser"):
+        deps = load_deployments()
+        if not deps.get("ValuationOracle"):
+            raise HTTPException(status_code=409, detail="Lab chưa triển khai ValuationOracle")
+        if not body.appraiser or not Web3.is_address(body.appraiser):
+            raise HTTPException(status_code=400, detail="Thiếu địa chỉ thẩm định viên")
+        oracle = contract("ValuationOracle")
+        who = Web3.to_checksum_address(body.appraiser)
+        role = Web3.keccak(text="APPRAISER_ROLE")
+        if body.action == "suspend_appraiser":
+            # fast path: guardian revokes at once (revoke fast, grant slow)
+            if not oracle.functions.hasRole(role, who).call():
+                raise HTTPException(status_code=409, detail="Ví này hiện không giữ quyền thẩm định viên")
+            to, data = oracle.address, _data(oracle.functions.emergencyRevoke(role, who))
+            desc = f"Đình chỉ khẩn cấp thẩm định viên {who}"
+        elif body.action == "remove_appraiser":
+            to, data, tl_info = _schedule_on_admin_timelock([oracle.address], [_data(oracle.functions.removeAppraiser(who))])
+            desc = f"Gỡ thẩm định viên {who} (qua timelock)"
+        else:
+            if not body.license_id:
+                raise HTTPException(status_code=400, detail="Thiếu mã giấy phép thẩm định viên")
+            until = int(get_web3().eth.get_block("latest")["timestamp"]) + int(body.license_days or 730) * 86400
+            to, data, tl_info = _schedule_on_admin_timelock(
+                [oracle.address], [_data(oracle.functions.addAppraiser(who, body.license_id, until))]
+            )
+            desc = f"Cấp quyền thẩm định viên {who}, giấy phép {body.license_id} (qua timelock)"
+        meta = {"appraiser": who, "license_id": body.license_id}
     elif body.action == "set_governance_config":
         current = gov.factory_config()
         cfg = (

@@ -104,6 +104,28 @@ def list_sales(db: Session = Depends(get_db), _: User = Depends(get_current_user
     return out
 
 
+def _valuation_gate(asset: RealEstate, price: int) -> dict | None:
+    """Primary sale vs the appraiser oracle (docs/dinh-gia-ai-oracle.md): the issuer sets a price for
+    the public, so a price far from a fresh appraisal is refused (VALUATION_SALE_GATE=block, band
+    VALUATION_SALE_BAND). Without a fresh appraisal the sale opens with a warning."""
+    from app.api.valuation import _price_check
+    from app.core.config import get_settings
+
+    s = get_settings()
+    if s.valuation_sale_gate == "off":
+        return None
+    try:
+        check = _price_check(asset, price, s.valuation_sale_band)
+    except Exception:  # noqa: BLE001  (oracle unreachable: never block a sale on a read error)
+        return None
+    if check.get("level") == "outside" and s.valuation_sale_gate == "block":
+        raise HTTPException(
+            status_code=400,
+            detail=f"{check['message']}. Đặt giá gần giá thẩm định hơn, hoặc xin thẩm định lại trước khi mở bán.",
+        )
+    return check
+
+
 @router.post("")
 def open_sale(
     body: OpenSaleBody,
@@ -113,6 +135,8 @@ def open_sale(
     asset = _require_asset(body.asset_id, db)
     if asset.issuer_id != issuer.id:
         raise HTTPException(status_code=403, detail="Chỉ nhà phát hành của tài sản mới được mở bán")
+    # Price vs the appraiser oracle first: a price far from a fresh appraisal is refused outright.
+    valuation_check = _valuation_gate(asset, parse_positive_int(body.price_per_token, "price_per_token"))
     # EIP-712: the current legal deed must carry Issuer + Compliance signatures on DocumentRegistry.
     require_signed_deed_for_sale(asset, db)
     amount = parse_positive_int(body.amount, "amount")
@@ -186,7 +210,7 @@ def open_sale(
         row.updated_at = now
     db.commit()
     db.refresh(row)
-    return _sale_payload(row, asset, issuer.username) | {"tx_hash": tx_hash}
+    return _sale_payload(row, asset, issuer.username) | {"tx_hash": tx_hash, "valuation_check": valuation_check}
 
 
 @router.post("/{asset_id}/buy")
