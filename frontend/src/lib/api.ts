@@ -139,6 +139,53 @@ export async function downloadAuthed(path: string, fallbackName: string): Promis
   return filename;
 }
 
+export type NetworkNode = {
+  name: string;
+  rpc_url: string;
+  address: string | null;
+  up: boolean;
+  block_number: number | null;
+  peer_count: number | null;
+  is_validator: boolean;
+};
+
+export type NetworkValidator = {
+  address: string;
+  name: string | null;
+  up: boolean | null;
+  proposed: number;
+  last_proposed_block: number | null;
+};
+
+export type NetworkBlock = {
+  number: number;
+  timestamp: number;
+  tx_count: number;
+  gas_used: number;
+  proposer: string | null;
+  proposer_name: string | null;
+};
+
+export type NetworkStatus = {
+  chain: string;
+  rpc_url: string;
+  connected: boolean;
+  chain_id: number | null;
+  block_number: number | null;
+  last_block_time: number | null;
+  last_block_age_s: number | null;
+  peer_count: number | null;
+  block_period_s: number | null;
+  consensus: string | null;
+  validators: NetworkValidator[];
+  bft: { n: number; f: number; quorum: number; alive?: number; spare?: number };
+  nodes: NetworkNode[];
+  recent_blocks: NetworkBlock[];
+  status: "ok" | "degraded" | "halted" | "offline";
+  checked_at: number;
+  error?: string;
+};
+
 export const api = {
   accounts: () => request<LabUser[]>("/auth/accounts"),
   config: () => request<PublicConfig>("/config"),
@@ -157,6 +204,7 @@ export const api = {
       method: "POST",
     }),
   auditLog: (limit = 200) => request<AuditRow[]>(`/system/audit?limit=${limit}`),
+  network: () => request<NetworkStatus>("/system/network"),
   createDraft: (body: AssetInput) =>
     request<Asset>("/assets/drafts", { method: "POST", body: JSON.stringify(body) }),
   updateDraft: (id: number, body: AssetInput) =>

@@ -66,6 +66,13 @@ class Settings(BaseSettings):
     # The model prices in VND; the chain settles in mUSDC (6 decimals). Lab conversion rate only,
     # not a live exchange rate: change it in .env (VALUATION_VND_PER_USDC).
     valuation_vnd_per_usdc: int = 26_000
+
+    # Besu network panel (GET /system/network): RPC of each lab node, validator1..validator5 in order.
+    # scripts/besu-up.sh opens these on localhost (Docker and native). Only read when LAB_CHAIN=besu.
+    besu_node_rpc_urls: str = (
+        "http://127.0.0.1:8546,http://127.0.0.1:8547,http://127.0.0.1:8548,"
+        "http://127.0.0.1:8549,http://127.0.0.1:8550"
+    )
     # Primary sale price per token vs the latest fresh appraisal: off = no check, warn = answer with a
     # warning, block = refuse beyond the band. Without a fresh appraisal the sale only gets a warning.
     valuation_sale_gate: str = "block"

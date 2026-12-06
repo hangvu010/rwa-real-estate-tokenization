@@ -17,6 +17,7 @@ from app.core.config import get_settings
 from app.models.db import AuditSign, KycApplication, MarketListing, PrimarySaleRow, RealEstate, User, get_db
 from app.services.auth import get_current_user, require_role
 from app.services.chain import asset_token, contract, get_web3, load_deployments, rpc_url
+from app.services.network import network_status
 
 router = APIRouter(prefix="/system", tags=["system"])
 
@@ -367,3 +368,9 @@ def audit_log(
         }
         for r in rows
     ]
+
+
+@router.get("/network")
+def network(_: User = Depends(get_current_user)):
+    """Read-only chain/network snapshot for the "Mạng" panel (any signed-in role)."""
+    return network_status()

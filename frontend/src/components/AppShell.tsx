@@ -16,6 +16,7 @@ import {
   LayoutDashboard,
   ListChecks,
   LogOut,
+  Network,
   PanelLeftClose,
   PanelLeftOpen,
   RefreshCcw,
@@ -58,6 +59,7 @@ const NAV: Record<Role, NavGroup[]> = {
       items: [
         { href: "/dashboard/sync", label: "Đồng bộ Chain–DB", icon: RefreshCcw },
         { href: "/dashboard/audit", label: "Nhật ký kiểm toán", icon: FileText },
+        { href: "/dashboard/network", label: "Mạng", icon: Network },
         { href: "/dashboard/dividends", label: "Cổ tức", icon: Coins },
         { href: "/dashboard/governance", label: "Multisig & biểu quyết", icon: Vote },
         { href: "/dashboard/valuation", label: "Định giá", icon: Calculator },
@@ -80,6 +82,7 @@ const NAV: Record<Role, NavGroup[]> = {
       items: [
         { href: "/dashboard/sync", label: "Đồng bộ Chain–DB", icon: RefreshCcw },
         { href: "/dashboard/audit", label: "Nhật ký kiểm toán", icon: FileText },
+        { href: "/dashboard/network", label: "Mạng", icon: Network },
         { href: "/dashboard/dividends", label: "Cổ tức", icon: Coins },
         { href: "/dashboard/governance", label: "Biểu quyết", icon: Vote },
         { href: "/dashboard/valuation", label: "Định giá", icon: Calculator },
@@ -101,7 +104,10 @@ const NAV: Record<Role, NavGroup[]> = {
     },
     {
       title: "Giám sát",
-      items: [{ href: "/dashboard/sync", label: "Đồng bộ Chain–DB", icon: RefreshCcw }],
+      items: [
+        { href: "/dashboard/sync", label: "Đồng bộ Chain–DB", icon: RefreshCcw },
+        { href: "/dashboard/network", label: "Mạng", icon: Network },
+      ],
     },
   ],
   investor: [
@@ -115,6 +121,7 @@ const NAV: Record<Role, NavGroup[]> = {
         { href: "/dashboard/dividends", label: "Cổ tức", icon: Coins },
         { href: "/dashboard/governance", label: "Biểu quyết", icon: Vote },
         { href: "/dashboard/valuation", label: "Định giá", icon: Calculator },
+        { href: "/dashboard/network", label: "Mạng", icon: Network },
       ],
     },
   ],

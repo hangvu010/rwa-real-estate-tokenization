@@ -7,13 +7,14 @@
 #   4. Bật lại validator3 rồi validator4: mạng chạy lại, giao dịch chờ được ghi, node4 bắt kịp.
 # validator1 không bao giờ bị tắt vì backend/cast nói chuyện với nó (RPC 8546).
 # Chạy: make besu-fault-demo  (Docker hoặc BESU_MODE=native BESU_BIN=... ), mạng phải đang chạy.
-# Biến tùy chọn: OBSERVE_SECS (mặc định 12), HALT_SECS (mặc định 14), TOKEN (địa chỉ AssetToken).
+# Biến tùy chọn: OBSERVE_SECS (12), HALT_SECS (14), RECOVER_SECS (90), TOKEN (địa chỉ AssetToken).
 set -euo pipefail
 # shellcheck source=besu-net-common.sh
 source "$(dirname "$0")/besu-net-common.sh"
 
 OBSERVE_SECS="${OBSERVE_SECS:-12}"
 HALT_SECS="${HALT_SECS:-14}"
+RECOVER_SECS="${RECOVER_SECS:-90}"
 # Khóa Anvil công khai #3, #4 (investorA, investorB), đã nạp sẵn trong besu/genesis.json. Chỉ dùng cho lab.
 KEY_A="${INVESTOR_A_PRIVATE_KEY:-0x7c852118294e51e653712a81e05800f419141751be58f605c371e15141b007a6}"
 KEY_B="${INVESTOR_B_PRIVATE_KEY:-0x47e179ec197488593b187f80a00eb0da91f1b9d0b13f8733639f19c30a34926a}"
@@ -115,12 +116,26 @@ fi
 # ---------------------------------------------------------------------------
 section "4. Bật lại validator3 (3/4 → đủ quorum)"
 HALT_AT="$(besu_block)"; T0="$(now)"; node_start 3
-wait_until 180 bash -c "(( \$(source '$ROOT/scripts/besu-lib.sh'; besu_block) > $HALT_AT ))" \
-  || die "Mạng chưa chạy lại sau 180 s."
+say "QBFT nhân đôi thời gian chờ mỗi round (4 s, 8 s, 16 s, …). Mạng dừng càng lâu thì các node còn sống"
+say "đang ở round càng cao, node vừa bật phải chờ tới cùng round nên phục hồi càng chậm."
+if ! wait_until "$RECOVER_SECS" bash -c "(( \$(source '$ROOT/scripts/besu-lib.sh'; besu_block) > $HALT_AT ))"; then
+  # Besu không nhảy round theo f+1 tin nhắn; sau khi dừng lâu, khởi động lại cả các validator còn sống
+  # để mọi node về round 0 cùng lúc (txpool chỉ nằm trong RAM nên giao dịch chờ sẽ mất, phải gửi lại).
+  say "Sau ${RECOVER_SECS}s chưa có khối: khởi động lại validator1 và validator2 để mọi node về round 0."
+  for i in 1 2; do node_stop "$i"; done
+  for i in 1 2; do node_start "$i"; done
+  RESTARTED_ALL=1
+  wait_until 180 bash -c "(( \$(source '$ROOT/scripts/besu-lib.sh'; besu_block 2>/dev/null || echo 0) > $HALT_AT ))" \
+    || die "Mạng chưa chạy lại sau khi khởi động lại các validator."
+fi
 say "✓ Mạng ra khối lại sau $(elapsed "$T0")s kể từ lúc bật validator3: #$HALT_AT → #$(besu_block)"
-RCPT="$(cast receipt "$PENDING_TX" --rpc-url "$BESU_RPC_URL" --json)"
-read -r ST BN < <(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print(int(d["status"],16), int(d["blockNumber"],16))' "$RCPT")
-say "✓ Giao dịch chờ $PENDING_TX đã vào khối #$BN (status $ST)"
+if [[ "${RESTARTED_ALL:-0}" == 1 ]]; then
+  say "Giao dịch chờ $PENDING_TX nằm trong txpool (RAM) của validator1 nên đã mất khi khởi động lại; ví gửi lại là xong."
+else
+  RCPT="$(cast receipt "$PENDING_TX" --rpc-url "$BESU_RPC_URL" --json)"
+  read -r ST BN < <(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print(int(d["status"],16), int(d["blockNumber"],16))' "$RCPT")
+  say "✓ Giao dịch chờ $PENDING_TX đã vào khối #$BN (status $ST)"
+fi
 
 section "5. Bật lại validator4 và chờ nó bắt kịp"
 T0="$(now)"; node_start 4

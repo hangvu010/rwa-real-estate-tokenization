@@ -16,8 +16,9 @@ elapsed() { python3 -c 'import sys; print(f"{float(sys.argv[2]) - float(sys.argv
 
 # validators_at BLOCK_TAG -> one lowercase address per line
 validators_at() {
-  local out
-  out="$(rpc_at "$BESU_RPC_URL" qbft_getValidatorsByBlockNumber "[\"$1\"]")" || return 1
+  local out tag="$1"
+  [[ "$tag" =~ ^[0-9]+$ ]] && tag="$(printf '0x%x' "$tag")"   # RPC wants hex block numbers
+  out="$(rpc_at "$BESU_RPC_URL" qbft_getValidatorsByBlockNumber "[\"$tag\"]")" || return 1
   python3 -c 'import json,sys; [print(a.lower()) for a in json.loads(sys.argv[1])["result"]]' "$out"
 }
 
