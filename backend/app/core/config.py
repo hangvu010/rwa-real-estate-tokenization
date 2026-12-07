@@ -7,12 +7,53 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 ROOT = Path(__file__).resolve().parents[3]
 
 
+# Public test keys (Foundry/Anvil mnemonic "test test ... junk", accounts 0-14). Anyone can sign with
+# them, so they are accepted only in lab mode.
+LAB_JWT_SECRET = "lab-only-change-me"
+LAB_DEFAULTS: dict[str, str] = {
+    "jwt_secret": LAB_JWT_SECRET,
+    "admin_private_key": "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80",
+    "issuer_private_key": "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d",
+    "compliance_private_key": "0x5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a",
+    "investor_a_private_key": "0x7c852118294e51e653712a81e05800f419141751be58f605c371e15141b007a6",
+    "investor_b_private_key": "0x47e179ec197488593b187f80a00eb0da91f1b9d0b13f8733639f19c30a34926a",
+    "extra_lab_keys": (
+        "0x8b3a350cf5c34c9194ca85829a2df0ec3153be0318b5e2d3348e872092edffba,"
+        "0x92db14e403b83dfe3df233f83dfa3a0d7096f21ca9b0d6d6b8d88b2b4ec1564e,"
+        "0x4bbbf85ce3377467afe5d46f804f221813b2bb87f24d81f60f1fcdbf7cbf4356,"
+        "0xdbda1821b80551c9d65939329250298aa3472ba22feea921c0cf5d620ea67b97,"
+        "0x2a871d0798f97d79848a013d4936a73bf4cc922c825d33c1cf7073dff6d409c6"
+    ),
+    "board_private_keys": (
+        "0xf214f2b2cd398c806f84e317254e0f0b801d0643303237d97a22a48e01628897,"
+        "0x701b615bbdfb9de65240bc28bd21bbc0d996645a3dd57e7b12bc2bdf6f192c82"
+    ),
+    "appraiser_private_keys": (
+        "0xa267530f49f8280200edf313ee7af6b827f2a8bce2897751d06a843f644967b1,"
+        "0x47c99abed3324a2707c28affff1267e45918ec8c3f20b8aa892e8b065d2942dd,"
+        "0xc526ee95bf44d8fc405a158bb884d9d1238d99f0612e9f33d006bb0789009aaa"
+    ),
+}
+ANVIL_PUBLIC_KEYS: list[str] = [
+    k.strip().lower()
+    for n in ("admin_private_key", "issuer_private_key", "compliance_private_key", "investor_a_private_key",
+              "investor_b_private_key", "extra_lab_keys", "board_private_keys", "appraiser_private_keys")
+    for k in LAB_DEFAULTS[n].split(",")
+    if k.strip()
+]
+REQUIRED_OUTSIDE_LAB = ("jwt_secret", "pii_enc_key", "admin_private_key", "issuer_private_key", "compliance_private_key")
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=str(ROOT / ".env"), extra="ignore")
 
     app_name: str = "ttcs-rwa-api"
     database_url: str = f"sqlite:///{ROOT / 'backend' / 'data' / 'lab.db'}"
-    jwt_secret: str = "lab-only-change-me"
+    # LAB_MODE=true: the public Anvil keys, the lab JWT secret and "lab" passwords are allowed so the
+    # demo runs out of the box (scripts/demo-up.sh sets it). Without it the backend refuses to start
+    # unless JWT_SECRET, PII_ENC_KEY and the operator keys come from .env and none is a public key.
+    lab_mode: bool = False
+    jwt_secret: str = ""
     jwt_algorithm: str = "HS256"
     jwt_expire_minutes: int = 60 * 12
     # Chain: CHAIN=anvil (localhost:8545, chainId 31337) | besu (QBFT, localhost:8546, chainId 2026).
@@ -29,40 +70,27 @@ class Settings(BaseSettings):
     abi_dir: str = str(ROOT / "contracts" / "abi")
 
     # Anvil default mnemonic keys (accounts 0–4) — lab only
-    admin_private_key: str = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
-    issuer_private_key: str = "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d"
-    compliance_private_key: str = "0x5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a"
-    investor_a_private_key: str = "0x7c852118294e51e653712a81e05800f419141751be58f605c371e15141b007a6"
-    investor_b_private_key: str = "0x47e179ec197488593b187f80a00eb0da91f1b9d0b13f8733639f19c30a34926a"
+    admin_private_key: str = ""
+    issuer_private_key: str = ""
+    compliance_private_key: str = ""
+    investor_a_private_key: str = ""
+    investor_b_private_key: str = ""
 
     # Anvil mnemonic accounts #5..#9 (same keys prefunded in besu/genesis.json). A self-registered
     # investor gets the first free one. Lab only: the server signs for these wallets too.
-    extra_lab_keys: str = (
-        "0x8b3a350cf5c34c9194ca85829a2df0ec3153be0318b5e2d3348e872092edffba,"
-        "0x92db14e403b83dfe3df233f83dfa3a0d7096f21ca9b0d6d6b8d88b2b4ec1564e,"
-        "0x4bbbf85ce3377467afe5d46f804f221813b2bb87f24d81f60f1fcdbf7cbf4356,"
-        "0xdbda1821b80551c9d65939329250298aa3472ba22feea921c0cf5d620ea67b97,"
-        "0x2a871d0798f97d79848a013d4936a73bf4cc922c825d33c1cf7073dff6d409c6"
-    )
+    extra_lab_keys: str = ""
 
     # Admin multisig board signers (public test mnemonic, index 10 and 11). They never send a
     # transaction: in the lab the server signs their EIP-712 confirmation as if on their own device,
     # and the admin wallet relays it (AdminMultisig.confirmBySig). Lab only.
-    board_private_keys: str = (
-        "0xf214f2b2cd398c806f84e317254e0f0b801d0643303237d97a22a48e01628897,"
-        "0x701b615bbdfb9de65240bc28bd21bbc0d996645a3dd57e7b12bc2bdf6f192c82"
-    )
+    board_private_keys: str = ""
 
     # Licensed appraisers for the ValuationOracle (public test mnemonic index 12, 13, 14). Like the
     # board signers they never send a transaction: in the lab the server signs their EIP-712
     # Appraisal as if on their own device and anyone relays it. #1 and #2 are registered at deploy,
     # #3 is not (the demo adds it). Lab only: real appraisers sign in their own wallet and POST the
     # signature (POST /valuation/appraisals).
-    appraiser_private_keys: str = (
-        "0xa267530f49f8280200edf313ee7af6b827f2a8bce2897751d06a843f644967b1,"
-        "0x47c99abed3324a2707c28affff1267e45918ec8c3f20b8aa892e8b065d2942dd,"
-        "0xc526ee95bf44d8fc405a158bb884d9d1238d99f0612e9f33d006bb0789009aaa"
-    )
+    appraiser_private_keys: str = ""
     # The model prices in VND; the chain settles in mUSDC (6 decimals). Lab conversion rate only,
     # not a live exchange rate: change it in .env (VALUATION_VND_PER_USDC).
     valuation_vnd_per_usdc: int = 26_000
@@ -97,7 +125,7 @@ class Settings(BaseSettings):
     smtp_password: str = ""
     smtp_from: str = ""
     smtp_starttls: bool = True
-    lab_show_otp: bool = True
+    lab_show_otp: bool | None = None  # None = on in lab mode, off otherwise
     # EIP-712 legal document signing (DocumentRegistry): a primary sale opens only when the
     # current .docx deed has Issuer + Compliance signatures, and a buy needs the investor's
     # PurchaseAck. false = no gate (signatures still work), e.g. for an old lab.
@@ -117,6 +145,32 @@ class Settings(BaseSettings):
     # Kubo HTTP API. Must stay on loopback; the service rejects any other host.
     ipfs_api_url: str = "http://127.0.0.1:5001"
     cors_origins: str = "http://127.0.0.1:3000,http://localhost:3000"
+
+    @model_validator(mode="after")
+    def check_secrets(self) -> "Settings":
+        if self.lab_mode:
+            for attr, value in LAB_DEFAULTS.items():
+                if not getattr(self, attr):
+                    setattr(self, attr, value)
+            if self.lab_show_otp is None:
+                self.lab_show_otp = True
+            return self
+        if self.lab_show_otp is None:
+            self.lab_show_otp = False
+        problems = [f"{a.upper()} is not set" for a in REQUIRED_OUTSIDE_LAB if not getattr(self, a).strip()]
+        if self.jwt_secret and (self.jwt_secret == LAB_JWT_SECRET or len(self.jwt_secret) < 32):
+            problems.append("JWT_SECRET must be a random value of at least 32 characters")
+        for attr in ("admin_private_key", "issuer_private_key", "compliance_private_key", "investor_a_private_key",
+                     "investor_b_private_key", "extra_lab_keys", "board_private_keys", "appraiser_private_keys"):
+            keys = [k.strip().lower() for k in getattr(self, attr).split(",") if k.strip()]
+            if any(k in ANVIL_PUBLIC_KEYS for k in keys):
+                problems.append(f"{attr.upper()} is a public Anvil test key")
+        if problems:
+            raise ValueError(
+                "Refusing to start outside lab mode: " + "; ".join(problems)
+                + ". Put real secrets in .env, or set LAB_MODE=true for the local demo only."
+            )
+        return self
 
     @model_validator(mode="after")
     def resolve_paths(self) -> "Settings":

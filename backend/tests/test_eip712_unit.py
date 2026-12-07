@@ -187,7 +187,7 @@ class RoleGates(unittest.TestCase):
         for i, (name, role) in enumerate(
             [("issuer", "issuer"), ("issuer2", "issuer"), ("compliance", "compliance"), ("investorA", "investor")]
         ):
-            u = User(username=name, display_name=name, role_label=role, address="0x" + f"{i + 1:040x}", password="lab")
+            u = User(username=name, display_name=name, role_label=role, address="0x" + f"{i + 1:040x}")
             db.add(u)
             db.commit()
             self.users[name] = u.id

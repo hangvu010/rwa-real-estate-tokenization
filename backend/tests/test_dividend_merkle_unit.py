@@ -202,7 +202,7 @@ class BookkeepingTest(unittest.TestCase):
                  ("investorB", "investor", B)]
         self.uid = {}
         for name, role, addr in users:
-            u = User(username=name, display_name=name, role_label=role, address=addr, password="lab")
+            u = User(username=name, display_name=name, role_label=role, address=addr)
             self.db.add(u)
             self.db.commit()
             self.uid[name] = u.id

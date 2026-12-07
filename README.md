@@ -234,6 +234,21 @@ cd backend && pytest -q                       # unit (một số test live tự 
 
 Test live (EIP-712, chuyển cưỡng chế, luật tuân thủ, tính năng cổ tức / đăng ký, …) cần `make demo-up`. Phần tự đăng ký dùng lần lượt ví #5–#9; hết ví thì test đó bỏ qua — `make demo-reset` để cấp lại. Test đơn vị OCR không cần Tesseract; một test tùy chọn bỏ qua khi thiếu `tesseract-ocr-vie`.
 
+## Giới hạn và mô hình lưu ký
+
+Đây là bản lab chạy trên máy. Những gì đã siết và những gì vẫn chỉ dành cho lab:
+
+**Đã siết**
+- Bí mật lấy từ `.env`. Không có `LAB_MODE=true` thì backend từ chối khởi động nếu thiếu `JWT_SECRET` (ít nhất 32 ký tự), `PII_ENC_KEY`, `ADMIN_PRIVATE_KEY`, `ISSUER_PRIVATE_KEY`, `COMPLIANCE_PRIVATE_KEY`, hoặc nếu có khóa nào là khóa Anvil công khai. Ngoài lab mode, các khóa nhà đầu tư, ví tự đăng ký, hội đồng multisig và thẩm định viên mặc định để trống, mã OTP không hiện trên giao diện, và `GET /auth/accounts` (danh sách đăng nhập nhanh) trả 404.
+- Mật khẩu chỉ lưu dạng băm PBKDF2-SHA256 có salt (210.000 vòng). Migration `0010` băm mọi mật khẩu cũ rồi xóa hẳn cột `users.password`; không còn nhánh so sánh mật khẩu dạng chữ thường.
+
+**Vẫn chỉ dành cho lab** (`LAB_MODE=true`, `scripts/demo-up.sh` tự bật)
+- Các khóa trong `.env.example` là khóa của mnemonic Anvil công khai (`test test ... junk`), ai cũng ký được. 5 tài khoản mẫu dùng mật khẩu `lab` (đã băm trong DB).
+- Mô hình lưu ký: backend giữ khóa của admin, issuer, compliance và ký giao dịch cho các vai trò này. Trong lab, backend còn giữ khóa các ví nhà đầu tư (Anvil #3–#9), ký thay hội đồng multisig và thẩm định viên. Thực tế, mỗi người ký bằng ví của mình và khóa vận hành nằm trong HSM/KMS.
+- SQLite, không giới hạn tần suất đăng nhập, JWT ký HS256 bằng một bí mật dùng chung, IPFS/Kubo và RPC chỉ trên loopback.
+
+Đưa ra ngoài lab: bỏ `LAB_MODE`, sinh bí mật mới (`python3 -c "import secrets; print(secrets.token_hex(32))"`), dùng khóa vận hành riêng, đặt `SEED_PASSWORD` rồi chạy `make migrate seed`.
+
 ## Tài liệu chi tiết
 
 - [Chữ ký số EIP-712](docs/eip712-chu-ky-so.md)

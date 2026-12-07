@@ -229,7 +229,7 @@ class ApiQueue(unittest.TestCase):
         self.Session = Session
         db = Session()
         db.add(User(id=3, username="compliance", display_name="Compliance", role_label="compliance",
-                    address="0x" + "33" * 20, password="lab"))
+                    address="0x" + "33" * 20))
         db.add(RealEstate(id=1, title="Căn hộ demo", subtype="apartment", location="Q1", symbol="CH1", issuer_id=3,
                           token_address="0x" + "aa" * 20, status="tokenized"))
         db.add(

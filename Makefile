@@ -22,10 +22,10 @@ test-contracts:
 	cd contracts && forge test -vv
 
 migrate:
-	cd backend && alembic upgrade head
+	cd backend && LAB_MODE=$${LAB_MODE:-true} alembic upgrade head
 
 seed:
-	cd backend && python3 seed.py
+	cd backend && LAB_MODE=$${LAB_MODE:-true} python3 seed.py
 
 # Private Besu QBFT network (4 validators, Docker). RPC http://127.0.0.1:8546, chainId 2026.
 besu-up:

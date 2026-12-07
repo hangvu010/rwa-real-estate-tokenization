@@ -59,7 +59,7 @@ class DbCase(unittest.TestCase):
             [("admin", "admin"), ("issuer", "issuer"), ("compliance", "compliance"), ("investorA", "investor"),
              ("investorB", "investor")]
         ):
-            u = User(username=name, display_name=name, role_label=role, address="0x" + f"{i + 1:040x}", password="lab")
+            u = User(username=name, display_name=name, role_label=role, address="0x" + f"{i + 1:040x}")
             self.db.add(u)
             self.db.commit()
             self.users[name] = u.id

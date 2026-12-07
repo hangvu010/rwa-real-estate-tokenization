@@ -18,9 +18,9 @@ class User(Base):
     display_name: Mapped[str] = mapped_column(String(128))
     role_label: Mapped[str] = mapped_column(String(32))  # admin|issuer|compliance|investor
     address: Mapped[str] = mapped_column(String(42), unique=True)
-    password: Mapped[str] = mapped_column(String(128), default="lab")  # lab plaintext ok week1
-    # Self-registered accounts (lab wallets #5..#9): salted PBKDF2 hash instead of the plaintext
-    # lab password, an email for payment OTP / receipts, and the CCCD encrypted with AES-256-GCM.
+    # Salted PBKDF2-SHA256 hash only (app/services/crypto.py); no plaintext column since migration
+    # 0010. A user without a hash cannot log in. Self-registered accounts also keep an email for
+    # payment OTP / receipts and the CCCD encrypted with AES-256-GCM.
     password_hash: Mapped[str | None] = mapped_column(String(256), nullable=True)
     email: Mapped[str | None] = mapped_column(String(255), nullable=True, unique=True, index=True)
     full_name: Mapped[str | None] = mapped_column(String(256), nullable=True)

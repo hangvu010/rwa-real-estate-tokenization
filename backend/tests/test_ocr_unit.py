@@ -261,7 +261,6 @@ class ApiOcrWithoutEngine(unittest.TestCase):
                     display_name="Investor OCR",
                     role_label="investor",
                     address="0x" + "ab" * 20,
-                    password="lab",
                     password_hash=hash_password("lab"),
                 )
             )

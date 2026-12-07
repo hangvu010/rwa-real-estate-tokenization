@@ -5,6 +5,7 @@ from pydantic import BaseModel
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.models.db import KycApplication, User, get_db
 from app.services.auth import create_access_token, get_current_user, request_token, revoke_token
 from app.services.chain import extra_lab_addresses
@@ -16,7 +17,7 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 
 class LoginBody(BaseModel):
     username: str
-    password: str = "lab"
+    password: str
 
 
 class RegisterBody(BaseModel):
@@ -51,13 +52,15 @@ def _public(user: User) -> dict:
 
 
 def _check_password(user: User, password: str) -> bool:
-    if user.password_hash:
-        return verify_password(password, user.password_hash)
-    return user.password == password
+    return verify_password(password, user.password_hash)
 
 
 @router.get("/accounts")
 def list_lab_accounts(db: Session = Depends(get_db)):
+    """Quick-login list for the lab demo. Outside lab mode it would leak every username and
+    wallet, so it does not exist there."""
+    if not get_settings().lab_mode:
+        raise HTTPException(status_code=404, detail="Not Found")
     users = db.query(User).order_by(User.id).all()
     return [
         {
@@ -117,7 +120,6 @@ def register(body: RegisterBody, response: Response, db: Session = Depends(get_d
         display_name=display,
         role_label="investor",
         address=free[0],
-        password="!",  # unused: password_hash wins for self-registered accounts
         password_hash=hash_password(body.password),
         email=email,
         full_name=full_name,

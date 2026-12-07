@@ -49,6 +49,9 @@ set -a
 # shellcheck disable=SC1091
 source "$ROOT/.env"
 set +a
+# The demo runs on public Anvil keys and the lab JWT secret, which the backend only accepts in lab
+# mode (README, "Giới hạn và mô hình lưu ký"). An explicit LAB_MODE=false in .env is kept.
+export LAB_MODE="${LAB_MODE:-true}"
 
 CHAIN="${CHAIN:-anvil}"
 case "$CHAIN" in
