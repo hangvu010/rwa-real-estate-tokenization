@@ -47,7 +47,6 @@ TRADERS_ONLY = [
 ]
 ISSUER_ONLY = [
     ("POST", "/assets", {"title": "x", "subtype": "apartment", "location": "x", "symbol": "X"}),
-    ("POST", "/assets/1/mint", {"to": "0x" + "11" * 20, "amount": "1"}),
     ("POST", "/sales", {"asset_id": 1, "amount": "1", "price_per_token": "1"}),
 ]
 

@@ -59,11 +59,6 @@ class ValuationBody(BaseModel):
     valuation: str  # raw mUSDC (6 decimals) for the whole property
 
 
-class MintBody(BaseModel):
-    to: str
-    amount: str  # integer string (wei / raw units)
-
-
 class TransferBody(BaseModel):
     to: str
     amount: str  # integer string (wei / raw units)
@@ -754,27 +749,6 @@ def read_balance(asset_id: int, address: str, db: Session = Depends(get_db)):
         "balance": str(bal),
         "transferable": str(free),
     }
-
-
-@router.post("/{asset_id}/mint")
-def mint_tokens(
-    asset_id: int,
-    body: MintBody,
-    issuer: User = Depends(require_role("issuer")),
-    db: Session = Depends(get_db),
-):
-    row, token = _token_for_asset(asset_id, db)
-    to = parse_address(body.to)
-    amount = parse_positive_int(body.amount, "amount")
-    tx_hash = send_role_tx(
-        role="issuer",
-        user_id=issuer.id,
-        action="mint",
-        contract_name="AssetToken",
-        fn=token.functions.mint(to, amount),
-        db=db,
-    )
-    return {"token_address": row.token_address, "to": to, "amount": str(amount), "tx_hash": tx_hash}
 
 
 @router.post("/{asset_id}/transfer")

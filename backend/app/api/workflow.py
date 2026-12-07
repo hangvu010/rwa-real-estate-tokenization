@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.models.db import AssetDossier, InvestorProfile, Offering, Spv, StateTransition, User, get_db
+from app.services import offerings as offering_svc
 from app.services import workflow as wf
 from app.services.auth import require_role
 
@@ -66,6 +67,7 @@ def _dossier(db: Session, d: AssetDossier, user: User, full: bool = False) -> di
             "registered_address": d.spv.registered_address, "charter_sha256": d.spv.charter_sha256,
             "wallet_address": d.spv.wallet_address},
         "allowed_transitions": wf.allowed(d, user),
+        "token_address": d.token_address, "real_estate_id": d.real_estate_id,
         "updated_at": _iso(d.updated_at),
     }
     if full:
@@ -222,6 +224,23 @@ def move_dossier(did: int, body: TransitionIn, user: User = Depends(require_role
     return _dossier(db, d, user, full=True)
 
 
+class TokenizeIn(BaseModel):
+    symbol: str = Field(pattern=r"^[A-Z0-9]{2,11}$")
+
+
+@router.post("/dossiers/{did}/tokenize")
+def tokenize(did: int, body: TokenizeIn, user: User = Depends(require_role("issuer")), db: Session = Depends(get_db)):
+    """Approved dossier -> fixed-supply AssetToken (max supply = dossier.max_supply_tokens), minted
+    only by OfferingEscrow when an offering succeeds. Creates the linked asset record."""
+    d = _get_dossier(db, did, user)
+    try:
+        row = offering_svc.tokenize(db, d, user, body.symbol)
+    except wf.TransitionError as e:
+        raise _err(e) from e
+    return {"dossier_id": d.id, "real_estate_id": row.id, "token_address": row.token_address,
+            "tx_hash": row.create_tx_hash, "metadata_uri": row.metadata_uri}
+
+
 # ---------------------------------------------------------------- offerings
 
 
@@ -263,7 +282,9 @@ def _get_offering(db: Session, oid: int, user: User) -> Offering:
 
 @router.get("/offerings/{oid}")
 def get_offering(oid: int, user: User = Depends(require_role("issuer", *STAFF)), db: Session = Depends(get_db)):
+    offering_svc.sync(db)
     o = _get_offering(db, oid, user)
+    db.refresh(o)
     return {**_offering(o, user), "timeline": [_row(t) for t in wf.timeline(db, "offering", o.id)]}
 
 
@@ -272,11 +293,13 @@ def move_offering(oid: int, body: TransitionIn, user: User = Depends(require_rol
                   db: Session = Depends(get_db)):
     o = _get_offering(db, oid, user)
     try:
-        wf.transition(db, o, body.to, user, **body.model_dump(exclude={"to"}))
+        # scheduled / paused / resumed / cancelled are sent to OfferingEscrow after a dry-run check;
+        # open-by-time and the outcomes come from the chain (POST /offerings/sync, or any read).
+        tx_hash = offering_svc.move(db, o, body.to, user, **body.model_dump(exclude={"to"}))
     except wf.TransitionError as e:
         raise _err(e) from e
     db.refresh(o)
-    return _offering(o, user)
+    return {**_offering(o, user), "tx_hash": tx_hash}
 
 
 # ---------------------------------------------------------------- investor KYC tier / status

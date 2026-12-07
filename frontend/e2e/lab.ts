@@ -1,4 +1,6 @@
 /** Direct lab API calls for test setup done by staff roles (their keys stay on the backend). */
+import { Contract, JsonRpcProvider, Wallet } from "ethers";
+
 export const API_URL = process.env.E2E_API_URL ?? "http://127.0.0.1:8000";
 export const TOKEN = BigInt(10) ** BigInt(18);
 export const USDC = BigInt(10) ** BigInt(6);
@@ -21,14 +23,25 @@ export async function login(username: string, password = "lab"): Promise<string>
   return (await api<{ access_token: string }>("POST", "/auth/login", undefined, { username, password })).access_token;
 }
 
-/** Issuer creates an asset, mints, gets the deed signed (issuer + compliance) and opens a sale. */
+/** Public Anvil issuer key (lab only). The free-mint API is gone: P0 assets are issued through
+ * OfferingEscrow; legacy assets used by the PrimarySale flow get fixture supply on chain here. */
+const LAB_ISSUER_KEY = "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d";
+
+export async function mintLegacy(tokenAddress: string, to: string, amount: bigint) {
+  const health = await api<{ rpc?: string }>("GET", "/health");
+  const provider = new JsonRpcProvider(process.env.E2E_RPC_URL ?? health.rpc ?? "http://127.0.0.1:8545");
+  const token = new Contract(tokenAddress, ["function mint(address to, uint256 amount)"], new Wallet(LAB_ISSUER_KEY, provider));
+  await (await token.mint(to, amount)).wait();
+}
+
+/** Issuer creates a legacy asset, gets fixture supply, the deed signed (issuer + compliance) and opens a sale. */
 export async function openSaleAsset(title: string, symbol: string, supply = 1000, price = 50) {
   const issuer = await login("issuer");
   const compliance = await login("compliance");
   const accounts = await api<{ username: string; id: number; address: string }[]>("GET", "/auth/accounts");
   const iss = accounts.find((a) => a.username === "issuer")!;
   await api("POST", `/kyc/whitelist/${iss.id}?foreign=false`, compliance);
-  const asset = await api<{ id: number }>("POST", "/assets", issuer, {
+  const asset = await api<{ id: number; token_address: string }>("POST", "/assets", issuer, {
     title,
     subtype: "apartment",
     location: "E2E Playwright, TP.HCM",
@@ -38,7 +51,7 @@ export async function openSaleAsset(title: string, symbol: string, supply = 1000
     legal_status: "So hong rieng",
   });
   const raw = (BigInt(supply) * TOKEN).toString();
-  await api("POST", `/assets/${asset.id}/mint`, issuer, { to: iss.address, amount: raw });
+  await mintLegacy(asset.token_address, iss.address, BigInt(raw));
   const deed = await api<{ document: { cid: string } }>("POST", `/assets/${asset.id}/documents/deed`, issuer);
   await api("POST", `/assets/${asset.id}/documents/${deed.document.cid}/sign`, issuer, { purpose: "issuer_attest" });
   await api("POST", `/assets/${asset.id}/documents/${deed.document.cid}/sign`, compliance, { purpose: "compliance_review" });

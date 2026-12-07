@@ -15,6 +15,7 @@ from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
 
+from tests.lab_seed import mint_legacy
 from app.main import app
 from app.services.auth import get_current_user
 from app.services.chain import REVERT_SELECTORS, friendly_revert, revert_detail
@@ -127,10 +128,7 @@ class LiveComplianceRules(unittest.TestCase):
         assert status == 200, asset
         cls.asset_id = asset["id"]
         issuer_addr = cls.acc["issuer"]["address"]
-        status, body = _call(
-            "POST", f"/assets/{cls.asset_id}/mint", {"to": issuer_addr, "amount": str(1000 * TOKEN)}, cls.t["issuer"]
-        )
-        assert status == 200, body
+        mint_legacy(asset["token_address"], issuer_addr, 1000 * TOKEN)
         sign_deed(_call, cls.asset_id, cls.t["issuer"], cls.t["compliance"])
         status, body = _call(
             "POST",

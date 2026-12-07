@@ -5,7 +5,6 @@ import { usePathname, useRouter } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import {
   ArrowLeftRight,
-  BadgeDollarSign,
   Bell,
   Building2,
   Calculator,
@@ -95,7 +94,6 @@ const NAV: Record<Role, NavGroup[]> = {
       title: "Phát hành",
       items: [
         { href: "/dashboard", label: "Tài sản", icon: Building2 },
-        { href: "/dashboard/mint", label: "Mint", icon: BadgeDollarSign },
         { href: "/dashboard/sale", label: "Bán sơ cấp", icon: Store },
         { href: "/dashboard/transfer", label: "Chuyển token", icon: ArrowLeftRight },
         { href: "/dashboard/dividends", label: "Cổ tức", icon: Coins },

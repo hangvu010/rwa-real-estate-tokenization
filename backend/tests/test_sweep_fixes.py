@@ -21,6 +21,7 @@ from app.services.auth import get_current_user
 from app.services.chain import REVERT_SELECTORS
 from doc_signing_helpers import sign_deed
 from test_compliance_rules import API, TOKEN, USDC, _call
+from tests.lab_seed import mint_legacy  # noqa: E402
 
 SEL_SALE_OPEN = "0x96ebe029"
 ORIGIN = "http://127.0.0.1:3000"
@@ -54,10 +55,10 @@ class ApiValidation(unittest.TestCase):
     def tearDown(self):
         app.dependency_overrides.clear()
 
-    def test_mint_and_transfer_amounts_rejected_before_chain(self):
+    def test_transfer_amounts_rejected_before_chain(self):
         row = SimpleNamespace(token_address="0x" + "33" * 20)
         with patch("app.api.assets._token_for_asset", return_value=(row, None)):
-            for path in ("/assets/1/mint", "/assets/1/transfer"):
+            for path in ("/assets/1/transfer",):
                 for amount in ("0", "-1", "abc"):
                     with self.subTest(path=path, amount=amount):
                         res = self.client.post(path, json={"to": "0x" + "44" * 20, "amount": amount})
@@ -113,20 +114,8 @@ class LiveSweepFixes(unittest.TestCase):
         )
         assert status == 200, asset
         cls.asset_id = asset["id"]
-        status, body = _call(
-            "POST",
-            f"/assets/{cls.asset_id}/mint",
-            {"to": cls.acc["investorA"]["address"], "amount": str(10 * TOKEN)},
-            cls.t["issuer"],
-        )
-        assert status == 200, body
-        status, body = _call(
-            "POST",
-            f"/assets/{cls.asset_id}/mint",
-            {"to": cls.acc["issuer"]["address"], "amount": str(100 * TOKEN)},
-            cls.t["issuer"],
-        )
-        assert status == 200, body
+        mint_legacy(asset["token_address"], cls.acc["investorA"]["address"], 10 * TOKEN)
+        mint_legacy(asset["token_address"], cls.acc["issuer"]["address"], 100 * TOKEN)
         sign_deed(_call, cls.asset_id, cls.t["issuer"], comp)
         for name in ("investorA", "investorB"):
             _call("POST", "/usdc/faucet", {"amount": str(5000 * USDC)}, cls.t[name])

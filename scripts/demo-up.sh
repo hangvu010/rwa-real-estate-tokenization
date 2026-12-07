@@ -515,7 +515,7 @@ for _ in $(seq 1 60); do
   curl -fs -o /dev/null "http://127.0.0.1:${WEB_PORT:-3000}/login" && break
   sleep 1
 done
-for page in /dashboard /dashboard/roles /dashboard/rules /dashboard/freeze /dashboard/forced /dashboard/aml /dashboard/mint /dashboard/sale /dashboard/market /dashboard/transfer /dashboard/governance /dashboard/valuation; do
+for page in /dashboard /dashboard/roles /dashboard/rules /dashboard/freeze /dashboard/forced /dashboard/aml /dashboard/sale /dashboard/market /dashboard/transfer /dashboard/governance /dashboard/valuation; do
   curl -fs -o /dev/null --max-time 120 "http://127.0.0.1:${WEB_PORT:-3000}$page" || true
 done
 

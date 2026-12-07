@@ -479,11 +479,6 @@ export const api = {
     request<{ token_address: string; address: string; balance: string; transferable: string }>(
       `/assets/${assetId}/balance/${address}`
     ),
-  mint: (assetId: number, body: { to: string; amount: string }) =>
-    request<{ token_address: string; to: string; amount: string; tx_hash: string }>(
-      `/assets/${assetId}/mint`,
-      { method: "POST", body: JSON.stringify(body) }
-    ),
   transfer: (assetId: number, body: { to: string; amount: string }) =>
     request<{
       token_address: string;

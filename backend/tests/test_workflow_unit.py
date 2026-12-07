@@ -74,6 +74,8 @@ class DbCase(unittest.TestCase):
         self.move(d, "legal_review", COMPLIANCE)
         self.move(d, "listing_review", COMPLIANCE)
         self.move(d, "approved", ADMIN)
+        d.token_address = "0x" + "ab" * 20  # POST /workflow/dossiers/{id}/tokenize (OfferingAssetFactory)
+        self.db.commit()
 
     def offering(self, d, **kw) -> Offering:
         terms = dict(soft_cap_tokens=1600, hard_cap_tokens=2688, min_purchase_tokens=2, tier1_max_tokens=200,
@@ -240,6 +242,22 @@ class OfferingMachine(DbCase):
             self.move(o, "scheduled", ISSUER, notice_days=15)
         self.assertIn("notice_period", e.exception.missing)
         self.assertEqual(wf.transition(self.db, o, "scheduled", ISSUER, now=NOW, notice_days=0).to_state, "scheduled")
+
+    def test_scheduling_needs_the_token(self):
+        self.d.token_address = None
+        self.db.commit()
+        o = self.offering(self.d)
+        with self.assertRaises(wf.TransitionError) as e:
+            wf.check(self.db, o, "scheduled", ISSUER, now=NOW)
+        self.assertIn("dossier.tokenized", e.exception.missing)
+        self.assertEqual(o.state, "draft", "check() is a dry run")
+
+    def test_chain_cancellation_is_a_system_move(self):
+        o = self.offering(self.d)
+        self.move(o, "scheduled", ISSUER)
+        self.move(self.d, "offering", ISSUER)
+        self.move(o, "cancelled", None, reason="chain: OfferingCancelled")
+        self.assertEqual((o.state, self.d.state), ("cancelled", "approved"))
 
     def test_pause_resume_by_compliance_and_system_only_outcomes(self):
         o = self.offering(self.d)

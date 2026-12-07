@@ -1,0 +1,229 @@
+"""Investor-facing offerings (sales v2 on OfferingEscrow): browse, subscribe, cancel, refund, and the
+issuer / compliance closing steps. Every read syncs chain outcomes into the state machine first."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+from web3 import Web3
+
+from app.api.units import fmt_usdc
+from app.models.db import Offering, RealEstate, User, get_db
+from app.services import offerings as svc
+from app.services.auth import get_current_user, require_role
+from app.services.chain import contract, ensure_allowance, send_address_tx, send_role_tx
+from app.services.otp import check_otp
+from app.services.wallet import finalizer
+
+router = APIRouter(prefix="/offerings", tags=["offerings"])
+
+PUBLIC_STATES = ("scheduled", "open", "paused", "succeeded", "settled", "failed", "cancelled")
+E18 = svc.E18
+
+
+def _iso(v):
+    return v.isoformat() + "Z" if v else None
+
+
+def _view(db: Session, o: Offering, user: User | None) -> dict:
+    d = o.dossier
+    chain = svc.chain_view(o)
+    asset = db.get(RealEstate, d.real_estate_id) if d.real_estate_id else None
+    out = {
+        "id": o.id, "dossier_id": d.id, "real_estate_id": d.real_estate_id, "token_address": d.token_address,
+        "symbol": asset.symbol if asset else None, "title": d.title, "address": d.address, "subtype": d.subtype,
+        "area_m2": d.area_m2, "description": d.description, "valuation_raw": d.valuation_raw,
+        "max_supply_tokens": d.max_supply_tokens, "state": o.state, "chain_status": chain["status"],
+        "chain_offering_id": o.chain_offering_id, "price_raw": o.price_raw, "soft_cap_tokens": o.soft_cap_tokens,
+        "hard_cap_tokens": o.hard_cap_tokens, "min_purchase_tokens": o.min_purchase_tokens,
+        "tier1_max_tokens": o.tier1_max_tokens, "tier2_max_tokens": o.tier2_max_tokens,
+        "opens_at": _iso(o.opens_at), "closes_at": _iso(o.closes_at), "foreign_only": o.foreign_only,
+        "fee_bps": o.fee_bps, "retained_tokens": o.retained_tokens, "retained_lockup_days": o.retained_lockup_days,
+        "sold_tokens": chain["sold_tokens"], "investor_count": chain["investor_count"], "settled": chain["settled"],
+        "progress_pct": round(100 * chain["sold_tokens"] / o.hard_cap_tokens, 2) if o.hard_cap_tokens else 0,
+        "soft_cap_reached": chain["sold_tokens"] >= o.soft_cap_tokens,
+    }
+    if user is not None and user.role_label == "investor":
+        elig = svc.eligibility(o, user.address)
+        pos = svc.position(o, user.address)
+        held = pos["amount_tokens"] if pos and pos["state"] in ("Escrowed", "Held") else 0
+        elig["remaining_tokens"] = max(0, elig["limit_tokens"] - held)
+        out["eligibility"], out["position"] = elig, pos
+    return out
+
+
+def _get(db: Session, oid: int, user: User) -> Offering:
+    o = db.get(Offering, oid)
+    if o is None or o.chain_offering_id is None:
+        raise HTTPException(status_code=404, detail="Không tìm thấy đợt chào bán")
+    if user.role_label == "issuer" and o.dossier.issuer_id != user.id:
+        raise HTTPException(status_code=404, detail="Không tìm thấy đợt chào bán")
+    return o
+
+
+@router.get("")
+def list_offerings(state: str | None = None, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    svc.sync(db)
+    q = db.query(Offering).filter(Offering.chain_offering_id.isnot(None), Offering.state.in_(PUBLIC_STATES))
+    if state:
+        q = q.filter(Offering.state == state)
+    rows = q.order_by(Offering.id.desc()).all()
+    if user.role_label == "issuer":
+        rows = [o for o in rows if o.dossier.issuer_id == user.id]
+    return [_view(db, o, user) for o in rows]
+
+
+@router.get("/{oid}")
+def get_offering(oid: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    svc.sync(db)
+    o = _get(db, oid, user)
+    db.refresh(o)
+    return _view(db, o, user)
+
+
+@router.post("/sync")
+def sync_now(_: User = Depends(require_role("issuer", "compliance", "admin")), db: Session = Depends(get_db)):
+    return {"applied": [{"offering_id": i, "state": s} for i, s in svc.sync(db)]}
+
+
+class SubscribeIn(BaseModel):
+    amount: str = Field(pattern=r"^[0-9]+$")  # whole tokens
+    otp_id: str | None = None
+    otp_code: str | None = None
+
+
+def _open(db: Session, o: Offering) -> None:
+    svc.sync(db)
+    db.refresh(o)
+    if o.state != "open":
+        raise HTTPException(status_code=409, detail=f"Đợt chào bán không mở nhận đăng ký (trạng thái: {o.state})")
+
+
+@router.post("/{oid}/subscribe")
+def subscribe(oid: int, body: SubscribeIn, user: User = Depends(require_role("investor")),
+              db: Session = Depends(get_db)):
+    o = _get(db, oid, user)
+    _open(db, o)
+    tokens = int(body.amount)
+    if tokens <= 0:
+        raise HTTPException(status_code=400, detail="Số token phải lớn hơn 0")
+    elig = svc.eligibility(o, user.address)
+    if not elig["eligible"]:
+        raise HTTPException(status_code=400, detail="; ".join(elig["reasons"]))
+    pos = svc.position(o, user.address)
+    held = pos["amount_tokens"] if pos and pos["state"] == "Escrowed" else 0
+    if tokens + held > elig["limit_tokens"]:
+        raise HTTPException(status_code=400, detail=(
+            f"Vượt hạn mức mua theo bậc KYC {elig['tier']}: tối đa {elig['limit_tokens']} token, "
+            f"bạn đã đăng ký {held}"))
+    if tokens < o.min_purchase_tokens:
+        raise HTTPException(status_code=400, detail=f"Mua tối thiểu {o.min_purchase_tokens} token")
+    left = o.hard_cap_tokens - svc.chain_view(o)["sold_tokens"]
+    if left <= 0:
+        raise HTTPException(status_code=400, detail="Đợt chào bán đã bán hết")
+    tokens = min(tokens, left)  # the escrow accepts up to the hard cap and charges only that
+    cost = tokens * int(o.price_raw)
+    usdc = contract("MockUSDC")
+    bal = int(usdc.functions.balanceOf(Web3.to_checksum_address(user.address)).call())
+    if bal < cost:
+        raise HTTPException(status_code=400, detail=f"Cần {fmt_usdc(cost)}, ví chỉ có {fmt_usdc(bal)}. Hãy nhận thêm mUSDC trước.")
+    e = svc.escrow()
+    fn = e.functions.subscribe(o.chain_offering_id, tokens * E18)
+    # Approval first: from a browser wallet it is its own transaction and the request is retried,
+    # so the one-time OTP must not be spent before it.
+    ensure_allowance(token=usdc, owner=user.address, spender=e.address, amount=cost, role_label=user.role_label,
+                     user_id=user.id, action="approveOfferingPayment", contract_name="MockUSDC", db=db)
+    check_otp(db, user, tx_type="OFFERING_SUBSCRIBE", target_id=o.id, amount=tokens, otp_id=body.otp_id,
+              otp_code=body.otp_code)
+    ctx = {"offering_id": o.id, "amount": str(tokens)}
+    tx_hash = send_address_tx(address=user.address, role_label=user.role_label, user_id=user.id,
+                              action="subscribeOffering", contract_name="OfferingEscrow", fn=fn, db=db,
+                              wallet_action=("offerings.subscribe", ctx))
+    return finish_subscribe(db, user, tx_hash, ctx)
+
+
+@finalizer("offerings.subscribe")
+def finish_subscribe(db: Session, user: User, tx_hash: str, ctx: dict) -> dict:
+    o = db.get(Offering, int(ctx["offering_id"]))
+    svc.sync(db)
+    return {"tx_hash": tx_hash, "requested_tokens": int(ctx["amount"]), "offering": _view(db, o, user)}
+
+
+def _investor_tx(db: Session, user: User, o: Offering, action: str, fn, kind: str) -> dict:
+    ctx = {"offering_id": o.id}
+    tx_hash = send_address_tx(address=user.address, role_label=user.role_label, user_id=user.id, action=action,
+                              contract_name="OfferingEscrow", fn=fn, db=db, wallet_action=(kind, ctx))
+    return _finish_investor(db, user, tx_hash, ctx)
+
+
+@router.post("/{oid}/cancel-subscription")
+def cancel_subscription(oid: int, user: User = Depends(require_role("investor")), db: Session = Depends(get_db)):
+    o = _get(db, oid, user)
+    return _investor_tx(db, user, o, "cancelSubscription",
+                        svc.escrow().functions.cancelSubscription(o.chain_offering_id), "offerings.cancel")
+
+
+@router.post("/{oid}/claim-refund")
+def claim_refund(oid: int, user: User = Depends(require_role("investor")), db: Session = Depends(get_db)):
+    o = _get(db, oid, user)
+    return _investor_tx(db, user, o, "claimRefund", svc.escrow().functions.claimRefund(o.chain_offering_id),
+                        "offerings.refund")
+
+
+@finalizer("offerings.cancel")
+@finalizer("offerings.refund")
+def _finish_investor(db: Session, user: User, tx_hash: str, ctx: dict) -> dict:
+    o = db.get(Offering, int(ctx["offering_id"]))
+    svc.sync(db)
+    return {"tx_hash": tx_hash, "offering": _view(db, o, user)}
+
+
+def _staff_role(user: User) -> str:
+    return "issuer" if user.role_label == "issuer" else "compliance"
+
+
+@router.post("/{oid}/finalize")
+def finalize(oid: int, user: User = Depends(require_role("issuer", "compliance", "admin")),
+             db: Session = Depends(get_db)):
+    """Close after closesAt or once the hard cap is sold out (anyone may on chain; staff here)."""
+    o = _get(db, oid, user)
+    tx = send_role_tx(_staff_role(user), user.id, "finalizeOffering", "OfferingEscrow",
+                      svc.escrow().functions.finalize(o.chain_offering_id), db)
+    svc.sync(db)
+    db.refresh(o)
+    return {"tx_hash": tx, "offering": _view(db, o, user)}
+
+
+class SettleIn(BaseModel):
+    max_count: int = Field(default=100, ge=1, le=500)
+
+
+@router.post("/{oid}/settle")
+def settle(oid: int, body: SettleIn | None = None, user: User = Depends(require_role("issuer", "compliance", "admin")),
+           db: Session = Depends(get_db)):
+    """Mint to subscribers (Held for anyone no longer eligible), mint the retained tranche, release
+    proceeds minus the platform fee. Call again until `settled` for large offerings."""
+    o = _get(db, oid, user)
+    n = (body or SettleIn()).max_count
+    tx = send_role_tx(_staff_role(user), user.id, "settleOffering", "OfferingEscrow",
+                      svc.escrow().functions.settle(o.chain_offering_id, n), db)
+    svc.sync(db)
+    db.refresh(o)
+    return {"tx_hash": tx, "offering": _view(db, o, user)}
+
+
+class ResolveIn(BaseModel):
+    investor: str
+    refund: bool
+
+
+@router.post("/{oid}/resolve-held")
+def resolve_held(oid: int, body: ResolveIn, user: User = Depends(require_role("compliance")),
+                 db: Session = Depends(get_db)):
+    """A Held position (investor lost eligibility before settlement): allocate after re-KYC or refund."""
+    o = _get(db, oid, user)
+    tx = send_role_tx("compliance", user.id, "resolveHeld", "OfferingEscrow",
+                      svc.escrow().functions.resolveHeld(o.chain_offering_id, Web3.to_checksum_address(body.investor),
+                                                         body.refund), db)
+    return {"tx_hash": tx, "position": svc.position(o, body.investor)}

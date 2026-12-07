@@ -19,6 +19,7 @@ from app.models.db import get_db
 from app.services import chain as chain_mod
 from app.services.auth import get_current_user
 from test_compliance_rules import TOKEN, _call
+from tests.lab_seed import mint_legacy  # noqa: E402
 
 USERS = {
     1: SimpleNamespace(id=1, role_label="admin", address="0x" + "a1" * 20, username="admin", display_name="Admin"),
@@ -185,10 +186,7 @@ class LiveForcedTransfer(unittest.TestCase):
         )
         assert status == 200, asset
         cls.asset_id = asset["id"]
-        status, body = _call(
-            "POST", f"/assets/{cls.asset_id}/mint", {"to": cls.acc["investorA"]["address"], "amount": str(10 * TOKEN)}, cls.t["issuer"]
-        )
-        assert status == 200, body
+        mint_legacy(asset["token_address"], cls.acc["investorA"]["address"], 10 * TOKEN)
 
     def _balances(self):
         _, rows = _call("GET", f"/kyc/freezes/{self.asset_id}", token=self.t["compliance"])

@@ -18,6 +18,7 @@ import unittest
 from eth_account import Account
 
 from tests.test_compliance_rules import TOKEN, _call
+from tests.lab_seed import mint_legacy  # noqa: E402
 
 APT = {"property_type": "apartment", "province": "Hồ Chí Minh", "district": "Quận 7", "area_m2": 75, "bedrooms": 2, "legal_status": "so_do_hong"}
 
@@ -61,8 +62,7 @@ class LiveValuation(unittest.TestCase):
         assert status == 200, tok
         cls.aid = draft["id"]
         cls.token = tok["token_address"]
-        status, body = _call("POST", f"/assets/{cls.aid}/mint", {"to": cls.acc["issuer"]["address"], "amount": str(1000 * TOKEN)}, iss)
-        assert status == 200, body
+        mint_legacy(cls.token, cls.acc["issuer"]["address"], 1000 * TOKEN)
         status, body = _call("POST", f"/assets/{cls.aid}/transfer", {"to": cls.acc["investorA"]["address"], "amount": str(600 * TOKEN)}, iss)
         assert status == 200, body
         _, ap = _call("GET", "/valuation/appraisers", token=iss)

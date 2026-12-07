@@ -112,6 +112,8 @@ def _can_schedule(db: Session, o: Offering, p: dict) -> list[str]:
         missing.append("dossier.approved")
     if any(x.id != o.id and x.state in LIVE_OFFERING_STATES for x in o.dossier.offerings):
         missing.append("offering.unique")
+    if not o.dossier.token_address:
+        missing.append("dossier.tokenized")
     return missing
 
 
@@ -190,7 +192,8 @@ OFFERING = Machine(
         ("open", "failed"): Rule((SYSTEM,), on_enter=_dossier_follows("offering_failed")),
         ("succeeded", "settled"): Rule((SYSTEM,)),
         **{
-            (s, "cancelled"): Rule(("issuer", "compliance"), reason=True, owner=True,
+            # SYSTEM: OfferingCancelled seen on chain (cancelled from a wallet / another client).
+            (s, "cancelled"): Rule(("issuer", "compliance", SYSTEM), reason=True, owner=True,
                                    on_enter=_dossier_follows("approved"))
             for s in ("draft", "scheduled", "open", "paused")
         },
@@ -321,7 +324,7 @@ def timeline(db: Session, entity_type: str, entity_id: int) -> list[StateTransit
 # ---------------------------------------------------------------- transitions
 
 
-def _apply(db: Session, entity: Any, to: str, actor: Any, p: dict) -> StateTransition:
+def _validate(db: Session, entity: Any, to: str, actor: Any, p: dict):
     m = machine_for(entity)
     cur = getattr(entity, m.state_attr)
     rule = m.rules.get((cur, to))
@@ -339,6 +342,11 @@ def _apply(db: Session, entity: Any, to: str, actor: Any, p: dict) -> StateTrans
         missing = rule.guard(db, entity, p)
         if missing:
             raise TransitionError("guard_failed", "Chưa đủ điều kiện chuyển trạng thái", missing)
+    return m, cur, rule
+
+
+def _apply(db: Session, entity: Any, to: str, actor: Any, p: dict) -> StateTransition:
+    m, cur, rule = _validate(db, entity, to, actor, p)
     setattr(entity, m.state_attr, to)
     row = append_audit(db, m.entity_type, entity.id, cur, to, actor, p)
     if rule.on_enter is not None:
@@ -359,6 +367,14 @@ def transition(db: Session, entity: Any, to: str, actor: Any, *, now: datetime |
         db.rollback()
         raise
     return row
+
+
+def check(db: Session, entity: Any, to: str, actor: Any, *, now: datetime | None = None, reason: str = "",
+          reason_code: str = "", **params) -> None:
+    """Dry run of `transition` (edge, role, owner, reason, guard) so callers can validate before an
+    irreversible chain transaction. Changes nothing."""
+    p = dict(params, now=now or datetime.utcnow(), reason=reason, reason_code=reason_code)
+    _validate(db, entity, to, actor, p)
 
 
 # ---------------------------------------------------------------- offerings and KYC helpers

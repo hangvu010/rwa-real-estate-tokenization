@@ -129,15 +129,12 @@ def _live() -> None:
     )
     asset = _must(status, asset, what="create asset")
     aid = asset["id"]
-    _must(
-        *_call(
-            "POST",
-            f"/assets/{aid}/mint",
-            {"to": acc["issuer"]["address"], "amount": str(5_000 * TOKEN)},
-            tokens["issuer"],
-        ),
-        what="mint",
-    )
+    # Legacy asset fixture: the mint API is gone (P0 issues via OfferingEscrow), mint on chain (lab key).
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import lab_mint
+
+    lab_mint.mint(health.get("rpc") or "http://127.0.0.1:8545", asset["token_address"], acc["issuer"]["address"],
+                  5_000 * TOKEN)
     # 5_000 token × 50 mUSDC = 250_000 mUSDC tổng định giá
     _must(
         *_call("POST", f"/assets/{aid}/valuation", {"valuation": str(250_000 * USDC)}, tokens["issuer"]),

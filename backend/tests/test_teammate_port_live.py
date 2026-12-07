@@ -13,6 +13,7 @@ import urllib.request
 
 from doc_signing_helpers import ack, sign_deed
 from tests.test_compliance_rules import API, TOKEN, USDC, _call
+from tests.lab_seed import mint_legacy  # noqa: E402
 
 
 def _raw(path: str, token: str) -> tuple[int, bytes]:
@@ -104,8 +105,7 @@ class LiveTeammatePort(unittest.TestCase):
 
         aid = self.asset_id
         issuer_addr = self.acc["issuer"]["address"]
-        status, body = _call("POST", f"/assets/{aid}/mint", {"to": issuer_addr, "amount": str(1000 * TOKEN)}, iss)
-        self.assertEqual(status, 200, body)
+        mint_legacy(tok["token_address"], issuer_addr, 1000 * TOKEN)
         status, detail = _call("GET", f"/assets/{aid}", token=iss)
         self.assertEqual(detail["chain"]["valuation"], str(1_000_000 * USDC))
         self.assertEqual(detail["chain"]["valuation_per_token"], str(1000 * USDC))

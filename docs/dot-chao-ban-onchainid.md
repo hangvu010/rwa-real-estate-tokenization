@@ -60,3 +60,23 @@ COMPLIANCE_PRIVATE_KEY=... forge script script/MigrateIdentity.s.sol --rpc-url $
 | `POST /kyc/unwhitelist/{user}` | gỡ | thu hồi chữ ký 3 claim tại ClaimIssuer | → `revoked` |
 
 `GET /kyc/status` trả thêm `onchainid` (identity, verified, tier, country, foreign) đúng như OfferingEscrow nhìn thấy. Marketplace cũng được cấp ONCHAINID trong `Deploy.s.sol` để giữ token của tài sản chào bán khi niêm yết.
+
+## Luồng bán v2 trong backend (PR p0-sales-v2)
+
+Sự kiện và trạng thái của `OfferingEscrow` quyết định các bước "system" của máy trạng thái đợt chào bán; backend chỉ gửi giao dịch rồi đồng bộ.
+
+| Bước | API | Giao dịch on-chain | Ai ký |
+|---|---|---|---|
+| Token hóa hồ sơ đã duyệt | `POST /workflow/dossiers/{id}/tokenize` | `AssetFactory.createOfferingAsset` (tổng cung cố định) | issuer |
+| Lên lịch (draft → scheduled), hồ sơ → offering | `POST /workflow/offerings/{id}/transitions {to: scheduled}` | `createOffering(terms)` | issuer |
+| Tạm dừng / mở lại | `... {to: paused \| open}` | `pause` / `resume` | compliance |
+| Hủy đợt | `... {to: cancelled}` | `cancelOffering` | issuer (compliance → khóa admin) |
+| Đăng ký mua | `POST /offerings/{id}/subscribe {amount, otp_id?, otp_code?}` | `approve` + `subscribe` | ví nhà đầu tư |
+| Hủy đăng ký / nhận hoàn tiền | `POST /offerings/{id}/cancel-subscription`, `/claim-refund` | `cancelSubscription` / `claimRefund` | ví nhà đầu tư |
+| Chốt đợt | `POST /offerings/{id}/finalize` | `finalize` | issuer / compliance |
+| Phân bổ | `POST /offerings/{id}/settle {max_count}` | `settle` | issuer / compliance |
+| Xử lý vị thế tạm giữ | `POST /offerings/{id}/resolve-held` | `resolveHeld` | compliance |
+
+Đồng bộ (`app/services/offerings.py::sync`, chạy ở mọi GET `/offerings…`, sau mỗi giao dịch và `POST /offerings/sync`): đọc log `OfferingFinalized`, `OfferingCancelled`, `ProceedsReleased`, `Allocated` từ con trỏ `offering-escrow`, so trạng thái chain (`status`, `isSettled`) với DB rồi áp dụng: scheduled → open khi tới `opensAt`; `Succeeded` → succeeded (hồ sơ → operating); `Failed` → failed (hồ sơ → offering_failed); `Cancelled` → cancelled (hồ sơ → approved); đã settle → settled. Mỗi bước ghi vào nhật ký băm chuỗi kèm tx hash của sự kiện.
+
+API mint tự do (`POST /assets/{id}/mint`) và màn hình Mint đã bỏ: token chỉ được phát hành qua đợt chào bán. Dữ liệu mẫu cho tài sản legacy dùng `scripts/lab_mint.py` (khóa issuer lab, chỉ lab); dữ liệu mẫu theo luồng mới dùng `scripts/lab_offering.py`.
