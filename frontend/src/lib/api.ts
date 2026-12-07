@@ -351,14 +351,8 @@ export const api = {
     }),
   auditLog: (limit = 200) => request<AuditRow[]>(`/system/audit?limit=${limit}`),
   network: () => request<NetworkStatus>("/system/network"),
-  createDraft: (body: AssetInput) =>
-    request<Asset>("/assets/drafts", { method: "POST", body: JSON.stringify(body) }),
   updateDraft: (id: number, body: AssetInput) =>
     request<Asset>(`/assets/drafts/${id}`, { method: "PUT", body: JSON.stringify(body) }),
-  tokenizeDraft: (id: number) =>
-    request<Asset & { tx_hash: string; valuation_tx_hash: string | null }>(`/assets/${id}/tokenize`, {
-      method: "POST",
-    }),
   deleteDraft: (id: number) =>
     request<{ ok: boolean; id: number; deleted_documents: number }>(`/assets/${id}`, { method: "DELETE" }),
   updateValuation: (id: number, valuation: string) =>
@@ -546,11 +540,6 @@ export const api = {
         created_at?: string | null;
       }[]
     >("/assets"),
-  createAsset: (body: AssetInput) =>
-    request<{ id: number; token_address: string; metadata_uri: string; tx_hash: string }>(
-      "/assets",
-      { method: "POST", body: JSON.stringify(body) }
-    ),
   balance: (assetId: number, address: string) =>
     request<{ token_address: string; address: string; balance: string; transferable: string }>(
       `/assets/${assetId}/balance/${address}`
@@ -796,6 +785,8 @@ export type AssetRules = RuleState & { asset_id: number; title: string; symbol: 
 
 export type AssetDetail = {
   id: number;
+  /** P0 dossier and latest offering this asset was issued through; null for older lab assets. */
+  dossier?: { dossier_id: number; state: string; offering_id: number | null } | null;
   title: string;
   subtype: string;
   location: string;
@@ -1735,6 +1726,8 @@ export type Dossier = {
   updated_at: string | null;
   timeline?: TransitionRow[];
   offerings?: WfOffering[];
+  /** Latest offering in short (list endpoint). */
+  offering?: { id: number; state: string } | null;
 };
 
 export type DossierInput = {

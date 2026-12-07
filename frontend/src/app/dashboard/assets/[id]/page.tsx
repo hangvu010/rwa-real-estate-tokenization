@@ -5,6 +5,7 @@ import { FormEvent, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { AppShell, useShell } from "@/components/AppShell";
 import { Badge, Card, Empty, Field } from "@/components/ui";
+import { AssetStateTag } from "@/components/ds/workflow";
 import { api, type OcrExtraction, type SignPurpose } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import {
@@ -200,17 +201,6 @@ function AssetPage() {
       }
     });
 
-  const tokenize = () =>
-    run("tokenize", async () => {
-      try {
-        const res = await api.tokenizeDraft(assetId);
-        notify(`Đã token hóa ${res.symbol}`);
-        await detail.reload();
-      } catch (err) {
-        fail(err);
-      }
-    });
-
   const removeDraft = () => {
     if (!window.confirm("Xóa bản nháp này? Thao tác chỉ xóa dữ liệu off-chain và được ghi nhật ký kiểm toán.")) return;
     void run("delete", async () => {
@@ -275,12 +265,14 @@ function AssetPage() {
   const locked = rules?.mine && BigInt(rules.mine.locked) > BigInt(0) ? rules.mine : null;
   const signing = asset.doc_signing;
   const saleBlocked = !!signing?.gate && !signing.deed_signed;
+  // Issued through a P0 dossier: legal papers, appraisal and primary sale live in the dossier and its offering.
+  const linked = asset.dossier ?? null;
 
   return (
     <>
       <div className="mb-5">
-        <Link href="/dashboard" className="text-xs text-[var(--muted)] hover:text-[var(--ink)]">
-          ← Quay lại
+        <Link href={role === "compliance" ? "/dashboard/dossiers" : "/dashboard"} className="text-xs text-[var(--muted)] hover:text-[var(--ink)]">
+          ← {role === "issuer" ? "Tài sản" : "Quay lại"}
         </Link>
         <div className="mt-1 flex flex-wrap items-center gap-3">
           <h1 className="text-xl font-bold tracking-tight text-[#142030]">{asset.title}</h1>
@@ -292,7 +284,22 @@ function AssetPage() {
           ) : (
             <Badge tone={tone(status)}>{verifyLabel(status)}</Badge>
           )}
+          {linked && <AssetStateTag state={linked.state} />}
         </div>
+        {linked && (
+          <div className="mt-2 flex flex-wrap gap-4 text-[13px]">
+            {role !== "investor" && (
+              <Link className="ds-link" href={`/dashboard/dossiers/${linked.dossier_id}`}>
+                Hồ sơ phát hành #{linked.dossier_id}
+              </Link>
+            )}
+            {linked.offering_id && (
+              <Link className="ds-link" href={`/dashboard/offerings/${linked.offering_id}`}>
+                Đợt chào bán #{linked.offering_id}
+              </Link>
+            )}
+          </div>
+        )}
       </div>
 
       {!isDraft && isOwner && (
@@ -309,15 +316,16 @@ function AssetPage() {
       {isDraft && isOwner && (
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-md border border-[#2C5584]/35 bg-[#F9EED9] px-4 py-3 text-[13px] text-[#8A5300]">
           <span>
-            Bản nháp chưa có token. Hoàn thiện hồ sơ rồi token hóa (tạo AssetToken qua AssetFactory) hoặc xóa nếu không dùng.
+            Bản nháp kiểu cũ, không còn token hóa trực tiếp. Tài sản mới đi qua hồ sơ phát hành: thẩm định pháp lý, định giá,
+            SPV và duyệt niêm yết.
           </span>
           <span className="flex gap-2">
             <button className="btn btn-danger btn-sm" disabled={!!busy} onClick={removeDraft}>
               {busy === "delete" ? "Đang xóa…" : "Xóa bản nháp"}
             </button>
-            <button className="btn btn-sm" disabled={!!busy} onClick={() => void tokenize()}>
-              {busy === "tokenize" ? "Đang token hóa…" : "Token hóa"}
-            </button>
+            <Link className="btn btn-sm" href="/dashboard/dossiers/new">
+              Hồ sơ phát hành mới
+            </Link>
           </span>
         </div>
       )}
@@ -413,7 +421,13 @@ function AssetPage() {
                   </tbody>
                 </table>
               )}
-              {isOwner && (
+              {isOwner && linked && (
+                <p className="mt-4 border-t border-[var(--line)] pt-4 text-xs text-[var(--muted)]">
+                  Định giá độc lập do Compliance ghi khi thẩm định hồ sơ #{linked.dossier_id} và được ghi lên AssetToken lúc token hóa.
+                  Định giá lại cho tài sản đã chào bán đi qua thẩm định viên (P1), không sửa tay ở đây.
+                </p>
+              )}
+              {isOwner && !linked && (
                 <form className="mt-4 flex flex-wrap items-end gap-2 border-t border-[var(--line)] pt-4" onSubmit={onValuation}>
                   <Field label="Định giá mới (mUSDC, cả tài sản)" className="min-w-[220px] flex-1">
                     <input className="input" name="valuation" required inputMode="decimal" placeholder="5000000" />
@@ -433,7 +447,7 @@ function AssetPage() {
             title="Hồ sơ pháp lý"
             flush
             actions={
-              isOwner ? (
+              isOwner && !linked ? (
                 <button className="btn btn-ghost btn-sm" disabled={busy === "deed"} onClick={() => void generateDeed()}>
                   <FilePlus2 className="h-3.5 w-3.5" strokeWidth={1.75} />
                   {busy === "deed" ? "Đang lập…" : "Lập hồ sơ .docx"}
@@ -584,8 +598,27 @@ function AssetPage() {
         </div>
 
         <div className="space-y-5">
-          {!isDraft && (
-          <Card title="Bán sơ cấp">
+          {linked && (
+            <Card title="Chào bán sơ cấp">
+              <p className="mb-3 text-[13px] text-[var(--muted)]">
+                Tài sản phát hành qua hồ sơ chỉ bán sơ cấp qua đợt chào bán có ký quỹ: tiền nằm trong OfferingEscrow, không đạt soft
+                cap thì hoàn 100%.
+              </p>
+              {linked.offering_id ? (
+                <Link className="btn" href={`/dashboard/offerings/${linked.offering_id}`}>
+                  Mở đợt chào bán #{linked.offering_id}
+                </Link>
+              ) : (
+                role !== "investor" && (
+                  <Link className="btn" href={`/dashboard/dossiers/${linked.dossier_id}`}>
+                    Mở hồ sơ phát hành
+                  </Link>
+                )
+              )}
+            </Card>
+          )}
+          {!isDraft && !linked && (
+          <Card title="Bán sơ cấp (tài sản cũ)">
             {sale && sale.open ? (
               <div className="mb-3 grid grid-cols-2 gap-3">
                 <div>
@@ -654,7 +687,7 @@ function AssetPage() {
             </Card>
           )}
 
-          {isOwner && (
+          {isOwner && !linked && (
             <Card title="Cập nhật hồ sơ">
               <form className="grid gap-3" onSubmit={onUpload}>
                 <Field label="Tệp (PDF, ảnh, .docx)">

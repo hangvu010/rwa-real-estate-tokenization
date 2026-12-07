@@ -5,42 +5,35 @@
  * Bảng thay cho lưới thẻ; cột "Việc tiếp theo" là hành động, thanh tiến trình là điểm nhấn duy nhất.
  */
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useEffect } from "react";
 import { AppShell, useShell } from "@/components/AppShell";
-import { ProcessTrack } from "@/components/ds/primitives";
-import type { AssetState } from "@/components/ds/states";
-import { AssetStateTag, PageHead, n0, nextStep } from "@/components/ds/workflow";
+import { AssetStateTag, DossierTrack, PageHead, n0, nextStep } from "@/components/ds/workflow";
 import { api } from "@/lib/api";
 import { isoTime } from "@/lib/format";
 import { useData } from "@/lib/useData";
 
 function DossiersPage() {
   const { role, fail } = useShell();
+  const router = useRouter();
+  // Issuers have one list (Tài sản) for dossiers and tokens alike; this page is the staff view.
+  useEffect(() => {
+    if (role === "issuer") router.replace("/dashboard");
+  }, [role, router]);
   const list = useData(() => api.dossiers(), fail);
   const rows = list.data;
   return (
     <>
       <PageHead
         title="Hồ sơ phát hành"
-        sub="Mỗi tài sản đi qua 7 bước: thông tin, giấy chứng nhận, SPV, xét duyệt, token hóa, điều khoản, lên lịch."
-        actions={
-          role === "issuer" && (
-            <Link href="/dashboard/dossiers/new" className="ds-btn ds-btn-primary">
-              Tạo hồ sơ mới
-            </Link>
-          )
-        }
+        sub="Mọi hồ sơ tài sản của các issuer, theo 9 bước từ nháp tới vận hành."
       />
       <section className="ds-panel" aria-label="Danh sách hồ sơ">
         {rows == null ? (
           <p className="ds-empty">Đang tải hồ sơ…</p>
         ) : rows.length === 0 ? (
           <div className="ds-empty">
-            <p>Chưa có hồ sơ nào. Bắt đầu bằng thông tin tài sản và giấy chứng nhận.</p>
-            {role === "issuer" && (
-              <Link href="/dashboard/dossiers/new" className="ds-btn ds-btn-primary">
-                Tạo hồ sơ mới
-              </Link>
-            )}
+            <p>Chưa có hồ sơ nào.</p>
           </div>
         ) : (
           <table className="ds-table">
@@ -67,7 +60,7 @@ function DossiersPage() {
                     <AssetStateTag state={d.state} />
                   </td>
                   <td>
-                    <ProcessTrack state={d.state as AssetState} />
+                    <DossierTrack d={d} />
                   </td>
                   <td className="r num">{n0(d.max_supply_tokens)}</td>
                   <td className="nowrap ds-muted">{isoTime(d.updated_at)}</td>

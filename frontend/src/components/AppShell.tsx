@@ -10,7 +10,6 @@ import {
   Calculator,
   ClipboardCheck,
   Coins,
-  FilePlus2,
   FileText,
   Gavel,
   Home,
@@ -102,7 +101,6 @@ const NAV: Record<Role, NavGroup[]> = {
       title: "Phát hành",
       items: [
         { href: "/dashboard", label: "Tài sản", icon: Building2 },
-        { href: "/dashboard/dossiers", label: "Hồ sơ phát hành", icon: FilePlus2 },
         { href: "/dashboard/offerings", label: "Đợt chào bán", icon: Landmark },
         { href: "/dashboard/sale", label: "Bán sơ cấp (tài sản cũ)", icon: Store },
         { href: "/dashboard/transfer", label: "Chuyển token", icon: ArrowLeftRight },
@@ -163,16 +161,19 @@ export function useShell() {
   return ctx;
 }
 
-function isActive(path: string, href: string) {
-  return href === "/dashboard" ? path === "/dashboard" : path.startsWith(href);
+function isActive(path: string, href: string, role?: Role) {
+  // An issuer's dossier pages belong to "Tài sản" (/dashboard), the list they open from.
+  if (href === "/dashboard") return path === "/dashboard" || (role === "issuer" && path.startsWith("/dashboard/dossiers"));
+  return path.startsWith(href);
 }
 
 function currentLabel(role: Role, path: string): string {
   if (path.startsWith("/dashboard/assets/")) return "Chi tiết tài sản";
   if (/^\/dashboard\/offerings\/\d+/.test(path)) return "Chi tiết đợt chào bán";
-  if (/^\/dashboard\/dossiers\/(\d+|new)/.test(path)) return "Hồ sơ phát hành";
-  for (const g of NAV[role]) for (const item of g.items) if (isActive(path, item.href)) return item.label;
-  for (const item of COMMON) if (isActive(path, item.href)) return item.label;
+  if (/^\/dashboard\/dossiers\/new/.test(path)) return "Hồ sơ phát hành mới";
+  if (/^\/dashboard\/dossiers\/\d+/.test(path)) return "Hồ sơ phát hành";
+  for (const g of NAV[role]) for (const item of g.items) if (isActive(path, item.href, role)) return item.label;
+  for (const item of COMMON) if (isActive(path, item.href, role)) return item.label;
   return "Tổng quan";
 }
 
@@ -288,7 +289,7 @@ export function AppShell({ allow, children }: { allow?: Role[]; children: ReactN
                 <div key={group.title} className="space-y-0.5">
                   {!collapsed && <div className="ds-nav-title">{group.title}</div>}
                   {group.items.map((item) => {
-                    const active = isActive(path, item.href);
+                    const active = isActive(path, item.href, role);
                     return (
                       <Link
                         key={item.href}
@@ -306,7 +307,7 @@ export function AppShell({ allow, children }: { allow?: Role[]; children: ReactN
               ))}
               <div className="ds-nav-sep space-y-0.5">
                 {COMMON.map((item) => {
-                  const active = isActive(path, item.href);
+                  const active = isActive(path, item.href, role);
                   return (
                     <Link
                       key={item.href}

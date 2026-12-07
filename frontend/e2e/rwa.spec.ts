@@ -103,8 +103,11 @@ function localInput(d: Date) {
 test("issuer wizard: dossier, review, tokenize, terms, schedule on chain", async ({ browser }) => {
   const page = await (await browser.newContext()).newPage();
   await loginLab(page, "Issuer Lab");
-  await page.goto("/dashboard/dossiers");
-  await page.getByRole("link", { name: "Tạo hồ sơ mới" }).first().click();
+  // The issuer's asset list is the only way in: no one-page create-and-tokenize form that skips review.
+  await page.goto("/dashboard");
+  await expect(page.getByRole("heading", { name: "Tài sản", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Tạo & token hóa|Lưu nháp/ })).toHaveCount(0);
+  await page.getByRole("link", { name: "Hồ sơ phát hành mới" }).first().click();
 
   // 1. asset
   await page.getByLabel("Tên tài sản").fill(title);
@@ -156,6 +159,13 @@ test("issuer wizard: dossier, review, tokenize, terms, schedule on chain", async
   offeringPath = new URL(page.url()).pathname;
   const dossier = await api<{ real_estate_id: number }>("GET", `/workflow/dossiers/${dossierId}`, await login("issuer"));
   assetId = dossier.real_estate_id;
+
+  // Back on the asset list the dossier sits at step 8 of 9 with the next action for the issuer.
+  await page.goto("/dashboard");
+  const row = page.getByRole("row").filter({ hasText: title });
+  await expect(row.getByText("Đang chào bán")).toBeVisible();
+  await expect(row.getByText("Bước 8/9")).toBeVisible();
+  await expect(row.getByRole("link", { name: "Theo dõi đợt chào bán" })).toBeVisible();
   await advanceChain(5 * 60);
 });
 

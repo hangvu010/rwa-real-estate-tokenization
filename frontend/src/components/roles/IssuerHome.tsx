@@ -1,247 +1,216 @@
 "use client";
 
+/*
+ * Tài sản (issuer), approved preview 02. Question on this screen: which of my assets needs me, and
+ * where is each one on the road from draft to operating?
+ * One full-width list covers dossiers in every state and tokenized assets; new assets only enter
+ * through the 7-step dossier wizard, so nothing can skip legal review, valuation and listing approval.
+ */
 import Link from "next/link";
-import { FormEvent, useRef } from "react";
-import { FileClock, Trash2 } from "lucide-react";
+import { useMemo, useState } from "react";
 import { useShell } from "@/components/AppShell";
-import { Card, Empty, Field, PageHeader, Stat } from "@/components/ui";
+import { Tag } from "@/components/ds/primitives";
+import { AssetStateTag, DossierTrack, PageHead, issuerNext, musdc } from "@/components/ds/workflow";
 import { ExportCsvButton } from "@/components/ui/ExportCsvButton";
-import { StatusBadge } from "@/components/ui/StatusBadge";
-import { api, type AssetInput } from "@/lib/api";
+import { api, type Dossier } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { SUBTYPE_LABEL, USDC_DECIMALS, toRaw, tokens, usdc } from "@/lib/format";
-import { useBusy, useData } from "@/lib/useData";
-import { useHoldings } from "@/lib/useHoldings";
+import { SUBTYPE_LABEL, isoTime } from "@/lib/format";
+import { useData } from "@/lib/useData";
+
+type Row =
+  | { kind: "dossier"; key: string; d: Dossier; title: string; sub: string; ref: string; updated: string | null }
+  | {
+      kind: "legacy";
+      key: string;
+      id: number;
+      title: string;
+      sub: string;
+      ref: string;
+      valuation: string;
+      updated: string | null;
+    };
+
+const GROUPS: { key: string; label: string; match: (r: Row) => boolean }[] = [
+  { key: "all", label: "Tất cả", match: () => true },
+  { key: "mine", label: "Cần bạn xử lý", match: (r) => r.kind === "dossier" && issuerNext(r.d).mine },
+  {
+    key: "review",
+    label: "Đang thẩm định",
+    match: (r) => r.kind === "dossier" && ["submitted", "legal_review", "needs_info", "listing_review"].includes(r.d.state),
+  },
+  {
+    key: "live",
+    label: "Chào bán và vận hành",
+    match: (r) => r.kind === "legacy" || ["approved", "offering", "operating", "liquidating"].includes(r.d.state),
+  },
+  {
+    key: "closed",
+    label: "Đã đóng",
+    match: (r) => r.kind === "dossier" && ["rejected", "offering_failed", "closed"].includes(r.d.state),
+  },
+];
+
+const NEW_DOSSIER = "/dashboard/dossiers/new";
 
 export function IssuerHome() {
   const { user } = useAuth();
   const { notify, fail } = useShell();
-  const holdings = useHoldings(fail);
-  const all = useData(api.listAssets, fail);
-  const { busy, run } = useBusy();
-  const mode = useRef<"draft" | "tokenize">("tokenize");
+  const dossiers = useData(() => api.dossiers(), fail);
+  const assets = useData(api.listAssets, fail);
+  const [group, setGroup] = useState("all");
+  const [q, setQ] = useState("");
 
-  const mine = (all.data ?? []).filter((a) => a.issuer_id === user?.id);
-  const drafts = mine.filter((a) => a.status === "draft");
-  const tokenized = (holdings.data ?? []).filter((a) => a.issuer_id == null || a.issuer_id === user?.id);
-  const totalValuation = tokenized.reduce((sum, a) => sum + BigInt(a.valuation || "0"), BigInt(0));
+  const rows = useMemo<Row[] | null>(() => {
+    if (!dossiers.data || !assets.data) return null;
+    const fromDossier = new Set(dossiers.data.map((d) => d.real_estate_id).filter((x): x is number => x != null));
+    const symbols = new Map(assets.data.map((a) => [a.id, a.symbol]));
+    const out: Row[] = dossiers.data.map((d) => ({
+      kind: "dossier",
+      key: `d${d.id}`,
+      d,
+      title: d.title,
+      sub: [SUBTYPE_LABEL[d.subtype] ?? d.subtype, d.address].filter(Boolean).join(", "),
+      ref: [d.certificate_no && `GCN ${d.certificate_no}`, d.real_estate_id && symbols.get(d.real_estate_id)]
+        .filter(Boolean)
+        .join(" · "),
+      updated: d.updated_at,
+    }));
+    // Tokens issued before the dossier flow existed (lab fixtures): shown so the list is complete, never creatable.
+    for (const a of assets.data) {
+      if (a.issuer_id !== user?.id || a.status === "draft" || !a.token_address || fromDossier.has(a.id)) continue;
+      out.push({
+        kind: "legacy",
+        key: `a${a.id}`,
+        id: a.id,
+        title: a.title,
+        sub: [SUBTYPE_LABEL[a.subtype] ?? a.subtype, a.location].filter(Boolean).join(", "),
+        ref: a.symbol,
+        valuation: a.valuation ?? "0",
+        updated: a.created_at ?? null,
+      });
+    }
+    const t = (s: string | null) => (s ? new Date(/[zZ]$/.test(s) ? s : `${s}Z`).getTime() : 0);
+    return out.sort((x, y) => t(y.updated) - t(x.updated));
+  }, [dossiers.data, assets.data, user?.id]);
 
-  const reload = () => Promise.all([holdings.reload(), all.reload()]);
-
-  function onCreate(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    const form = e.currentTarget;
-    const fd = new FormData(form);
-    const area = String(fd.get("area_m2") || "").trim();
-    const valuation = String(fd.get("valuation") || "").trim();
-    const body: AssetInput = {
-      title: String(fd.get("title") || ""),
-      subtype: String(fd.get("subtype") || "apartment"),
-      location: String(fd.get("location") || ""),
-      description: String(fd.get("description") || ""),
-      symbol: String(fd.get("symbol") || "").toUpperCase(),
-      area_m2: area ? Number(area) : null,
-      legal_status: String(fd.get("legal_status") || ""),
-      valuation: valuation ? toRaw(valuation, USDC_DECIMALS) : null,
-    };
-    const asDraft = mode.current === "draft";
-    void run("create", async () => {
-      try {
-        if (asDraft) {
-          await api.createDraft(body);
-          notify("Đã lưu bản nháp (off-chain)");
-        } else {
-          await api.createAsset(body);
-          notify("Đã tạo và token hóa bất động sản");
-        }
-        form.reset();
-        await reload();
-      } catch (err) {
-        fail(err);
-      }
-    });
-  }
-
-  const tokenize = (id: number) =>
-    run(`tok-${id}`, async () => {
-      try {
-        const res = await api.tokenizeDraft(id);
-        notify(`Đã token hóa ${res.symbol}`);
-        await reload();
-      } catch (err) {
-        fail(err);
-      }
-    });
-
-  const remove = (id: number, title: string) => {
-    if (!window.confirm(`Xóa bản nháp “${title}”? Chỉ xóa dữ liệu off-chain, có ghi nhật ký kiểm toán.`)) return;
-    void run(`del-${id}`, async () => {
-      try {
-        await api.deleteDraft(id);
-        notify("Đã xóa bản nháp");
-        await reload();
-      } catch (err) {
-        fail(err);
-      }
-    });
-  };
+  const needle = q.trim().toLowerCase();
+  const g = GROUPS.find((x) => x.key === group)!;
+  const shown = (rows ?? []).filter(
+    (r) => g.match(r) && (!needle || `${r.title} ${r.sub} ${r.ref}`.toLowerCase().includes(needle)),
+  );
 
   return (
     <>
-      <PageHeader
-        title="Tài sản phát hành"
-        subtitle="Lập hồ sơ bất động sản, token hóa qua AssetFactory và cập nhật định giá on-chain."
-        actions={<ExportCsvButton path="/export/assets.csv" filename="assets.csv" onError={(m) => notify(m, "err")} />}
+      <PageHead
+        title="Tài sản"
+        sub="Mỗi bất động sản đi qua thẩm định pháp lý, định giá độc lập, SPV và hai khóa duyệt trước khi được phát hành token. Token chỉ được mint khi đợt chào bán đạt soft cap."
+        actions={
+          <>
+            <ExportCsvButton path="/export/assets.csv" filename="assets.csv" onError={(m) => notify(m, "err")} />
+            <Link href={NEW_DOSSIER} className="ds-btn ds-btn-primary">
+              Hồ sơ phát hành mới
+            </Link>
+          </>
+        }
       />
-      <div className="mb-5 grid gap-3 sm:grid-cols-3">
-        <Stat label="Đã token hóa" value={holdings.data ? tokenized.length : "…"} />
-        <Stat label="Bản nháp" value={all.data ? drafts.length : "…"} hint="Chưa lên chain" />
-        <Stat label="Tổng định giá" value={usdc(totalValuation.toString())} hint="Theo AssetToken.valuation" />
-      </div>
 
-      <div className="grid items-start gap-5 lg:grid-cols-3">
-        <div className="space-y-5 lg:col-span-2">
-          {drafts.length > 0 && (
-            <Card
-              title={
-                <span className="inline-flex items-center gap-2">
-                  <FileClock className="h-4 w-4 text-[#2C5584]" strokeWidth={1.75} /> Bản nháp
-                </span>
-              }
-              flush
-            >
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th>Tài sản</th>
-                    <th>Mã</th>
-                    <th>Trạng thái</th>
-                    <th />
-                  </tr>
-                </thead>
-                <tbody>
-                  {drafts.map((a) => (
-                    <tr key={a.id}>
-                      <td>
-                        <div className="font-medium">{a.title}</div>
-                        <div className="text-xs text-[var(--muted)]">{a.location}</div>
-                      </td>
-                      <td className="mono">{a.symbol}</td>
-                      <td>
-                        <StatusBadge variant="warning" dot>
-                          Bản nháp
-                        </StatusBadge>
-                      </td>
-                      <td className="space-x-2 text-right whitespace-nowrap">
-                        <Link className="btn btn-ghost btn-sm" href={`/dashboard/assets/${a.id}`}>
-                          Hồ sơ
-                        </Link>
-                        <button className="btn btn-sm" disabled={!!busy} onClick={() => void tokenize(a.id)}>
-                          {busy === `tok-${a.id}` ? "Đang token hóa…" : "Token hóa"}
-                        </button>
-                        <button
-                          className="btn btn-danger btn-sm"
-                          disabled={!!busy}
-                          title="Xóa bản nháp"
-                          onClick={() => remove(a.id, a.title)}
-                        >
-                          <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </Card>
-          )}
-
-          <Card title="Đã token hóa" flush>
-            {!holdings.data ? (
-              <Empty>Đang tải…</Empty>
-            ) : tokenized.length === 0 ? (
-              <Empty>Chưa có tài sản</Empty>
-            ) : (
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th>Tài sản</th>
-                    <th>Loại</th>
-                    <th>Mã</th>
-                    <th className="text-right">Định giá</th>
-                    <th className="text-right">Trong ví</th>
-                    <th />
-                  </tr>
-                </thead>
-                <tbody>
-                  {tokenized.map((a) => (
-                    <tr key={a.id}>
-                      <td>
-                        <div className="font-medium">{a.title}</div>
-                        <div className="text-xs text-[var(--muted)]">{a.location}</div>
-                      </td>
-                      <td>{SUBTYPE_LABEL[a.subtype] ?? a.subtype}</td>
-                      <td className="mono">{a.symbol}</td>
-                      <td className="text-right tabular-nums">
-                        {a.valuation && a.valuation !== "0" ? usdc(a.valuation) : <span className="text-[var(--muted)]">—</span>}
-                      </td>
-                      <td className="text-right tabular-nums">{tokens(a.balance)}</td>
-                      <td className="text-right">
-                        <Link className="btn btn-ghost btn-sm" href={`/dashboard/assets/${a.id}`}>
-                          Hồ sơ
-                        </Link>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </Card>
+      <section className="ds-panel" aria-labelledby="assets-h">
+        <div className="ds-panel-head">
+          <h2 id="assets-h">Hồ sơ và tài sản của bạn</h2>
+          <input
+            className="ds-input ds-search"
+            type="search"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder="Tìm theo tên, mã token hoặc số GCN…"
+            aria-label="Tìm tài sản"
+          />
+        </div>
+        <div className="ds-filter" role="group" aria-label="Lọc theo trạng thái">
+          {GROUPS.map((x) => (
+            <button key={x.key} type="button" aria-pressed={group === x.key} onClick={() => setGroup(x.key)}>
+              {x.label}
+              <span className="num">{(rows ?? []).filter(x.match).length}</span>
+            </button>
+          ))}
         </div>
 
-        <Card title="Tạo bất động sản">
-          <form className="grid grid-cols-2 gap-3" onSubmit={onCreate}>
-            <Field label="Tên" className="col-span-2">
-              <input className="input" name="title" required placeholder="Căn hộ Sunrise Q7" />
-            </Field>
-            <Field label="Loại">
-              <select className="input" name="subtype" defaultValue="apartment">
-                <option value="apartment">Căn hộ</option>
-                <option value="house">Nhà</option>
-                <option value="land">Đất</option>
-              </select>
-            </Field>
-            <Field label="Mã token">
-              <input className="input" name="symbol" required maxLength={8} placeholder="SUN" />
-            </Field>
-            <Field label="Địa chỉ" className="col-span-2">
-              <input className="input" name="location" required placeholder="Quận 7, TP.HCM" />
-            </Field>
-            <Field label="Diện tích (m²)">
-              <input className="input" name="area_m2" inputMode="decimal" placeholder="72" />
-            </Field>
-            <Field label="Pháp lý">
-              <input className="input" name="legal_status" placeholder="Sổ hồng" />
-            </Field>
-            <Field label="Định giá (mUSDC, tùy chọn)" className="col-span-2">
-              <input className="input" name="valuation" inputMode="decimal" placeholder="5000000" />
-            </Field>
-            <Field label="Mô tả" className="col-span-2">
-              <textarea className="input" name="description" rows={2} />
-            </Field>
-            <button
-              className="btn btn-ghost"
-              type="submit"
-              disabled={busy === "create"}
-              onClick={() => (mode.current = "draft")}
-            >
-              Lưu nháp
-            </button>
-            <button className="btn" type="submit" disabled={busy === "create"} onClick={() => (mode.current = "tokenize")}>
-              {busy === "create" ? "Đang tạo…" : "Tạo & token hóa"}
-            </button>
-          </form>
-        </Card>
-      </div>
+        {rows == null ? (
+          <p className="ds-empty">Đang tải tài sản…</p>
+        ) : rows.length === 0 ? (
+          <div className="ds-empty">
+            <p>Chưa có tài sản. Bắt đầu bằng hồ sơ phát hành: thông tin tài sản, giấy chứng nhận, SPV, rồi nộp duyệt.</p>
+            <Link href={NEW_DOSSIER} className="ds-btn ds-btn-primary">
+              Hồ sơ phát hành mới
+            </Link>
+          </div>
+        ) : shown.length === 0 ? (
+          <p className="ds-empty">Không có tài sản nào khớp bộ lọc.</p>
+        ) : (
+          <table className="ds-table">
+            <thead>
+              <tr>
+                <th>Tài sản</th>
+                <th>Trạng thái</th>
+                <th>Tiến trình</th>
+                <th className="r">Định giá (mUSDC)</th>
+                <th>Việc tiếp theo</th>
+                <th>Cập nhật</th>
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map((r) => {
+                const next =
+                  r.kind === "dossier"
+                    ? issuerNext(r.d)
+                    : { label: "Vận hành tài sản", who: "Bạn", href: `/dashboard/assets/${r.id}`, mine: false };
+                const href = r.kind === "dossier" ? `/dashboard/dossiers/${r.d.id}` : `/dashboard/assets/${r.id}`;
+                const valuation = r.kind === "dossier" ? r.d.valuation_raw : r.valuation;
+                return (
+                  <tr key={r.key}>
+                    <td>
+                      <Link className="ds-asset-name" href={href}>
+                        {r.title}
+                      </Link>
+                      <div className="ds-faint" style={{ fontSize: 12 }}>
+                        {r.sub}
+                      </div>
+                      {r.ref && <div className="ds-parcel">{r.ref}</div>}
+                    </td>
+                    <td>{r.kind === "dossier" ? <AssetStateTag state={r.d.state} /> : <Tag tone="closed">Phát hành trước P0</Tag>}</td>
+                    <td>
+                      {r.kind === "dossier" ? (
+                        <DossierTrack d={r.d} />
+                      ) : (
+                        <span className="ds-faint" style={{ fontSize: 12 }}>
+                          Không qua hồ sơ
+                        </span>
+                      )}
+                    </td>
+                    <td className="r num">
+                      {valuation && valuation !== "0" ? musdc(valuation) : <span className="ds-faint">Chưa định giá</span>}
+                    </td>
+                    <td>
+                      <Link
+                        href={next.href}
+                        className={`ds-btn ds-btn-sm ${next.mine ? "ds-btn-primary" : "ds-btn-secondary"}`}
+                      >
+                        {next.label}
+                      </Link>
+                      {next.who && (
+                        <div className="ds-faint" style={{ fontSize: 12, marginTop: 4 }}>
+                          {next.mine ? "Đến lượt bạn" : `Bên xử lý: ${next.who}`}
+                        </div>
+                      )}
+                    </td>
+                    <td className="nowrap num ds-muted">{isoTime(r.updated)}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+      </section>
     </>
   );
 }
