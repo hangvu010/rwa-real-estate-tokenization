@@ -243,8 +243,10 @@ def decode_actions(ga: GovernanceAsset, targets: list[str], calldatas: list[str]
         ga.record_address.lower(): at("PropertyRecord", ga.record_address),
         ga.governor_address.lower(): governor_of(ga),
     }
-    if deployed().get("ValuationOracle"):
-        known[deployed()["ValuationOracle"].lower()] = contract("ValuationOracle")
+    # at() checksums like contract(); prefer it so unit tests that patch at() stay offline.
+    oracle_addr = deployed().get("ValuationOracle")
+    if oracle_addr:
+        known[oracle_addr.lower()] = at("ValuationOracle", oracle_addr)
     out = []
     for t, data in zip(targets, calldatas):
         c = known.get(t.lower())

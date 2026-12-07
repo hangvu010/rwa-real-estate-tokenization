@@ -13,9 +13,11 @@ from pathlib import Path
 from app.services.ocr.mrz import build_td1
 from app.services.ocr.normalize import strip_diacritics
 
-VI_FONT = Path("/usr/share/fonts/truetype/sand-box/google/Be Vietnam Pro/BeVietnamPro-Regular.ttf")
-VI_BOLD = Path("/usr/share/fonts/truetype/sand-box/google/Be Vietnam Pro/BeVietnamPro-Bold.ttf")
-MONO = Path("/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf")
+# Bundled fonts (see app/assets/fonts/OFL.txt and LICENSE-DejaVu.txt)
+_FONTS = Path(__file__).resolve().parents[2] / "assets" / "fonts"
+VI_FONT = _FONTS / "BeVietnamPro-Regular.ttf"
+VI_BOLD = _FONTS / "BeVietnamPro-Bold.ttf"
+MONO = _FONTS / "DejaVuSansMono.ttf"
 
 SURNAMES = ["NGUYỄN", "TRẦN", "LÊ", "PHẠM", "HOÀNG", "HUỲNH", "PHAN", "VŨ", "VÕ", "ĐẶNG", "BÙI", "ĐỖ", "HỒ", "NGÔ", "DƯƠNG"]
 MIDDLES = ["VĂN", "THỊ", "HỮU", "MINH", "THANH", "HOÀNG", "ĐỨC", "NGỌC", "KIM"]
