@@ -244,7 +244,8 @@ def decode_actions(ga: GovernanceAsset, targets: list[str], calldatas: list[str]
         ga.governor_address.lower(): governor_of(ga),
     }
     if deployed().get("ValuationOracle"):
-        known[deployed()["ValuationOracle"].lower()] = contract("ValuationOracle")
+        # Use at() so callers that already patch address binding (unit tests) stay offline.
+        known[deployed()["ValuationOracle"].lower()] = at("ValuationOracle", deployed()["ValuationOracle"])
     out = []
     for t, data in zip(targets, calldatas):
         c = known.get(t.lower())

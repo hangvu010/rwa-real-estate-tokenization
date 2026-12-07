@@ -104,15 +104,17 @@ def message(row) -> dict:
 
 
 def typed_data(msg: dict, oracle_address: str | None = None, chain_id: int | None = None) -> dict:
-    w3 = get_web3()
+    # Offline-safe when both are passed (unit tests encode without an RPC).
+    cid = int(chain_id) if chain_id is not None else expected_chain_id(get_web3())
+    verifying = cs(oracle_address) if oracle_address else cs(oracle().address)
     return {
         "types": {"EIP712Domain": DOMAIN_FIELDS, "Appraisal": APPRAISAL_FIELDS},
         "primaryType": "Appraisal",
         "domain": {
             "name": "ValuationOracle",
             "version": "1",
-            "chainId": int(chain_id if chain_id is not None else expected_chain_id(w3)),
-            "verifyingContract": cs(oracle_address or oracle().address),
+            "chainId": cid,
+            "verifyingContract": verifying,
         },
         "message": msg,
     }
