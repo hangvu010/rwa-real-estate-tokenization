@@ -18,9 +18,23 @@ export const LEGAL_ITEMS: { key: string; label: string }[] = [
 
 export const SUBTYPES: { value: string; label: string }[] = [
   { value: "apartment", label: "Căn hộ" },
+  { value: "townhouse", label: "Nhà phố" },
   { value: "land", label: "Đất nền" },
+  { value: "office", label: "Tòa văn phòng" },
   { value: "building", label: "Tòa nhà" },
   { value: "shophouse", label: "Nhà phố thương mại" },
+];
+
+/** Issuer-side owner legal papers (wizard step 3); keys match backend OWNER_LEGAL_KEYS. */
+export const OWNER_LEGAL_ITEMS: { key: string; label: string }[] = [
+  { key: "id_card", label: "CCCD / ĐKKD chủ sở hữu" },
+  { key: "co_owner_consent", label: "Đồng ý của đồng sở hữu" },
+  { key: "no_dispute", label: "Không tranh chấp" },
+  { key: "no_seizure", label: "Không kê biên" },
+  { key: "mortgage_cleared", label: "Thế chấp đã giải chấp / không thế chấp" },
+  { key: "planning_ok", label: "Không vướng quy hoạch" },
+  { key: "building_permit", label: "Giấy phép xây dựng" },
+  { key: "lease_contract", label: "Hợp đồng thuê hiện hữu (nếu có)" },
 ];
 
 /** Button text for each requested transition (verb first, what happens). */

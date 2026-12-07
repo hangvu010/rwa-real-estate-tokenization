@@ -109,38 +109,89 @@ test("issuer wizard: dossier, review, tokenize, terms, schedule on chain", async
   await expect(page.getByRole("button", { name: /Tạo & token hóa|Lưu nháp/ })).toHaveCount(0);
   await page.getByRole("link", { name: "Hồ sơ phát hành mới" }).first().click();
 
-  // 1. asset
+  // 1. basic info
   await page.getByLabel("Tên tài sản").fill(title);
   await page.getByLabel("Diện tích sử dụng").fill("74");
   await page.getByLabel("Địa chỉ").fill("12 Lam Sơn, phường Bến Nghé, TP.HCM");
+  await page.getByLabel("Tỉnh / thành phố").fill("TP. Hồ Chí Minh");
+  await page.getByLabel("Xã / phường").fill("Phường Bến Nghé");
+  await page.getByLabel("Hiện trạng").fill("đang cho thuê");
+  await page.getByLabel("Năm xây").fill("2019");
+  await page.getByLabel("Số tầng").fill("20");
+  await page.getByLabel("Diện tích đất").fill("50");
+  await page.getByLabel("Diện tích sàn").fill("74");
   await page.getByRole("button", { name: "Tạo hồ sơ nháp", exact: true }).click();
   await page.waitForURL(/\/dashboard\/dossiers\/\d+/);
   const dossierId = Number(page.url().match(/dossiers\/(\d+)/)![1]);
+  await expect(page.getByRole("heading", { name: "Tóm tắt hồ sơ" })).toBeVisible();
 
-  // 2. certificate: the hash is computed in the browser from the chosen file
+  // 2. certificate
   await page.getByLabel("Số vào sổ cấp GCN").fill(`CS ${stamp.toUpperCase()}`);
-  await page.locator('input[type="file"]').setInputFiles({ name: "gcn.pdf", mimeType: "application/pdf", buffer: Buffer.from(`GCN ${stamp}`) });
+  await page.getByLabel("Số phát hành").fill(`CT ${stamp.toUpperCase()}`);
+  await page.getByLabel("Thửa").fill("12");
+  await page.getByLabel("Tờ bản đồ").fill("1");
+  await page.getByLabel("Mục đích sử dụng").fill("ở tại đô thị");
+  await page.getByLabel("Thời hạn").fill("lâu dài");
+  await page.getByLabel("Hình thức sở hữu").fill("sở hữu riêng");
+  await page.getByLabel("Tên chủ sở hữu").fill("Cong ty TNHH Lam Son");
+  await page.locator('input[type="file"]').first().setInputFiles({ name: "gcn.pdf", mimeType: "application/pdf", buffer: Buffer.from(`GCN ${stamp}`) });
   await expect(page.getByLabel("Mã băm SHA-256")).toHaveValue(/^[0-9a-f]{64}$/);
   await page.getByRole("button", { name: "Lưu và tiếp tục", exact: true }).click();
 
-  // 3. supply + SPV (the SPV wallet defaults to the issuer's)
-  await page.getByLabel("Tổng cung tối đa").fill(String(SUPPLY));
-  await page.getByLabel("Tên pháp nhân SPV").fill(`SPV ${title}`);
+  // 3. owner legal papers
+  for (const label of [
+    "CCCD / ĐKKD chủ sở hữu",
+    "Đồng ý của đồng sở hữu",
+    "Không tranh chấp",
+    "Không kê biên",
+    "Thế chấp đã giải chấp / không thế chấp",
+    "Không vướng quy hoạch",
+    "Giấy phép xây dựng",
+    "Hợp đồng thuê hiện hữu (nếu có)",
+  ]) {
+    await page.getByLabel(label).check();
+  }
   await page.getByRole("button", { name: "Lưu và tiếp tục", exact: true }).click();
 
-  // 4. submit
-  await page.getByRole("button", { name: "Nộp hồ sơ", exact: true }).click();
-  await expect(page.getByText("Đã nộp hồ sơ")).toBeVisible();
+  // 4. photos + inspection (≥6 + 1)
+  const photoBuf = { name: "p.jpg", mimeType: "image/jpeg", buffer: Buffer.from(`photo-${stamp}`) };
+  for (let i = 0; i < 6; i++) {
+    await page.locator(".ds-drop").filter({ hasText: "Ảnh tài sản" }).locator('input[type="file"]').setInputFiles({ ...photoBuf, name: `p${i}.jpg`, buffer: Buffer.from(`photo-${stamp}-${i}`) });
+    await expect(page.getByText(`${i + 1}/6`)).toBeVisible();
+  }
+  await page.locator(".ds-drop").filter({ hasText: "Báo cáo kiểm định" }).locator('input[type="file"]').setInputFiles({
+    name: "kd.pdf", mimeType: "application/pdf", buffer: Buffer.from(`kd-${stamp}`),
+  });
+  await page.getByRole("button", { name: "Lưu và tiếp tục", exact: true }).click();
 
-  await approveDossier(dossierId, SUPPLY * 50);
-  await page.reload();
+  // 5. two appraisers
+  const until = localInput(new Date(Date.now() + 60 * 86_400_000));
+  for (const i of [0, 1]) {
+    await page.getByLabel("Tên thẩm định viên").nth(i).fill(`TDV ${i + 1}`);
+    await page.getByLabel("Giá trị thẩm định").nth(i).fill(String(SUPPLY * 50));
+    await page.getByLabel("Hiệu lực đến").nth(i).fill(until);
+    await page.getByLabel("Chữ ký EIP-712").nth(i).fill(`0x${"ab".repeat(65)}`);
+    await page.locator(".ds-drop").filter({ hasText: "Báo cáo thẩm định" }).nth(i).locator('input[type="file"]').setInputFiles({
+      name: `ap${i}.pdf`, mimeType: "application/pdf", buffer: Buffer.from(`ap-${stamp}-${i}`),
+    });
+  }
+  await page.getByRole("button", { name: "Lưu và tiếp tục", exact: true }).click();
 
-  // 5. tokenize
-  await page.getByLabel("Mã token").fill(symbol);
-  await page.getByRole("button", { name: "Tạo token", exact: true }).click();
-  await expect(page.getByText(new RegExp(`Đã tạo token ${symbol}`))).toBeVisible({ timeout: 90_000 });
+  // 6. SPV + supply
+  await page.getByLabel("Tổng cung tối đa").fill(String(SUPPLY));
+  await page.getByLabel("Tên pháp nhân SPV").fill(`SPV ${title}`);
+  await page.getByLabel("Mã số doanh nghiệp").fill("0312345678");
+  await page.getByLabel("Vốn điều lệ (raw)").fill("1000000000");
+  await page.getByLabel("Người đại diện").fill("Nguyen Van A");
+  const spvFiles = page.locator(".ds-drop").filter({ hasText: /Điều lệ SPV|Hợp đồng chuyển nhượng|GCN mới đứng tên SPV/ });
+  for (let i = 0; i < 3; i++) {
+    await spvFiles.nth(i).locator('input[type="file"]').setInputFiles({
+      name: `spv${i}.pdf`, mimeType: "application/pdf", buffer: Buffer.from(`spv-${stamp}-${i}`),
+    });
+  }
+  await page.getByRole("button", { name: "Lưu và tiếp tục", exact: true }).click();
 
-  // 6. terms: everything is offered, opening in two minutes (the test then moves the lab chain clock)
+  // 7. offering terms (draft on dossier; NQ05 stays off)
   await page.getByLabel("Giá mỗi token").fill("50");
   await page.getByLabel("Soft cap").fill(String(SUPPLY));
   await page.getByLabel("Hard cap").fill(String(SUPPLY));
@@ -150,8 +201,22 @@ test("issuer wizard: dossier, review, tokenize, terms, schedule on chain", async
   await page.getByLabel("Mở nhận đăng ký").fill(localInput(new Date(chainNow + 3 * 60_000)));
   await page.getByLabel("Đóng đợt").fill(localInput(new Date(chainNow + 14 * 86_400_000)));
   await page.getByRole("button", { name: "Lưu điều khoản", exact: true }).click();
+  await expect(page.getByText("Đã lưu điều khoản")).toBeVisible();
+  await expect(page.getByText("Tắt (mặc định)")).toBeVisible();
 
-  // 7. schedule on OfferingEscrow
+  // Submit from the summary panel (not a wizard step)
+  await page.getByRole("button", { name: "Nộp duyệt", exact: true }).click();
+  await expect(page.getByText("Đã nộp hồ sơ")).toBeVisible();
+
+  await approveDossier(dossierId, SUPPLY * 50);
+  await page.reload();
+
+  // Tokenize + create offering from terms draft + schedule (state actions)
+  await page.getByLabel("Mã token").fill(symbol);
+  await page.getByRole("button", { name: "Tạo token", exact: true }).click();
+  await expect(page.getByText(new RegExp(`Đã tạo token`))).toBeVisible({ timeout: 90_000 });
+  await page.getByRole("button", { name: "Lưu điều khoản", exact: true }).click();
+  await expect(page.getByText("Đã lưu điều khoản (bản nháp)")).toBeVisible();
   await page.getByRole("button", { name: "Lên lịch trên chain", exact: true }).click();
   await expect(page.getByText("Đợt chào bán đã ghi lên chain").first()).toBeVisible({ timeout: 90_000 });
   await page.getByRole("link", { name: "Mở trang đợt chào bán" }).click();
@@ -167,6 +232,20 @@ test("issuer wizard: dossier, review, tokenize, terms, schedule on chain", async
   await expect(row.getByText("Bước 8/9")).toBeVisible();
   await expect(row.getByRole("link", { name: "Theo dõi đợt chào bán" })).toBeVisible();
   await advanceChain(5 * 60);
+});
+
+test("issuer wizard summary lists missing steps until photos and inspection are complete", async ({ browser }) => {
+  const page = await (await browser.newContext()).newPage();
+  await loginLab(page, "Issuer Lab");
+  await page.goto("/dashboard/dossiers/new");
+  await page.getByLabel("Tên tài sản").fill(`Summary ${stamp}`);
+  await page.getByLabel("Diện tích sử dụng").fill("40");
+  await page.getByLabel("Địa chỉ").fill("1 Test");
+  await page.getByRole("button", { name: "Tạo hồ sơ nháp", exact: true }).click();
+  await page.waitForURL(/\/dashboard\/dossiers\/\d+/);
+  await expect(page.getByRole("heading", { name: "Tóm tắt hồ sơ" })).toBeVisible();
+  await expect(page.getByText("Thiếu").first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "Nộp duyệt", exact: true })).toBeDisabled();
 });
 
 test("primary purchase: subscribe into escrow with OTP and wallet, issuer closes and allocates", async ({ browser }) => {

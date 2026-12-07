@@ -1,9 +1,9 @@
 "use client";
 
 /*
- * Hồ sơ phát hành: trình hướng dẫn 7 bước của issuer, cùng màn hình xét duyệt của Compliance / Admin.
- * Mọi thay đổi trạng thái đi qua POST .../transitions (máy trạng thái backend); bước 5 và 7 gửi giao dịch
- * lên chain (OfferingAssetFactory, OfferingEscrow). Lỗi thiếu điều kiện hiển thị đúng mục còn thiếu.
+ * Hồ sơ phát hành — wizard 7 bước thu thập theo đặc tả P1-03.
+ * Nộp duyệt / token hóa / lên lịch là hành động theo trạng thái (cột phải + thanh hành động),
+ * không còn là "bước" trong wizard. Mọi chuyển trạng thái vẫn qua POST .../transitions.
  */
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
@@ -19,6 +19,7 @@ import {
   NEEDS_REASON_CODE,
   Notice,
   OfferingStateTag,
+  OWNER_LEGAL_ITEMS,
   PageHead,
   SUBTYPES,
   Timeline,
@@ -28,32 +29,25 @@ import {
   sha256File,
   utcToLocalInput,
 } from "@/components/ds/workflow";
-import { api, type Dossier, type WfOffering } from "@/lib/api";
+import { api, type AppraisalInput, type Dossier, type SpvInput, type TermsDraft, type WfOffering } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { isoTime, shortAddr } from "@/lib/format";
 import { useBusy } from "@/lib/useData";
+import { useLanguage } from "@/context/LanguageContext";
 
 const EDITABLE = ["draft", "needs_info"];
 const LIVE = ["scheduled", "open", "paused", "succeeded", "settled"];
+const DEFAULT_PRICE_MUSDC = 50;
 
 const STEPS = [
-  { title: "Thông tin tài sản", hint: "Tên, loại, địa chỉ, diện tích" },
-  { title: "Giấy chứng nhận", hint: "Số GCN và mã băm bản scan" },
-  { title: "Token và SPV", hint: "Tổng cung, pháp nhân đứng tên" },
-  { title: "Nộp và xét duyệt", hint: "Compliance, Admin" },
-  { title: "Token hóa", hint: "Tạo token tổng cung cố định" },
-  { title: "Điều khoản chào bán", hint: "Giá, soft cap, hard cap, hạn mức" },
-  { title: "Lên lịch", hint: "Ghi đợt chào bán lên chain" },
-];
-
-function completeness(d: Dossier | null): { key: string; label: string; ok: boolean }[] {
-  return [
-    { key: "info", label: "Tên, loại, địa chỉ, diện tích", ok: !!(d && d.title && d.subtype && d.address && (d.area_m2 ?? 0) > 0) },
-    { key: "cert", label: "Số GCN và mã băm bản scan", ok: !!(d && d.certificate_no && d.certificate_sha256) },
-    { key: "supply", label: "Tổng số token", ok: !!(d && d.max_supply_tokens > 0) },
-    { key: "spv", label: "Thông tin SPV", ok: !!d?.spv },
-  ];
-}
+  { key: "info", titleKey: "wizard.step.info", hintKey: "wizard.hint.info" },
+  { key: "certificate", titleKey: "wizard.step.certificate", hintKey: "wizard.hint.certificate" },
+  { key: "legal", titleKey: "wizard.step.legal", hintKey: "wizard.hint.legal" },
+  { key: "photos", titleKey: "wizard.step.photos", hintKey: "wizard.hint.photos" },
+  { key: "valuation", titleKey: "wizard.step.valuation", hintKey: "wizard.hint.valuation" },
+  { key: "spv", titleKey: "wizard.step.spv", hintKey: "wizard.hint.spv" },
+  { key: "terms", titleKey: "wizard.step.terms", hintKey: "wizard.hint.terms" },
+] as const;
 
 function liveOffering(d: Dossier | null): WfOffering | undefined {
   return d?.offerings?.find((o) => LIVE.includes(o.state));
@@ -62,22 +56,14 @@ function draftOffering(d: Dossier | null): WfOffering | undefined {
   return d?.offerings?.find((o) => o.state === "draft");
 }
 
-function unlocked(d: Dossier | null, step: number): boolean {
-  if (step <= 1) return true;
-  if (!d) return false;
-  if (step <= 4) return true;
-  if (step === 5) return ["approved", "offering", "operating", "offering_failed"].includes(d.state);
-  if (step === 6) return !!d.token_address;
-  return !!(draftOffering(d) || liveOffering(d));
-}
-
 function firstOpenStep(d: Dossier): number {
-  if (EDITABLE.includes(d.state)) return completeness(d).every((c) => c.ok) ? 4 : completeness(d).findIndex((c) => !c.ok) < 2 ? completeness(d).findIndex((c) => !c.ok) + 1 : 3;
-  if (d.state === "approved" && !d.token_address) return 5;
-  if (d.state === "approved" && !draftOffering(d) && !liveOffering(d)) return 6;
-  if (d.state === "approved" && draftOffering(d)) return 7;
-  if (["offering", "operating"].includes(d.state)) return 7;
-  return 4;
+  const steps = d.completeness?.steps;
+  if (steps) {
+    const i = steps.findIndex((s) => !s.ok);
+    if (i >= 0) return i + 1;
+  }
+  if (EDITABLE.includes(d.state)) return 7;
+  return 1;
 }
 
 function DossierPage() {
@@ -87,6 +73,7 @@ function DossierPage() {
   const { user } = useAuth();
   const { role, notify, fail } = useShell();
   const { busy, run } = useBusy();
+  const { t } = useLanguage();
   const isNew = params.id === "new";
   const [d, setD] = useState<Dossier | null>(null);
   const [step, setStep] = useState<number>(Number(search.get("step")) || 1);
@@ -113,9 +100,11 @@ function DossierPage() {
 
   const editable = isNew || (d != null && EDITABLE.includes(d.state) && role === "issuer");
   const staff = role === "compliance" || role === "admin";
+  const completeness = d?.completeness;
+  const ready = !!completeness?.ready_to_submit;
 
-  if (!loaded) return <p className="ds-empty">Đang tải hồ sơ…</p>;
-  if (!isNew && !d) return <p className="ds-empty">Không mở được hồ sơ này.</p>;
+  if (!loaded) return <p className="ds-empty">{t("wizard.loading")}</p>;
+  if (!isNew && !d) return <p className="ds-empty">{t("wizard.unavailable")}</p>;
 
   const act = (key: string, fn: () => Promise<void>) =>
     void run(key, async () => {
@@ -131,16 +120,18 @@ function DossierPage() {
       <PageHead
         crumbs={
           <>
-            <Link href={staff ? "/dashboard/review" : "/dashboard/dossiers"}>{staff ? "Duyệt hồ sơ" : "Hồ sơ phát hành"}</Link> /{" "}
-            {d?.title ?? "Hồ sơ mới"}
+            <Link href={staff ? "/dashboard/review" : "/dashboard/dossiers"}>
+              {staff ? t("wizard.crumb.review") : t("wizard.crumb.dossiers")}
+            </Link>{" "}
+            / {d?.title ?? t("wizard.crumb.new")}
           </>
         }
-        title={d?.title ?? "Hồ sơ phát hành mới"}
+        title={d?.title ?? t("wizard.title.new")}
         tags={d && <AssetStateTag state={d.state} />}
         sub={
           d
-            ? `${d.address || "Chưa có địa chỉ"}${d.area_m2 ? `, ${n0(d.area_m2)} m²` : ""}. Cập nhật ${isoTime(d.updated_at)}.`
-            : "Điền thông tin tài sản. Hồ sơ được lưu ở trạng thái nháp tới khi bạn nộp."
+            ? `${d.address || t("wizard.noAddress")}${d.area_m2 ? `, ${n0(d.area_m2)} m²` : ""}. ${t("wizard.updated")} ${isoTime(d.updated_at)}.`
+            : t("wizard.sub.new")
         }
         actions={d && <DossierTrack d={d} />}
       />
@@ -148,158 +139,203 @@ function DossierPage() {
       {staff && d ? (
         <ReviewPanel d={d} reload={reload} act={act} busy={busy} notify={notify} />
       ) : (
-        <div className="ds-panel ds-wizard">
-          <ol className="ds-steps" aria-label="Các bước phát hành">
-            {STEPS.map((s, i) => {
-              const n = i + 1;
-              const open = unlocked(d, n);
-              const cls = n === step ? "now" : n < step || (d && n < firstOpenStep(d)) ? "done" : open ? "" : "locked";
-              return (
-                <li key={s.title} className={cls} aria-current={n === step ? "step" : undefined}>
-                  <b aria-hidden="true">{n}</b>
-                  {open ? (
-                    <button type="button" onClick={() => setStep(n)}>
-                      <span>
-                        {s.title}
-                        <small>{s.hint}</small>
-                      </span>
-                    </button>
-                  ) : (
-                    <span>
-                      {s.title}
-                      <small>{s.hint}</small>
-                    </span>
-                  )}
-                </li>
-              );
-            })}
-          </ol>
-          <div className="ds-wizard-body">
-            {step === 1 && (
-              <StepInfo
-                d={d}
-                editable={editable}
-                busy={busy === "info"}
-                onSave={(body) =>
-                  act("info", async () => {
-                    if (!d) {
-                      const created = await api.createDossier(body);
-                      notify("Đã tạo hồ sơ nháp");
-                      router.replace(`/dashboard/dossiers/${created.id}`);
-                      setD(await api.dossier(created.id));
-                    } else {
-                      await api.patchDossier(d.id, body);
-                      await reload();
-                      notify("Đã lưu thông tin tài sản");
+        <>
+          {d && !EDITABLE.includes(d.state) && (
+            <ActionBar
+              d={d}
+              busy={busy}
+              act={act}
+              notify={notify}
+              reload={reload}
+              onGoTerms={() => setStep(7)}
+            />
+          )}
+          <div className="ds-wizard-layout">
+            <div className="ds-panel ds-wizard">
+              <ol className="ds-steps" aria-label={t("wizard.stepsAria")}>
+                {STEPS.map((s, i) => {
+                  const n = i + 1;
+                  const ok = completeness?.steps?.[i]?.ok;
+                  const cls = n === step ? "now" : ok ? "done" : "";
+                  return (
+                    <li key={s.key} className={cls} aria-current={n === step ? "step" : undefined}>
+                      <b aria-hidden="true">{n}</b>
+                      <button type="button" onClick={() => setStep(n)} disabled={isNew && n > 1}>
+                        <span>
+                          {t(s.titleKey)}
+                          <small>{t(s.hintKey)}</small>
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ol>
+              <div className="ds-wizard-body">
+                {step === 1 && (
+                  <StepInfo
+                    d={d}
+                    editable={editable}
+                    busy={busy === "info"}
+                    onSave={(body) =>
+                      act("info", async () => {
+                        if (!d) {
+                          const created = await api.createDossier(body);
+                          notify(t("wizard.notify.created"));
+                          router.replace(`/dashboard/dossiers/${created.id}`);
+                          setD(await api.dossier(created.id));
+                        } else {
+                          await api.patchDossier(d.id, body);
+                          await reload();
+                          notify(t("wizard.notify.savedInfo"));
+                        }
+                        setStep(2);
+                      })
                     }
-                    setStep(2);
-                  })
-                }
-              />
-            )}
-            {step === 2 && d && (
-              <StepCertificate
-                d={d}
-                editable={editable}
-                busy={busy === "cert"}
-                onSave={(body) =>
-                  act("cert", async () => {
-                    await api.patchDossier(d.id, body);
-                    await reload();
-                    notify("Đã lưu giấy chứng nhận");
-                    setStep(3);
-                  })
-                }
-              />
-            )}
-            {step === 3 && d && (
-              <StepSpv
-                d={d}
-                editable={editable}
-                defaultWallet={user?.address ?? ""}
-                busy={busy === "spv"}
-                onSave={(supply, spv) =>
-                  act("spv", async () => {
-                    await api.patchDossier(d.id, { max_supply_tokens: supply });
-                    await api.putSpv(d.id, spv);
-                    await reload();
-                    notify("Đã lưu cấu trúc token và SPV");
-                    setStep(4);
-                  })
-                }
-              />
-            )}
-            {step === 4 && d && (
-              <StepSubmit
-                d={d}
-                busy={busy === "submit"}
-                onSubmit={() =>
-                  act("submit", async () => {
-                    await api.moveDossier(d.id, { to: "submitted" });
-                    await reload();
-                    notify("Đã nộp hồ sơ, chờ Compliance thẩm định");
-                  })
-                }
-              />
-            )}
-            {step === 5 && d && (
-              <StepTokenize
-                d={d}
-                busy={busy === "tokenize"}
-                onTokenize={(symbol) =>
-                  act("tokenize", async () => {
-                    const out = await api.tokenizeDossier(d.id, symbol);
-                    await reload();
-                    notify(`Đã tạo token ${symbol} tại ${shortAddr(out.token_address)}`);
-                    setStep(6);
-                  })
-                }
-              />
-            )}
-            {step === 6 && d && (
-              <StepTerms
-                d={d}
-                busy={busy === "terms"}
-                onCreate={(body) =>
-                  act("terms", async () => {
-                    await api.createOffering(d.id, body);
-                    await reload();
-                    notify("Đã lưu điều khoản (bản nháp)");
-                    setStep(7);
-                  })
-                }
-              />
-            )}
-            {step === 7 && d && (
-              <StepSchedule
-                d={d}
-                busy={busy}
-                onSchedule={(o) =>
-                  act("schedule", async () => {
-                    await api.moveOffering(o.id, { to: "scheduled" });
-                    await reload();
-                    notify("Đợt chào bán đã ghi lên chain");
-                  })
-                }
-                onCancel={(o, reason) =>
-                  act("cancel", async () => {
-                    await api.moveOffering(o.id, { to: "cancelled", reason });
-                    await reload();
-                    notify("Đã hủy bản nháp đợt chào bán");
-                    setStep(6);
-                  })
-                }
-              />
-            )}
+                  />
+                )}
+                {step === 2 && d && (
+                  <StepCertificate
+                    d={d}
+                    editable={editable}
+                    busy={busy === "cert"}
+                    onSave={(body) =>
+                      act("cert", async () => {
+                        await api.patchDossier(d.id, body);
+                        await reload();
+                        notify(t("wizard.notify.savedCert"));
+                        setStep(3);
+                      })
+                    }
+                  />
+                )}
+                {step === 3 && d && (
+                  <StepLegal
+                    d={d}
+                    editable={editable}
+                    busy={busy === "legal"}
+                    onSave={(owner_legal) =>
+                      act("legal", async () => {
+                        await api.patchDossier(d.id, { owner_legal });
+                        await reload();
+                        notify(t("wizard.notify.savedLegal"));
+                        setStep(4);
+                      })
+                    }
+                  />
+                )}
+                {step === 4 && d && (
+                  <StepPhotos
+                    d={d}
+                    editable={editable}
+                    busy={busy === "photos"}
+                    onChanged={() => void reload()}
+                    onNext={() => setStep(5)}
+                  />
+                )}
+                {step === 5 && d && (
+                  <StepValuation
+                    d={d}
+                    editable={editable}
+                    busy={busy === "valuation"}
+                    onSave={(appraisals, ai_valuation_raw) =>
+                      act("valuation", async () => {
+                        await api.putAppraisals(d.id, { appraisals });
+                        if (ai_valuation_raw !== undefined) await api.patchDossier(d.id, { ai_valuation_raw });
+                        await reload();
+                        notify(t("wizard.notify.savedValuation"));
+                        setStep(6);
+                      })
+                    }
+                  />
+                )}
+                {step === 6 && d && (
+                  <StepSpv
+                    d={d}
+                    editable={editable}
+                    defaultWallet={user?.address ?? ""}
+                    busy={busy === "spv"}
+                    onSave={(supply, spv) =>
+                      act("spv", async () => {
+                        await api.patchDossier(d.id, { max_supply_tokens: supply });
+                        await api.putSpv(d.id, spv);
+                        await reload();
+                        notify(t("wizard.notify.savedSpv"));
+                        setStep(7);
+                      })
+                    }
+                  />
+                )}
+                {step === 7 && d && (
+                  <StepTerms
+                    d={d}
+                    editable={editable}
+                    busy={busy === "terms"}
+                    onSave={(terms_draft, expected_yield_bps) =>
+                      act("terms", async () => {
+                        await api.patchDossier(d.id, { terms_draft, expected_yield_bps });
+                        await reload();
+                        notify(t("wizard.notify.savedTerms"));
+                      })
+                    }
+                  />
+                )}
+              </div>
+            </div>
+
+            <aside className="ds-panel ds-dossier-summary" aria-labelledby="summary-title">
+              <div className="ds-panel-head">
+                <h2 id="summary-title">{t("wizard.summary.title")}</h2>
+              </div>
+              <div className="ds-panel-body ds-stack">
+                <ul className="ds-check" aria-label={t("wizard.summary.checklist")}>
+                  {(completeness?.steps ?? STEPS.map((s) => ({ key: s.key, label: t(s.titleKey), ok: false }))).map((c) => (
+                    <li key={c.key}>
+                      <Tag tone={c.ok ? "good" : "action"}>{c.ok ? t("wizard.summary.ok") : t("wizard.summary.missing")}</Tag>
+                      <span>{c.label}</span>
+                    </li>
+                  ))}
+                </ul>
+                <dl className="ds-dl">
+                  <dt>{t("wizard.summary.price")}</dt>
+                  <dd className="num">{musdc(completeness?.price_raw ?? String(DEFAULT_PRICE_MUSDC * 1e6))} mUSDC</dd>
+                  <dt>{t("wizard.summary.nq05")}</dt>
+                  <dd>{completeness?.foreign_only ? t("wizard.summary.nq05.on") : t("wizard.summary.nq05.off")}</dd>
+                  <dt>{t("wizard.summary.state")}</dt>
+                  <dd>{d ? <AssetStateTag state={d.state} /> : "—"}</dd>
+                </dl>
+                {d?.state === "needs_info" && (
+                  <Notice tone="action">
+                    {t("wizard.needsInfo")} {[...(d.timeline ?? [])].reverse().find((x) => x.to_state === "needs_info")?.reason}
+                  </Notice>
+                )}
+                {d && EDITABLE.includes(d.state) && d.allowed_transitions.includes("submitted") && (
+                  <Button
+                    variant="primary"
+                    block
+                    disabled={!ready || busy === "submit"}
+                    onClick={() =>
+                      act("submit", async () => {
+                        await api.moveDossier(d.id, { to: "submitted", wizard: true });
+                        await reload();
+                        notify(t("wizard.notify.submitted"));
+                      })
+                    }
+                  >
+                    {busy === "submit" ? t("wizard.submit.busy") : t("wizard.submit")}
+                  </Button>
+                )}
+                {!ready && editable && <p className="ds-faint">{t("wizard.submit.hint")}</p>}
+              </div>
+            </aside>
           </div>
-        </div>
+        </>
       )}
 
       {d?.timeline && (
         <section className="ds-panel" style={{ marginTop: 24 }} aria-labelledby="tl">
           <div className="ds-panel-head">
-            <h2 id="tl">Nhật ký hồ sơ</h2>
-            <span className="ds-faint">Chuỗi băm, kiểm tra tại Nhật ký kiểm toán</span>
+            <h2 id="tl">{t("wizard.timeline")}</h2>
+            <span className="ds-faint">{t("wizard.timeline.hint")}</span>
           </div>
           <div className="ds-panel-body">
             <Timeline rows={d.timeline} entity="asset" />
@@ -310,59 +346,227 @@ function DossierPage() {
   );
 }
 
-// ---------------------------------------------------------------- step 1
+function ActionBar({
+  d, busy, act, notify, reload,
+}: {
+  d: Dossier;
+  busy: string | null;
+  act: (key: string, fn: () => Promise<void>) => void;
+  notify: (t: string) => void;
+  reload: () => Promise<Dossier>;
+  onGoTerms: () => void;
+}) {
+  const { t } = useLanguage();
+  const draft = draftOffering(d);
+  const live = liveOffering(d);
+  const [symbol, setSymbol] = useState("");
+  const [reason, setReason] = useState("");
+  const showTokenize = d.state === "approved" && !d.token_address;
+  const showCreateOffering = !!d.token_address && !draft && !live && d.state === "approved";
+  const showSchedule = !!draft;
+
+  if (!showTokenize && !showCreateOffering && !showSchedule && !live) return null;
+
+  return (
+    <section className="ds-panel" style={{ marginBottom: 16 }} aria-labelledby="actions">
+      <div className="ds-panel-head">
+        <h2 id="actions">{t("wizard.actions")}</h2>
+      </div>
+      <div className="ds-panel-body ds-stack">
+        {showTokenize && (
+          <form
+            className="ds-row"
+            style={{ gap: 12, flexWrap: "wrap", alignItems: "end" }}
+            onSubmit={(e) => {
+              e.preventDefault();
+              act("tokenize", async () => {
+                const out = await api.tokenizeDossier(d.id, symbol.trim().toUpperCase());
+                await reload();
+                notify(`${t("wizard.notify.tokenized")} ${shortAddr(out.token_address)}`);
+              });
+            }}
+          >
+            <Field id="symbol" label={t("wizard.token.symbol")}>
+              <input id="symbol" className="ds-input num" required pattern="^[A-Za-z0-9]{2,11}$" maxLength={11} value={symbol} onChange={(e) => setSymbol(e.target.value)} />
+            </Field>
+            <Button type="submit" variant="primary" disabled={busy === "tokenize"}>
+              {busy === "tokenize" ? t("wizard.token.busy") : t("wizard.token.create")}
+            </Button>
+          </form>
+        )}
+        {d.token_address && (
+          <p className="ds-faint">
+            {t("wizard.token.addr")}: <span className="ds-hash">{d.token_address}</span>
+          </p>
+        )}
+        {showCreateOffering && (
+          <Button
+            variant="primary"
+            disabled={busy === "create-offering" || !d.terms_draft?.soft_cap_tokens}
+            onClick={() =>
+              act("create-offering", async () => {
+                const td = d.terms_draft!;
+                await api.createOffering(d.id, {
+                  price_raw: td.price_raw || String(DEFAULT_PRICE_MUSDC * 1e6),
+                  soft_cap_tokens: Number(td.soft_cap_tokens),
+                  hard_cap_tokens: Number(td.hard_cap_tokens),
+                  min_purchase_tokens: Number(td.min_purchase_tokens || 1),
+                  tier1_max_tokens: Number(td.tier1_max_tokens || 0),
+                  tier2_max_tokens: Number(td.tier2_max_tokens || 0),
+                  opens_at: String(td.opens_at),
+                  closes_at: String(td.closes_at),
+                  foreign_only: !!td.foreign_only,
+                  fee_bps: Number(td.fee_bps || 0),
+                  retained_tokens: Number(td.retained_tokens || 0),
+                  retained_lockup_days: Number(td.retained_lockup_days || 0),
+                });
+                await reload();
+                notify(t("wizard.notify.offeringDraft"));
+              })
+            }
+          >
+            {t("wizard.offering.fromDraft")}
+          </Button>
+        )}
+        {showSchedule && draft && (
+          <div className="ds-row" style={{ gap: 12, flexWrap: "wrap" }}>
+            <Button
+              variant="primary"
+              disabled={busy === "schedule"}
+              onClick={() =>
+                act("schedule", async () => {
+                  await api.moveOffering(draft.id, { to: "scheduled" });
+                  await reload();
+                  notify(t("wizard.notify.scheduled"));
+                })
+              }
+            >
+              {busy === "schedule" ? t("wizard.schedule.busy") : t("wizard.schedule")}
+            </Button>
+            <input className="ds-input" style={{ width: 220 }} placeholder={t("wizard.cancel.reason")} value={reason} onChange={(e) => setReason(e.target.value)} />
+            <Button
+              variant="danger"
+              disabled={!reason.trim() || busy === "cancel"}
+              onClick={() =>
+                act("cancel", async () => {
+                  await api.moveOffering(draft.id, { to: "cancelled", reason: reason.trim() });
+                  await reload();
+                  notify(t("wizard.notify.cancelled"));
+                })
+              }
+            >
+              {t("wizard.cancel")}
+            </Button>
+          </div>
+        )}
+        {live && (
+          <div className="ds-ok-box">
+            {t("wizard.offering.live")}{" "}
+            <Link href={`/dashboard/offerings/${live.id}`}>{t("wizard.offering.open")}</Link>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
 
 function StepInfo({ d, editable, busy, onSave }: {
   d: Dossier | null;
   editable: boolean;
   busy: boolean;
-  onSave: (body: { title: string; subtype: string; address: string; area_m2: number | null; description: string }) => void;
+  onSave: (body: Partial<Dossier> & { title: string }) => void;
 }) {
+  const { t } = useLanguage();
   function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const fd = new FormData(e.currentTarget);
+    const num = (k: string) => (fd.get(k) ? Number(fd.get(k)) : null);
     onSave({
       title: String(fd.get("title") || "").trim(),
       subtype: String(fd.get("subtype") || ""),
       address: String(fd.get("address") || "").trim(),
-      area_m2: fd.get("area_m2") ? Number(fd.get("area_m2")) : null,
+      area_m2: num("area_m2"),
+      land_area_m2: num("land_area_m2"),
+      floor_area_m2: num("floor_area_m2"),
+      province: String(fd.get("province") || "").trim(),
+      commune: String(fd.get("commune") || "").trim(),
+      lat: num("lat"),
+      lng: num("lng"),
+      year_built: num("year_built"),
+      floors: num("floors"),
+      condition: String(fd.get("condition") || "").trim(),
       description: String(fd.get("description") || ""),
     });
   }
   return (
     <form onSubmit={submit} className="ds-stack">
-      <h2>1. Thông tin tài sản</h2>
-      <Field id="title" label="Tên tài sản" hint="Ví dụ: Căn hộ 2PN Lam Sơn Residence, B-1207">
-        <input id="title" name="title" className="ds-input" required maxLength={256} defaultValue={d?.title ?? ""} disabled={!editable} autoComplete="off" />
+      <h2>1. {t("wizard.step.info")}</h2>
+      <Field id="title" label={t("wizard.field.title")}>
+        <input id="title" name="title" className="ds-input" required maxLength={256} defaultValue={d?.title ?? ""} disabled={!editable} />
       </Field>
       <div className="ds-grid2">
-        <Field id="subtype" label="Loại tài sản">
+        <Field id="subtype" label={t("wizard.field.subtype")}>
           <select id="subtype" name="subtype" className="ds-input" defaultValue={d?.subtype || "apartment"} disabled={!editable}>
             {SUBTYPES.map((s) => (
-              <option key={s.value} value={s.value}>
-                {s.label}
-              </option>
+              <option key={s.value} value={s.value}>{s.label}</option>
             ))}
           </select>
         </Field>
-        <Field id="area_m2" label="Diện tích sử dụng">
+        <Field id="condition" label={t("wizard.field.condition")}>
+          <input id="condition" name="condition" className="ds-input" defaultValue={d?.condition ?? ""} disabled={!editable} />
+        </Field>
+      </div>
+      <div className="ds-grid2">
+        <Field id="province" label={t("wizard.field.province")}>
+          <input id="province" name="province" className="ds-input" defaultValue={d?.province ?? ""} disabled={!editable} />
+        </Field>
+        <Field id="commune" label={t("wizard.field.commune")}>
+          <input id="commune" name="commune" className="ds-input" defaultValue={d?.commune ?? ""} disabled={!editable} />
+        </Field>
+      </div>
+      <Field id="address" label={t("wizard.field.address")}>
+        <input id="address" name="address" className="ds-input" required maxLength={512} defaultValue={d?.address ?? ""} disabled={!editable} />
+      </Field>
+      <div className="ds-grid3">
+        <Field id="area_m2" label={t("wizard.field.area")}>
           <div className="ds-affix">
-            <input id="area_m2" name="area_m2" className="ds-input num" type="number" min="1" step="0.1" required defaultValue={d?.area_m2 ?? ""} disabled={!editable} inputMode="decimal" />
+            <input id="area_m2" name="area_m2" className="ds-input num" type="number" min="1" step="0.1" required defaultValue={d?.area_m2 ?? ""} disabled={!editable} />
             <span>m²</span>
           </div>
         </Field>
+        <Field id="land_area_m2" label={t("wizard.field.landArea")}>
+          <div className="ds-affix">
+            <input id="land_area_m2" name="land_area_m2" className="ds-input num" type="number" min="0" step="0.1" defaultValue={d?.land_area_m2 ?? ""} disabled={!editable} />
+            <span>m²</span>
+          </div>
+        </Field>
+        <Field id="floor_area_m2" label={t("wizard.field.floorArea")}>
+          <div className="ds-affix">
+            <input id="floor_area_m2" name="floor_area_m2" className="ds-input num" type="number" min="0" step="0.1" defaultValue={d?.floor_area_m2 ?? d?.area_m2 ?? ""} disabled={!editable} />
+            <span>m²</span>
+          </div>
+        </Field>
+        <Field id="year_built" label={t("wizard.field.yearBuilt")}>
+          <input id="year_built" name="year_built" className="ds-input num" type="number" min="1800" max="2100" defaultValue={d?.year_built ?? ""} disabled={!editable} />
+        </Field>
+        <Field id="floors" label={t("wizard.field.floors")}>
+          <input id="floors" name="floors" className="ds-input num" type="number" min="0" defaultValue={d?.floors ?? ""} disabled={!editable} />
+        </Field>
+        <Field id="lat" label={t("wizard.field.lat")}>
+          <input id="lat" name="lat" className="ds-input num" type="number" step="any" defaultValue={d?.lat ?? ""} disabled={!editable} />
+        </Field>
+        <Field id="lng" label={t("wizard.field.lng")}>
+          <input id="lng" name="lng" className="ds-input num" type="number" step="any" defaultValue={d?.lng ?? ""} disabled={!editable} />
+        </Field>
       </div>
-      <Field id="address" label="Địa chỉ" hint="Theo giấy chứng nhận, ghi cả phường và tỉnh / thành phố">
-        <input id="address" name="address" className="ds-input" required maxLength={512} defaultValue={d?.address ?? ""} disabled={!editable} autoComplete="street-address" />
-      </Field>
-      <Field id="description" label="Mô tả cho nhà đầu tư" hint="Hiện trạng, hợp đồng thuê, điểm cần lưu ý">
+      <Field id="description" label={t("wizard.field.description")}>
         <textarea id="description" name="description" className="ds-textarea" defaultValue={d?.description ?? ""} disabled={!editable} />
       </Field>
       {editable && (
         <div className="ds-wizard-foot">
-          <span className="ds-faint">Lưu nháp, chưa gửi cho ai</span>
+          <span className="ds-faint">{t("wizard.draftHint")}</span>
           <Button type="submit" variant="primary" disabled={busy}>
-            {busy ? "Đang lưu…" : d ? "Lưu và tiếp tục" : "Tạo hồ sơ nháp"}
+            {busy ? t("wizard.saving") : d ? t("wizard.saveNext") : t("wizard.createDraft")}
           </Button>
         </div>
       )}
@@ -370,14 +574,13 @@ function StepInfo({ d, editable, busy, onSave }: {
   );
 }
 
-// ---------------------------------------------------------------- step 2
-
 function StepCertificate({ d, editable, busy, onSave }: {
   d: Dossier;
   editable: boolean;
   busy: boolean;
-  onSave: (body: { certificate_no: string; certificate_sha256: string }) => void;
+  onSave: (body: Record<string, string>) => void;
 }) {
+  const { t } = useLanguage();
   const [hash, setHash] = useState(d.certificate_sha256);
   const [fileName, setFileName] = useState("");
   return (
@@ -386,24 +589,55 @@ function StepCertificate({ d, editable, busy, onSave }: {
       onSubmit={(e) => {
         e.preventDefault();
         const fd = new FormData(e.currentTarget);
-        onSave({ certificate_no: String(fd.get("certificate_no") || "").trim(), certificate_sha256: hash });
+        onSave({
+          certificate_no: String(fd.get("certificate_no") || "").trim(),
+          certificate_sha256: hash,
+          certificate_issue_no: String(fd.get("certificate_issue_no") || "").trim(),
+          parcel_no: String(fd.get("parcel_no") || "").trim(),
+          map_sheet: String(fd.get("map_sheet") || "").trim(),
+          land_purpose: String(fd.get("land_purpose") || "").trim(),
+          land_term: String(fd.get("land_term") || "").trim(),
+          ownership_form: String(fd.get("ownership_form") || "").trim(),
+          owner_name: String(fd.get("owner_name") || "").trim(),
+        });
       }}
     >
-      <h2>2. Giấy chứng nhận quyền sử dụng đất, quyền sở hữu</h2>
-      <Notice tone="legal">
-        Chỉ mã băm SHA-256 của bản scan được lưu và đối chiếu; Compliance kiểm tra bản gốc trong bước thẩm định.
-      </Notice>
-      <Field id="certificate_no" label="Số vào sổ cấp GCN" hint="Ví dụ: CS 02218">
-        <input id="certificate_no" name="certificate_no" className="ds-input num" required maxLength={64} defaultValue={d.certificate_no} disabled={!editable} autoComplete="off" />
-      </Field>
+      <h2>2. {t("wizard.step.certificate")}</h2>
+      <Notice tone="legal">{t("wizard.cert.notice")}</Notice>
+      <div className="ds-grid2">
+        <Field id="certificate_issue_no" label={t("wizard.field.certIssue")}>
+          <input id="certificate_issue_no" name="certificate_issue_no" className="ds-input" defaultValue={d.certificate_issue_no ?? ""} disabled={!editable} />
+        </Field>
+        <Field id="certificate_no" label={t("wizard.field.certBook")}>
+          <input id="certificate_no" name="certificate_no" className="ds-input num" required maxLength={64} defaultValue={d.certificate_no} disabled={!editable} />
+        </Field>
+        <Field id="parcel_no" label={t("wizard.field.parcel")}>
+          <input id="parcel_no" name="parcel_no" className="ds-input" defaultValue={d.parcel_no ?? ""} disabled={!editable} />
+        </Field>
+        <Field id="map_sheet" label={t("wizard.field.mapSheet")}>
+          <input id="map_sheet" name="map_sheet" className="ds-input" defaultValue={d.map_sheet ?? ""} disabled={!editable} />
+        </Field>
+        <Field id="land_purpose" label={t("wizard.field.landPurpose")}>
+          <input id="land_purpose" name="land_purpose" className="ds-input" defaultValue={d.land_purpose ?? ""} disabled={!editable} />
+        </Field>
+        <Field id="land_term" label={t("wizard.field.landTerm")}>
+          <input id="land_term" name="land_term" className="ds-input" defaultValue={d.land_term ?? ""} disabled={!editable} />
+        </Field>
+        <Field id="ownership_form" label={t("wizard.field.ownership")}>
+          <input id="ownership_form" name="ownership_form" className="ds-input" defaultValue={d.ownership_form ?? ""} disabled={!editable} />
+        </Field>
+        <Field id="owner_name" label={t("wizard.field.ownerName")}>
+          <input id="owner_name" name="owner_name" className="ds-input" defaultValue={d.owner_name ?? ""} disabled={!editable} />
+        </Field>
+      </div>
       <div className="ds-drop">
         <div>
-          <strong>Bản scan GCN</strong>
-          <p className="ds-faint">{fileName ? `${fileName}, đã tính mã băm trên máy bạn` : "PDF hoặc ảnh, cả hai mặt"}</p>
+          <strong>{t("wizard.cert.scan")}</strong>
+          <p className="ds-faint">{fileName || t("wizard.cert.scanHint")}</p>
         </div>
         {editable && (
           <label className="ds-btn ds-btn-secondary">
-            Chọn tệp
+            {t("wizard.chooseFile")}
             <input
               type="file"
               className="sr-only"
@@ -418,41 +652,253 @@ function StepCertificate({ d, editable, busy, onSave }: {
           </label>
         )}
       </div>
-      <Field id="certificate_sha256" label="Mã băm SHA-256" hint="Tự điền khi chọn tệp; có thể dán mã băm đã có">
-        <input
-          id="certificate_sha256"
-          className="ds-input ds-hash"
-          value={hash}
-          onChange={(e) => setHash(e.target.value.trim().toLowerCase())}
-          pattern="^[0-9a-f]{64}$"
-          required
-          disabled={!editable}
-          spellCheck={false}
-          autoComplete="off"
-        />
+      <Field id="certificate_sha256" label={t("wizard.field.sha256")}>
+        <input id="certificate_sha256" className="ds-input ds-hash" value={hash} onChange={(e) => setHash(e.target.value.trim().toLowerCase())} pattern="^[0-9a-f]{64}$" required disabled={!editable} />
       </Field>
       {editable && (
         <div className="ds-wizard-foot">
-          <span className="ds-faint">Bước 2 trên 7</span>
-          <Button type="submit" variant="primary" disabled={busy}>
-            {busy ? "Đang lưu…" : "Lưu và tiếp tục"}
-          </Button>
+          <span className="ds-faint">2 / 7</span>
+          <Button type="submit" variant="primary" disabled={busy}>{busy ? t("wizard.saving") : t("wizard.saveNext")}</Button>
         </div>
       )}
     </form>
   );
 }
 
-// ---------------------------------------------------------------- step 3
+function StepLegal({ d, editable, busy, onSave }: {
+  d: Dossier;
+  editable: boolean;
+  busy: boolean;
+  onSave: (owner_legal: Record<string, boolean>) => void;
+}) {
+  const { t } = useLanguage();
+  const [checks, setChecks] = useState<Record<string, boolean>>(
+    Object.fromEntries(OWNER_LEGAL_ITEMS.map((i) => [i.key, !!d.owner_legal?.[i.key]]))
+  );
+  return (
+    <form
+      className="ds-stack"
+      onSubmit={(e) => {
+        e.preventDefault();
+        onSave(checks);
+      }}
+    >
+      <h2>3. {t("wizard.step.legal")}</h2>
+      <ul className="ds-check">
+        {OWNER_LEGAL_ITEMS.map((i) => (
+          <li key={i.key} style={{ gridTemplateColumns: "28px 1fr" }}>
+            <input
+              type="checkbox"
+              id={`ol-${i.key}`}
+              checked={!!checks[i.key]}
+              disabled={!editable}
+              onChange={(e) => setChecks({ ...checks, [i.key]: e.target.checked })}
+              style={{ width: 16, height: 16, accentColor: "var(--ds-jade)" }}
+            />
+            <label htmlFor={`ol-${i.key}`}>{i.label}</label>
+          </li>
+        ))}
+      </ul>
+      {editable && (
+        <div className="ds-wizard-foot">
+          <span className="ds-faint">3 / 7</span>
+          <Button type="submit" variant="primary" disabled={busy}>{busy ? t("wizard.saving") : t("wizard.saveNext")}</Button>
+        </div>
+      )}
+    </form>
+  );
+}
+
+function StepPhotos({ d, editable, busy, onChanged, onNext }: {
+  d: Dossier;
+  editable: boolean;
+  busy: boolean;
+  onChanged: () => void;
+  onNext: () => void;
+}) {
+  const { t } = useLanguage();
+  const photos = (d.documents ?? []).filter((x) => x.kind === "photo");
+  const inspections = (d.documents ?? []).filter((x) => x.kind === "inspection");
+  const ok = photos.length >= 6 && inspections.length >= 1;
+
+  async function add(kind: "photo" | "inspection", file: File) {
+    const sha256 = await sha256File(file);
+    await api.registerDossierDocument(d.id, {
+      kind,
+      filename: file.name,
+      sha256,
+      content_type: file.type || "application/octet-stream",
+      size_bytes: file.size,
+    });
+    onChanged();
+  }
+
+  return (
+    <div className="ds-stack">
+      <h2>4. {t("wizard.step.photos")}</h2>
+      <Notice tone="action">{t("wizard.photos.rule")}</Notice>
+      <div className="ds-grid2">
+        <div className="ds-drop">
+          <div>
+            <strong>{t("wizard.photos")}</strong>
+            <p className="ds-faint">{photos.length}/6</p>
+          </div>
+          {editable && (
+            <label className="ds-btn ds-btn-secondary">
+              {t("wizard.chooseFile")}
+              <input
+                type="file"
+                className="sr-only"
+                accept="image/*"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) void add("photo", f);
+                }}
+              />
+            </label>
+          )}
+        </div>
+        <div className="ds-drop">
+          <div>
+            <strong>{t("wizard.inspection")}</strong>
+            <p className="ds-faint">{inspections.length}/1</p>
+          </div>
+          {editable && (
+            <label className="ds-btn ds-btn-secondary">
+              {t("wizard.chooseFile")}
+              <input
+                type="file"
+                className="sr-only"
+                accept=".pdf,image/*"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) void add("inspection", f);
+                }}
+              />
+            </label>
+          )}
+        </div>
+      </div>
+      <ul className="ds-check">
+        {[...photos, ...inspections].map((doc) => (
+          <li key={doc.id}>
+            <Tag tone="good">{doc.kind}</Tag>
+            <span>{doc.filename} <span className="ds-hash">{doc.sha256.slice(0, 12)}…</span></span>
+          </li>
+        ))}
+      </ul>
+      {editable && (
+        <div className="ds-wizard-foot">
+          <span className="ds-faint">4 / 7</span>
+          <Button variant="primary" disabled={!ok || busy} onClick={onNext}>{t("wizard.saveNext")}</Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function StepValuation({ d, editable, busy, onSave }: {
+  d: Dossier;
+  editable: boolean;
+  busy: boolean;
+  onSave: (appraisals: AppraisalInput[], ai?: string) => void;
+}) {
+  const { t } = useLanguage();
+  const existing = d.appraisals ?? [];
+  const [rows, setRows] = useState(
+    existing.length >= 2
+      ? existing
+      : [
+          { appraiser: existing[0]?.appraiser ?? "", value_raw: existing[0]?.value_raw ?? "", report_sha256: existing[0]?.report_sha256 ?? "", valid_until: existing[0]?.valid_until ?? "", signature: existing[0]?.signature ?? "" },
+          { appraiser: existing[1]?.appraiser ?? "", value_raw: existing[1]?.value_raw ?? "", report_sha256: existing[1]?.report_sha256 ?? "", valid_until: existing[1]?.valid_until ?? "", signature: existing[1]?.signature ?? "" },
+        ]
+  );
+  return (
+    <form
+      className="ds-stack"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const fd = new FormData(e.currentTarget);
+        const ai = String(fd.get("ai_valuation") || "");
+        onSave(
+          rows.map((r) => ({
+            appraiser: r.appraiser.trim(),
+            value_raw: String(Math.round(Number(r.value_raw) * (String(r.value_raw).includes(".") || Number(r.value_raw) < 1e6 ? 1e6 : 1))),
+            report_sha256: r.report_sha256,
+            valid_until: r.valid_until || null,
+            signature: r.signature,
+          })),
+          ai ? String(Math.round(Number(ai) * 1e6)) : undefined,
+        );
+      }}
+    >
+      <h2>5. {t("wizard.step.valuation")}</h2>
+      <Field id="ai_valuation" label={t("wizard.field.aiValuation")}>
+        <div className="ds-affix">
+          <input id="ai_valuation" name="ai_valuation" className="ds-input num" type="number" min="0" step="1" defaultValue={d.ai_valuation_raw ? Number(d.ai_valuation_raw) / 1e6 : ""} disabled={!editable} />
+          <span>mUSDC</span>
+        </div>
+      </Field>
+      {rows.map((r, i) => (
+        <div key={i} className="ds-stack" style={{ borderTop: "1px solid var(--ds-line)", paddingTop: 12 }}>
+          <strong>{t("wizard.appraiser")} {i + 1}</strong>
+          <div className="ds-grid2">
+            <Field id={`ap-name-${i}`} label={t("wizard.field.appraiser")}>
+              <input id={`ap-name-${i}`} className="ds-input" required value={r.appraiser} disabled={!editable} onChange={(e) => setRows(rows.map((x, j) => j === i ? { ...x, appraiser: e.target.value } : x))} />
+            </Field>
+            <Field id={`ap-val-${i}`} label={t("wizard.field.appraisedValue")}>
+              <div className="ds-affix">
+                <input id={`ap-val-${i}`} className="ds-input num" type="number" min="1" required value={r.value_raw && Number(r.value_raw) > 1e6 ? Number(r.value_raw) / 1e6 : r.value_raw} disabled={!editable} onChange={(e) => setRows(rows.map((x, j) => j === i ? { ...x, value_raw: e.target.value } : x))} />
+                <span>mUSDC</span>
+              </div>
+            </Field>
+            <Field id={`ap-until-${i}`} label={t("wizard.field.validUntil")}>
+              <input id={`ap-until-${i}`} className="ds-input" type="datetime-local" value={utcToLocalInput(r.valid_until || null)} disabled={!editable} onChange={(e) => setRows(rows.map((x, j) => j === i ? { ...x, valid_until: localToUtcIso(e.target.value) } : x))} />
+            </Field>
+            <Field id={`ap-sig-${i}`} label={t("wizard.field.eip712")}>
+              <input id={`ap-sig-${i}`} className="ds-input ds-hash" required value={r.signature} disabled={!editable} onChange={(e) => setRows(rows.map((x, j) => j === i ? { ...x, signature: e.target.value } : x))} />
+            </Field>
+          </div>
+          <div className="ds-drop">
+            <div>
+              <strong>{t("wizard.field.report")}</strong>
+              <p className="ds-faint ds-hash">{r.report_sha256 || t("wizard.cert.scanHint")}</p>
+            </div>
+            {editable && (
+              <label className="ds-btn ds-btn-secondary">
+                {t("wizard.chooseFile")}
+                <input type="file" className="sr-only" accept=".pdf" onChange={async (e) => {
+                  const f = e.target.files?.[0];
+                  if (!f) return;
+                  const sha = await sha256File(f);
+                  setRows(rows.map((x, j) => j === i ? { ...x, report_sha256: sha } : x));
+                }} />
+              </label>
+            )}
+          </div>
+        </div>
+      ))}
+      {editable && (
+        <div className="ds-wizard-foot">
+          <span className="ds-faint">5 / 7</span>
+          <Button type="submit" variant="primary" disabled={busy}>{busy ? t("wizard.saving") : t("wizard.saveNext")}</Button>
+        </div>
+      )}
+    </form>
+  );
+}
 
 function StepSpv({ d, editable, busy, defaultWallet, onSave }: {
   d: Dossier;
   editable: boolean;
   busy: boolean;
   defaultWallet: string;
-  onSave: (supply: number, spv: { name: string; enterprise_code: string; registered_address: string; wallet_address: string; charter_sha256: string }) => void;
+  onSave: (supply: number, spv: SpvInput) => void;
 }) {
+  const { t } = useLanguage();
   const [charter, setCharter] = useState(d.spv?.charter_sha256 ?? "");
+  const [transfer, setTransfer] = useState(d.spv?.transfer_contract_sha256 ?? "");
+  const [spvCert, setSpvCert] = useState(d.spv?.spv_certificate_sha256 ?? "");
   return (
     <form
       className="ds-stack"
@@ -465,175 +911,93 @@ function StepSpv({ d, editable, busy, defaultWallet, onSave }: {
           registered_address: String(fd.get("registered_address") || "").trim(),
           wallet_address: String(fd.get("wallet_address") || "").trim(),
           charter_sha256: charter,
+          charter_capital_raw: String(fd.get("charter_capital_raw") || "").trim(),
+          representative_name: String(fd.get("representative_name") || "").trim(),
+          transfer_contract_sha256: transfer,
+          spv_certificate_sha256: spvCert,
         });
       }}
     >
-      <h2>3. Cấu trúc token và SPV</h2>
-      <Field id="supply" label="Tổng cung tối đa" hint="Cố định khi token hóa; gồm phần chào bán và phần issuer giữ lại">
+      <h2>6. {t("wizard.step.spv")}</h2>
+      <Field id="supply" label={t("wizard.field.supply")}>
         <div className="ds-affix">
-          <input id="supply" name="supply" className="ds-input num" type="number" min="1" step="1" required defaultValue={d.max_supply_tokens || ""} disabled={!editable} inputMode="numeric" />
+          <input id="supply" name="supply" className="ds-input num" type="number" min="1" step="1" required defaultValue={d.max_supply_tokens || ""} disabled={!editable} />
           <span>token</span>
         </div>
       </Field>
-      <hr className="ds-rule" />
       <div className="ds-grid2">
-        <Field id="spv_name" label="Tên pháp nhân SPV">
-          <input id="spv_name" name="spv_name" className="ds-input" required defaultValue={d.spv?.name ?? ""} disabled={!editable} autoComplete="organization" />
+        <Field id="spv_name" label={t("wizard.field.spvName")}>
+          <input id="spv_name" name="spv_name" className="ds-input" required defaultValue={d.spv?.name ?? ""} disabled={!editable} />
         </Field>
-        <Field id="enterprise_code" label="Mã số doanh nghiệp">
-          <input id="enterprise_code" name="enterprise_code" className="ds-input num" defaultValue={d.spv?.enterprise_code ?? ""} disabled={!editable} autoComplete="off" />
+        <Field id="enterprise_code" label={t("wizard.field.enterpriseCode")}>
+          <input id="enterprise_code" name="enterprise_code" className="ds-input num" defaultValue={d.spv?.enterprise_code ?? ""} disabled={!editable} />
+        </Field>
+        <Field id="charter_capital_raw" label={t("wizard.field.charterCapital")}>
+          <input id="charter_capital_raw" name="charter_capital_raw" className="ds-input num" defaultValue={d.spv?.charter_capital_raw ?? ""} disabled={!editable} />
+        </Field>
+        <Field id="representative_name" label={t("wizard.field.representative")}>
+          <input id="representative_name" name="representative_name" className="ds-input" defaultValue={d.spv?.representative_name ?? ""} disabled={!editable} />
         </Field>
       </div>
-      <Field id="registered_address" label="Địa chỉ trụ sở">
+      <Field id="registered_address" label={t("wizard.field.spvAddress")}>
         <input id="registered_address" name="registered_address" className="ds-input" defaultValue={d.spv?.registered_address ?? ""} disabled={!editable} />
       </Field>
-      <Field id="wallet_address" label="Ví nhận tiền của SPV" hint="Tiền chào bán (trừ phí nền tảng) được chuyển về ví này khi phân bổ">
-        <input id="wallet_address" name="wallet_address" className="ds-input ds-hash" pattern="^0x[0-9a-fA-F]{40}$" defaultValue={d.spv?.wallet_address ?? defaultWallet} disabled={!editable} spellCheck={false} />
+      <Field id="wallet_address" label={t("wizard.field.spvWallet")}>
+        <input id="wallet_address" name="wallet_address" className="ds-input ds-hash" pattern="^0x[0-9a-fA-F]{40}$" defaultValue={d.spv?.wallet_address ?? defaultWallet} disabled={!editable} />
       </Field>
-      <div className="ds-drop">
-        <div>
-          <strong>Điều lệ SPV</strong>
-          <p className="ds-faint ds-hash">{charter ? charter : "Tùy chọn, chỉ lưu mã băm"}</p>
+      {[
+        { label: t("wizard.field.charter"), value: charter, set: setCharter },
+        { label: t("wizard.field.transfer"), value: transfer, set: setTransfer },
+        { label: t("wizard.field.spvCert"), value: spvCert, set: setSpvCert },
+      ].map((item) => (
+        <div className="ds-drop" key={item.label}>
+          <div>
+            <strong>{item.label}</strong>
+            <p className="ds-faint ds-hash">{item.value || t("wizard.cert.scanHint")}</p>
+          </div>
+          {editable && (
+            <label className="ds-btn ds-btn-secondary">
+              {t("wizard.chooseFile")}
+              <input type="file" className="sr-only" accept=".pdf,image/*" onChange={async (e) => e.target.files?.[0] && item.set(await sha256File(e.target.files[0]))} />
+            </label>
+          )}
         </div>
-        {editable && (
-          <label className="ds-btn ds-btn-secondary">
-            Chọn tệp
-            <input type="file" className="sr-only" accept=".pdf" onChange={async (e) => e.target.files?.[0] && setCharter(await sha256File(e.target.files[0]))} />
-          </label>
-        )}
-      </div>
-      {d.spv && (
-        <p className="ds-faint">
-          Trạng thái SPV: {d.spv.status === "registered" ? "Compliance đã xác nhận đăng ký" : "chờ Compliance xác nhận"}.
-        </p>
-      )}
+      ))}
       {editable && (
         <div className="ds-wizard-foot">
-          <span className="ds-faint">Sửa SPV sẽ cần Compliance xác nhận lại</span>
-          <Button type="submit" variant="primary" disabled={busy}>
-            {busy ? "Đang lưu…" : "Lưu và tiếp tục"}
-          </Button>
+          <span className="ds-faint">6 / 7</span>
+          <Button type="submit" variant="primary" disabled={busy}>{busy ? t("wizard.saving") : t("wizard.saveNext")}</Button>
         </div>
       )}
     </form>
   );
 }
 
-// ---------------------------------------------------------------- step 4
-
-function StepSubmit({ d, busy, onSubmit }: { d: Dossier; busy: boolean; onSubmit: () => void }) {
-  const checks = completeness(d);
-  const ready = checks.every((c) => c.ok);
-  const lastReason = [...(d.timeline ?? [])].reverse().find((t) => t.to_state === "needs_info" || t.to_state === "rejected");
-  return (
-    <div className="ds-stack">
-      <h2>4. Nộp và xét duyệt</h2>
-      <ul className="ds-check" aria-label="Điều kiện nộp hồ sơ">
-        {checks.map((c) => (
-          <li key={c.key}>
-            <Tag tone={c.ok ? "good" : "action"}>{c.ok ? "Đủ" : "Thiếu"}</Tag>
-            <span>{c.label}</span>
-          </li>
-        ))}
-      </ul>
-      {d.state === "needs_info" && lastReason && <Notice tone="action">Compliance yêu cầu bổ sung: {lastReason.reason}</Notice>}
-      {d.state === "rejected" && lastReason && <Notice tone="action">Hồ sơ bị từ chối ({lastReason.reason_code}): {lastReason.reason}</Notice>}
-      <dl className="ds-dl">
-        <dt>Bước hiện tại</dt>
-        <dd>
-          <AssetStateTag state={d.state} />
-        </dd>
-        <dt>Người xử lý</dt>
-        <dd>
-          {d.state === "submitted" || d.state === "legal_review"
-            ? "Compliance"
-            : d.state === "listing_review"
-              ? "Admin nền tảng"
-              : EDITABLE.includes(d.state)
-                ? "Bạn"
-                : "Không còn chờ duyệt"}
-        </dd>
-      </dl>
-      {d.allowed_transitions.includes("submitted") && (
-        <div className="ds-wizard-foot">
-          <span className="ds-faint">{ready ? "Sau khi nộp, các bước 1 đến 3 bị khóa" : "Hoàn thiện các mục còn thiếu trước khi nộp"}</span>
-          <Button variant="primary" onClick={onSubmit} disabled={!ready || busy}>
-            {busy ? "Đang nộp…" : "Nộp hồ sơ"}
-          </Button>
-        </div>
-      )}
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------- step 5
-
-function StepTokenize({ d, busy, onTokenize }: { d: Dossier; busy: boolean; onTokenize: (symbol: string) => void }) {
-  if (d.token_address)
-    return (
-      <div className="ds-stack">
-        <h2>5. Token hóa</h2>
-        <div className="ds-ok-box">Token đã tạo, tổng cung tối đa {n0(d.max_supply_tokens)}. Chỉ hợp đồng ký quỹ được mint khi đợt chào bán thành công.</div>
-        <dl className="ds-dl">
-          <dt>Địa chỉ token</dt>
-          <dd className="ds-hash">{d.token_address}</dd>
-          {d.real_estate_id && (
-            <>
-              <dt>Trang tài sản</dt>
-              <dd>
-                <Link href={`/dashboard/assets/${d.real_estate_id}`}>Mở trang tài sản #{d.real_estate_id}</Link>
-              </dd>
-            </>
-          )}
-        </dl>
-      </div>
-    );
-  return (
-    <form
-      className="ds-stack"
-      onSubmit={(e) => {
-        e.preventDefault();
-        onTokenize(String(new FormData(e.currentTarget).get("symbol") || "").trim().toUpperCase());
-      }}
-    >
-      <h2>5. Token hóa</h2>
-      <p className="ds-muted">
-        Tạo token ERC-3643 cho tài sản đã duyệt. Tổng cung {n0(d.max_supply_tokens)} token là cố định; issuer không tự mint được.
-      </p>
-      <Field id="symbol" label="Mã token" hint="2 đến 11 ký tự in hoa hoặc số, ví dụ LSB1207">
-        <input id="symbol" name="symbol" className="ds-input num" required pattern="^[A-Za-z0-9]{2,11}$" maxLength={11} autoComplete="off" spellCheck={false} />
-      </Field>
-      <div className="ds-wizard-foot">
-        <span className="ds-faint">Giao dịch ký bằng ví issuer của nền tảng</span>
-        <Button type="submit" variant="primary" disabled={busy}>
-          {busy ? "Đang tạo token…" : "Tạo token"}
-        </Button>
-      </div>
-    </form>
-  );
-}
-
-// ---------------------------------------------------------------- step 6
-
-/** Spec decision 4: offerings default to 50 mUSDC per token; the issuer may change it per asset. */
-const DEFAULT_PRICE_MUSDC = 50;
-
-function StepTerms({ d, busy, onCreate }: { d: Dossier; busy: boolean; onCreate: (body: Parameters<typeof api.createOffering>[1]) => void }) {
-  const existing = draftOffering(d) ?? liveOffering(d);
+function StepTerms({ d, editable, busy, onSave }: {
+  d: Dossier;
+  editable: boolean;
+  busy: boolean;
+  onSave: (terms: TermsDraft, yieldBps: number) => void;
+}) {
+  const { t } = useLanguage();
+  const td = d.terms_draft ?? {};
   const defaults = useMemo(() => {
     const now = new Date(Date.now() + 10 * 60 * 1000);
     const close = new Date(Date.now() + 14 * 86400 * 1000);
-    return { opens: utcToLocalInput(now.toISOString()), closes: utcToLocalInput(close.toISOString()) };
-  }, []);
-  if (existing)
+    return {
+      opens: utcToLocalInput(td.opens_at ?? now.toISOString()),
+      closes: utcToLocalInput(td.closes_at ?? close.toISOString()),
+    };
+  }, [td.opens_at, td.closes_at]);
+  const existing = draftOffering(d) ?? liveOffering(d);
+  if (existing && !editable) {
     return (
       <div className="ds-stack">
-        <h2>6. Điều khoản chào bán</h2>
+        <h2>7. {t("wizard.step.terms")}</h2>
         <TermsSummary o={existing} />
       </div>
     );
-  const valuation = Number(d.valuation_raw || 0) / 1e6;
-  const perToken = d.max_supply_tokens ? Math.max(1, Math.round(valuation / d.max_supply_tokens)) : 0;
+  }
   return (
     <form
       className="ds-stack"
@@ -641,81 +1005,82 @@ function StepTerms({ d, busy, onCreate }: { d: Dossier; busy: boolean; onCreate:
         e.preventDefault();
         const fd = new FormData(e.currentTarget);
         const v = (k: string) => Number(fd.get(k) || 0);
-        onCreate({
-          price_raw: String(Math.round(v("price") * 1e6)),
-          soft_cap_tokens: v("soft"),
-          hard_cap_tokens: v("hard"),
-          min_purchase_tokens: v("min") || 1,
-          tier1_max_tokens: v("tier1"),
-          tier2_max_tokens: v("tier2"),
-          opens_at: localToUtcIso(String(fd.get("opens"))),
-          closes_at: localToUtcIso(String(fd.get("closes"))),
-          fee_bps: v("fee_bps"),
-          retained_tokens: v("retained"),
-          retained_lockup_days: v("lockup"),
-          foreign_only: fd.get("foreign_only") === "on",
-        });
+        onSave(
+          {
+            price_raw: String(Math.round(v("price") * 1e6)),
+            soft_cap_tokens: v("soft"),
+            hard_cap_tokens: v("hard"),
+            min_purchase_tokens: v("min") || 1,
+            max_per_investor: v("max_investor") || 0,
+            tier1_max_tokens: v("tier1"),
+            tier2_max_tokens: v("tier2"),
+            opens_at: localToUtcIso(String(fd.get("opens"))),
+            closes_at: localToUtcIso(String(fd.get("closes"))),
+            fee_bps: v("fee_bps"),
+            retained_tokens: v("retained"),
+            retained_lockup_days: v("lockup"),
+            foreign_only: fd.get("foreign_only") === "on",
+          },
+          v("yield_bps"),
+        );
       }}
     >
-      <h2>6. Điều khoản chào bán</h2>
-      <p className="ds-muted">
-        Giá mặc định {DEFAULT_PRICE_MUSDC} mUSDC mỗi token, Issuer được đổi. Định giá {musdc(d.valuation_raw)} mUSDC trên {n0(d.max_supply_tokens)} token,
-        tức khoảng {n0(perToken)} mUSDC mỗi token.
-      </p>
+      <h2>7. {t("wizard.step.terms")}</h2>
+      <p className="ds-muted">{t("wizard.terms.defaultPrice")}</p>
       <div className="ds-grid3">
-        <Field id="price" label="Giá mỗi token">
+        <Field id="price" label={t("wizard.field.price")}>
           <div className="ds-affix">
-            <input id="price" name="price" className="ds-input num" type="number" min="0.01" step="0.01" required defaultValue={DEFAULT_PRICE_MUSDC} inputMode="decimal" />
+            <input id="price" name="price" className="ds-input num" type="number" min="0.01" step="0.01" required defaultValue={td.price_raw ? Number(td.price_raw) / 1e6 : DEFAULT_PRICE_MUSDC} disabled={!editable} />
             <span>mUSDC</span>
           </div>
         </Field>
-        <Field id="soft" label="Soft cap" hint="Không đạt thì hoàn tiền 100%">
-          <input id="soft" name="soft" className="ds-input num" type="number" min="1" step="1" required inputMode="numeric" />
+        <Field id="soft" label="Soft cap">
+          <input id="soft" name="soft" className="ds-input num" type="number" min="1" required defaultValue={td.soft_cap_tokens ?? ""} disabled={!editable} />
         </Field>
-        <Field id="hard" label="Hard cap" hint="Số token chào bán tối đa">
-          <input id="hard" name="hard" className="ds-input num" type="number" min="1" step="1" required inputMode="numeric" />
+        <Field id="hard" label="Hard cap">
+          <input id="hard" name="hard" className="ds-input num" type="number" min="1" required defaultValue={td.hard_cap_tokens ?? ""} disabled={!editable} />
         </Field>
-        <Field id="min" label="Mua tối thiểu">
-          <input id="min" name="min" className="ds-input num" type="number" min="1" step="1" defaultValue={1} inputMode="numeric" />
+        <Field id="min" label={t("wizard.field.minBuy")}>
+          <input id="min" name="min" className="ds-input num" type="number" min="1" defaultValue={td.min_purchase_tokens ?? 1} disabled={!editable} />
         </Field>
-        <Field id="tier1" label="Hạn mức KYC cấp 1" hint="0 là không cho cấp 1 mua">
-          <input id="tier1" name="tier1" className="ds-input num" type="number" min="0" step="1" required inputMode="numeric" />
+        <Field id="max_investor" label={t("wizard.field.maxBuy")}>
+          <input id="max_investor" name="max_investor" className="ds-input num" type="number" min="0" defaultValue={td.max_per_investor ?? 0} disabled={!editable} />
         </Field>
-        <Field id="tier2" label="Hạn mức KYC cấp 2">
-          <input id="tier2" name="tier2" className="ds-input num" type="number" min="0" step="1" required inputMode="numeric" />
+        <Field id="tier1" label={t("wizard.field.tier1")}>
+          <input id="tier1" name="tier1" className="ds-input num" type="number" min="0" required defaultValue={td.tier1_max_tokens ?? ""} disabled={!editable} />
         </Field>
-        <Field id="opens" label="Mở nhận đăng ký">
-          <input id="opens" name="opens" className="ds-input" type="datetime-local" required defaultValue={defaults.opens} />
+        <Field id="tier2" label={t("wizard.field.tier2")}>
+          <input id="tier2" name="tier2" className="ds-input num" type="number" min="0" required defaultValue={td.tier2_max_tokens ?? ""} disabled={!editable} />
         </Field>
-        <Field id="closes" label="Đóng đợt">
-          <input id="closes" name="closes" className="ds-input" type="datetime-local" required defaultValue={defaults.closes} />
+        <Field id="opens" label={t("wizard.field.opens")}>
+          <input id="opens" name="opens" className="ds-input" type="datetime-local" required defaultValue={defaults.opens} disabled={!editable} />
         </Field>
-        <Field id="fee_bps" label="Phí nền tảng" hint="Điểm cơ bản, 150 là 1,5%">
-          <input id="fee_bps" name="fee_bps" className="ds-input num" type="number" min="0" max="1000" step="1" defaultValue={150} inputMode="numeric" />
+        <Field id="closes" label={t("wizard.field.closes")}>
+          <input id="closes" name="closes" className="ds-input" type="datetime-local" required defaultValue={defaults.closes} disabled={!editable} />
         </Field>
-        <Field id="retained" label="Issuer giữ lại">
-          <div className="ds-affix">
-            <input id="retained" name="retained" className="ds-input num" type="number" min="0" step="1" defaultValue={0} inputMode="numeric" />
-            <span>token</span>
-          </div>
+        <Field id="fee_bps" label={t("wizard.field.fee")}>
+          <input id="fee_bps" name="fee_bps" className="ds-input num" type="number" min="0" max="1000" defaultValue={td.fee_bps ?? 150} disabled={!editable} />
         </Field>
-        <Field id="lockup" label="Khóa phần giữ lại">
-          <div className="ds-affix">
-            <input id="lockup" name="lockup" className="ds-input num" type="number" min="0" step="1" defaultValue={365} inputMode="numeric" />
-            <span>ngày</span>
-          </div>
+        <Field id="retained" label={t("wizard.field.retained")}>
+          <input id="retained" name="retained" className="ds-input num" type="number" min="0" defaultValue={td.retained_tokens ?? 0} disabled={!editable} />
+        </Field>
+        <Field id="lockup" label={t("wizard.field.lockup")}>
+          <input id="lockup" name="lockup" className="ds-input num" type="number" min="0" defaultValue={td.retained_lockup_days ?? 365} disabled={!editable} />
+        </Field>
+        <Field id="yield_bps" label={t("wizard.field.yield")}>
+          <input id="yield_bps" name="yield_bps" className="ds-input num" type="number" min="0" defaultValue={d.expected_yield_bps ?? 0} disabled={!editable} />
         </Field>
       </div>
       <label className="ds-checkrow">
-        <input type="checkbox" name="foreign_only" />
-        <span>Chỉ dành cho nhà đầu tư nước ngoài (cần token cho phép 100% sở hữu nước ngoài)</span>
+        <input type="checkbox" name="foreign_only" defaultChecked={!!td.foreign_only} disabled={!editable} />
+        <span>{t("wizard.field.nq05")}</span>
       </label>
-      <div className="ds-wizard-foot">
-        <span className="ds-faint">Lưu dạng nháp; chưa có gì lên chain</span>
-        <Button type="submit" variant="primary" disabled={busy}>
-          {busy ? "Đang lưu…" : "Lưu điều khoản"}
-        </Button>
-      </div>
+      {editable && (
+        <div className="ds-wizard-foot">
+          <span className="ds-faint">7 / 7</span>
+          <Button type="submit" variant="primary" disabled={busy}>{busy ? t("wizard.saving") : t("wizard.saveTerms")}</Button>
+        </div>
+      )}
     </form>
   );
 }
@@ -724,97 +1089,23 @@ function TermsSummary({ o }: { o: WfOffering }) {
   return (
     <dl className="ds-dl">
       <dt>Trạng thái</dt>
-      <dd>
-        <OfferingStateTag state={o.state} />
-      </dd>
+      <dd><OfferingStateTag state={o.state} /></dd>
       <dt>Giá</dt>
       <dd className="num">{musdc(o.price_raw)} mUSDC mỗi token</dd>
       <dt>Soft cap, hard cap</dt>
-      <dd className="num">
-        {n0(o.soft_cap_tokens)} / {n0(o.hard_cap_tokens)} token
-      </dd>
-      <dt>Hạn mức cấp 1, cấp 2</dt>
-      <dd className="num">
-        {n0(o.tier1_max_tokens)} / {n0(o.tier2_max_tokens)} token
-      </dd>
+      <dd className="num">{n0(o.soft_cap_tokens)} / {n0(o.hard_cap_tokens)} token</dd>
       <dt>Thời gian</dt>
-      <dd>
-        {isoTime(o.opens_at)} đến {isoTime(o.closes_at)}
-      </dd>
-      <dt>Phí nền tảng</dt>
-      <dd className="num">{(o.fee_bps / 100).toLocaleString("vi-VN")}%</dd>
-      <dt>Issuer giữ lại</dt>
-      <dd className="num">
-        {n0(o.retained_tokens)} token, khóa {n0(o.retained_lockup_days)} ngày
-      </dd>
-      {o.chain_offering_id != null && (
-        <>
-          <dt>Mã đợt trên chain</dt>
-          <dd className="num">#{o.chain_offering_id}</dd>
-        </>
-      )}
+      <dd>{isoTime(o.opens_at)} đến {isoTime(o.closes_at)}</dd>
     </dl>
   );
 }
-
-// ---------------------------------------------------------------- step 7
-
-function StepSchedule({ d, busy, onSchedule, onCancel }: {
-  d: Dossier;
-  busy: string | null;
-  onSchedule: (o: WfOffering) => void;
-  onCancel: (o: WfOffering, reason: string) => void;
-}) {
-  const draft = draftOffering(d);
-  const live = liveOffering(d);
-  const [reason, setReason] = useState("");
-  if (live)
-    return (
-      <div className="ds-stack">
-        <h2>7. Lên lịch</h2>
-        <div className="ds-ok-box">Đợt chào bán đã ghi lên chain. Theo dõi đăng ký, chốt đợt và phân bổ ở trang đợt chào bán.</div>
-        <TermsSummary o={live} />
-        <div>
-          <Link className="ds-btn ds-btn-primary" href={`/dashboard/offerings/${live.id}`}>
-            Mở trang đợt chào bán
-          </Link>
-        </div>
-      </div>
-    );
-  if (!draft) return <p className="ds-faint">Lưu điều khoản ở bước 6 trước.</p>;
-  return (
-    <div className="ds-stack">
-      <h2>7. Lên lịch</h2>
-      <TermsSummary o={draft} />
-      <Notice tone="action">
-        Lên lịch sẽ ghi điều khoản lên OfferingEscrow và không sửa được nữa; muốn đổi thì hủy đợt và lập đợt mới.
-      </Notice>
-      <div className="ds-wizard-foot">
-        <div className="ds-row">
-          <label className="sr-only" htmlFor="cancel-reason">
-            Lý do hủy bản nháp
-          </label>
-          <input id="cancel-reason" className="ds-input" style={{ width: 240 }} placeholder="Lý do hủy…" value={reason} onChange={(e) => setReason(e.target.value)} />
-          <Button variant="danger" disabled={!reason.trim() || busy === "cancel"} onClick={() => onCancel(draft, reason.trim())}>
-            Hủy bản nháp
-          </Button>
-        </div>
-        <Button variant="primary" disabled={busy === "schedule"} onClick={() => onSchedule(draft)}>
-          {busy === "schedule" ? "Đang ghi lên chain…" : "Lên lịch trên chain"}
-        </Button>
-      </div>
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------- compliance / admin
 
 function ReviewPanel({ d, reload, act, busy, notify }: {
   d: Dossier;
   reload: () => Promise<Dossier>;
   act: (key: string, fn: () => Promise<void>) => void;
   busy: string | null;
-  notify: (t: string) => void;
+  notify: (msg: string) => void;
 }) {
   const { role } = useShell();
   const canReview = role === "compliance" && d.state === "legal_review";
@@ -826,44 +1117,39 @@ function ReviewPanel({ d, reload, act, busy, notify }: {
   );
   const [reason, setReason] = useState("");
   const [code, setCode] = useState("");
-  const moves = d.allowed_transitions.filter((t) => t !== "offering");
+  const moves = d.allowed_transitions.filter((x) => x !== "offering");
 
   return (
     <div className="ds-split">
       <div className="ds-stack">
         <section className="ds-panel" aria-labelledby="facts">
-          <div className="ds-panel-head">
-            <h2 id="facts">Hồ sơ issuer nộp</h2>
-          </div>
+          <div className="ds-panel-head"><h2 id="facts">Hồ sơ issuer nộp</h2></div>
           <div className="ds-panel-body">
             <dl className="ds-dl">
               <dt>Loại, diện tích</dt>
-              <dd>
-                {SUBTYPES.find((s) => s.value === d.subtype)?.label ?? d.subtype}, {n0(d.area_m2)} m²
-              </dd>
+              <dd>{SUBTYPES.find((s) => s.value === d.subtype)?.label ?? d.subtype}, {n0(d.area_m2)} m²</dd>
               <dt>Địa chỉ</dt>
               <dd>{d.address}</dd>
               <dt>Giấy chứng nhận</dt>
               <dd className="num">{d.certificate_no || "—"}</dd>
-              <dt>Mã băm bản scan</dt>
-              <dd className="ds-hash">{d.certificate_sha256 || "—"}</dd>
+              <dt>Chủ sở hữu</dt>
+              <dd>{d.owner_name || "—"}</dd>
+              <dt>Ảnh / kiểm định</dt>
+              <dd className="num">
+                {(d.documents ?? []).filter((x) => x.kind === "photo").length} ảnh,{" "}
+                {(d.documents ?? []).filter((x) => x.kind === "inspection").length} báo cáo
+              </dd>
+              <dt>Thẩm định viên</dt>
+              <dd className="num">{(d.appraisals ?? []).length}</dd>
               <dt>Tổng cung</dt>
               <dd className="num">{n0(d.max_supply_tokens)} token</dd>
               <dt>SPV</dt>
-              <dd>
-                {d.spv ? `${d.spv.name}, MSDN ${d.spv.enterprise_code || "—"}` : "Chưa có"}
-                {d.spv && <span className="block ds-hash">{d.spv.wallet_address}</span>}
-              </dd>
-              {d.description && (
-                <>
-                  <dt>Mô tả</dt>
-                  <dd>{d.description}</dd>
-                </>
-              )}
+              <dd>{d.spv ? `${d.spv.name}, MSDN ${d.spv.enterprise_code || "—"}` : "Chưa có"}</dd>
+              <dt>NQ05</dt>
+              <dd>{d.terms_draft?.foreign_only ? "Bật" : "Tắt"}</dd>
             </dl>
           </div>
         </section>
-
         <form
           className="ds-panel"
           aria-labelledby="legal"
@@ -891,30 +1177,16 @@ function ReviewPanel({ d, reload, act, busy, notify }: {
             <ul className="ds-check" aria-label="Danh mục pháp lý">
               {LEGAL_ITEMS.map((i) => (
                 <li key={i.key} style={{ gridTemplateColumns: "28px 1fr 220px", alignItems: "center" }}>
-                  <input
-                    type="checkbox"
-                    id={`chk-${i.key}`}
-                    checked={checks[i.key]}
-                    disabled={!canReview}
-                    onChange={(e) => setChecks({ ...checks, [i.key]: e.target.checked })}
-                    style={{ width: 16, height: 16, accentColor: "var(--ds-jade)" }}
-                  />
+                  <input type="checkbox" id={`chk-${i.key}`} checked={checks[i.key]} disabled={!canReview} onChange={(e) => setChecks({ ...checks, [i.key]: e.target.checked })} style={{ width: 16, height: 16, accentColor: "var(--ds-jade)" }} />
                   <label htmlFor={`chk-${i.key}`}>{i.label}</label>
-                  <input
-                    className="ds-input"
-                    aria-label={`Ghi chú: ${i.label}`}
-                    placeholder="Ghi chú…"
-                    value={notes[i.key]}
-                    disabled={!canReview}
-                    onChange={(e) => setNotes({ ...notes, [i.key]: e.target.value })}
-                  />
+                  <input className="ds-input" aria-label={`Ghi chú: ${i.label}`} placeholder="Ghi chú…" value={notes[i.key]} disabled={!canReview} onChange={(e) => setNotes({ ...notes, [i.key]: e.target.value })} />
                 </li>
               ))}
             </ul>
             <div className="ds-grid2">
               <Field id="valuation" label="Định giá độc lập">
                 <div className="ds-affix">
-                  <input id="valuation" name="valuation" className="ds-input num" type="number" min="0" step="1" defaultValue={d.valuation_raw ? Number(d.valuation_raw) / 1e6 : ""} disabled={!canReview} inputMode="numeric" />
+                  <input id="valuation" name="valuation" className="ds-input num" type="number" min="0" step="1" defaultValue={d.valuation_raw ? Number(d.valuation_raw) / 1e6 : ""} disabled={!canReview} />
                   <span>mUSDC</span>
                 </div>
               </Field>
@@ -936,7 +1208,6 @@ function ReviewPanel({ d, reload, act, busy, notify }: {
           </div>
         </form>
       </div>
-
       <aside className="ds-panel ds-sticky" aria-labelledby="decide">
         <div className="ds-panel-head">
           <h2 id="decide">Quyết định</h2>
@@ -948,12 +1219,12 @@ function ReviewPanel({ d, reload, act, busy, notify }: {
           ) : (
             <>
               {moves.some((m) => NEEDS_REASON.has(m)) && (
-                <Field id="reason" label="Lý do" hint="Bắt buộc khi yêu cầu bổ sung, từ chối hoặc trả về">
+                <Field id="reason" label="Lý do">
                   <textarea id="reason" className="ds-textarea" value={reason} onChange={(e) => setReason(e.target.value)} />
                 </Field>
               )}
               {moves.some((m) => NEEDS_REASON_CODE.has(m)) && (
-                <Field id="code" label="Mã lý do từ chối" hint="Ví dụ: GCN_KHONG_KHOP">
+                <Field id="code" label="Mã lý do từ chối">
                   <input id="code" className="ds-input num" value={code} onChange={(e) => setCode(e.target.value)} />
                 </Field>
               )}
@@ -961,7 +1232,7 @@ function ReviewPanel({ d, reload, act, busy, notify }: {
                 <Button
                   key={to}
                   block
-                  variant={to === "rejected" ? "danger" : NEEDS_REASON.has(to) || to === "legal_review" && d.state === "listing_review" ? "secondary" : "primary"}
+                  variant={to === "rejected" ? "danger" : NEEDS_REASON.has(to) || (to === "legal_review" && d.state === "listing_review") ? "secondary" : "primary"}
                   disabled={busy === `move-${to}` || (NEEDS_REASON.has(to) && !reason.trim()) || (NEEDS_REASON_CODE.has(to) && !code.trim())}
                   onClick={() =>
                     (to !== "rejected" || window.confirm("Từ chối hồ sơ này? Issuer sẽ phải lập hồ sơ mới.")) &&
@@ -978,11 +1249,6 @@ function ReviewPanel({ d, reload, act, busy, notify }: {
               ))}
             </>
           )}
-          {d.offerings?.map((o) => (
-            <Link key={o.id} href={`/dashboard/offerings/${o.id}`} className="ds-btn ds-btn-quiet">
-              Đợt chào bán #{o.id}
-            </Link>
-          ))}
         </div>
       </aside>
     </div>

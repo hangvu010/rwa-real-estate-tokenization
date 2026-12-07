@@ -587,19 +587,44 @@ class AssetDossier(Base):
     issuer_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
     state: Mapped[str] = mapped_column(String(32), default="draft", index=True)
     title: Mapped[str] = mapped_column(String(256))
-    subtype: Mapped[str] = mapped_column(String(64), default="")  # apartment|land|building
+    subtype: Mapped[str] = mapped_column(String(64), default="")  # apartment|townhouse|land|office|building|…
     address: Mapped[str] = mapped_column(String(512), default="")
     area_m2: Mapped[float | None] = mapped_column(Float, nullable=True)
     description: Mapped[str] = mapped_column(Text, default="")
+    # Step 1 extras (P1-03 wizard).
+    province: Mapped[str] = mapped_column(String(128), default="")
+    commune: Mapped[str] = mapped_column(String(128), default="")
+    lat: Mapped[float | None] = mapped_column(Float, nullable=True)
+    lng: Mapped[float | None] = mapped_column(Float, nullable=True)
+    land_area_m2: Mapped[float | None] = mapped_column(Float, nullable=True)
+    floor_area_m2: Mapped[float | None] = mapped_column(Float, nullable=True)
+    year_built: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    floors: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    condition: Mapped[str] = mapped_column(String(256), default="")
     # Giấy chứng nhận quyền sử dụng đất (GCN): number + SHA-256 of the scanned original.
     certificate_no: Mapped[str] = mapped_column(String(64), default="")
     certificate_sha256: Mapped[str] = mapped_column(String(64), default="")
+    certificate_issue_no: Mapped[str] = mapped_column(String(64), default="")
+    parcel_no: Mapped[str] = mapped_column(String(64), default="")
+    map_sheet: Mapped[str] = mapped_column(String(64), default="")
+    land_purpose: Mapped[str] = mapped_column(String(128), default="")
+    land_term: Mapped[str] = mapped_column(String(128), default="")
+    ownership_form: Mapped[str] = mapped_column(String(128), default="")
+    owner_name: Mapped[str] = mapped_column(String(256), default="")
+    # Issuer-side legal papers of the owner (step 3); separate from compliance LEGAL_CHECKLIST.
+    owner_legal: Mapped[dict] = mapped_column(JSON, default=dict)
     # Compliance legal checklist: {item: {"passed": bool, "note": str}} (items in workflow.LEGAL_CHECKLIST).
     legal_checklist: Mapped[dict] = mapped_column(JSON, default=dict)
     # Independent valuation (raw mUSDC, 6 decimals) and its validity; "" = not valued yet.
     valuation_raw: Mapped[str] = mapped_column(String(80), default="")
     valuation_valid_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # Step 5: ≥2 appraisers [{appraiser, value_raw, report_sha256, valid_until, signature}, …]
+    appraisals_json: Mapped[list] = mapped_column(JSON, default=list)
+    ai_valuation_raw: Mapped[str] = mapped_column(String(80), default="")
     max_supply_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    # Step 7 draft terms (collected before approval); Offering row is created after tokenize.
+    terms_draft: Mapped[dict] = mapped_column(JSON, default=dict)
+    expected_yield_bps: Mapped[int] = mapped_column(Integer, default=0)
     # Set when the approved dossier is tokenized (legacy real_estates row / AssetToken).
     real_estate_id: Mapped[int | None] = mapped_column(ForeignKey("real_estates.id"), nullable=True)
     token_address: Mapped[str | None] = mapped_column(String(42), nullable=True)
@@ -608,6 +633,28 @@ class AssetDossier(Base):
 
     spv: Mapped["Spv | None"] = relationship(back_populates="dossier", uselist=False)
     offerings: Mapped[list["Offering"]] = relationship(back_populates="dossier", order_by="Offering.id")
+    documents: Mapped[list["DossierDocument"]] = relationship(
+        back_populates="dossier", order_by="DossierDocument.id", cascade="all, delete-orphan",
+    )
+
+
+class DossierDocument(Base):
+    """Files attached to a dossier before tokenization (PropertyDocument needs real_estate_id)."""
+
+    __tablename__ = "dossier_documents"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    dossier_id: Mapped[int] = mapped_column(ForeignKey("asset_dossiers.id"), index=True)
+    # photo | inspection | certificate | legal | other
+    kind: Mapped[str] = mapped_column(String(32), default="other", index=True)
+    filename: Mapped[str] = mapped_column(String(256))
+    cid: Mapped[str] = mapped_column(String(128), default="")
+    sha256: Mapped[str] = mapped_column(String(64))
+    content_type: Mapped[str] = mapped_column(String(128), default="application/octet-stream")
+    size_bytes: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+    dossier: Mapped[AssetDossier] = relationship(back_populates="documents")
 
 
 class Spv(Base):
@@ -623,6 +670,10 @@ class Spv(Base):
     charter_sha256: Mapped[str] = mapped_column(String(64), default="")
     wallet_address: Mapped[str | None] = mapped_column(String(42), nullable=True)  # proceeds receiver
     status: Mapped[str] = mapped_column(String(16), default="pending")  # pending|registered
+    charter_capital_raw: Mapped[str] = mapped_column(String(80), default="")
+    representative_name: Mapped[str] = mapped_column(String(256), default="")
+    transfer_contract_sha256: Mapped[str] = mapped_column(String(64), default="")
+    spv_certificate_sha256: Mapped[str] = mapped_column(String(64), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
     dossier: Mapped[AssetDossier] = relationship(back_populates="spv")

@@ -289,6 +289,12 @@ export const api = {
     request<Dossier>(`/workflow/dossiers/${id}/spv`, { method: "PUT", body: JSON.stringify(body) }),
   putLegalReview: (id: number, body: LegalReviewInput) =>
     request<Dossier>(`/workflow/dossiers/${id}/legal-review`, { method: "PUT", body: JSON.stringify(body) }),
+  putAppraisals: (id: number, body: { appraisals: AppraisalInput[] }) =>
+    request<Dossier>(`/workflow/dossiers/${id}/appraisals`, { method: "PUT", body: JSON.stringify(body) }),
+  dossierCompleteness: (id: number) => request<DossierCompleteness>(`/workflow/dossiers/${id}/completeness`),
+  dossierDocuments: (id: number) => request<DossierDocument[]>(`/workflow/dossiers/${id}/documents`),
+  registerDossierDocument: (id: number, body: DossierDocumentInput) =>
+    request<DossierDocument>(`/workflow/dossiers/${id}/documents`, { method: "POST", body: JSON.stringify(body) }),
   moveDossier: (id: number, body: TransitionInput) =>
     request<Dossier>(`/workflow/dossiers/${id}/transitions`, { method: "POST", body: JSON.stringify(body) }),
   tokenizeDossier: (id: number, symbol: string) =>
@@ -1679,6 +1685,10 @@ export type Spv = {
   registered_address: string;
   charter_sha256: string;
   wallet_address: string | null;
+  charter_capital_raw?: string;
+  representative_name?: string;
+  transfer_contract_sha256?: string;
+  spv_certificate_sha256?: string;
 };
 
 export type ChecklistItem = { passed: boolean; note?: string };
@@ -1704,6 +1714,60 @@ export type WfOffering = {
   allowed_transitions: string[];
 };
 
+export type DossierDocument = {
+  id: number;
+  dossier_id: number;
+  kind: "photo" | "inspection" | "certificate" | "legal" | "other" | string;
+  filename: string;
+  cid: string;
+  sha256: string;
+  content_type: string;
+  size_bytes: number;
+  created_at: string | null;
+};
+
+export type DossierDocumentInput = {
+  kind: string;
+  filename: string;
+  sha256: string;
+  content_type?: string;
+  size_bytes?: number;
+  cid?: string;
+};
+
+export type AppraisalInput = {
+  appraiser: string;
+  value_raw: string;
+  report_sha256: string;
+  valid_until?: string | null;
+  signature: string;
+};
+
+export type DossierCompleteness = {
+  complete: boolean;
+  ready_to_submit: boolean;
+  missing: string[];
+  steps: { key: string; label: string; ok: boolean }[];
+  price_raw: string;
+  foreign_only: boolean;
+};
+
+export type TermsDraft = {
+  price_raw?: string;
+  soft_cap_tokens?: number;
+  hard_cap_tokens?: number;
+  min_purchase_tokens?: number;
+  tier1_max_tokens?: number;
+  tier2_max_tokens?: number;
+  opens_at?: string;
+  closes_at?: string;
+  foreign_only?: boolean;
+  fee_bps?: number;
+  retained_tokens?: number;
+  retained_lockup_days?: number;
+  max_per_investor?: number;
+};
+
 export type Dossier = {
   id: number;
   issuer_id: number;
@@ -1713,17 +1777,40 @@ export type Dossier = {
   address: string;
   area_m2: number | null;
   description: string;
+  province?: string;
+  commune?: string;
+  lat?: number | null;
+  lng?: number | null;
+  land_area_m2?: number | null;
+  floor_area_m2?: number | null;
+  year_built?: number | null;
+  floors?: number | null;
+  condition?: string;
   certificate_no: string;
   certificate_sha256: string;
+  certificate_issue_no?: string;
+  parcel_no?: string;
+  map_sheet?: string;
+  land_purpose?: string;
+  land_term?: string;
+  ownership_form?: string;
+  owner_name?: string;
+  owner_legal?: Record<string, boolean>;
   max_supply_tokens: number;
   valuation_raw: string;
   valuation_valid_until: string | null;
   legal_checklist: Record<string, ChecklistItem>;
+  appraisals?: AppraisalInput[];
+  ai_valuation_raw?: string;
+  terms_draft?: TermsDraft;
+  expected_yield_bps?: number;
+  documents?: DossierDocument[];
   spv: Spv | null;
   allowed_transitions: string[];
   token_address: string | null;
   real_estate_id: number | null;
   updated_at: string | null;
+  completeness?: DossierCompleteness;
   timeline?: TransitionRow[];
   offerings?: WfOffering[];
   /** Latest offering in short (list endpoint). */
@@ -1739,6 +1826,26 @@ export type DossierInput = {
   certificate_no?: string;
   certificate_sha256?: string;
   max_supply_tokens?: number;
+  province?: string;
+  commune?: string;
+  lat?: number | null;
+  lng?: number | null;
+  land_area_m2?: number | null;
+  floor_area_m2?: number | null;
+  year_built?: number | null;
+  floors?: number | null;
+  condition?: string;
+  certificate_issue_no?: string;
+  parcel_no?: string;
+  map_sheet?: string;
+  land_purpose?: string;
+  land_term?: string;
+  ownership_form?: string;
+  owner_name?: string;
+  owner_legal?: Record<string, boolean>;
+  ai_valuation_raw?: string;
+  expected_yield_bps?: number;
+  terms_draft?: TermsDraft;
 };
 
 export type SpvInput = {
@@ -1747,6 +1854,10 @@ export type SpvInput = {
   registered_address?: string;
   charter_sha256?: string;
   wallet_address?: string;
+  charter_capital_raw?: string;
+  representative_name?: string;
+  transfer_contract_sha256?: string;
+  spv_certificate_sha256?: string;
 };
 
 export type LegalReviewInput = {
@@ -1756,7 +1867,13 @@ export type LegalReviewInput = {
   spv_status?: "pending" | "registered";
 };
 
-export type TransitionInput = { to: string; reason?: string; reason_code?: string; attachment_sha256?: string };
+export type TransitionInput = {
+  to: string;
+  reason?: string;
+  reason_code?: string;
+  attachment_sha256?: string;
+  wizard?: boolean;
+};
 
 export type OfferingTermsInput = {
   price_raw?: string;
