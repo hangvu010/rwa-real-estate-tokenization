@@ -143,7 +143,9 @@ test("issuer wizard: dossier, review, tokenize, terms, schedule on chain", async
   await page.getByLabel("Hard cap").fill(String(SUPPLY));
   await page.getByLabel("Hạn mức KYC cấp 1").fill(String(SUPPLY));
   await page.getByLabel("Hạn mức KYC cấp 2").fill(String(SUPPLY));
-  await page.getByLabel("Mở nhận đăng ký").fill(localInput(new Date((await chainNowMs()) + 3 * 60_000)));
+  const chainNow = await chainNowMs();
+  await page.getByLabel("Mở nhận đăng ký").fill(localInput(new Date(chainNow + 3 * 60_000)));
+  await page.getByLabel("Đóng đợt").fill(localInput(new Date(chainNow + 14 * 86_400_000)));
   await page.getByRole("button", { name: "Lưu điều khoản", exact: true }).click();
 
   // 7. schedule on OfferingEscrow
