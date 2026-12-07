@@ -136,7 +136,12 @@ def _parse_valuation(raw: str | None) -> int | None:
 
 
 def require_legacy_asset_create(user: User = Depends(get_current_user)) -> User:
-    """Lab: issuer-only (unchanged). Outside lab: admin only; issuers must use dossiers."""
+    """Gate for POST /assets, /assets/drafts and /assets/{id}/tokenize.
+
+    Lab keeps issuer-only (fixtures + role-separation tests). Outside lab only admin
+    may use these shortcuts; issuers get use_dossier_flow and must go through dossiers.
+    update_draft / delete_draft stay issuer-only — out of this gate's scope.
+    """
     if get_settings().lab_mode:
         if user.role_label != "issuer":
             raise HTTPException(status_code=403, detail="Vai trò của bạn không được phép thao tác này")

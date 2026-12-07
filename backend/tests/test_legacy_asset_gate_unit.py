@@ -1,5 +1,5 @@
 """P1-01: outside LAB_MODE, legacy create/tokenize asset APIs are admin-only;
-issuers must use the dossier workflow. In LAB_MODE the old paths still work."""
+issuers must use the dossier workflow. In LAB_MODE the old issuer-only paths still work."""
 
 from __future__ import annotations
 
@@ -24,14 +24,29 @@ DRAFT_BODY = {
     "symbol": "GATE",
 }
 
+TOKEN_ADDR = "0x" + "ab" * 20
+TX_HASH = "0x" + "ef" * 32
+ROLE_DENIED = "Vai trò của bạn không được phép thao tác này"
+
+
+def _fake_tokenize(row, issuer, db):
+    """Isolate unit tests from IPFS/RPC; still mutates the row like the real helper."""
+    row.token_address = TOKEN_ADDR
+    row.metadata_uri = "ipfs://bafy-gate"
+    row.metadata_cid = "bafy-gate"
+    row.metadata_sha256 = "0x" + "cd" * 32
+    row.create_tx_hash = TX_HASH
+    row.status = "tokenized"
+    return {"tx_hash": TX_HASH, "valuation_tx_hash": None}
+
 
 class LegacyAssetGate(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
         self.tmp.close()
-        engine = create_engine(f"sqlite:///{self.tmp.name}", connect_args={"check_same_thread": False})
-        Base.metadata.create_all(engine)
-        self.Session = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+        self.engine = create_engine(f"sqlite:///{self.tmp.name}", connect_args={"check_same_thread": False})
+        Base.metadata.create_all(self.engine)
+        self.Session = sessionmaker(bind=self.engine, autoflush=False, autocommit=False)
         self.db = self.Session()
 
         def _db():
@@ -55,6 +70,7 @@ class LegacyAssetGate(unittest.TestCase):
     def tearDown(self):
         app.dependency_overrides.clear()
         self.db.close()
+        self.engine.dispose()
         os.unlink(self.tmp.name)
 
     def as_user(self, name: str):
@@ -63,7 +79,7 @@ class LegacyAssetGate(unittest.TestCase):
         def _me():
             s = self.Session()
             try:
-                return s.get(User, uid)
+                yield s.get(User, uid)
             finally:
                 s.close()
 
@@ -85,41 +101,85 @@ class LegacyAssetGate(unittest.TestCase):
     def _assert_use_dossier_flow(self, response):
         self.assertEqual(response.status_code, 403, response.text)
         detail = response.json()["detail"]
+        self.assertIsInstance(detail, dict)
         self.assertEqual(detail["code"], "use_dossier_flow")
         self.assertIn("/workflow/dossiers", detail["message"])
 
-    def _assert_not_use_dossier_flow(self, response):
-        detail = response.json().get("detail") if response.headers.get("content-type", "").startswith("application/json") else None
-        code = detail.get("code") if isinstance(detail, dict) else None
-        self.assertNotEqual(code, "use_dossier_flow", response.text)
+    def _assert_role_denied(self, response):
+        self.assertEqual(response.status_code, 403, response.text)
+        detail = response.json()["detail"]
+        self.assertEqual(detail, ROLE_DENIED)
+
+    def _post_all_three(self, draft_id: int):
+        return (
+            self.client.post("/assets", json=DRAFT_BODY),
+            self.client.post("/assets/drafts", json=DRAFT_BODY),
+            self.client.post(f"/assets/{draft_id}/tokenize"),
+        )
 
     def test_issuer_blocked_outside_lab_on_all_three(self):
         self.as_user("issuer")
         draft_id = self._seed_draft("issuer")
         with patch("app.api.assets.get_settings", return_value=SimpleNamespace(lab_mode=False)):
-            self._assert_use_dossier_flow(self.client.post("/assets", json=DRAFT_BODY))
-            self._assert_use_dossier_flow(self.client.post("/assets/drafts", json=DRAFT_BODY))
-            self._assert_use_dossier_flow(self.client.post(f"/assets/{draft_id}/tokenize"))
+            for r in self._post_all_three(draft_id):
+                self._assert_use_dossier_flow(r)
 
-    def test_admin_not_blocked_outside_lab(self):
+    def test_admin_allowed_outside_lab_on_all_three(self):
         self.as_user("admin")
         draft_id = self._seed_draft("admin")
-        with patch("app.api.assets.get_settings", return_value=SimpleNamespace(lab_mode=False)):
-            r_draft = self.client.post("/assets/drafts", json=DRAFT_BODY)
-            self._assert_not_use_dossier_flow(r_draft)
+        with (
+            patch("app.api.assets.get_settings", return_value=SimpleNamespace(lab_mode=False)),
+            patch("app.api.assets._tokenize", side_effect=_fake_tokenize) as tok,
+        ):
+            r_create, r_draft, r_tok = self._post_all_three(draft_id)
+
             self.assertEqual(r_draft.status_code, 200, r_draft.text)
+            self.assertEqual(r_draft.json()["status"], "draft")
+            self.assertIsNone(r_draft.json()["token_address"])
 
-            # create/tokenize may fail later (no chain); must not be refused for use_dossier_flow
-            r_create = self.client.post("/assets", json=DRAFT_BODY)
-            self._assert_not_use_dossier_flow(r_create)
+            self.assertEqual(r_create.status_code, 200, r_create.text)
+            self.assertEqual(r_create.json()["token_address"], TOKEN_ADDR)
+            self.assertEqual(r_create.json()["tx_hash"], TX_HASH)
 
-            r_tok = self.client.post(f"/assets/{draft_id}/tokenize")
-            self._assert_not_use_dossier_flow(r_tok)
+            self.assertEqual(r_tok.status_code, 200, r_tok.text)
+            self.assertEqual(r_tok.json()["token_address"], TOKEN_ADDR)
+            self.assertEqual(r_tok.json()["status"], "tokenized")
 
-    def test_issuer_allowed_in_lab_mode(self):
+            self.assertEqual(tok.call_count, 2)
+
+    def test_issuer_allowed_in_lab_mode_on_all_three(self):
         self.as_user("issuer")
+        draft_id = self._seed_draft("issuer")
+        with (
+            patch("app.api.assets.get_settings", return_value=SimpleNamespace(lab_mode=True)),
+            patch("app.api.assets._tokenize", side_effect=_fake_tokenize) as tok,
+        ):
+            r_create, r_draft, r_tok = self._post_all_three(draft_id)
+
+            self.assertEqual(r_draft.status_code, 200, r_draft.text)
+            self.assertEqual(r_draft.json()["status"], "draft")
+            self.assertIsNone(r_draft.json()["token_address"])
+
+            self.assertEqual(r_create.status_code, 200, r_create.text)
+            self.assertEqual(r_create.json()["token_address"], TOKEN_ADDR)
+
+            self.assertEqual(r_tok.status_code, 200, r_tok.text)
+            self.assertEqual(r_tok.json()["status"], "tokenized")
+            self.assertEqual(tok.call_count, 2)
+
+    def test_admin_still_refused_in_lab_mode(self):
+        """Lab keeps the pre-P1 issuer-only gate so existing role-separation tests stay valid."""
+        self.as_user("admin")
+        draft_id = self._seed_draft("admin")
         with patch("app.api.assets.get_settings", return_value=SimpleNamespace(lab_mode=True)):
-            r = self.client.post("/assets/drafts", json=DRAFT_BODY)
-            self.assertEqual(r.status_code, 200, r.text)
-            self.assertEqual(r.json()["status"], "draft")
-            self.assertIsNone(r.json()["token_address"])
+            for r in self._post_all_three(draft_id):
+                self._assert_role_denied(r)
+
+    def test_investor_refused_in_both_modes(self):
+        self.as_user("investor")
+        draft_id = self._seed_draft("issuer")
+        for lab_mode in (False, True):
+            with self.subTest(lab_mode=lab_mode):
+                with patch("app.api.assets.get_settings", return_value=SimpleNamespace(lab_mode=lab_mode)):
+                    for r in self._post_all_three(draft_id):
+                        self._assert_role_denied(r)
