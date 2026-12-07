@@ -61,5 +61,54 @@ class MintApiRemoved(unittest.TestCase):
         self.assertIn(r.status_code, (404, 405))
 
 
+class OfferingOtp(unittest.TestCase):
+    def test_otp_summary_for_an_offering_subscription(self):
+        import os
+        import tempfile
+
+        from sqlalchemy import create_engine
+        from sqlalchemy.orm import sessionmaker
+
+        from app.main import app
+        from app.models.db import AssetDossier, Base, Offering, PaymentOtp, User, get_db
+        from app.services.auth import get_current_user
+
+        tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        tmp.close()
+        engine = create_engine(f"sqlite:///{tmp.name}", connect_args={"check_same_thread": False})
+        Base.metadata.create_all(engine)
+        S = sessionmaker(bind=engine, autoflush=False)
+        db = S()
+        db.add(User(id=4, username="investorA", display_name="A", role_label="investor", address="0x" + "44" * 20,
+                    email="a@example.com"))
+        d = AssetDossier(id=1, issuer_id=2, title="Căn hộ Lam Sơn", state="offering", max_supply_tokens=1000)
+        db.add(d)
+        db.add(Offering(id=7, dossier_id=1, state="open", chain_offering_id=3, price_raw="50000000", soft_cap_tokens=10,
+                        hard_cap_tokens=100, opens_at=datetime(2027, 1, 1), closes_at=datetime(2027, 1, 9)))
+        db.commit()
+
+        def _db():
+            s = S()
+            try:
+                yield s
+            finally:
+                s.close()
+
+        app.dependency_overrides[get_db] = _db
+        app.dependency_overrides[get_current_user] = lambda: S().get(User, 4)
+        try:
+            r = TestClient(app).post("/payments/otp", json={"tx_type": "OFFERING_SUBSCRIBE", "target_id": 7, "amount": "20"})
+            self.assertEqual(r.status_code, 200, r.text)
+            self.assertEqual(r.json()["cost"], str(20 * 50_000_000))
+            self.assertIn("Căn hộ Lam Sơn", r.json()["summary"])
+            row = S().query(PaymentOtp).one()
+            self.assertEqual((row.tx_type, row.target_id, row.amount), ("OFFERING_SUBSCRIBE", 7, "20"))
+        finally:
+            app.dependency_overrides.clear()
+            db.close()
+            engine.dispose()
+            os.unlink(tmp.name)
+
+
 if __name__ == "__main__":
     unittest.main()

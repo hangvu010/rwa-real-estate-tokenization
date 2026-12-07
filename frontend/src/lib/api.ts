@@ -134,6 +134,26 @@ async function send(path: string, init: RequestInit | undefined, extra: Record<s
  * replaces the original one); other transactions and EIP-712 signatures are retried on the same
  * endpoint with X-Wallet-Tx / X-Wallet-Signature. At most 4 wallet steps per call.
  */
+/** Guard names from app/services/workflow.py, in words a user understands. */
+const MISSING_LABELS: Record<string, string> = {
+  title: "tên tài sản",
+  address: "địa chỉ",
+  area_m2: "diện tích",
+  certificate_no: "số giấy chứng nhận",
+  certificate_sha256: "bản scan giấy chứng nhận",
+  max_supply_tokens: "tổng số token",
+  spv: "thông tin SPV",
+  "spv.registered": "SPV đã đăng ký",
+  legal_checklist: "danh mục pháp lý",
+  valuation: "định giá còn hạn",
+  notice_period: "thời gian thông báo trước khi mở bán",
+  "dossier.approved": "hồ sơ đã duyệt niêm yết",
+  "dossier.tokenized": "token của tài sản",
+  "offering.unique": "chỉ một đợt chào bán",
+  "offering.scheduled": "đợt chào bán đã lên lịch",
+};
+const missingLabel = (k: string) => MISSING_LABELS[k] ?? k;
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const txHashes: string[] = [];
   const extra: Record<string, string> = {};
@@ -151,6 +171,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     const action = walletAction(parsed);
     if (!action) {
       const detail = (parsed as { detail?: unknown } | null)?.detail;
+      if (detail && typeof detail === "object" && "message" in detail) {
+        const d = detail as { message: string; missing?: string[] };
+        const missing = d.missing?.length ? ` (thiếu: ${d.missing.map(missingLabel).join(", ")})` : "";
+        throw new ApiError(d.message + missing, res.status);
+      }
       throw new ApiError(typeof detail === "string" && detail ? detail : text || res.statusText, res.status);
     }
     if (action.kind === "typed_data" && action.signer && action.typed_data) {
@@ -253,6 +278,57 @@ export type NetworkStatus = {
 };
 
 export const api = {
+  // ------------------------------------------------------------ P0 workflow (dossiers, offerings, audit)
+  dossiers: (state?: string) => request<Dossier[]>(`/workflow/dossiers${state ? `?state=${encodeURIComponent(state)}` : ""}`),
+  dossier: (id: number) => request<Dossier>(`/workflow/dossiers/${id}`),
+  createDossier: (body: DossierInput) =>
+    request<Dossier>("/workflow/dossiers", { method: "POST", body: JSON.stringify(body) }),
+  patchDossier: (id: number, body: Partial<DossierInput>) =>
+    request<Dossier>(`/workflow/dossiers/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  putSpv: (id: number, body: SpvInput) =>
+    request<Dossier>(`/workflow/dossiers/${id}/spv`, { method: "PUT", body: JSON.stringify(body) }),
+  putLegalReview: (id: number, body: LegalReviewInput) =>
+    request<Dossier>(`/workflow/dossiers/${id}/legal-review`, { method: "PUT", body: JSON.stringify(body) }),
+  moveDossier: (id: number, body: TransitionInput) =>
+    request<Dossier>(`/workflow/dossiers/${id}/transitions`, { method: "POST", body: JSON.stringify(body) }),
+  tokenizeDossier: (id: number, symbol: string) =>
+    request<{ dossier_id: number; real_estate_id: number; token_address: string; tx_hash: string; metadata_uri: string }>(
+      `/workflow/dossiers/${id}/tokenize`,
+      { method: "POST", body: JSON.stringify({ symbol }) }
+    ),
+  createOffering: (dossierId: number, body: OfferingTermsInput) =>
+    request<WfOffering>(`/workflow/dossiers/${dossierId}/offerings`, { method: "POST", body: JSON.stringify(body) }),
+  wfOffering: (id: number) => request<WfOffering & { timeline: TransitionRow[] }>(`/workflow/offerings/${id}`),
+  moveOffering: (id: number, body: TransitionInput) =>
+    request<WfOffering & { tx_hash: string | null }>(`/workflow/offerings/${id}/transitions`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  auditAnchorStatus: () => request<AuditAnchorStatus>("/workflow/audit/anchor"),
+  anchorAudit: () =>
+    request<{ head: string; entries: number; last_transition_id: number; tx_hash: string }>("/workflow/audit/anchor", {
+      method: "POST",
+    }),
+  offerings: (state?: string) => request<OfferingView[]>(`/offerings${state ? `?state=${encodeURIComponent(state)}` : ""}`),
+  offering: (id: number) => request<OfferingView>(`/offerings/${id}`),
+  subscribeOffering: (id: number, amount: string, otp?: OtpAnswer) =>
+    request<{ tx_hash: string; requested_tokens: number; offering: OfferingView }>(`/offerings/${id}/subscribe`, {
+      method: "POST",
+      body: JSON.stringify({ amount, ...(otp ?? {}) }),
+    }),
+  cancelSubscription: (id: number) =>
+    request<{ tx_hash: string; offering: OfferingView }>(`/offerings/${id}/cancel-subscription`, { method: "POST" }),
+  claimRefund: (id: number) =>
+    request<{ tx_hash: string; offering: OfferingView }>(`/offerings/${id}/claim-refund`, { method: "POST" }),
+  finalizeOffering: (id: number) =>
+    request<{ tx_hash: string; offering: OfferingView }>(`/offerings/${id}/finalize`, { method: "POST" }),
+  resolveHeld: (id: number, investor: string, refund: boolean) =>
+    request<{ tx_hash: string }>(`/offerings/${id}/resolve-held`, { method: "POST", body: JSON.stringify({ investor, refund }) }),
+  settleOffering: (id: number, maxCount = 100) =>
+    request<{ tx_hash: string; offering: OfferingView }>(`/offerings/${id}/settle`, {
+      method: "POST",
+      body: JSON.stringify({ max_count: maxCount }),
+    }),
   accounts: () => request<LabUser[]>("/auth/accounts"),
   config: () =>
     request<PublicConfig>("/config").then((c) => {
@@ -353,7 +429,7 @@ export const api = {
     request<{ otp_mode: string; otp_required: boolean; smtp: boolean; email_masked: string | null }>(
       "/payments/config"
     ),
-  requestOtp: (body: { tx_type: "PRIMARY_BUY" | "MARKET_BUY"; target_id: number; amount: string }) =>
+  requestOtp: (body: { tx_type: "PRIMARY_BUY" | "MARKET_BUY" | "OFFERING_SUBSCRIBE"; target_id: number; amount: string }) =>
     request<OtpTicket>("/payments/otp", { method: "POST", body: JSON.stringify(body) }),
   receipts: () =>
     request<{ id: number; subject: string; tx_hash: string | null; delivery: string; status: string; recipient: string; created_at: string | null }[]>(
@@ -1587,4 +1663,180 @@ export const valuationApi = {
       post(ids?.length ? { appraisal_ids: ids } : {})
     ),
   syncToken: (assetId: number) => request<{ tx_hash: string; valuation: string }>(`/valuation/assets/${assetId}/sync-token`, post({})),
+};
+
+// ------------------------------------------------------------ P0 workflow types (backend app/api/workflow.py, offerings.py)
+
+export type TransitionRow = {
+  id: number;
+  from_state: string;
+  to_state: string;
+  actor_id: number | null;
+  actor_role: string;
+  reason: string;
+  reason_code: string;
+  attachment_sha256: string;
+  tx_hash: string;
+  created_at: string | null;
+  entry_hash: string;
+};
+
+export type Spv = {
+  name: string;
+  enterprise_code: string;
+  status: string;
+  registered_address: string;
+  charter_sha256: string;
+  wallet_address: string | null;
+};
+
+export type ChecklistItem = { passed: boolean; note?: string };
+
+export type WfOffering = {
+  id: number;
+  dossier_id: number;
+  state: string;
+  price_raw: string;
+  soft_cap_tokens: number;
+  hard_cap_tokens: number;
+  min_purchase_tokens: number;
+  tier1_max_tokens: number;
+  tier2_max_tokens: number;
+  opens_at: string | null;
+  closes_at: string | null;
+  announced_at: string | null;
+  foreign_only: boolean;
+  fee_bps: number;
+  retained_tokens: number;
+  retained_lockup_days: number;
+  chain_offering_id: number | null;
+  allowed_transitions: string[];
+};
+
+export type Dossier = {
+  id: number;
+  issuer_id: number;
+  state: string;
+  title: string;
+  subtype: string;
+  address: string;
+  area_m2: number | null;
+  description: string;
+  certificate_no: string;
+  certificate_sha256: string;
+  max_supply_tokens: number;
+  valuation_raw: string;
+  valuation_valid_until: string | null;
+  legal_checklist: Record<string, ChecklistItem>;
+  spv: Spv | null;
+  allowed_transitions: string[];
+  token_address: string | null;
+  real_estate_id: number | null;
+  updated_at: string | null;
+  timeline?: TransitionRow[];
+  offerings?: WfOffering[];
+};
+
+export type DossierInput = {
+  title: string;
+  subtype?: string;
+  address?: string;
+  area_m2?: number | null;
+  description?: string;
+  certificate_no?: string;
+  certificate_sha256?: string;
+  max_supply_tokens?: number;
+};
+
+export type SpvInput = {
+  name: string;
+  enterprise_code?: string;
+  registered_address?: string;
+  charter_sha256?: string;
+  wallet_address?: string;
+};
+
+export type LegalReviewInput = {
+  legal_checklist?: Record<string, ChecklistItem>;
+  valuation_raw?: string;
+  valuation_valid_until?: string;
+  spv_status?: "pending" | "registered";
+};
+
+export type TransitionInput = { to: string; reason?: string; reason_code?: string; attachment_sha256?: string };
+
+export type OfferingTermsInput = {
+  price_raw?: string;
+  soft_cap_tokens: number;
+  hard_cap_tokens: number;
+  min_purchase_tokens?: number;
+  tier1_max_tokens?: number;
+  tier2_max_tokens?: number;
+  opens_at: string;
+  closes_at: string;
+  foreign_only?: boolean;
+  fee_bps?: number;
+  retained_tokens?: number;
+  retained_lockup_days?: number;
+};
+
+export type OfferingView = {
+  id: number;
+  dossier_id: number;
+  real_estate_id: number | null;
+  token_address: string | null;
+  symbol: string | null;
+  title: string;
+  address: string;
+  subtype: string;
+  area_m2: number | null;
+  description: string;
+  valuation_raw: string;
+  max_supply_tokens: number;
+  state: string;
+  chain_status: string | null;
+  chain_offering_id: number | null;
+  price_raw: string;
+  soft_cap_tokens: number;
+  hard_cap_tokens: number;
+  min_purchase_tokens: number;
+  tier1_max_tokens: number;
+  tier2_max_tokens: number;
+  opens_at: string | null;
+  closes_at: string | null;
+  foreign_only: boolean;
+  fee_bps: number;
+  retained_tokens: number;
+  retained_lockup_days: number;
+  sold_tokens: number;
+  investor_count: number;
+  settled: boolean;
+  progress_pct: number;
+  soft_cap_reached: boolean;
+  certificate_no: string;
+  certificate_sha256: string;
+  legal_checklist: Record<string, ChecklistItem>;
+  valuation_valid_until: string | null;
+  spv_name: string | null;
+  eligibility?: {
+    eligible: boolean;
+    reasons: string[];
+    tier: number;
+    foreign: boolean | null;
+    limit_tokens: number;
+    remaining_tokens: number;
+  };
+  position?: { amount_tokens: number; paid_raw: string; state: string } | null;
+};
+
+export type AuditAnchorStatus = {
+  ok: boolean;
+  chain_ok: boolean;
+  first_bad_id: number | null;
+  entries: number;
+  anchored: { head: string; entries: number; anchored_at: string } | null;
+  db_head_at_anchor?: string | null;
+  matches: boolean | null;
+  entries_since_anchor: number | null;
+  history: { head: string; entries: number; tx_hash: string; created_at: string | null }[];
 };

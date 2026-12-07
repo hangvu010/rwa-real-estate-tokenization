@@ -6,7 +6,101 @@ import { Badge, Card, Empty, PageHeader } from "@/components/ui";
 import { ExportCsvButton } from "@/components/ui/ExportCsvButton";
 import { api } from "@/lib/api";
 import { ROLE_LABEL, isoTime, shortAddr } from "@/lib/format";
-import { useData } from "@/lib/useData";
+import { useBusy, useData } from "@/lib/useData";
+import { Button, Tag } from "@/components/ds/primitives";
+import { n0 } from "@/components/ds/workflow";
+
+/** Hash-chained workflow log vs the head last anchored on RiskAnchor (compliance anchors; admin reads). */
+function AnchorPanel() {
+  const { role, notify, fail } = useShell();
+  const status = useData(api.auditAnchorStatus, fail);
+  const { busy, run } = useBusy();
+  const s = status.data;
+  const tone = !s ? "neutral" : !s.chain_ok ? "legal" : s.matches === false ? "legal" : s.anchored ? "good" : "action";
+  const verdict = !s
+    ? "Đang kiểm tra…"
+    : !s.chain_ok
+      ? `Chuỗi băm bị đứt tại bản ghi #${s.first_bad_id}`
+      : !s.anchored
+        ? "Chưa neo lên chain"
+        : s.matches === false
+          ? "Bản ghi đã neo không còn khớp"
+          : "Khớp với bản neo trên chain";
+  return (
+    <section className="ds-panel" aria-labelledby="anchor" style={{ marginBottom: 24 }}>
+      <div className="ds-panel-head">
+        <h2 id="anchor">Neo nhật ký trạng thái lên RiskAnchor</h2>
+        <Tag tone={tone}>{verdict}</Tag>
+      </div>
+      <div className="ds-panel-body">
+        <dl className="ds-figures" style={{ border: 0 }}>
+          <div>
+            <dt>Bản ghi chuyển trạng thái</dt>
+            <dd>{s ? n0(s.entries) : "—"}</dd>
+          </div>
+          <div>
+            <dt>Đã neo</dt>
+            <dd>{s?.anchored ? n0(s.anchored.entries) : "—"}</dd>
+          </div>
+          <div>
+            <dt>Chưa neo</dt>
+            <dd style={s?.entries_since_anchor ? { color: "var(--ds-amber)" } : undefined}>{s?.entries_since_anchor != null ? n0(s.entries_since_anchor) : s ? n0(s.entries) : "—"}</dd>
+          </div>
+          <div>
+            <dt>Lần neo gần nhất</dt>
+            <dd style={{ fontSize: 15 }}>{s?.anchored ? isoTime(s.anchored.anchored_at) : "—"}</dd>
+          </div>
+        </dl>
+        {s?.anchored && (
+          <p className="ds-faint ds-hash" title={s.anchored.head}>
+            head {s.anchored.head}
+          </p>
+        )}
+        {role === "compliance" && (
+          <Button
+            variant="primary"
+            disabled={!s || !s.chain_ok || busy === "anchor" || s.entries_since_anchor === 0}
+            onClick={() =>
+              void run("anchor", async () => {
+                try {
+                  await api.anchorAudit();
+                  notify("Đã neo đầu chuỗi nhật ký lên RiskAnchor");
+                  await status.reload();
+                } catch (err) {
+                  fail(err);
+                }
+              })
+            }
+          >
+            {busy === "anchor" ? "Đang neo…" : "Neo bản ghi mới nhất"}
+          </Button>
+        )}
+        {s && s.history.length > 0 && (
+          <table className="ds-table" style={{ marginTop: 16 }}>
+            <thead>
+              <tr>
+                <th>Thời điểm</th>
+                <th className="r">Số bản ghi</th>
+                <th>Head</th>
+                <th>Tx</th>
+              </tr>
+            </thead>
+            <tbody>
+              {s.history.slice(0, 5).map((h) => (
+                <tr key={h.tx_hash}>
+                  <td className="nowrap">{isoTime(h.created_at)}</td>
+                  <td className="r num">{n0(h.entries)}</td>
+                  <td className="ds-hash" title={h.head}>{shortAddr(h.head)}</td>
+                  <td className="ds-hash" title={h.tx_hash}>{shortAddr(h.tx_hash)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </section>
+  );
+}
 
 function AuditPage() {
   const { notify, fail } = useShell();
@@ -31,6 +125,7 @@ function AuditPage() {
         subtitle="Mọi thao tác ký giao dịch hoặc thay đổi off-chain nhạy cảm (xóa bản nháp, xem CCCD, đồng bộ cache)."
         actions={<ExportCsvButton path="/export/audit.csv" filename="audit.csv" onError={(m) => notify(m, "err")} />}
       />
+      <AnchorPanel />
       <Card
         title={`Bản ghi (${filtered.length})`}
         actions={

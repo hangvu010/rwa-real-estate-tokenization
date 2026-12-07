@@ -5,7 +5,7 @@ import { KeyRound, Mail, ShieldCheck, X } from "lucide-react";
 import { api, ApiError, type OtpAnswer, type OtpTicket } from "@/lib/api";
 import { friendlyError, usdc } from "@/lib/format";
 
-export type OtpRequest = { tx_type: "PRIMARY_BUY" | "MARKET_BUY"; target_id: number; amount: string };
+export type OtpRequest = { tx_type: "PRIMARY_BUY" | "MARKET_BUY" | "OFFERING_SUBSCRIBE"; target_id: number; amount: string };
 
 /**
  * Email OTP step before a payment.
@@ -76,25 +76,25 @@ export function PaymentOtpModal({
 
   return (
     <div
-      className="fixed inset-0 z-[80] flex items-center justify-center bg-[#141413]/65 p-4 backdrop-blur-[2px]"
+      className="fixed inset-0 z-[80] flex items-center justify-center bg-[#142030]/65 p-4 backdrop-blur-[2px]"
       onClick={(e) => e.target === e.currentTarget && !busy && onClose()}
     >
-      <div className="w-full max-w-md overflow-hidden rounded-2xl border border-[#1B2A24]/15 bg-white shadow-[0_24px_60px_-16px_rgba(20,20,19,0.45)]">
-        <div className="flex items-center justify-between border-b border-[#1B2A24]/10 bg-[#FAF8F4] px-5 py-3.5">
+      <div className="w-full max-w-md overflow-hidden rounded-2xl border border-[#142030]/15 bg-white shadow-[0_24px_60px_-16px_rgba(20, 32, 48,0.45)]">
+        <div className="flex items-center justify-between border-b border-[#142030]/10 bg-[#F7F9FA] px-5 py-3.5">
           <div className="flex items-center gap-2.5">
-            <div className="grid h-9 w-9 place-items-center rounded-xl bg-[#1B2A24]/10 text-[#1B2A24]">
-              <ShieldCheck className="h-4 w-4 text-[#B8844A]" strokeWidth={1.75} />
+            <div className="grid h-9 w-9 place-items-center rounded-xl bg-[#142030]/10 text-[#142030]">
+              <ShieldCheck className="h-4 w-4 text-[#2C5584]" strokeWidth={1.75} />
             </div>
             <div>
-              <h3 className="text-sm font-semibold text-[#141413]">Xác thực thanh toán (OTP)</h3>
-              <p className="text-[11px] text-[#141413]/55">Bảo vệ 2 lớp cho giao dịch mua bằng mUSDC</p>
+              <h3 className="text-sm font-semibold text-[#142030]">Xác thực thanh toán (OTP)</h3>
+              <p className="text-[11px] text-[#142030]/55">Bảo vệ 2 lớp cho giao dịch mua bằng mUSDC</p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
             disabled={busy}
-            className="rounded-lg p-1.5 text-[#141413]/45 hover:bg-[#EAE5DA]/70 hover:text-[#141413]"
+            className="rounded-lg p-1.5 text-[#142030]/45 hover:bg-[#E4E8ED]/70 hover:text-[#142030]"
           >
             <X className="h-4 w-4" strokeWidth={1.75} />
           </button>
@@ -102,17 +102,17 @@ export function PaymentOtpModal({
 
         <div className="space-y-4 px-5 py-4 text-[13px]">
           {ticket && (
-            <div className="rounded-xl border border-[#1B2A24]/12 bg-[#F4F1EA]/70 px-3.5 py-2.5">
-              <div className="font-semibold text-[#141413]">{ticket.summary}</div>
-              <div className="mt-0.5 text-xs text-[#141413]/65">
-                Thanh toán: <b className="text-[#1B2A24] tabular-nums">{usdc(ticket.cost)}</b>
+            <div className="rounded-xl border border-[#142030]/12 bg-[#EEF1F4]/70 px-3.5 py-2.5">
+              <div className="font-semibold text-[#142030]">{ticket.summary}</div>
+              <div className="mt-0.5 text-xs text-[#142030]/65">
+                Thanh toán: <b className="text-[#142030] tabular-nums">{usdc(ticket.cost)}</b>
               </div>
             </div>
           )}
 
           {ticket && ticket.delivery === "smtp" && (
-            <div className="flex items-start gap-2 text-xs text-[#141413]/75">
-              <Mail className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#B8844A]" strokeWidth={1.75} />
+            <div className="flex items-start gap-2 text-xs text-[#142030]/75">
+              <Mail className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#2C5584]" strokeWidth={1.75} />
               <span>
                 Mã 6 số đã gửi tới <b>{ticket.email_masked}</b>. Hết hạn sau{" "}
                 <b className="tabular-nums">
@@ -124,7 +124,7 @@ export function PaymentOtpModal({
           )}
 
           {ticket && ticket.delivery === "lab" && (
-            <div className="rounded-xl border border-[#B8844A]/35 bg-[#F8EFE2] px-3.5 py-2.5 text-xs text-[#8F622C]">
+            <div className="rounded-xl border border-[#2C5584]/35 bg-[#F9EED9] px-3.5 py-2.5 text-xs text-[#8A5300]">
               <div className="font-semibold">Chế độ lab: chưa cấu hình SMTP</div>
               <div className="mt-0.5">
                 Email {ticket.email_masked ?? ""} không được gửi thật; mã được ghi vào log backend
@@ -135,7 +135,7 @@ export function PaymentOtpModal({
                 .
               </div>
               {ticket.lab_code && (
-                <div className="mt-1.5 font-mono text-base font-bold tracking-[0.3em] text-[#1B2A24]" data-no-i18n="true">
+                <div className="mt-1.5 font-mono text-base font-bold tracking-[0.3em] text-[#142030]" data-no-i18n="true">
                   {ticket.lab_code}
                 </div>
               )}
@@ -145,7 +145,7 @@ export function PaymentOtpModal({
           <label className="block">
             <span className="label">Mã OTP</span>
             <div className="relative">
-              <KeyRound className="pointer-events-none absolute top-1/2 left-2.5 h-4 w-4 -translate-y-1/2 text-[#141413]/40" strokeWidth={1.75} />
+              <KeyRound className="pointer-events-none absolute top-1/2 left-2.5 h-4 w-4 -translate-y-1/2 text-[#142030]/40" strokeWidth={1.75} />
               <input
                 className="input pl-8 font-mono tracking-[0.3em]"
                 inputMode="numeric"
@@ -160,10 +160,10 @@ export function PaymentOtpModal({
             </div>
           </label>
 
-          {error && <div className="rounded-xl bg-[#FBF0F0] px-3 py-2 text-xs text-[#A63A3A]">{error}</div>}
+          {error && <div className="rounded-xl bg-[#FBE7E4] px-3 py-2 text-xs text-[#AD2417]">{error}</div>}
         </div>
 
-        <div className="flex items-center justify-between gap-2 border-t border-[#1B2A24]/10 bg-[#FAF8F4] px-5 py-3">
+        <div className="flex items-center justify-between gap-2 border-t border-[#142030]/10 bg-[#F7F9FA] px-5 py-3">
           <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => void send()}>
             Gửi lại mã
           </button>

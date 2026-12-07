@@ -43,6 +43,10 @@ def _view(db: Session, o: Offering, user: User | None) -> dict:
         "sold_tokens": chain["sold_tokens"], "investor_count": chain["investor_count"], "settled": chain["settled"],
         "progress_pct": round(100 * chain["sold_tokens"] / o.hard_cap_tokens, 2) if o.hard_cap_tokens else 0,
         "soft_cap_reached": chain["sold_tokens"] >= o.soft_cap_tokens,
+        # Disclosure for the property page: what compliance checked, never the files themselves.
+        "certificate_no": d.certificate_no, "certificate_sha256": d.certificate_sha256,
+        "legal_checklist": d.legal_checklist or {}, "valuation_valid_until": _iso(d.valuation_valid_until),
+        "spv_name": d.spv.name if d.spv else None,
     }
     if user is not None and user.role_label == "investor":
         elig = svc.eligibility(o, user.address)
