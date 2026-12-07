@@ -66,9 +66,9 @@ function ReviewPage() {
         </div>
       </dl>
       <section className="ds-panel" aria-label="Hàng đợi hồ sơ">
-        <div className="ds-tabs" role="tablist" aria-label="Lọc theo bước">
+        <div className="ds-filter" role="group" aria-label="Lọc theo bước">
           {TABS.map((t) => (
-            <button key={t.key} type="button" role="tab" aria-selected={tab === t.key} onClick={() => setTab(t.key)}>
+            <button key={t.key} type="button" aria-pressed={tab === t.key} onClick={() => setTab(t.key)}>
               {t.label}
               <span className="num">{(all ?? []).filter((d) => (t.states as readonly string[]).includes(d.state)).length}</span>
             </button>

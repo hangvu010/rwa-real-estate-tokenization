@@ -34,7 +34,7 @@ function splitSig(sig: string) {
 export function SignatureList({ sigs }: { sigs?: DocSignatures | null }) {
   if (!sigs) return null;
   return (
-    <div className="rounded-xl border border-[#142030]/12 bg-[#F7F9FA] px-4 py-3 text-xs">
+    <div className="rounded-md border border-[#142030]/12 bg-[#F7F9FA] px-4 py-3 text-xs">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <span className="inline-flex items-center gap-1.5 font-semibold text-[#142030]">
           <FileSignature className="h-3.5 w-3.5 text-[#2C5584]" strokeWidth={1.75} /> Chữ ký số EIP-712

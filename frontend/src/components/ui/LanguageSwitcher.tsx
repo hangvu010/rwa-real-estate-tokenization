@@ -10,7 +10,7 @@ export function LanguageSwitcher() {
   return (
     <div
       data-no-i18n="true"
-      className="inline-flex items-center rounded-xl border border-[#142030]/15 bg-[#E4E8ED]/80 p-0.5 text-xs font-medium"
+      className="inline-flex items-center rounded-md border border-[#142030]/15 bg-[#E4E8ED]/80 p-0.5 text-xs font-medium"
       title={
         lang === "vi"
           ? "Chuyển ngôn ngữ Tiếng Việt / English"

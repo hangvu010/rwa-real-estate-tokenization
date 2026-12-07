@@ -790,7 +790,7 @@ function StepSchedule({ d, busy, onSchedule, onCancel }: {
           <label className="sr-only" htmlFor="cancel-reason">
             Lý do hủy bản nháp
           </label>
-          <input id="cancel-reason" className="ds-input" style={{ width: 240 }} placeholder="Lý do hủy bản nháp" value={reason} onChange={(e) => setReason(e.target.value)} />
+          <input id="cancel-reason" className="ds-input" style={{ width: 240 }} placeholder="Lý do hủy…" value={reason} onChange={(e) => setReason(e.target.value)} />
           <Button variant="danger" disabled={!reason.trim() || busy === "cancel"} onClick={() => onCancel(draft, reason.trim())}>
             Hủy bản nháp
           </Button>
@@ -899,7 +899,7 @@ function ReviewPanel({ d, reload, act, busy, notify }: {
                   <input
                     className="ds-input"
                     aria-label={`Ghi chú: ${i.label}`}
-                    placeholder="Ghi chú"
+                    placeholder="Ghi chú…"
                     value={notes[i.key]}
                     disabled={!canReview}
                     onChange={(e) => setNotes({ ...notes, [i.key]: e.target.value })}
@@ -960,6 +960,7 @@ function ReviewPanel({ d, reload, act, busy, notify }: {
                   variant={to === "rejected" ? "danger" : NEEDS_REASON.has(to) || to === "legal_review" && d.state === "listing_review" ? "secondary" : "primary"}
                   disabled={busy === `move-${to}` || (NEEDS_REASON.has(to) && !reason.trim()) || (NEEDS_REASON_CODE.has(to) && !code.trim())}
                   onClick={() =>
+                    (to !== "rejected" || window.confirm("Từ chối hồ sơ này? Issuer sẽ phải lập hồ sơ mới.")) &&
                     act(`move-${to}`, async () => {
                       await api.moveDossier(d.id, { to, reason: reason.trim(), reason_code: code.trim() });
                       await reload();

@@ -420,7 +420,7 @@ function OperatePanel({ o, busy, act }: {
                 Mở lại đợt
               </Button>
             )}
-            <Button variant="danger" block disabled={!reason.trim() || busy === "cancelled"} onClick={() => act("cancelled", () => api.moveOffering(o.id, { to: "cancelled", reason }), "Đã hủy đợt, nhà đầu tư nhận lại tiền")}>
+            <Button variant="danger" block disabled={!reason.trim() || busy === "cancelled"} onClick={() => window.confirm("Hủy đợt chào bán? Nhà đầu tư sẽ nhận lại toàn bộ tiền ký quỹ; không hoàn tác được.") && act("cancelled", () => api.moveOffering(o.id, { to: "cancelled", reason }), "Đã hủy đợt, nhà đầu tư nhận lại tiền")}>
               Hủy đợt chào bán
             </Button>
             <p className="ds-faint">Hủy được tới 48 giờ trước khi đóng; nhà đầu tư tự nhận lại tiền.</p>
@@ -431,7 +431,7 @@ function OperatePanel({ o, busy, act }: {
           <>
             <hr className="ds-rule" />
             <Field id="held" label="Vị thế tạm giữ" hint="Ví của nhà đầu tư mất điều kiện trước khi phân bổ">
-              <input id="held" className="ds-input ds-hash" value={held} onChange={(e) => setHeld(e.target.value.trim())} placeholder="0x…" spellCheck={false} />
+              <input id="held" className="ds-input ds-hash" value={held} onChange={(e) => setHeld(e.target.value.trim())} placeholder="0x1234…" spellCheck={false} />
             </Field>
             <div className="ds-row">
               <Button size="sm" disabled={!/^0x[0-9a-fA-F]{40}$/.test(held) || busy === "held"} onClick={() => act("held", () => api.resolveHeld(o.id, held, false), "Đã phân bổ vị thế tạm giữ")}>

@@ -55,6 +55,8 @@ function NotificationsPage() {
               <li
                 key={n.id}
                 onClick={() => !n.is_read && void markOne(n.id)}
+                onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && !n.is_read && void markOne(n.id)}
+                tabIndex={n.is_read ? -1 : 0}
                 className={`flex cursor-pointer items-start gap-3 px-4 py-3 ${n.is_read ? "" : "bg-[#F9EED9]/55"}`}
               >
                 <div className="mt-0.5">{notificationIcon(n.category)}</div>

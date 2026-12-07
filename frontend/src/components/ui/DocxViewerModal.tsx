@@ -52,10 +52,10 @@ export function DocxViewerModal({
       className="fixed inset-0 z-[80] flex items-center justify-center bg-[#142030]/70 p-3 backdrop-blur-[2px] sm:p-5"
       onClick={(e) => e.target === e.currentTarget && onClose()}
     >
-      <div className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-[#142030]/15 bg-white shadow-2xl">
+      <div className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-lg border border-[#142030]/15 bg-white shadow-2xl">
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[#EEF1F4]/10 bg-[#0D6A5B] px-5 py-3.5 text-[#EEF1F4]">
           <div className="flex min-w-0 items-center gap-3">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#2C5584]/35 bg-[#2C5584]/20">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-[#2C5584]/35 bg-[#2C5584]/20">
               <FileText className="h-4 w-4 text-[#8FD3C1]" strokeWidth={1.75} />
             </div>
             <div className="min-w-0">
@@ -81,7 +81,7 @@ export function DocxViewerModal({
             <button
               type="button"
               onClick={download}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[#2C5584] px-3.5 py-1.5 text-xs font-semibold text-[#EEF1F4] shadow-xs transition-colors hover:bg-[#2C5584] cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-md bg-[#2C5584] px-3.5 py-1.5 text-xs font-semibold text-[#EEF1F4] shadow-xs transition-colors hover:bg-[#2C5584] cursor-pointer"
             >
               <Download className="h-3.5 w-3.5" strokeWidth={1.75} />
               <span>Tải tài liệu</span>
@@ -99,7 +99,7 @@ export function DocxViewerModal({
 
         <div className="flex-1 overflow-y-auto bg-[#E4E8ED]/75 p-4 sm:p-6">
           {!doc && !error && (
-            <div className="mx-auto max-w-[820px] space-y-4 rounded-2xl border border-[#142030]/12 bg-white p-10 shadow-xs">
+            <div className="mx-auto max-w-[820px] space-y-4 rounded-lg border border-[#142030]/12 bg-white p-10 shadow-xs">
               <Skeleton className="h-6 w-2/3" />
               <Skeleton className="h-4 w-1/2" />
               <div className="space-y-2.5 pt-4">
@@ -111,7 +111,7 @@ export function DocxViewerModal({
             </div>
           )}
           {error && (
-            <div className="mx-auto max-w-[720px] space-y-3 rounded-2xl border border-[#AD2417]/25 bg-white p-8 text-center shadow-xs">
+            <div className="mx-auto max-w-[720px] space-y-3 rounded-lg border border-[#AD2417]/25 bg-white p-8 text-center shadow-xs">
               <AlertCircle className="mx-auto h-7 w-7 text-[#AD2417]" strokeWidth={1.75} />
               <p className="text-sm font-semibold text-[#AD2417]">Không thể hiển thị tài liệu</p>
               <p className="text-xs text-[#142030]/60">{error}</p>
@@ -122,7 +122,7 @@ export function DocxViewerModal({
               // HTML is built server-side from the docx XML with every text run escaped.
               <div className="a4-page" data-no-i18n="true" dangerouslySetInnerHTML={{ __html: doc.html }} />
             ) : (
-              <div className="mx-auto max-w-[720px] rounded-2xl border border-[#142030]/12 bg-white p-8 text-center text-sm text-[#142030]/60 shadow-xs">
+              <div className="mx-auto max-w-[720px] rounded-lg border border-[#142030]/12 bg-white p-8 text-center text-sm text-[#142030]/60 shadow-xs">
                 Định dạng {doc.format} không xem trước được; bấm “Tải tài liệu” để mở bằng ứng dụng khác.
               </div>
             ))}

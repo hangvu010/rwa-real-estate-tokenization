@@ -118,7 +118,7 @@ export function NotificationBell() {
         }}
         title={t("notif.title")}
         aria-label={t("notif.title")}
-        className="relative inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[#142030]/15 bg-white text-[#142030] shadow-xs transition-colors hover:border-[#2C5584]/60 hover:bg-[#F7F9FA] cursor-pointer"
+        className="relative inline-flex h-9 w-9 items-center justify-center rounded-md border border-[#142030]/15 bg-white text-[#142030] shadow-xs transition-colors hover:border-[#2C5584]/60 hover:bg-[#F7F9FA] cursor-pointer"
       >
         <Bell className="h-4 w-4" strokeWidth={1.75} />
         {unread > 0 && (
@@ -129,7 +129,7 @@ export function NotificationBell() {
       </button>
 
       {open && (
-        <div className="absolute right-0 z-50 mt-2 w-80 overflow-hidden rounded-2xl border border-[#142030]/15 bg-white shadow-[0_20px_50px_-18px_rgba(20, 32, 48,0.28)] sm:w-96">
+        <div className="absolute right-0 z-50 mt-2 w-80 overflow-hidden rounded-lg border border-[#142030]/15 bg-white shadow-[0_20px_50px_-18px_rgba(20, 32, 48,0.28)] sm:w-96">
           <div className="flex items-center justify-between border-b border-[#142030]/10 bg-[#EEF1F4]/90 px-4 py-3">
             <div className="text-xs font-semibold text-[#142030] tabular-nums">
               {t("notif.header")} ({unread} {t("notif.unread")})

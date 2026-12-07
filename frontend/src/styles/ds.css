@@ -403,3 +403,13 @@ select.ds-input { padding-right: 28px; }
     .ds-land-table thead { display: none; }
   }
 }
+
+@layer components {
+  .ds-panel-head h2, .ds-panel-head h3 { font-size: var(--ds-t-md); font-weight: 600; }
+  .ds-pagehead h1 { text-wrap: balance; }
+  .ds-filter { display: flex; gap: 2px; border-bottom: 1px solid var(--ds-line); padding: 0 12px; }
+  .ds-filter button { font: inherit; font-size: var(--ds-t-sm); background: none; border: 0; padding: 12px 10px; color: var(--ds-ink-2); cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+  .ds-filter button[aria-pressed="true"] { color: var(--ds-ink); font-weight: 600; border-bottom-color: var(--ds-ink); }
+  .ds-filter button .num { margin-left: 6px; color: var(--ds-ink-3); font-weight: 500; }
+  .ds-filter button:focus-visible { outline: 2px solid var(--ds-focus); outline-offset: -2px; }
+}

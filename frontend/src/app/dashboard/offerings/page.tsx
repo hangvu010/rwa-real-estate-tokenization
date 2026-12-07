@@ -74,9 +74,9 @@ function OfferingsPage() {
         </div>
       </dl>
       <section className="ds-panel" aria-label="Danh sách đợt chào bán">
-        <div className="ds-tabs" role="tablist" aria-label="Lọc theo trạng thái">
+        <div className="ds-filter" role="group" aria-label="Lọc theo trạng thái">
           {TABS.map((t) => (
-            <button key={t.key} role="tab" type="button" aria-selected={tab === t.key} onClick={() => setTab(t.key)}>
+            <button key={t.key} type="button" aria-pressed={tab === t.key} onClick={() => setTab(t.key)}>
               {t.label}
               <span className="num">{(all ?? []).filter((o) => (t.states as readonly string[]).includes(o.state)).length}</span>
             </button>

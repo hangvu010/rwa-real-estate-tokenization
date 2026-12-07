@@ -405,15 +405,9 @@ export function AppShell({ allow, children }: { allow?: Role[]; children: ReactN
           </footer>
         </div>
 
-        {toast && (
-          <div
-            role="status"
-            aria-live="polite"
-            className={`ds-toast ${toast.kind === "ok" ? "is-ok" : "is-err"}`}
-          >
-            {toast.text}
-          </div>
-        )}
+        <div role="status" aria-live="polite" className={toast ? `ds-toast ${toast.kind === "ok" ? "is-ok" : "is-err"}` : "sr-only"}>
+          {toast?.text}
+        </div>
       </div>
     </Ctx.Provider>
   );

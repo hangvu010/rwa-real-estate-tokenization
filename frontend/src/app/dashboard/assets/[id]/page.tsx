@@ -307,7 +307,7 @@ function AssetPage() {
       )}
 
       {isDraft && isOwner && (
-        <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#2C5584]/35 bg-[#F9EED9] px-4 py-3 text-[13px] text-[#8A5300]">
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-md border border-[#2C5584]/35 bg-[#F9EED9] px-4 py-3 text-[13px] text-[#8A5300]">
           <span>
             Bản nháp chưa có token. Hoàn thiện hồ sơ rồi token hóa (tạo AssetToken qua AssetFactory) hoặc xóa nếu không dùng.
           </span>
@@ -601,7 +601,7 @@ function AssetPage() {
               <p className="mb-3 text-[13px] text-[var(--muted)]">{sale ? "Đợt bán đã đóng" : "Chưa mở bán"}</p>
             )}
             {isIssuer && !(sale && sale.open) && saleBlocked && (
-              <p className="mb-3 rounded-xl border border-[#2C5584]/35 bg-[#F9EED9] px-3 py-2 text-xs text-[#8A5300]">
+              <p className="mb-3 rounded-md border border-[#2C5584]/35 bg-[#F9EED9] px-3 py-2 text-xs text-[#8A5300]">
                 {signing?.deed_id
                   ? "Hồ sơ pháp lý (.docx) cần đủ chữ ký EIP-712 của Issuer và Compliance trước khi mở bán."
                   : "Hãy lập hồ sơ .docx, ký xác nhận và chờ Compliance thẩm định trước khi mở bán."}

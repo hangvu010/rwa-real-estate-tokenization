@@ -61,7 +61,7 @@ export function WalletChip({ address, chainId, rpcUrl }: { address: string; chai
   if (!hasProvider) {
     return (
       <span
-        className="inline-flex items-center gap-1.5 rounded-xl border border-dashed border-[#142030]/20 px-2.5 py-1.5 text-[11px] text-[#142030]/55"
+        className="inline-flex items-center gap-1.5 rounded-md border border-dashed border-[#142030]/20 px-2.5 py-1.5 text-[11px] text-[#142030]/55"
         title="Nhà đầu tư tự ký giao dịch: hãy cài MetaMask và nhập ví của tài khoản này"
       >
         <Wallet className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -83,7 +83,7 @@ export function WalletChip({ address, chainId, rpcUrl }: { address: string; chai
         onClick={connect}
         title={`Ví ${address} đã kết nối`}
         aria-label={`Ví ${shortAddr(address)} đã kết nối`}
-        className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-xl border border-[#142030]/12 bg-white text-[#0D6A5B] transition-colors hover:bg-[#E4E8ED]"
+        className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-md border border-[#142030]/12 bg-white text-[#0D6A5B] transition-colors hover:bg-[#E4E8ED]"
       >
         <Wallet className="h-4 w-4" strokeWidth={1.75} />
       </button>
@@ -95,7 +95,7 @@ export function WalletChip({ address, chainId, rpcUrl }: { address: string; chai
       type="button"
       onClick={connect}
       title={error || (matches ? `Ví ${address} đã kết nối` : `Chọn tài khoản ${address} trong ví`)}
-      className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold transition-colors cursor-pointer ${
+      className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-[11px] font-semibold transition-colors cursor-pointer ${
         matches && phase === "idle"
           ? "border-[#142030]/12 bg-white text-[#142030]"
           : "border-[#2C5584]/45 bg-[#F9EED9] text-[#8A5300] hover:bg-[#F9EED9]"

@@ -57,10 +57,10 @@ export function PurchaseAckModal({
       className="fixed inset-0 z-[80] flex items-center justify-center bg-[#142030]/65 p-4 backdrop-blur-[2px]"
       onClick={(e) => e.target === e.currentTarget && !busy && onClose()}
     >
-      <div className="w-full max-w-lg overflow-hidden rounded-2xl border border-[#142030]/15 bg-white shadow-[0_24px_60px_-16px_rgba(20, 32, 48,0.45)]">
+      <div className="w-full max-w-lg overflow-hidden rounded-lg border border-[#142030]/15 bg-white shadow-[0_24px_60px_-16px_rgba(20, 32, 48,0.45)]">
         <div className="flex items-center justify-between border-b border-[#142030]/10 bg-[#F7F9FA] px-5 py-3.5">
           <div className="flex items-center gap-2.5">
-            <div className="grid h-9 w-9 place-items-center rounded-xl bg-[#142030]/10 text-[#142030]">
+            <div className="grid h-9 w-9 place-items-center rounded-md bg-[#142030]/10 text-[#142030]">
               <FileSignature className="h-4 w-4 text-[#2C5584]" strokeWidth={1.75} />
             </div>
             <div>
@@ -82,7 +82,7 @@ export function PurchaseAckModal({
           {!typed && !error && <div className="text-[#142030]/60">Đang tạo dữ liệu ký…</div>}
           {typed && m && (
             <>
-              <div className="rounded-xl border border-[#142030]/12 bg-[#EEF1F4]/70 px-3.5 py-2.5">
+              <div className="rounded-md border border-[#142030]/12 bg-[#EEF1F4]/70 px-3.5 py-2.5">
                 <div className="font-semibold text-[#142030]">
                   Mua {tokens(String(m.amount))} {request.symbol} · {usdc(String(m.pricePerToken))} / token
                 </div>
@@ -90,7 +90,7 @@ export function PurchaseAckModal({
                   Hồ sơ pháp lý: <b>{typed.deed.filename}</b> (đã có chữ ký Issuer + Compliance)
                 </div>
               </div>
-              <dl className="mono grid grid-cols-[110px_1fr] gap-x-2 gap-y-1 rounded-xl border border-[#142030]/10 px-3.5 py-2.5 text-[11px] break-all text-[#142030]/80">
+              <dl className="mono grid grid-cols-[110px_1fr] gap-x-2 gap-y-1 rounded-md border border-[#142030]/10 px-3.5 py-2.5 text-[11px] break-all text-[#142030]/80">
                 <dt className="text-[#142030]/50">domain</dt>
                 <dd>
                   {typed.typed_data.domain.name} v{typed.typed_data.domain.version} · chainId {typed.typed_data.domain.chainId}
@@ -117,7 +117,7 @@ export function PurchaseAckModal({
               </p>
             </>
           )}
-          {error && <div className="rounded-xl bg-[#FBE7E4] px-3 py-2 text-xs text-[#AD2417]">{error}</div>}
+          {error && <div className="rounded-md bg-[#FBE7E4] px-3 py-2 text-xs text-[#AD2417]">{error}</div>}
         </div>
 
         <div className="flex items-center justify-end gap-2 border-t border-[#142030]/10 bg-[#F7F9FA] px-5 py-3">

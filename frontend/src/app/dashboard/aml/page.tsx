@@ -168,9 +168,18 @@ function AmlPage() {
                   <tr
                     key={row.id}
                     className={`cursor-pointer ${current?.id === row.id ? "bg-[#E4E8ED]/80" : ""}`}
+                    tabIndex={0}
+                    aria-selected={current?.id === row.id}
                     onClick={() => {
                       setSelected(row);
                       setNote(row.note ?? "");
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        setSelected(row);
+                        setNote(row.note ?? "");
+                      }
                     }}
                   >
                     <td>
