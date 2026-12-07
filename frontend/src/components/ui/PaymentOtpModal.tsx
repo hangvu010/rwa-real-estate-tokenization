@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { KeyRound, Mail, ShieldCheck, X } from "lucide-react";
 import { api, ApiError, type OtpAnswer, type OtpTicket } from "@/lib/api";
 import { friendlyError, usdc } from "@/lib/format";
@@ -42,7 +42,12 @@ export function PaymentOtpModal({
     }
   };
 
+  // Request the code once. React dev (StrictMode) runs mount effects twice; a second request
+  // would expire the first code on the server while the modal could still show the first one.
+  const requested = useRef(false);
   useEffect(() => {
+    if (requested.current) return;
+    requested.current = true;
     void send();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

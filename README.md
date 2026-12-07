@@ -234,6 +234,8 @@ cd backend && pytest -q                       # unit (một số test live tự 
 
 Một lệnh cho tất cả (giống CI `.github/workflows/check.yml`): `make check` = `forge test` + pytest unit (bỏ test live) + `tsc` + `eslint` của frontend. Phân tích tĩnh: `make slither` (cần `pip install slither-analyzer`), kết quả đã phân loại ở `docs/slither.md`.
 
+Test giao diện (Playwright, Chromium): `make e2e` dựng lab (Anvil + backend + Next dev, chế độ không lưu ký) rồi chạy 4 luồng: đăng ký ví + Compliance duyệt KYC, mua sơ cấp (EIP-712 + OTP + ví ký thanh toán), giao dịch thứ cấp (niêm yết ký quỹ, người khác mua), nhận cổ tức. Ví trình duyệt được thay bằng ví test inject (`frontend/e2e/wallet.ts`, ký bằng khóa lab qua `window.ethereum`). Dùng lại lab đang chạy: `E2E_SKIP_UP=1 make e2e`; cổng lấy từ `.env`. Lần đầu cần `npx playwright install chromium` (script tự chạy).
+
 Test live (EIP-712, chuyển cưỡng chế, luật tuân thủ, tính năng cổ tức / đăng ký, …) cần `LAB_CUSTODIAL_SIGNING=true make demo-up` (các test này gọi API thay nhà đầu tư). Phần tự đăng ký dùng lần lượt ví #5–#9; hết ví thì test đó bỏ qua — `make demo-reset` để cấp lại. Test đơn vị OCR không cần Tesseract; một test tùy chọn bỏ qua khi thiếu `tesseract-ocr-vie`.
 
 ## Giới hạn và mô hình lưu ký

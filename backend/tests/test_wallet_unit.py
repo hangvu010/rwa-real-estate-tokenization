@@ -309,3 +309,25 @@ class OwnWalletRegistrationTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TypedDataIsJsonSafe(unittest.TestCase):
+    """Browser wallets JSON.parse the typed data: uint256 above 2**53 must travel as decimal strings."""
+
+    def test_large_uints_become_strings(self):
+        typed = {
+            "domain": {"name": "X", "version": "1", "chainId": 31337, "verifyingContract": TARGET},
+            "types": {"PurchaseAck": [{"name": "amount", "type": "uint256"}, {"name": "cid", "type": "string"}]},
+            "primaryType": "PurchaseAck",
+            "message": {"amount": 20 * 10**18 + 1, "cid": "bafy", "deadline": 1_900_000_000},
+        }
+        with self.assertRaises(wallet.WalletActionRequired) as ctx:
+            wallet.require_typed_signature(typed, INVESTOR_A)
+        payload = ctx.exception.payload
+        msg = payload["typed_data"]["message"]
+        self.assertEqual(msg["amount"], str(20 * 10**18 + 1))
+        self.assertEqual(msg["deadline"], "1900000000")
+        self.assertEqual(msg["cid"], "bafy")
+        self.assertEqual(payload["typed_data"]["domain"]["chainId"], 31337)
+        self.assertEqual(payload["deadline"], 1_900_000_000)
+        self.assertEqual(typed["message"]["amount"], 20 * 10**18 + 1, "caller's dict is not mutated")

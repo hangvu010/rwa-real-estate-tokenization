@@ -1,4 +1,4 @@
-.PHONY: check check-contracts check-backend check-frontend slither demo-up demo-down demo-reset smoke test-contracts migrate seed besu-up besu-down besu-reset besu-logs \
+.PHONY: e2e check check-contracts check-backend check-frontend slither demo-up demo-down demo-reset smoke test-contracts migrate seed besu-up besu-down besu-reset besu-logs \
 	besu-status besu-fault-demo besu-validator-vote blockscout-up blockscout-down blockscout-verify
 
 # CHAIN=anvil (default) | besu, e.g. make demo-up CHAIN=besu. Command-line variables
@@ -17,6 +17,11 @@ check-contracts:
 
 check-backend:
 	cd backend && LAB_MODE=true LAB_API_URL=http://127.0.0.1:1 $(PYTHON) -m pytest -q -k "not Live and not live"
+
+# Playwright UI tests (login+KYC, primary buy, secondary trade, dividend claim) on the local lab.
+# Starts the lab if needed; E2E_SKIP_UP=1 to reuse a running one. Args: make e2e ARGS="--headed".
+e2e:
+	bash scripts/e2e.sh $(ARGS)
 
 check-frontend:
 	cd frontend && npx tsc --noEmit && npx eslint .

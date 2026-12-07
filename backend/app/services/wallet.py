@@ -174,13 +174,28 @@ def require_tx(db, *, fn, sender: str, action: str, contract_name: str, user_id:
     raise WalletActionRequired(payload)
 
 
+def wallet_safe_typed(typed: dict) -> dict:
+    """Copy of EIP-712 typed data a browser wallet can JSON.parse without losing precision.
+
+    Wallets parse the typed data as JSON, where numbers above 2**53 lose digits (and ethers
+    refuses them), so every integer in `message` is sent as a decimal string, which EIP-712
+    wallets accept for uint fields. The signature is verified against the original values.
+    """
+    out = dict(typed)
+    out["message"] = {
+        k: (str(v) if isinstance(v, int) and not isinstance(v, bool) else v)
+        for k, v in (typed.get("message") or {}).items()
+    }
+    return out
+
+
 def require_typed_signature(typed: dict, signer: str) -> None:
     raise WalletActionRequired(
         {
             "code": "wallet_action_required",
             "kind": "typed_data",
             "signer": Web3.to_checksum_address(signer),
-            "typed_data": typed,
+            "typed_data": wallet_safe_typed(typed),
             "deadline": int(typed.get("message", {}).get("deadline") or 0),
             "action_id": None,
             "message": "Hãy ký dữ liệu EIP-712 bằng ví của bạn",

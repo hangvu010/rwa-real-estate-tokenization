@@ -79,4 +79,11 @@ def sign_typed(signer: str, typed: dict) -> str:
     key = KEYS.get(signer.lower())
     if not key:
         raise SystemExit(f"no lab wallet key for {signer}")
+    # The API sends uint values as decimal strings (JSON-safe for browser wallets); sign the numbers.
+    fields = {f["name"]: f["type"] for f in typed["types"][typed["primaryType"]]}
+    message = {
+        k: int(v) if isinstance(v, str) and fields.get(k, "").startswith(("uint", "int")) else v
+        for k, v in typed["message"].items()
+    }
+    typed = {**typed, "message": message}
     return "0x" + bytes(Account.sign_typed_data(key, full_message=typed).signature).hex()
