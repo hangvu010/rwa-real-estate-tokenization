@@ -100,9 +100,9 @@ class Settings(BaseSettings):
     valuation_vnd_per_usdc: int = 26_000
 
     # P0 workflow: an offering must be announced at least this many days before it opens (NQ05,
-    # mirrors OfferingEscrow.noticePeriod). A lab chain deployed with OFFERING_NOTICE_SECONDS=0 can
-    # set OFFERING_NOTICE_DAYS=0 here too.
-    offering_notice_days: int = 15
+    # mirrors OfferingEscrow.noticePeriod). None = 15 days, or 0 in lab mode (the lab chain is
+    # deployed with OFFERING_NOTICE_SECONDS=0), so backend and chain agree.
+    offering_notice_days: int | None = None
 
     # Besu network panel (GET /system/network): RPC of each lab node, validator1..validator5 in order.
     # scripts/besu-up.sh opens these on localhost (Docker and native). Only read when LAB_CHAIN=besu.
@@ -163,7 +163,11 @@ class Settings(BaseSettings):
                     setattr(self, attr, value)
             if self.lab_show_otp is None:
                 self.lab_show_otp = True
+            if self.offering_notice_days is None:
+                self.offering_notice_days = 0
             return self
+        if self.offering_notice_days is None:
+            self.offering_notice_days = 15
         if self.lab_show_otp is None:
             self.lab_show_otp = False
         if self.lab_custodial_signing:

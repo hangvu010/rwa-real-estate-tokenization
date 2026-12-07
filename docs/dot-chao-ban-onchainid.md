@@ -45,3 +45,18 @@ COMPLIANCE_PRIVATE_KEY=... forge script script/MigrateIdentity.s.sol --rpc-url $
 ## Địa chỉ trong deployments JSON
 
 `Deploy.s.sol` ghi thêm: `ClaimTopicsRegistry`, `TrustedIssuersRegistry`, `ClaimIssuer`, `ClaimIdentityRegistry`, `OfferingAssetFactory`, `OfferingEscrow`. Các khóa cũ giữ nguyên địa chỉ (hợp đồng mới được triển khai sau cùng).
+
+## KYC phát và thu hồi claim (backend `kyc.py`)
+
+`app/services/onchainid.py` (dùng `IdentityFactory`, ví Compliance là claim agent và là khóa ký của ClaimIssuer):
+
+| Thao tác | Registry cũ | ONCHAINID | Hồ sơ KYC (máy trạng thái) |
+|---|---|---|---|
+| `POST /kyc/submit` | | | → `pending` |
+| `POST /kyc/{id}/approve?tier=1\|2&foreign=&country=` | whitelist (+ cờ nước ngoài) | tạo Identity nếu chưa có; claim KYC, TIER, RESIDENCY (704, mã nước khác, hoặc 0 = nước ngoài chưa rõ); `registerIdentity` / `updateCountry` | → `approved` (bậc, cư trú, hạn 365 ngày) |
+| `POST /kyc/{id}/reject {reason, reason_code}` | | | → `rejected` (lần 3 khóa 30 ngày) |
+| `POST /kyc/whitelist/{user}` (lab) | whitelist | như approve | → `approved` (ghi lý do "onboard trực tiếp") |
+| `POST /kyc/nationality` | `setForeign` | claim RESIDENCY mới (trước khi đồng bộ token) | cập nhật cư trú |
+| `POST /kyc/unwhitelist/{user}` | gỡ | thu hồi chữ ký 3 claim tại ClaimIssuer | → `revoked` |
+
+`GET /kyc/status` trả thêm `onchainid` (identity, verified, tier, country, foreign) đúng như OfferingEscrow nhìn thấy. Marketplace cũng được cấp ONCHAINID trong `Deploy.s.sol` để giữ token của tài sản chào bán khi niêm yết.

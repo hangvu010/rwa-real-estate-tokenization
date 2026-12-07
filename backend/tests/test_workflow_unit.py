@@ -237,7 +237,7 @@ class OfferingMachine(DbCase):
     def test_notice_period_is_enforced_when_scheduling(self):
         o = self.offering(self.d, opens_at=NOW + timedelta(days=3), closes_at=NOW + timedelta(days=20))
         with self.assertRaises(wf.TransitionError) as e:
-            self.move(o, "scheduled", ISSUER)
+            self.move(o, "scheduled", ISSUER, notice_days=15)
         self.assertIn("notice_period", e.exception.missing)
         self.assertEqual(wf.transition(self.db, o, "scheduled", ISSUER, now=NOW, notice_days=0).to_state, "scheduled")
 

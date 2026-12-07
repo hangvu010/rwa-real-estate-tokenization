@@ -10,11 +10,60 @@ from app.services.auth import get_current_user, require_role
 from app.services.chain import asset_token, contract, send_role_tx
 from app.services.crypto import decrypt_pii, encrypt_pii, mask_tail
 from app.services.notify import notify, notify_role
+from app.services import onchainid
+from app.services import workflow as wf
 
 router = APIRouter(prefix="/kyc", tags=["kyc"])
 
 # Separation of duties: KYC, whitelist and freeze belong to compliance only.
 # Admin manages roles (see app.api.admin) and is refused here, on-chain too.
+#
+# P0: every approval writes both the legacy whitelist (old assets, Marketplace, DocumentRegistry)
+# and ONCHAINID claims (app.services.onchainid; offering assets and OfferingEscrow read them).
+# The investor's KYC profile (tier, status, expiry) follows the workflow state machine and each
+# change lands in the hash-chained audit log.
+
+
+def _profile_to(db: Session, user: User, to: str, actor, **kw) -> None:
+    """Move an investor's KYC profile; other roles have no profile. Already there = no-op."""
+    if user.role_label != "investor":
+        return
+    prof = wf.investor_profile(db, user.id)
+    if prof.kyc_status == to:
+        for k in ("tier", "residency_country"):
+            if kw.get(k) is not None:
+                setattr(prof, k, kw[k])
+        db.commit()
+        return
+    try:
+        wf.transition(db, prof, to, actor, **kw)
+    except wf.TransitionError as e:
+        raise HTTPException(status_code=409, detail=e.as_detail()) from e
+
+
+def _country(foreign: bool | None, country: int | None) -> int:
+    """Residency claim value: explicit ISO numeric code, else 0 (foreign, not recorded) or 704."""
+    if country is not None:
+        if foreign is True and country == onchainid.VIETNAM:
+            raise HTTPException(status_code=400, detail="Nhà đầu tư nước ngoài không thể có mã cư trú 704 (Việt Nam)")
+        if foreign is False and country != onchainid.VIETNAM:
+            raise HTTPException(status_code=400, detail="Nhà đầu tư trong nước phải có mã cư trú 704")
+        return country
+    return 0 if foreign else onchainid.VIETNAM
+
+
+def _issue(db: Session, *, user: User, reviewer: User, tier: int, country: int, reason: str = "") -> dict:
+    """ONCHAINID claims + KYC profile approved (direct onboarding needs a reason in the log)."""
+    addr = Web3.to_checksum_address(user.address)
+    result = onchainid.issue_claims(db, wallet=addr, tier=tier, country=country, actor_id=reviewer.id)
+    if user.role_label == "investor":
+        prof = wf.investor_profile(db, user.id)
+        prof.onchain_identity = result.get("identity")
+        db.commit()
+        direct = prof.kyc_status != "pending"
+        _profile_to(db, user, "approved", reviewer, tier=tier, residency_country=country,
+                    reason=reason or ("Compliance onboard trực tiếp (lab)" if direct else ""))
+    return result
 
 
 def _ocr_summary(app: KycApplication, db: Session) -> dict | None:
@@ -82,6 +131,7 @@ def submit_kyc(
         ocr_extraction_id=extraction.id if extraction else None,
         ocr_fields_hash=extraction.fields_hash if extraction else None,
     )
+    _profile_to(db, user, "pending", user)
     db.add(app)
     db.commit()
     db.refresh(app)
@@ -198,6 +248,7 @@ def my_status(user: User = Depends(get_current_user), db: Session = Depends(get_
         "kyc_status": latest.status if latest else None,
         # Approved earlier but compliance removed the wallet from the whitelist since.
         "removed": bool(latest and latest.status in ("approved", "removed") and not verified),
+        "onchainid": onchainid.status(user.address),
     }
 
 
@@ -292,7 +343,15 @@ def set_nationality(
     target = db.get(User, body.user_id)
     if not target:
         raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản")
-    hashes = _set_nationality(address=target.address, foreign=body.foreign, reviewer=reviewer, db=db)
+    # Residency claim first: offering assets read isForeign from it when syncForeignStatus runs.
+    hashes = onchainid.update_residency(db, wallet=target.address, country=_country(body.foreign, None),
+                                        actor_id=reviewer.id)
+    hashes += _set_nationality(address=target.address, foreign=body.foreign, reviewer=reviewer, db=db)
+    if target.role_label == "investor":
+        prof = wf.investor_profile(db, target.id)
+        if prof.kyc_status == "approved":
+            prof.residency_country = _country(body.foreign, None)
+            db.commit()
     return {"user_id": target.id, "address": target.address, "foreign": body.foreign, "tx_hashes": hashes}
 
 
@@ -341,6 +400,8 @@ def list_lab_wallets(
 def whitelist_lab_wallet(
     user_id: int,
     foreign: bool | None = None,
+    tier: int = 1,
+    country: int | None = None,
     reviewer: User = Depends(require_role("compliance")),
     db: Session = Depends(get_db),
 ):
@@ -350,9 +411,15 @@ def whitelist_lab_wallet(
         raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản")
 
     addr = Web3.to_checksum_address(target.address)
+    if tier not in (1, 2):
+        raise HTTPException(status_code=400, detail="Bậc KYC phải là 1 hoặc 2")
+    residency = _country(foreign, country)
     if _on_chain_verified(addr):
         if foreign is not None:
             _set_nationality(address=addr, foreign=foreign, reviewer=reviewer, db=db)
+        # Wallets whitelisted before ONCHAINID (or after a revocation) get their claims now.
+        if not onchainid.status(addr)["verified"]:
+            _issue(db, user=target, reviewer=reviewer, tier=tier, country=residency)
         return {
             "user_id": target.id,
             "username": target.username,
@@ -364,6 +431,7 @@ def whitelist_lab_wallet(
         }
 
     tx_hash = _whitelist_address(address=addr, reviewer=reviewer, db=db, foreign=foreign)
+    _issue(db, user=target, reviewer=reviewer, tier=tier, country=residency)
 
     # Mark any pending KYC apps for this user as approved so UI stays consistent.
     pending_rows = (
@@ -408,6 +476,8 @@ def whitelist_lab_wallet(
 def approve_kyc(
     kyc_id: int,
     foreign: bool | None = None,
+    tier: int = 1,
+    country: int | None = None,
     reviewer: User = Depends(require_role("compliance")),
     db: Session = Depends(get_db),
 ):
@@ -420,6 +490,9 @@ def approve_kyc(
     if not applicant:
         raise HTTPException(status_code=400, detail="Không tìm thấy người nộp hồ sơ")
 
+    if tier not in (1, 2):
+        raise HTTPException(status_code=400, detail="Bậc KYC phải là 1 hoặc 2")
+    residency = _country(foreign, country)
     addr = Web3.to_checksum_address(applicant.address)
     if _on_chain_verified(addr):
         tx_hash = None
@@ -427,6 +500,7 @@ def approve_kyc(
             _set_nationality(address=addr, foreign=foreign, reviewer=reviewer, db=db)
     else:
         tx_hash = _whitelist_address(address=addr, reviewer=reviewer, db=db, foreign=foreign)
+    claims = _issue(db, user=applicant, reviewer=reviewer, tier=tier, country=residency)
 
     app.status = "approved"
     app.reviewed_at = datetime.utcnow()
@@ -494,12 +568,22 @@ def approve_kyc(
         "foreign": _on_chain_foreign(addr),
         "ocr_fields_hash": app.ocr_fields_hash,
         "ocr_attestation_digest": app.ocr_attestation_digest,
+        "onchain_identity": claims.get("identity"),
+        "claim_tx_hashes": claims.get("tx_hashes", []),
+        "tier": tier,
+        "residency_country": residency,
     }
+
+
+class RejectBody(BaseModel):
+    reason: str = "Hồ sơ KYC không đạt"
+    reason_code: str = "KYC_REJECTED"
 
 
 @router.post("/{kyc_id}/reject")
 def reject_kyc(
     kyc_id: int,
+    body: RejectBody | None = None,
     reviewer: User = Depends(require_role("compliance")),
     db: Session = Depends(get_db),
 ):
@@ -508,7 +592,12 @@ def reject_kyc(
         raise HTTPException(status_code=404, detail="Không tìm thấy hồ sơ KYC")
     if app.status != "pending":
         raise HTTPException(status_code=400, detail="Hồ sơ KYC này đã được xử lý")
+    body = body or RejectBody()
+    applicant = db.get(User, app.user_id)
+    if applicant is not None:
+        _profile_to(db, applicant, "rejected", reviewer, reason=body.reason, reason_code=body.reason_code)
     app.status = "rejected"
+    app.note = (app.note + "\n" if app.note else "") + f"[{body.reason_code}] {body.reason}"
     app.reviewed_at = datetime.utcnow()
     app.reviewer_id = reviewer.id
     db.commit()
@@ -538,6 +627,9 @@ def unwhitelist_lab_wallet(
         fn=registry.functions.removeFromWhitelist(addr),
         db=db,
     )
+    onchainid.revoke_claims(db, wallet=addr, actor_id=reviewer.id)
+    _profile_to(db, target, "revoked", reviewer, reason="Compliance gỡ ví khỏi whitelist",
+                reason_code="COMPLIANCE_REMOVED")
     # Record the removal so the investor's dashboard can say so (not "Chưa KYC").
     db.add(
         KycApplication(

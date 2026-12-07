@@ -16,11 +16,17 @@ import {ClaimTopicsRegistry} from "../src/onchainid/ClaimTopicsRegistry.sol";
 import {TrustedIssuersRegistry} from "../src/onchainid/TrustedIssuersRegistry.sol";
 import {ClaimIdentityRegistry} from "../src/onchainid/ClaimIdentityRegistry.sol";
 import {ClaimTopics} from "../src/onchainid/ClaimTopics.sol";
+import {Identity} from "../src/onchainid/Identity.sol";
+import {IdentityFactory} from "../src/onchainid/IdentityFactory.sol";
+import {MessageHashUtils} from "@openzeppelin/contracts/utils/cryptography/MessageHashUtils.sol";
 
 /// @notice Deploys the lab stack and writes the addresses to a deployments JSON.
 /// Anvil (default) -> ../deployments/local.json; Besu QBFT -> DEPLOY_OUT=../deployments/besu.json.
 /// The lab accounts are the same on both chains (prefunded in besu/genesis.json).
 contract Deploy is Script {
+    ClaimIdentityRegistry internal claimRegistry;
+    IdentityFactory internal identityFactory;
+    address internal claimIssuer;
     // Anvil default mnemonic accounts 0–2
     address constant ADMIN = 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266;
     address constant ISSUER = 0x70997970C51812dc3A010C7d01b50e0d17dc79C8;
@@ -134,8 +140,9 @@ contract Deploy is Script {
         all[2] = ClaimTopics.RESIDENCY;
         topics.addClaimTopic(ClaimTopics.KYC);
         trusted.addTrustedIssuer(address(issuer), all);
-        ClaimIdentityRegistry claimRegistry =
-            new ClaimIdentityRegistry(ADMIN, COMPLIANCE, address(topics), address(trusted));
+        claimRegistry = new ClaimIdentityRegistry(ADMIN, COMPLIANCE, address(topics), address(trusted));
+        identityFactory = new IdentityFactory();
+        claimIssuer = address(issuer);
         AssetFactory offeringFactory = new AssetFactory(ADMIN, ISSUER, address(claimRegistry));
         address feeRecipient = vm.envOr("OFFERING_FEE_RECIPIENT", ADMIN);
         OfferingEscrow escrow = new OfferingEscrow(ADMIN, ISSUER, usdc, address(claimRegistry), feeRecipient);
@@ -147,6 +154,7 @@ contract Deploy is Script {
             _kv("TrustedIssuersRegistry", address(trusted)),
             _kv("ClaimIssuer", address(issuer)),
             _kv("ClaimIdentityRegistry", address(claimRegistry)),
+            _kv("IdentityFactory", address(identityFactory)),
             _kv("OfferingAssetFactory", address(offeringFactory)),
             _kv("OfferingEscrow", address(escrow))
         );
@@ -173,6 +181,20 @@ contract Deploy is Script {
         );
         vm.startBroadcast(complianceKey);
         registry.registerInvestor(market, false);
+        // Offering assets check the ONCHAINID registry: the escrow market gets an identity too.
+        Identity id = Identity(identityFactory.createIdentity(market, COMPLIANCE));
+        uint64 until = uint64(block.timestamp + 10 * 365 days);
+        _claim(id, complianceKey, ClaimTopics.KYC, 1, until);
+        _claim(id, complianceKey, ClaimTopics.TIER, 2, until);
+        _claim(id, complianceKey, ClaimTopics.RESIDENCY, ClaimTopics.VIETNAM, until);
+        claimRegistry.registerIdentity(market, address(id), uint16(ClaimTopics.VIETNAM));
         vm.stopBroadcast();
+    }
+
+    function _claim(Identity id, uint256 pk, uint256 topic, uint256 value, uint64 until) internal {
+        bytes memory data = abi.encode(value, until);
+        bytes32 h = MessageHashUtils.toEthSignedMessageHash(keccak256(abi.encode(address(id), topic, data)));
+        (uint8 v, bytes32 r, bytes32 s_) = vm.sign(pk, h);
+        id.addClaim(topic, 1, claimIssuer, abi.encodePacked(r, s_, v), data, "");
     }
 }

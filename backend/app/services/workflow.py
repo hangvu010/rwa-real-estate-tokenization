@@ -203,7 +203,11 @@ KYC = Machine(
     {
         **{(s, "pending"): Rule(("investor",), owner=True, guard=_not_locked)
            for s in ("none", "rejected", "expired", "revoked")},
+        ("approved", "pending"): Rule(("investor",), owner=True),  # re-KYC / update before expiry
         ("pending", "approved"): Rule(("compliance",), guard=_tier_given, on_enter=_kyc_approved),
+        # Direct onboarding by compliance (lab whitelist, re-admission after a revocation): reason required.
+        **{(s, "approved"): Rule(("compliance",), reason=True, guard=_tier_given, on_enter=_kyc_approved)
+           for s in ("none", "rejected", "expired", "revoked")},
         ("pending", "rejected"): Rule(("compliance",), reason=True, reason_code=True, on_enter=_kyc_rejected),
         ("approved", "expired"): Rule((SYSTEM,), on_enter=_kyc_lapsed),
         ("approved", "revoked"): Rule(("compliance",), reason=True, reason_code=True, on_enter=_kyc_lapsed),
