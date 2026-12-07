@@ -4,8 +4,7 @@ import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Lock, Wallet } from "lucide-react";
-import { AuthBrandPanel } from "@/components/AuthBrandPanel";
-import { LanguageSwitcher } from "@/components/ui/LanguageSwitcher";
+import { AuthFrame } from "@/components/AuthBrandPanel";
 import { api, type PublicConfig } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { friendlyError } from "@/lib/format";
@@ -75,123 +74,108 @@ export default function RegisterPage() {
   const full = !ownWallet && slots != null && slots.free === 0;
 
   return (
-    <main className="grid min-h-screen bg-[#EEF1F4] text-[#142030] lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
-      <AuthBrandPanel config={config} />
-      <section className="flex flex-col px-5 py-7 sm:px-10">
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-4 font-mono text-xs">
-            <Link href="/login" className="text-[#142030]/60 transition-colors hover:text-[#142030]">
-              ← Đăng nhập
-            </Link>
-            <span className="text-[#2C5584]/50">/</span>
-            <Link href="/" className="text-[#142030]/60 transition-colors hover:text-[#142030]">
-              Trang chủ
-            </Link>
-          </div>
-          <LanguageSwitcher />
+    <AuthFrame
+      config={config}
+      nav={
+        <Link href="/login" className="ds-btn ds-btn-quiet ds-btn-sm">
+          Đã có tài khoản? Đăng nhập
+        </Link>
+      }
+    >
+      <h1>Đăng ký nhà đầu tư</h1>
+      <p className="ds-muted" style={{ marginTop: 6 }}>
+        Bạn tự ký mọi giao dịch bằng ví của mình. Hồ sơ KYC được bộ phận Tuân thủ duyệt trước khi bạn mua được token
+        {slots ? `; còn ${slots.free}/${slots.total} ví lab cấp sẵn` : ""}.
+      </p>
+
+      {error && (
+        <p className="ds-err-box" role="alert" style={{ marginTop: 16 }}>
+          {error}
+        </p>
+      )}
+      {full && (
+        <p className="ds-note warn" style={{ marginTop: 16 }}>
+          Đã hết ví lab để cấp. Dùng ví MetaMask của bạn, hoặc nhờ quản trị thêm EXTRA_LAB_KEYS.
+        </p>
+      )}
+
+      <form className="ds-panel" style={{ marginTop: 24 }} onSubmit={onSubmit}>
+        <div className="ds-panel-head">
+          <h2>Tài khoản</h2>
         </div>
-
-        <div className="mx-auto w-full max-w-lg flex-1 py-8">
-          <div className="mb-1 text-[11px] font-semibold text-[#2C5584]">
-            Khởi tạo ví &amp; hồ sơ KYC
+        <div className="ds-panel-body ds-grid2">
+          <div className="ds-field">
+            <label htmlFor="username">Tên đăng nhập</label>
+            <input id="username" className="ds-input" name="username" required pattern="[a-z0-9][a-z0-9._\-]{2,39}" title="3–40 ký tự: chữ thường, số, dấu . _ -" placeholder="nguyenvana…" autoComplete="username" spellCheck={false} />
           </div>
-          <h1 className="text-2xl font-bold tracking-tight text-[#142030]">
-            Đăng ký{" "}
-            <span className="font-cormorant font-semibold text-[#2C5584]">nhà đầu tư</span>
-          </h1>
-          <p className="mt-1.5 text-[13px] leading-relaxed text-[#142030]/65">
-            Dùng ví MetaMask của bạn, hoặc nhận một ví lab đã cấp sẵn ETH trên mạng lab
-            {slots ? ` (còn ${slots.free}/${slots.total} ví)` : ""}. Bạn tự ký mọi giao dịch mua, bán, nhận cổ tức bằng
-            ví; hồ sơ KYC được gửi tới bộ phận Tuân thủ để duyệt trước khi giao dịch.
-          </p>
-
-          {error && (
-            <p className="mt-4 rounded-xl border border-[#AD2417]/20 bg-[#FBE7E4] px-3.5 py-2.5 text-[13px] text-[#AD2417]">
-              {error}
-            </p>
-          )}
-          {full && (
-            <p className="mt-4 rounded-xl border border-[#2C5584]/35 bg-[#F9EED9] px-3.5 py-2.5 text-[13px] text-[#8A5300]">
-              Đã hết ví lab để cấp. Liên hệ quản trị để thêm EXTRA_LAB_KEYS.
-            </p>
-          )}
-
-          <form className="card mt-5 grid grid-cols-2 gap-3.5 p-5 sm:p-6" onSubmit={onSubmit}>
-            <div className="col-span-2 text-[10.5px] font-semibold text-[#2C5584]">
-              Tài khoản
-            </div>
-            <label className="block">
-              <span className="label">Tên đăng nhập</span>
-              <input className="input" name="username" required pattern="[a-z0-9][a-z0-9._\-]{2,39}" title="3–40 ký tự: chữ thường, số, dấu . _ -" placeholder="nguyenvana" />
-            </label>
-            <label className="block">
-              <span className="label">Tên hiển thị</span>
-              <input className="input" name="display_name" required placeholder="Nguyễn Văn A" />
-            </label>
-            <label className="col-span-2 block">
-              <span className="label">Email (nhận OTP thanh toán và biên nhận)</span>
-              <input className="input" name="email" type="email" required placeholder="ban@example.com" />
-            </label>
-            <label className="block">
-              <span className="label">Mật khẩu (≥ 8 ký tự)</span>
-              <input className="input" name="password" type="password" minLength={8} required autoComplete="new-password" />
-            </label>
-            <label className="block">
-              <span className="label">Nhập lại mật khẩu</span>
-              <input className="input" name="password2" type="password" minLength={8} required autoComplete="new-password" />
-            </label>
-
-            <div className="col-span-2 mt-2 border-t border-[#142030]/10 pt-3 text-[10.5px] font-semibold text-[#2C5584]">
-              Hồ sơ KYC
-            </div>
-            <label className="block">
-              <span className="label">Họ tên theo CCCD</span>
-              <input className="input" name="full_name" required />
-            </label>
-            <label className="block">
-              <span className="label">Số CCCD (12 số)</span>
-              <input className="input" name="cccd" required inputMode="numeric" pattern="\d{12}" maxLength={12} />
-            </label>
-            <label className="col-span-2 block">
-              <span className="label">Ghi chú (tùy chọn)</span>
-              <input className="input" name="note" placeholder="Quốc tịch, nguồn vốn…" />
-            </label>
-            <p className="col-span-2 flex items-start gap-2 rounded-xl bg-[#F7F9FA] px-3 py-2.5 text-xs text-[#142030]/65">
-              <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#2C5584]" strokeWidth={1.75} />
-              <span>
-                Số CCCD được mã hóa AES-256-GCM trong cơ sở dữ liệu, không bao giờ ghi lên blockchain; chỉ bộ phận Tuân thủ
-                xem được bản đầy đủ (có ghi nhật ký).
-              </span>
-            </p>
-            <fieldset className="col-span-2">
-              <legend className="label">Ví nhận token</legend>
-              <div className="mt-1 grid grid-cols-1 gap-2 sm:grid-cols-2 text-[13px]">
-                <label className={`flex cursor-pointer items-start gap-2 rounded-xl border px-3 py-2.5 ${!ownWallet ? "border-[#142030]/45 bg-white" : "border-[#142030]/12"}`}>
-                  <input type="radio" name="wallet_mode" className="mt-1" checked={!ownWallet} onChange={() => setOwnWallet(false)} />
-                  <span>
-                    <span className="block font-semibold">Ví lab cấp sẵn</span>
-                    <span className="block text-xs text-[#142030]/60">Nhập khóa lab vào MetaMask để ký</span>
-                  </span>
-                </label>
-                <label
-                  className={`flex items-start gap-2 rounded-xl border px-3 py-2.5 ${hasProvider ? "cursor-pointer" : "cursor-not-allowed opacity-55"} ${ownWallet ? "border-[#142030]/45 bg-white" : "border-[#142030]/12"}`}
-                >
-                  <input type="radio" name="wallet_mode" className="mt-1" checked={ownWallet} disabled={!hasProvider} onChange={() => setOwnWallet(true)} />
-                  <span>
-                    <span className="flex items-center gap-1.5 font-semibold"><Wallet className="h-3.5 w-3.5" strokeWidth={1.75} />Ví MetaMask của tôi</span>
-                    <span className="block text-xs text-[#142030]/60">
-                      {hasProvider ? "Ký một tin nhắn để chứng minh bạn giữ ví" : "Chưa thấy ví trình duyệt"}
-                    </span>
-                  </span>
-                </label>
-              </div>
-            </fieldset>
-            <button className="btn col-span-2" type="submit" disabled={busy || full}>
-              {busy ? "Đang tạo tài khoản…" : "Đăng ký"}
-            </button>
-          </form>
+          <div className="ds-field">
+            <label htmlFor="display_name">Tên hiển thị</label>
+            <input id="display_name" className="ds-input" name="display_name" required placeholder="Nguyễn Văn A…" autoComplete="nickname" />
+          </div>
+          <div className="ds-field" style={{ gridColumn: "1 / -1" }}>
+            <label htmlFor="email">Email</label>
+            <input id="email" className="ds-input" name="email" type="email" required placeholder="ban@example.com…" autoComplete="email" spellCheck={false} />
+            <span className="ds-hint">Nhận mã OTP khi thanh toán và biên nhận giao dịch</span>
+          </div>
+          <div className="ds-field">
+            <label htmlFor="password">Mật khẩu</label>
+            <input id="password" className="ds-input" name="password" type="password" minLength={8} required autoComplete="new-password" />
+            <span className="ds-hint">Ít nhất 8 ký tự</span>
+          </div>
+          <div className="ds-field">
+            <label htmlFor="password2">Nhập lại mật khẩu</label>
+            <input id="password2" className="ds-input" name="password2" type="password" minLength={8} required autoComplete="new-password" />
+          </div>
         </div>
-      </section>
-    </main>
+        <div className="ds-panel-head" style={{ borderTop: "1px solid var(--ds-line)" }}>
+          <h2>Hồ sơ KYC</h2>
+          <span className="ds-faint">
+            <Lock className="inline h-3.5 w-3.5" aria-hidden="true" strokeWidth={1.5} /> CCCD mã hóa AES-256-GCM, không lên chain
+          </span>
+        </div>
+        <div className="ds-panel-body ds-grid2">
+          <div className="ds-field">
+            <label htmlFor="full_name">Họ tên theo CCCD</label>
+            <input id="full_name" className="ds-input" name="full_name" required autoComplete="name" />
+          </div>
+          <div className="ds-field">
+            <label htmlFor="cccd">Số CCCD</label>
+            <input id="cccd" className="ds-input num" name="cccd" required inputMode="numeric" pattern="\d{12}" maxLength={12} autoComplete="off" />
+            <span className="ds-hint">12 chữ số</span>
+          </div>
+          <div className="ds-field" style={{ gridColumn: "1 / -1" }}>
+            <label htmlFor="note">Ghi chú cho Tuân thủ</label>
+            <input id="note" className="ds-input" name="note" placeholder="Quốc tịch, nguồn vốn…" autoComplete="off" />
+          </div>
+          <fieldset className="ds-field" style={{ gridColumn: "1 / -1", border: 0, padding: 0, margin: 0 }}>
+            <legend className="ds-legend">Ví nhận token</legend>
+            <div className="ds-grid2">
+              <label className={`ds-choice${!ownWallet ? " is-on" : ""}`}>
+                <input type="radio" name="wallet_mode" checked={!ownWallet} onChange={() => setOwnWallet(false)} />
+                <span>
+                  <strong>Ví lab cấp sẵn</strong>
+                  <small>Nhập khóa lab vào MetaMask để ký</small>
+                </span>
+              </label>
+              <label className={`ds-choice${ownWallet ? " is-on" : ""}${hasProvider ? "" : " is-off"}`}>
+                <input type="radio" name="wallet_mode" checked={ownWallet} disabled={!hasProvider} onChange={() => setOwnWallet(true)} />
+                <span>
+                  <strong>
+                    <Wallet className="inline h-3.5 w-3.5" aria-hidden="true" strokeWidth={1.5} /> Ví MetaMask của tôi
+                  </strong>
+                  <small>{hasProvider ? "Ký một tin nhắn để chứng minh bạn giữ ví" : "Chưa thấy ví trình duyệt"}</small>
+                </span>
+              </label>
+            </div>
+          </fieldset>
+        </div>
+        <div className="ds-wizard-foot" style={{ padding: "16px 20px", borderTop: "1px solid var(--ds-line)" }}>
+          <span className="ds-faint">Sau khi đăng ký, hồ sơ chuyển tới Tuân thủ</span>
+          <button className="ds-btn ds-btn-primary" type="submit" disabled={busy || full}>
+            {busy ? "Đang tạo tài khoản…" : "Đăng ký"}
+          </button>
+        </div>
+      </form>
+    </AuthFrame>
   );
 }

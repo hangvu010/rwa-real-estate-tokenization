@@ -1,586 +1,241 @@
 "use client";
-/* eslint-disable @next/next/no-img-element */
 
-import React, { useEffect, useRef, useState } from "react";
+/*
+ * Trang giới thiệu theo hệ "Sổ cái": nền giấy, chữ Plex, bảng và đường kẻ thay cho lưới thẻ.
+ * Không có số liệu bịa: khối "đợt chào bán" ở hero ghi rõ là ví dụ minh họa; mọi câu mô tả là tính năng có thật trong repo.
+ */
 import Link from "next/link";
-import gsap from "gsap";
-import { ScrollTrigger } from "gsap/ScrollTrigger";
-import { ArrowUpRight, ArrowRight, Check, Building2, ShieldCheck, Wallet } from "lucide-react";
+import { useEffect, useState } from "react";
 import { api, API_URL, type PublicConfig } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { useLanguage } from "@/context/LanguageContext";
-import { LandingNavbar } from "./LandingNavbar";
-import { MagneticButton } from "./MagneticButton";
-import { FeatureArtifacts } from "./FeatureArtifacts";
-import { ProtocolStack } from "./ProtocolStack";
-import { APP_NAME } from "@/lib/brand";
+import { APP_NAME, APP_TAGLINE } from "@/lib/brand";
+import { LanguageSwitcher } from "@/components/ui/LanguageSwitcher";
 
-gsap.registerPlugin(ScrollTrigger);
+const FLOW = [
+  { n: "01", t: "Hồ sơ pháp lý", who: "Issuer, Compliance", d: "Issuer nộp thông tin tài sản, mã băm bản scan GCN và pháp nhân SPV. Compliance đối chiếu sáu điều kiện chuyển nhượng và định giá độc lập." },
+  { n: "02", t: "Duyệt niêm yết", who: "Admin", d: "Admin nền tảng duyệt sau Compliance; hai người khác nhau, mỗi bước ghi vào nhật ký nối chuỗi băm." },
+  { n: "03", t: "Token hóa", who: "Issuer", d: "Token ERC-3643 với tổng cung cố định. Issuer không tự mint được; chỉ hợp đồng ký quỹ mint khi đợt chào bán thành công." },
+  { n: "04", t: "Chào bán qua ký quỹ", who: "Nhà đầu tư", d: "Tiền đăng ký nằm trong OfferingEscrow. Đạt soft cap thì phân bổ token; không đạt thì mỗi người tự nhận lại 100%." },
+  { n: "05", t: "Vận hành", who: "Mọi vai trò", d: "Cổ tức trả theo cây Merkle, biểu quyết có timelock, định giá định kỳ; thị trường thứ cấp chỉ khớp giữa ví đã KYC." },
+];
 
-const HERO_IMAGE = "/landing/hero-villa.jpg";
-const MANIFESTO_TEXTURE = "/landing/manifesto-interior.jpg";
+const GUARDS = [
+  { t: "Ký quỹ có điều kiện", d: "Không chạm được tiền của nhà đầu tư trước khi đợt chào bán đạt soft cap. Rút đăng ký được tới 48 giờ trước khi đóng." },
+  { t: "Danh tính trên chain", d: "Claim ONCHAINID theo bậc KYC và nơi cư trú; token từ chối chuyển tới ví chưa xác minh." },
+  { t: "Hạn mức theo bậc KYC", d: "Mỗi đợt đặt hạn mức riêng cho bậc 1 và bậc 2; backend và hợp đồng cùng kiểm tra." },
+  { t: "Nhật ký không sửa được", d: "Mọi chuyển trạng thái nối chuỗi băm; đầu chuỗi được neo lên RiskAnchor để ai cũng đối chiếu được." },
+];
 
-const ROLE_PORTALS = [
-  {
-    key: "investor",
-    badge: { vi: "NHÀ ĐẦU TƯ", en: "INVESTOR" },
-    title: { vi: "Nhà đầu tư", en: "Investor" },
-    italicSubtitle: { vi: "Đồng sở hữu & giao dịch", en: "Co-own & trade" },
-    summary: {
-      vi: "Đăng ký ví lab sẵn có hoặc dùng tài khoản thử nghiệm, hoàn tất KYC, mua cổ phần sơ cấp từ đơn vị phát hành và giao dịch P2P theo cơ chế allowance.",
-      en: "Self-register with a pre-funded lab wallet or use demo accounts, complete KYC, buy primary offerings, and trade P2P via allowance settlement.",
-    },
-    capabilities: {
-      vi: [
-        "Tự đăng ký cấp ví lab #5–#9, CCCD mã hóa AES-256-GCM",
-        "Mua sơ cấp & niêm yết thứ cấp bằng mUSDC (không escrow)",
-        "Xác thực thanh toán 2 lớp bằng OTP 6 số + biên nhận",
-        "Nhận cổ tức mUSDC tự động theo snapshot block on-chain",
-      ],
-      en: [
-        "Self-register for funded lab wallets #5–#9 with AES-256-GCM KYC",
-        "Primary sale & P2P secondary listings via mUSDC allowance",
-        "2-step 6-digit payment OTP with email / lab receipts",
-        "Pro-rata mUSDC dividend payouts from on-chain snapshots",
-      ],
-    },
-    ctaLabel: { vi: "Đăng ký nhà đầu tư", en: "Register Investor" },
-    ctaHref: "/register",
-    featured: false,
-    icon: Wallet,
-  },
-  {
-    key: "issuer",
-    badge: { vi: "ISSUER_ROLE", en: "ISSUER_ROLE" },
-    title: { vi: "Đơn vị phát hành", en: "Property Issuer" },
-    italicSubtitle: { vi: "Token hóa & chia cổ tức", en: "Tokenize & distribute" },
-    summary: {
-      vi: "Soạn bản nháp bất động sản, lưu hồ sơ pháp lý (.docx) lên Kubo local, phát hành AssetToken qua AssetFactory, cập nhật định giá và chia cổ tức mUSDC.",
-      en: "Create off-chain property drafts, pin legal deeds (.docx) to local Kubo, deploy AssetTokens via AssetFactory, publish valuations, and distribute mUSDC.",
-    },
-    capabilities: {
-      vi: [
-        "Bản nháp off-chain, sinh hồ sơ .docx và xem trang A4 trực tiếp",
-        "Token hóa qua AssetFactory.createAssetWithHash kèm SHA-256",
-        "Mở bán sơ cấp, cập nhật định giá on-chain (chỉ ISSUER)",
-        "Xem trước & phân phối cổ tức mUSDC theo snapshot số dư",
-      ],
-      en: [
-        "Off-chain drafts, .docx deed generation & A4 in-browser preview",
-        "Tokenize via AssetFactory.createAssetWithHash with SHA-256 hash",
-        "Open primary sales & update on-chain valuation (ISSUER only)",
-        "Preview & distribute mUSDC dividends from on-chain snapshots",
-      ],
-    },
-    ctaLabel: { vi: "Vào cổng phát hành", en: "Open Issuer Portal" },
-    ctaHref: "/login",
-    featured: true,
-    icon: Building2,
-  },
-  {
-    key: "governance",
-    badge: { vi: "COMPLIANCE & ADMIN", en: "COMPLIANCE & ADMIN" },
-    title: { vi: "Tuân thủ & Quản trị", en: "Compliance & Governance" },
-    italicSubtitle: { vi: "Tách quyền rạch ròi", en: "Separated authority" },
-    summary: {
-      vi: "SeparatedAccessControl tách biệt Admin và Tuân thủ: Compliance duyệt KYC, cài đặt trần 30%, đóng băng/cưỡng chế; Admin quản lý vai trò, tạm dừng và đối soát.",
-      en: "SeparatedAccessControl divides Admin and Compliance: Compliance owns KYC, 30% foreign cap, freeze & forced transfer; Admin handles roles, pause & audit.",
-    },
-    capabilities: {
-      vi: [
-        "Duyệt KYC, giải mã CCCD (có audit) & gắn quốc tịch on-chain",
-        "Cấu hình trần nước ngoài 30%, maxHolders và khóa sau mua",
-        "Đóng băng ví / chuyển cưỡng chế (chỉ COMPLIANCE_ROLE)",
-        "Đối soát Chain–DB, nhật ký kiểm toán & xuất báo cáo CSV",
-      ],
-      en: [
-        "Approve KYC, audited ID reveal & set on-chain foreign status",
-        "Configure 30% foreign cap, maxHolders and primary lockup",
-        "Freeze wallets & forced transfer (COMPLIANCE_ROLE only)",
-        "Chain–DB reconciliation, full audit log & CSV exports",
-      ],
-    },
-    ctaLabel: { vi: "Đăng nhập quản trị", en: "Governance Sign In" },
-    ctaHref: "/login",
-    featured: false,
-    icon: ShieldCheck,
-  },
+const ROLES = [
+  { r: "Nhà đầu tư", can: "Đăng ký mua bằng ví của mình, rút đăng ký, nhận hoàn tiền, nhận cổ tức, biểu quyết", cannot: "Giao dịch trước khi KYC được duyệt" },
+  { r: "Issuer", can: "Lập hồ sơ, token hóa tài sản đã duyệt, lên lịch đợt chào bán, chốt và phân bổ", cannot: "Tự duyệt hồ sơ của mình, mint thêm token" },
+  { r: "Compliance", can: "Duyệt KYC, thẩm định pháp lý, tạm dừng đợt, đóng băng ví, neo nhật ký", cannot: "Phát hành tài sản" },
+  { r: "Admin", can: "Duyệt niêm yết, quản lý vai trò qua multisig", cannot: "Thay Compliance duyệt KYC hay pháp lý" },
 ];
 
 export function LandingPage() {
-  const rootRef = useRef<HTMLDivElement>(null);
   const { user } = useAuth();
-  const { lang } = useLanguage();
-  const isEn = lang === "en";
-  const langKey = isEn ? "en" : "vi";
   const [config, setConfig] = useState<PublicConfig | null>(null);
-
   useEffect(() => {
-    let active = true;
-    api
-      .config()
-      .then((res) => {
-        if (active) setConfig(res);
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
+    api.config().then(setConfig).catch(() => setConfig(null));
   }, []);
-
-  useEffect(() => {
-    const root = rootRef.current;
-    if (!root) return;
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-
-    const ctx = gsap.context(() => {
-      gsap.from(".hero-reveal", {
-        y: 36,
-        opacity: 0,
-        duration: 1.0,
-        stagger: 0.11,
-        ease: "power3.out",
-        delay: 0.12,
-      });
-
-      gsap.to(".manifesto-parallax-img", {
-        yPercent: 18,
-        ease: "none",
-        scrollTrigger: {
-          trigger: ".manifesto-section",
-          start: "top bottom",
-          end: "bottom top",
-          scrub: true,
-        },
-      });
-
-      gsap.from(".manifesto-word", {
-        yPercent: 115,
-        opacity: 0,
-        duration: 0.9,
-        stagger: 0.05,
-        ease: "power3.out",
-        scrollTrigger: {
-          trigger: ".manifesto-section",
-          start: "top 72%",
-          once: true,
-        },
-      });
-
-      gsap.from(".portal-card", {
-        y: 32,
-        opacity: 0,
-        duration: 0.85,
-        stagger: 0.12,
-        ease: "power3.out",
-        scrollTrigger: {
-          trigger: ".portals-section",
-          start: "top 78%",
-          once: true,
-        },
-      });
-    }, root);
-
-    return () => ctx.revert();
-  }, []);
-
-  const legacyWords = isEn
-    ? ["Legacy", "property", "asks:", "Who", "can", "trust", "paper?"]
-    : ["Bất", "động", "sản", "cũ", "hỏi:", "Ai", "giữ", "niềm", "tin?"];
-  const protocolWords = isEn ? ["We", "enforce", "it"] : ["Chúng", "tôi", "kiểm", "soát"];
-  const emphasisWords = isEn ? ["inside", "the", "token."] : ["ngay", "trong", "token."];
-
-  const chainTag = config
-    ? `${config.network_name} · Chain ${config.chain_id ?? "—"}`
-    : "Besu QBFT / Anvil";
 
   return (
-    <div
-      ref={rootRef}
-      data-no-i18n="true"
-      className="relative min-h-screen bg-[#EEF1F4] text-[#142030] font-jakarta antialiased overflow-x-clip"
-    >
-      <LandingNavbar />
-
-      <section className="relative h-[100dvh] min-h-[680px] w-full overflow-hidden flex items-end">
-        <img
-          src={HERO_IMAGE}
-          alt={isEn ? "Contemporary real estate architecture" : "Kiến trúc bất động sản hiện đại"}
-          className="absolute inset-0 w-full h-full object-cover scale-[1.03]"
-        />
-
-        <div
-          aria-hidden="true"
-          className="absolute inset-0 bg-gradient-to-tr from-[#142030] via-[#142030]/82 to-[#142030]/38"
-        />
-        <div
-          aria-hidden="true"
-          className="absolute inset-0 bg-gradient-to-t from-[#142030] via-transparent to-[#142030]/45"
-        />
-
-        <div className="relative z-10 w-full max-w-7xl mx-auto px-5 sm:px-8 pb-14 sm:pb-20">
-          <div className="max-w-3xl space-y-6">
-            <div className="hero-reveal inline-flex flex-wrap items-center gap-2.5 rounded-full bg-[#EEF1F4]/10 backdrop-blur-md border border-[#EEF1F4]/15 px-4 py-1.5 text-[11px] text-[#EEF1F4]/90">
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-              <span>{chainTag}</span>
-              <span className="text-[#EEF1F4]/35">•</span>
-              <span className="text-[#8FD3C1]">
-                {config?.ipfs ? "IPFS Kubo Online" : "IPFS Kubo + SHA-256"}
-              </span>
-            </div>
-
-            <h1 className="hero-reveal text-[#EEF1F4]">
-              <span className="block font-sans font-extrabold tracking-[-0.025em] text-4xl sm:text-5xl lg:text-[62px] leading-[1.22]">
-                {isEn ? "Real Estate, made" : "Sở hữu Bất động sản,"}
-              </span>
-              <span className="block font-cormorant font-semibold tracking-[-0.015em] text-4xl sm:text-6xl lg:text-[72px] leading-[1.15] text-[#8FD3C1] mt-1.5 pb-1">
-                {isEn ? "Compliant on-chain." : "Minh bạch & Tuân thủ."}
-              </span>
-            </h1>
-
-            <p className="hero-reveal text-sm sm:text-base text-[#EEF1F4]/80 max-w-2xl leading-relaxed font-normal">
-              {isEn
-                ? "ERC-3643-style real estate tokenization on permissioned EVM (Besu QBFT / Anvil): KYC whitelist, 30% foreign ownership cap, local Kubo IPFS deeds (.docx + SHA-256), and allowance-based mUSDC settlement."
-                : "Hệ thống token hóa bất động sản chuẩn ERC-3643-style trên EVM permissioned (Besu QBFT / Anvil): kiểm tra KYC whitelist, trần sở hữu nước ngoài 30%, hồ sơ pháp lý trên IPFS Kubo (SHA-256) và thanh toán mUSDC không escrow."}
-            </p>
-
-            <div className="hero-reveal flex flex-wrap items-center gap-3.5 pt-2">
-              {user ? (
-                <>
-                  <MagneticButton href="/dashboard" variant="bronze" size="lg">
-                    <span>{isEn ? "Open Dashboard" : "Vào bảng điều khiển"}</span>
-                    <ArrowUpRight className="w-4 h-4" strokeWidth={2} />
-                  </MagneticButton>
-                  <MagneticButton href="#instruments" variant="outline-light" size="lg">
-                    <span>{isEn ? "Explore Architecture" : "Xem kiến trúc"}</span>
-                    <ArrowRight className="w-4 h-4" strokeWidth={2} />
-                  </MagneticButton>
-                </>
-              ) : (
-                <>
-                  <MagneticButton href="/login" variant="bronze" size="lg">
-                    <span>{isEn ? "Sign In & Try Lab" : "Đăng nhập / Trải nghiệm"}</span>
-                    <ArrowUpRight className="w-4 h-4" strokeWidth={2} />
-                  </MagneticButton>
-                  <MagneticButton href="/register" variant="outline-light" size="lg">
-                    <span>{isEn ? "Register Investor" : "Đăng ký nhà đầu tư"}</span>
-                    <ArrowRight className="w-4 h-4" strokeWidth={2} />
-                  </MagneticButton>
-                </>
-              )}
-            </div>
-          </div>
-
-          <div className="hero-reveal hidden lg:flex items-center gap-8 absolute right-8 bottom-20 font-mono text-xs text-[#EEF1F4]/70 border-l border-[#EEF1F4]/15 pl-8">
-            <div>
-              <span className="block text-[10px] text-[#8FD3C1]">
-                {isEn ? "Token Gate" : "Chuẩn kiểm soát"}
-              </span>
-              <span className="text-sm font-semibold text-[#EEF1F4] mt-0.5 block">
-                ERC-3643-style
-              </span>
-            </div>
-            <div>
-              <span className="block text-[10px] text-[#8FD3C1]">
-                {isEn ? "Foreign Cap" : "Trần nước ngoài"}
-              </span>
-              <span className="text-sm font-semibold text-[#EEF1F4] mt-0.5 block">
-                30% On-Chain
-              </span>
-            </div>
-            <div>
-              <span className="block text-[10px] text-[#8FD3C1]">
-                {isEn ? "Infrastructure" : "Hạ tầng"}
-              </span>
-              <span className="text-sm font-semibold text-[#EEF1F4] mt-0.5 block">
-                Besu · Kubo · mUSDC
-              </span>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <FeatureArtifacts />
-
-      <section className="manifesto-section relative overflow-hidden bg-[#142030] text-[#EEF1F4] py-28 sm:py-36 px-5 sm:px-8 rounded-[2.75rem] sm:rounded-[3.5rem] mx-2 sm:mx-5">
-        <img
-          src={MANIFESTO_TEXTURE}
-          alt={isEn ? "Minimalist architectural interior" : "Không gian kiến trúc tối giản"}
-          className="manifesto-parallax-img pointer-events-none absolute -top-20 inset-x-0 w-full h-[130%] object-cover opacity-20 mix-blend-luminosity"
-        />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#142030]/85 via-[#142030]/70 to-[#142030]/95"
-        />
-
-        <div className="relative z-10 max-w-5xl mx-auto space-y-12">
-          <div className="inline-flex items-center gap-3 text-[11px] text-[#2C5584]">
-            <span className="w-8 h-px bg-[#2C5584]" />
-            <span>{isEn ? "Design Decisions" : "Nguyên tắc thiết kế"}</span>
-          </div>
-
-          <div className="space-y-10">
-            <p className="font-jakarta text-2xl sm:text-4xl lg:text-[42px] font-semibold tracking-tight text-[#EEF1F4]/45 leading-[1.4] flex flex-wrap gap-x-3.5 gap-y-3">
-              {legacyWords.map((word, idx) => (
-                <span key={`${langKey}-l-${idx}`} className="overflow-hidden inline-block py-1.5 -my-1.5">
-                  <span className="manifesto-word inline-block">{word}</span>
-                </span>
-              ))}
-            </p>
-
-            <h2 className="leading-[1.3] flex flex-wrap items-baseline gap-x-4 gap-y-3.5">
-              {protocolWords.map((word, idx) => (
-                <span key={`${langKey}-p-${idx}`} className="overflow-hidden inline-block py-2 -my-2">
-                  <span className="manifesto-word inline-block font-sans text-3xl sm:text-5xl lg:text-[56px] font-extrabold tracking-[-0.025em] text-[#EEF1F4]">
-                    {word}
-                  </span>
-                </span>
-              ))}
-              {emphasisWords.map((word, idx) => (
-                <span key={`${langKey}-e-${idx}`} className="overflow-hidden inline-block py-2 -my-2">
-                  <span className="manifesto-word inline-block font-cormorant font-semibold text-4xl sm:text-5xl lg:text-[64px] text-[#8FD3C1]">
-                    {word}
-                  </span>
-                </span>
-              ))}
-            </h2>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-8 pt-8 border-t border-[#EEF1F4]/12 text-sm text-[#EEF1F4]/72">
-            <p className="leading-relaxed">
-              {isEn
-                ? "Allowance settlement without escrow: tokens stay in the seller's wallet so every primary and secondary trade passes AssetToken._update KYC & freeze checks."
-                : "Thanh toán theo allowance, không escrow: token ở nguyên trong ví người bán đến khi khớp lệnh, đảm bảo mọi giao dịch đều qua cổng kiểm tra KYC và đóng băng trong _update."}
-            </p>
-            <p className="leading-relaxed">
-              {isEn
-                ? "Legal deeds (.docx, PDF) live on local Kubo IPFS with SHA-256 metadataHash anchored on each AssetToken for deterministic verification."
-                : "Hồ sơ pháp lý (.docx, PDF) lưu trên node Kubo local; mã băm SHA-256 và metadataURI gắn trực tiếp trên từng AssetToken để đối chiếu toàn vẹn bất kỳ lúc nào."}
-            </p>
-            <p className="leading-relaxed">
-              {isEn
-                ? "SeparatedAccessControl isolates Admin from Compliance, while PII stays off-chain encrypted with AES-256-GCM and custodial lab keys simplify onboarding."
-                : "SeparatedAccessControl tách bạch Admin và Compliance; thông tin CCCD mã hóa AES-256-GCM off-chain và ví lab giúp trải nghiệm trọn vẹn không cần cài tiện ích ngoài."}
-            </p>
-          </div>
-        </div>
-      </section>
-
-      <ProtocolStack />
-
-      <section id="portals" className="portals-section relative py-24 sm:py-32 px-5 sm:px-8 max-w-7xl mx-auto">
-        <div className="text-center max-w-2xl mx-auto mb-16 space-y-3">
-          <span className=" text-[11px] text-[#2C5584] font-semibold block">
-            {isEn ? "Access Portals" : "Phân hệ theo vai trò"}
+    <div className="ds-land">
+      <a href="#main" className="ds-skip">
+        Bỏ qua tới nội dung
+      </a>
+      <header className="ds-auth-top ds-land-top">
+        <Link href="/" className="ds-auth-brand">
+          <span className="ds-brand-mark" aria-hidden="true">Đ</span>
+          <span>
+            <strong>{APP_NAME}</strong>
+            <small>{APP_TAGLINE}</small>
           </span>
-          <h2 className="font-sans text-3xl sm:text-5xl font-bold tracking-tight text-[#142030] leading-[1.3]">
-            {isEn ? "Separated roles, " : "Phân quyền rạch ròi, "}
-            <span className="font-cormorant font-semibold text-[#142030] whitespace-nowrap">
-              {isEn ? "unified flow." : "vận hành đồng bộ."}
-            </span>
-          </h2>
-          <p className="text-sm text-[#142030]/65 leading-relaxed">
-            {isEn
-              ? "Try pre-configured lab accounts or self-register as a new investor using funded lab wallets #5–#9."
-              : "Chọn nhanh các tài khoản lab sẵn có hoặc tự đăng ký tài khoản nhà đầu tư mới với ví lab #5–#9."}
-          </p>
+        </Link>
+        <nav aria-label="Trang giới thiệu" className="ds-land-nav">
+          <a href="#quy-trinh">Quy trình</a>
+          <a href="#bao-ve">Bảo vệ nhà đầu tư</a>
+          <a href="#vai-tro">Vai trò</a>
+        </nav>
+        <div className="ds-row">
+          <LanguageSwitcher />
+          {user ? (
+            <Link href="/dashboard" className="ds-btn ds-btn-primary">
+              Vào bảng điều khiển
+            </Link>
+          ) : (
+            <>
+              <Link href="/login" className="ds-btn ds-btn-quiet">
+                Đăng nhập
+              </Link>
+              <Link href="/register" className="ds-btn ds-btn-primary">
+                Đăng ký nhà đầu tư
+              </Link>
+            </>
+          )}
         </div>
+      </header>
 
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-stretch">
-          {ROLE_PORTALS.map((portal) => {
-            const Icon = portal.icon;
-            return (
-              <div
-                key={portal.key}
-                className={`portal-card rounded-[2.5rem] p-8 sm:p-9 flex flex-col justify-between transition-transform duration-300 ${
-                  portal.featured
-                    ? "bg-[#142030] text-[#EEF1F4] border border-[#2C5584]/40 shadow-[0_28px_70px_-20px_rgba(20, 32, 48,0.55)] lg:-translate-y-4"
-                    : "bg-white text-[#142030] border border-[#142030]/12 shadow-[0_18px_45px_-22px_rgba(20, 32, 48,0.12)]"
-                }`}
-              >
-                <div className="space-y-6">
-                  <div className="flex items-center justify-between gap-2">
-                    <span
-                      className={` text-[10px] px-3 py-1 rounded-full font-semibold ${
-                        portal.featured
-                          ? "bg-[#2C5584]/20 text-[#8FD3C1] border border-[#2C5584]/35"
-                          : "bg-[#EEF1F4] text-[#142030] border border-[#142030]/10"
-                      }`}
-                    >
-                      {portal.badge[langKey]}
-                    </span>
-                    <span
-                      className={`w-10 h-10 rounded-full flex items-center justify-center ${
-                        portal.featured
-                          ? "bg-[#EEF1F4]/10 text-[#8FD3C1]"
-                          : "bg-[#EEF1F4] text-[#142030]"
-                      }`}
-                    >
-                      <Icon className="w-4 h-4" strokeWidth={1.75} />
-                    </span>
-                  </div>
+      <main id="main">
+        <section className="ds-land-hero">
+          <div>
+            <p className="ds-land-kicker">Bất động sản có giấy chứng nhận, chia thành token</p>
+            <h1>Sở hữu một phần tài sản thật, với tiền nằm trong ký quỹ cho tới khi đợt chào bán thành công.</h1>
+            <p className="ds-land-lead">
+              {APP_NAME} đưa căn hộ, nhà phố và đất nền đã thẩm định pháp lý lên một sổ cái chung. Mỗi token gắn với một
+              SPV đứng tên tài sản; chỉ ví đã KYC mới được nắm giữ.
+            </p>
+            <div className="ds-row" style={{ marginTop: 28 }}>
+              <Link href={user ? "/dashboard/offerings" : "/register"} className="ds-btn ds-btn-primary ds-btn-lg">
+                {user ? "Xem đợt chào bán" : "Mở tài khoản nhà đầu tư"}
+              </Link>
+              <a href="#quy-trinh" className="ds-btn ds-btn-secondary ds-btn-lg">
+                Xem quy trình
+              </a>
+            </div>
+          </div>
 
-                  <div>
-                    <h3 className="font-jakarta text-2xl font-bold tracking-tight">
-                      {portal.title[langKey]}
-                    </h3>
-                    <p
-                      className={`font-cormorant font-semibold text-base mt-0.5 ${
-                        portal.featured ? "text-[#8FD3C1]" : "text-[#2C5584]"
-                      }`}
-                    >
-                      {portal.italicSubtitle[langKey]}
-                    </p>
-                    <p
-                      className={`text-xs sm:text-[13px] leading-relaxed mt-3 ${
-                        portal.featured ? "text-[#EEF1F4]/78" : "text-[#142030]/65"
-                      }`}
-                    >
-                      {portal.summary[langKey]}
-                    </p>
-                  </div>
-
-                  <ul
-                    className={`space-y-3 pt-5 border-t text-xs ${
-                      portal.featured
-                        ? "border-[#EEF1F4]/12 text-[#EEF1F4]/85"
-                        : "border-[#142030]/10 text-[#142030]/75"
-                    }`}
-                  >
-                    {portal.capabilities[langKey].map((cap) => (
-                      <li key={cap} className="flex items-start gap-2.5">
-                        <Check
-                          className={`w-4 h-4 shrink-0 mt-0.5 ${
-                            portal.featured ? "text-[#8FD3C1]" : "text-[#142030]"
-                          }`}
-                          strokeWidth={2}
-                        />
-                        <span>{cap}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-
-                <div className="pt-8 mt-6">
-                  <MagneticButton
-                    href={user ? "/dashboard" : portal.ctaHref}
-                    variant={portal.featured ? "bronze" : "outline-dark"}
-                    size="lg"
-                    className="w-full"
-                  >
-                    <span>
-                      {user
-                        ? isEn
-                          ? "Open Dashboard"
-                          : "Vào bảng điều khiển"
-                        : portal.ctaLabel[langKey]}
-                    </span>
-                    <ArrowUpRight className="w-4 h-4" strokeWidth={2} />
-                  </MagneticButton>
-                </div>
+          <figure className="ds-panel ds-land-sample" aria-label="Ví dụ minh họa một đợt chào bán">
+            <div className="ds-panel-head">
+              <span>
+                <span className="ds-tag ds-tone-good">Đang mở</span>
+              </span>
+              <figcaption className="ds-faint">Ví dụ minh họa</figcaption>
+            </div>
+            <div className="ds-panel-body ds-stack">
+              <div>
+                <strong className="ds-land-sample-title">Căn hộ 2 phòng ngủ, 74 m²</strong>
+                <p className="ds-faint">SPV đứng tên, GCN đã đối chiếu</p>
               </div>
-            );
-          })}
-        </div>
-      </section>
-
-      <footer className="bg-[#142030] text-[#EEF1F4] rounded-t-[3rem] sm:rounded-t-[4rem] pt-16 sm:pt-20 pb-12 px-6 sm:px-10 mt-8">
-        <div className="max-w-7xl mx-auto space-y-14">
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-10 items-start">
-            <div className="md:col-span-5 space-y-4">
-              <div className="flex items-center gap-3">
-                <span className="w-9 h-9 rounded-full bg-[#EEF1F4] text-[#142030] flex items-center justify-center font-cormorant font-bold text-lg">
-                  R
-                </span>
+              <dl className="ds-land-sample-figs">
                 <div>
-                  <span className="font-jakarta font-bold text-base tracking-tight block">
-                    {APP_NAME}
-                  </span>
-                  <span className=" text-[10px] text-[#2C5584]">
-                    {isEn ? "ERC-3643-Style Tokenization Lab" : "Đồ án Token hóa Tài sản Thực"}
-                  </span>
+                  <dt>Giá</dt>
+                  <dd className="num">50 mUSDC</dd>
                 </div>
+                <div>
+                  <dt>Soft cap</dt>
+                  <dd className="num">900 token</dd>
+                </div>
+                <div>
+                  <dt>Hard cap</dt>
+                  <dd className="num">1.800 token</dd>
+                </div>
+              </dl>
+              <div className="ds-cap-bar" aria-hidden="true">
+                <div className="ds-cap-fill below" style={{ width: "38%" }} />
+                <div className="ds-cap-mark" style={{ left: "50%" }} />
               </div>
-              <p className="text-xs text-[#EEF1F4]/60 max-w-sm leading-relaxed">
-                {isEn
-                  ? "Academic real-estate tokenization lab on permissioned EVM (Besu QBFT / Anvil), local Kubo IPFS, and mUSDC."
-                  : "Hệ thống lab token hóa bất động sản trên EVM permissioned (Besu QBFT / Anvil), lưu chứng thư trên Kubo IPFS local và thanh toán mUSDC."}
-              </p>
-
-              <div className="inline-flex items-center gap-2.5 rounded-full bg-[#1B2B40] border border-[#EEF1F4]/10 px-4 py-2 font-mono text-[11px] text-emerald-300">
-                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                <span>{chainTag}</span>
-              </div>
-            </div>
-
-            <div className="md:col-span-3 space-y-3 text-xs">
-              <span className=" text-[10px] text-[#2C5584] block">
-                {isEn ? "Quick Links" : "Điều hướng"}
-              </span>
-              <ul className="space-y-2.5 text-[#EEF1F4]/70">
+              <ul className="ds-check">
                 <li>
-                  <Link href="/login" className="hover:text-[#EEF1F4] transition-colors">
-                    {isEn ? "Sign In / Lab Accounts" : "Đăng nhập / Tài khoản lab"}
-                  </Link>
+                  <span className="ds-tag ds-tone-good">Đạt</span>
+                  <span>Không tranh chấp, không thế chấp</span>
                 </li>
                 <li>
-                  <Link href="/register" className="hover:text-[#EEF1F4] transition-colors">
-                    {isEn ? "Investor Self-Registration" : "Tự đăng ký nhà đầu tư"}
-                  </Link>
-                </li>
-                <li>
-                  <Link href="/dashboard" className="hover:text-[#EEF1F4] transition-colors">
-                    {isEn ? "Role Dashboard" : "Bảng điều khiển theo vai trò"}
-                  </Link>
-                </li>
-                <li>
-                  <a href="#instruments" className="hover:text-[#EEF1F4] transition-colors">
-                    {isEn ? "Core Architecture" : "Kiến trúc lõi"}
-                  </a>
+                  <span className="ds-tag ds-tone-good">Đạt</span>
+                  <span>Chủ sở hữu trên GCN khớp SPV</span>
                 </li>
               </ul>
             </div>
+          </figure>
+        </section>
 
-            <div className="md:col-span-4 space-y-3 text-xs">
-              <span className=" text-[10px] text-[#2C5584] block">
-                {isEn ? "Technical Stack" : "Hạ tầng kỹ thuật"}
-              </span>
-              <ul className="space-y-2.5 text-[#EEF1F4]/70">
-                <li>
-                  <span className="text-[#EEF1F4]/85">
-                    {isEn ? "Smart Contracts: Foundry · ERC-3643-style" : "Smart Contract: Foundry · ERC-3643-style"}
-                  </span>
-                </li>
-                <li>
-                  <span className="text-[#EEF1F4]/85">
-                    {isEn ? "Network: Besu QBFT (2026) / Anvil (31337)" : "Mạng: Besu QBFT (2026) / Anvil (31337)"}
-                  </span>
-                </li>
-                <li>
-                  <span className="text-[#EEF1F4]/85">
-                    {isEn ? "Storage: Kubo IPFS Local + SHA-256" : "Lưu trữ: Kubo IPFS Local + SHA-256"}
-                  </span>
-                </li>
-                <li>
-                  <a
-                    href={`${API_URL}/docs`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 hover:text-[#8FD3C1] transition-colors font-mono text-[11px]"
-                  >
-                    <span>{isEn ? "FastAPI Swagger Docs" : "Tài liệu FastAPI Swagger"}</span>
-                    <ArrowUpRight className="w-3.5 h-3.5" />
-                  </a>
-                </li>
-              </ul>
-            </div>
+        <section id="quy-trinh" className="ds-land-section" aria-labelledby="flow-h">
+          <div className="ds-land-head">
+            <h2 id="flow-h">Từ giấy chứng nhận tới token, năm bước và ba người duyệt</h2>
+            <p>Mỗi bước là một trạng thái của máy trạng thái có kiểm vai trò; không bước nào bị bỏ qua.</p>
           </div>
+          <div className="ds-panel">
+            <table className="ds-table ds-land-table">
+              <thead>
+                <tr>
+                  <th style={{ width: 56 }}>Bước</th>
+                  <th style={{ width: 220 }}>Việc</th>
+                  <th style={{ width: 180 }}>Ai làm</th>
+                  <th>Điều được bảo đảm</th>
+                </tr>
+              </thead>
+              <tbody>
+                {FLOW.map((f) => (
+                  <tr key={f.n}>
+                    <td className="num ds-land-step">{f.n}</td>
+                    <td>
+                      <strong>{f.t}</strong>
+                    </td>
+                    <td className="ds-muted">{f.who}</td>
+                    <td>{f.d}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
 
-          <div className="pt-8 border-t border-[#EEF1F4]/10 flex flex-col sm:flex-row items-center justify-between gap-3 font-mono text-[11px] text-[#EEF1F4]/45">
-            <span>{isEn ? "TTCS RWA Real Estate · Academic Lab" : "TTCS RWA Bất động sản · Môi trường Lab"}</span>
-            <span>ERC-3643-Style · Besu QBFT · Kubo</span>
+        <section id="bao-ve" className="ds-land-section ds-land-split" aria-labelledby="guard-h">
+          <div className="ds-land-head">
+            <h2 id="guard-h">Bảo vệ nhà đầu tư nằm trong hợp đồng, không nằm trong lời hứa</h2>
+            <p>Các quy tắc dưới đây được hợp đồng thông minh và backend cùng thực thi; vi phạm thì giao dịch bị từ chối.</p>
           </div>
-        </div>
+          <dl className="ds-land-guards">
+            {GUARDS.map((g) => (
+              <div key={g.t}>
+                <dt>{g.t}</dt>
+                <dd>{g.d}</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+
+        <section id="vai-tro" className="ds-land-section" aria-labelledby="roles-h">
+          <div className="ds-land-head">
+            <h2 id="roles-h">Bốn vai trò tách biệt</h2>
+            <p>Không ai vừa phát hành vừa tự duyệt; khóa của từng vai trò ký riêng.</p>
+          </div>
+          <div className="ds-panel">
+            <table className="ds-table ds-land-table">
+              <thead>
+                <tr>
+                  <th style={{ width: 160 }}>Vai trò</th>
+                  <th>Được làm</th>
+                  <th style={{ width: 300 }}>Không được làm</th>
+                </tr>
+              </thead>
+              <tbody>
+                {ROLES.map((r) => (
+                  <tr key={r.r}>
+                    <td>
+                      <strong>{r.r}</strong>
+                    </td>
+                    <td>{r.can}</td>
+                    <td className="ds-muted">{r.cannot}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section className="ds-land-cta" aria-labelledby="cta-h">
+          <h2 id="cta-h">Môi trường lab cho đồ án, dữ liệu và token chỉ phục vụ học thuật.</h2>
+          <div className="ds-row">
+            <Link href="/login" className="ds-btn ds-btn-primary">
+              Đăng nhập bằng tài khoản lab
+            </Link>
+            <a href={`${API_URL}/docs`} className="ds-btn ds-btn-secondary" target="_blank" rel="noreferrer">
+              Tài liệu API
+            </a>
+          </div>
+        </section>
+      </main>
+
+      <footer className="ds-land-foot">
+        <span>
+          {APP_NAME}, {APP_TAGLINE.toLowerCase()}
+        </span>
+        <span className="ds-row" data-no-i18n="true">
+          <span className={`ds-net-dot${config ? " is-up" : ""}`} aria-hidden="true" />
+          {config ? config.network_name || config.chain : "Đang kết nối mạng lab…"}
+        </span>
       </footer>
     </div>
   );
