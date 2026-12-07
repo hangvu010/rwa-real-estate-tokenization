@@ -153,9 +153,13 @@ export function NotificationBell() {
               items.map((item) => (
                 <div
                   key={item.id}
+                  role={item.is_read ? undefined : "button"}
+                  tabIndex={item.is_read ? undefined : 0}
+                  aria-label={item.is_read ? undefined : "Đánh dấu đã đọc"}
                   onClick={() => !item.is_read && markRead(item.id)}
+                  onKeyDown={(e) => !item.is_read && (e.key === "Enter" || e.key === " ") && (e.preventDefault(), markRead(item.id))}
                   className={`cursor-pointer px-4 py-3 text-xs transition-colors hover:bg-[#EEF1F4]/70 ${
-                    !item.is_read ? "bg-[#F9EED9]/55" : "bg-white"
+                    !item.is_read ? "bg-[#EAF0F7]" : "bg-white"
                   }`}
                 >
                   <div className="flex items-start gap-2.5">
