@@ -18,6 +18,11 @@ function SalePage() {
   const { role, notify, fail, refreshUsdc } = useShell();
   const sales = useData(api.listSales, fail);
   const holdings = useHoldings(fail);
+  // Assets issued through a P0 dossier sell only through their offering (OfferingEscrow); the backend refuses
+  // them here too. Only tokens issued before the dossier flow can be sold directly from this page.
+  const dossiers = useData(() => (role === "issuer" ? api.dossiers() : Promise.resolve([])), fail);
+  const viaDossier = new Set((dossiers.data ?? []).map((d) => d.real_estate_id));
+  const legacy = (holdings.data ?? []).filter((a) => !viaDossier.has(a.id));
   const { busy, run } = useBusy();
   const otp = usePaymentOtp();
   const ack = usePurchaseAck();
@@ -173,20 +178,28 @@ function SalePage() {
   return (
     <>
       <PageHeader
-        title="Bán sơ cấp"
-        subtitle="Mở đợt bán: nhà đầu tư trả mUSDC, token chuyển thẳng từ ví phát hành."
+        title="Bán sơ cấp (tài sản cũ)"
+        subtitle="Chỉ cho token phát hành trước quy trình hồ sơ: nhà đầu tư trả mUSDC, token chuyển thẳng từ ví phát hành. Tài sản mới bán qua Đợt chào bán có ký quỹ."
         actions={<ExportCsvButton path="/export/sales.csv" filename="sales.csv" onError={(m) => notify(m, "err")} />}
       />
       <div className="grid items-start gap-5 lg:grid-cols-3">
         {table}
         <Card title="Mở đợt bán">
+          {dossiers.data && holdings.data && legacy.length === 0 ? (
+            <div className="grid gap-3 text-[13px] text-[var(--muted)]">
+              <p>Bạn không có token cũ nào để bán trực tiếp. Tài sản phát hành qua hồ sơ được bán qua đợt chào bán có soft cap và hoàn tiền.</p>
+              <Link className="btn" href="/dashboard/offerings">
+                Mở Đợt chào bán
+              </Link>
+            </div>
+          ) : (
           <form className="grid gap-3" onSubmit={onOpen}>
             <Field label="Tài sản">
               <select className="input" name="asset_id" required defaultValue="">
                 <option value="" disabled>
                   Chọn tài sản
                 </option>
-                {(holdings.data ?? []).map((a) => {
+                {legacy.map((a) => {
                   // One running sale per asset: close it before opening a new one.
                   const running = (sales.data ?? []).some((s) => s.asset_id === a.id && s.open);
                   return (
@@ -210,6 +223,7 @@ function SalePage() {
               {busy === "open" ? "Đang mở…" : "Mở bán"}
             </button>
           </form>
+          )}
         </Card>
       </div>
     </>
