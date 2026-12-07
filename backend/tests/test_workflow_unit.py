@@ -19,7 +19,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from app.models.db import AssetDossier, Base, InvestorProfile, Offering, Spv, StateTransition, User, get_db
+from app.models.db import AssetDossier, Base, InvestorProfile, Offering, RealEstate, Spv, StateTransition, User, get_db
 from app.services import workflow as wf
 
 NOW = datetime(2026, 12, 8, 3, 0, 0)
@@ -433,6 +433,31 @@ class WorkflowApi(DbCase):
         o = self.offering(d)
         row = self.client.get("/workflow/dossiers").json()[0]
         self.assertEqual(row["offering"], {"id": o.id, "state": "draft"})
+
+    def _tokenized_dossier(self) -> tuple[AssetDossier, RealEstate]:
+        re_row = RealEstate(title="Căn hộ Lam Sơn 12A", subtype="apartment", location="12 Lam Sơn", symbol="LS12",
+                            issuer_id=ISSUER.id, token_address="0x" + "ab" * 20)
+        self.db.add(re_row)
+        self.db.commit()
+        d = self.dossier(real_estate_id=re_row.id)
+        self.to_approved(d)
+        return d, re_row
+
+    def test_legacy_primary_sale_refuses_assets_issued_through_a_dossier(self):
+        # Offering assets sell only through OfferingEscrow (soft cap, refunds); the old direct sale would bypass it.
+        _, re_row = self._tokenized_dossier()
+        r = self.client.post("/sales", json={"asset_id": re_row.id, "amount": "1", "price_per_token": "50000000"})
+        self.assertEqual(r.status_code, 409, r.text)
+        self.assertEqual(r.json()["detail"]["code"], "use_offering")
+
+    def test_asset_detail_links_back_to_its_dossier_and_offering(self):
+        from app.api.assets import dossier_link
+
+        d, re_row = self._tokenized_dossier()
+        self.assertEqual(dossier_link(self.db, re_row.id), {"dossier_id": d.id, "state": "approved", "offering_id": None})
+        o = self.offering(d)
+        self.assertEqual(dossier_link(self.db, re_row.id)["offering_id"], o.id)
+        self.assertIsNone(dossier_link(self.db, re_row.id + 99))
 
     def test_investor_cannot_create_dossiers_or_read_audit(self):
         self.as_user = INVESTOR

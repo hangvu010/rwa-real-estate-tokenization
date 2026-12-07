@@ -326,6 +326,17 @@ def delete_draft(
     return {"ok": True, "id": asset_id, "deleted_documents": len(docs)}
 
 
+def dossier_link(db: Session, real_estate_id: int) -> dict | None:
+    """The P0 dossier (and latest offering) an asset was issued through, or None for older lab assets."""
+    from app.models.db import AssetDossier
+
+    d = db.query(AssetDossier).filter(AssetDossier.real_estate_id == real_estate_id).one_or_none()
+    if d is None:
+        return None
+    o = max(d.offerings, key=lambda x: x.id, default=None)
+    return {"dossier_id": d.id, "state": d.state, "offering_id": o.id if o else None}
+
+
 @router.get("/{asset_id}")
 def asset_detail(
     asset_id: int,
@@ -372,6 +383,7 @@ def asset_detail(
     deed_sigs = next((d["signatures"] for d in stored if deed is not None and d["id"] == deed.id), None)
     return {
         **_asset_dict(row),
+        "dossier": dossier_link(db, row.id),
         "stored_documents": stored,
         "doc_signing": {
             "gate": get_settings().doc_signing_gate,
