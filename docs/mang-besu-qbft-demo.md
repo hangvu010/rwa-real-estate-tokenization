@@ -162,8 +162,8 @@ mà không đủ 3f + 1 thì chỉ làm mạng cần nhiều chữ ký hơn. Mu�
 ## 6. Blockscout — `besu/blockscout/`
 
 `docker-compose.yml` riêng (project `ttcs-blockscout`) gồm Postgres 17, backend Blockscout
-(`ETHEREUM_JSONRPC_VARIANT=besu`, đọc `http://172.28.0.11:8545` qua mạng docker `ttcs-besu_besu`),
-smart-contract-verifier `v1.11.2`, frontend và nginx ở `http://localhost:4000`.
+8.1.2 (`ETHEREUM_JSONRPC_VARIANT=besu`, đọc `http://172.28.0.11:8545` qua mạng docker `ttcs-besu_besu`),
+smart-contract-verifier `v1.11.2`, frontend `v2.3.0` và nginx ở `http://localhost:4000`.
 
 ```bash
 make besu-up                  # (hoặc make demo-up CHAIN=besu) — Besu phải chạy bằng Docker
@@ -173,17 +173,26 @@ make blockscout-verify        # xác minh 14 hợp đồng trong deployments/bes
 make blockscout-down          # BLOCKSCOUT_WIPE=1 make blockscout-down để xóa DB index
 ```
 
-- Image backend/frontend mặc định `latest` (đổi bằng `BLOCKSCOUT_TAG`, `BLOCKSCOUT_FRONTEND_TAG`).
+- Image được ghim tag (không `:latest`): backend `8.1.2`, frontend `v2.3.0`, verifier `v1.11.2`.
+  Đổi bằng `BLOCKSCOUT_TAG`, `BLOCKSCOUT_FRONTEND_TAG`, `SC_VERIFIER_TAG`. Tag `latest` trên GHCR từng trỏ
+  backend 9.0.2, indexer `ContractCode` lỗi với Besu (`CaseClauseError`), nhiều địa chỉ không được đánh
+  dấu là hợp đồng nên `make blockscout-verify` thất bại. Script xác minh chờ Blockscout index `is_contract`
+  rồi mới gửi, và thử lại khi API trả `status=1, message=OK` rỗng.
+  AssetToken do `AssetFactory.createAsset` tạo (internal CREATE) thường không có
+  trong API `getcontractcreation` của Blockscout, nên script mã hóa constructor
+  từ trường công khai của token và sự kiện `RoleGranted` thay vì `--guess-constructor-args`.
+
+- Kết nối Postgres lab không dùng SSL: `ECTO_USE_SSL=false` và `DATABASE_URL=...?ssl=false` (thiếu hai
+  giá trị này thì backend 8/9 crash-loop `Postgrex.Error: ssl not available`). Verifier cần
+  `SMART_CONTRACT_VERIFIER__COMPILERS__EXECUTION__TYPE=native`.
 - Besu lưu state kiểu Bonsai (không phải archive): đã tắt hỏi số dư ở khối cũ; nếu log backend báo lỗi `trace_*`
   ở khối cũ, chạy lại với `BLOCKSCOUT_NO_INTERNAL_TX=true make blockscout-up`.
 - Xác minh thủ công: `JSON_ONLY=1 bash scripts/blockscout-verify.sh` xuất standard-json-input vào
   `deployments/verify/`, rồi trên Blockscout chọn Contract → *Verify & publish* → *Solidity (Standard JSON input)*,
   compiler `0.8.24`, optimizer 200 runs.
+- Nginx dùng resolver DNS của Docker (`127.0.0.11`) để không giữ IP cũ của backend/frontend khi container
+  được tạo lại (tránh 502 trên `/api`).
 
-**Đã kiểm chứng được gì trên box (không có Docker):** box không chạy được Docker nên Blockscout **chưa được chạy
-thật**. Đã kiểm tĩnh `docker compose config` cho cả hai file compose (hợp lệ), và kiểm tra thay cho bước xác minh:
-biên dịch lại standard-json-input của 16 hợp đồng (14 hợp đồng lõi + 2 AssetToken) bằng solc 0.8.24 rồi so với
-`eth_getCode` trên chain Besu → **16/16 trùng cả bytecode lẫn metadata hash**, tức Blockscout sẽ cho "full match".
 Lần đầu chạy trên WSL nên xem `bash scripts/blockscout.sh logs` nếu trang không lên.
 
 Không thêm explorer thay thế: trang **Mạng** đã cho xem khối, proposer và trạng thái node; Otterscan cần Erigon
@@ -222,11 +231,17 @@ Native tắt/bật node bằng SIGTERM rồi chạy lại đúng tham số; Bloc
   nó. Mạng vẫn chịu được mất validator1 (đồng thuận không phụ thuộc node nào), nhưng app sẽ mất kết nối; bản thật
   cần RPC qua load balancer tới nhiều node.
 - **Bootnode**: các node tìm nhau qua validator1; native ban đầu chỉ peer với validator1 rồi dần thấy nhau.
+  Bản Docker ghim `--nat-method=NONE` và `--p2p-host` theo IP tĩnh `172.28.0.11`–`.15` (trùng `ipv4_address`),
+  để Besu không quảng bá `127.0.0.1` hoặc địa chỉ NAT của máy host — nếu không, `net_peerCount` có thể ở 0
+  dù RPC vẫn trả lời.
+- **Container không nói chuyện được (hiếm):** trên một số VM/lab, `iptables-legacy` vẫn ở policy FORWARD
+  `DROP` trong khi Docker mới ghi rule vào nftables. Triệu chứng giống trên (RPC được, peer = 0, TCP
+  giữa container treo). Kiểm tra `sudo iptables-legacy -L FORWARD -n`; nếu policy là DROP, tạm đặt
+  `ACCEPT` hoặc thêm rule chấp nhận `br-+` ↔ `br-+`. Docker Desktop / WSL thông thường không cần bước này.
 - **Phục hồi sau khi dừng lâu chậm** (round timeout nhân đôi, Besu không nhảy round), và **txpool chỉ trong RAM**
   (khởi động lại node giữ giao dịch thì giao dịch chờ mất; ví phải gửi lại).
 - **Bonsai, không archive**: không truy vấn state cũ quá ~512 khối (ảnh hưởng Blockscout như mục 6).
 - **Khóa node công khai**, `min-gas-price=0`, RPC mở `TRACE,DEBUG` trên localhost — chỉ hợp cho lab.
-- Blockscout chưa chạy thật trên box (mục 6).
 
 ## 10. Câu hỏi giảng viên có thể hỏi
 

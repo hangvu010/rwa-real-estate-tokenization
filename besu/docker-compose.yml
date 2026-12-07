@@ -24,6 +24,9 @@ x-besu: &besu
     - --host-allowlist=*
     - --revert-reason-enabled=true
     - --p2p-port=30303
+    # NONE: do not advertise 127.0.0.1 or a host NAT address. Each service adds
+    # --p2p-host=<its static IP> via `command` (Docker appends command to entrypoint).
+    - --nat-method=NONE
     - --bootnodes=enode://5a886ec4ad215095318852a5de87b3af81ac5910157cb3cb44866bc2b0817a541ae673c49313513d529ed0af1c607f72fc534d8b9bd093dca3c909dc2236bf39@172.28.0.11:30303
   healthcheck:
     # /liveness có sẵn trên cổng RPC; image không có curl nên dùng /dev/tcp của bash.
@@ -44,6 +47,7 @@ services:
     ports:
       # Chỉ validator1 mở RPC ra máy host (mặc định localhost:8546 để không đụng Anvil 8545).
       - "127.0.0.1:${BESU_RPC_PORT:-8546}:8545"
+    command: ["--p2p-host=172.28.0.11"]
     networks:
       besu:
         ipv4_address: 172.28.0.11
@@ -59,6 +63,7 @@ services:
     ports:
       # RPC riêng của từng node (chỉ localhost) để script demo hỏi từng node.
       - "127.0.0.1:${BESU_RPC_PORT_2:-8547}:8545"
+    command: ["--p2p-host=172.28.0.12"]
     networks:
       besu:
         ipv4_address: 172.28.0.12
@@ -74,6 +79,7 @@ services:
     ports:
       # RPC riêng của từng node (chỉ localhost) để script demo hỏi từng node.
       - "127.0.0.1:${BESU_RPC_PORT_3:-8548}:8545"
+    command: ["--p2p-host=172.28.0.13"]
     networks:
       besu:
         ipv4_address: 172.28.0.13
@@ -89,6 +95,7 @@ services:
     ports:
       # RPC riêng của từng node (chỉ localhost) để script demo hỏi từng node.
       - "127.0.0.1:${BESU_RPC_PORT_4:-8549}:8545"
+    command: ["--p2p-host=172.28.0.14"]
     networks:
       besu:
         ipv4_address: 172.28.0.14
@@ -106,6 +113,7 @@ services:
     depends_on: [validator1]
     ports:
       - "127.0.0.1:${BESU_RPC_PORT_5:-8550}:8545"
+    command: ["--p2p-host=172.28.0.15"]
     networks:
       besu:
         ipv4_address: 172.28.0.15

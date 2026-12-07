@@ -27,8 +27,9 @@ services:
     networks: [explorer]
 
   backend:
-    # Đổi phiên bản: BLOCKSCOUT_TAG=<tag> make blockscout-up (mặc định latest).
-    image: ghcr.io/blockscout/blockscout:${BLOCKSCOUT_TAG:-latest}
+    # Đổi phiên bản: BLOCKSCOUT_TAG=<tag> make blockscout-up.
+    # Ghim 8.1.2 (không dùng :latest: tag đó đang trỏ 9.0.2, indexer ContractCode lỗi với Besu).
+    image: ghcr.io/blockscout/blockscout:${BLOCKSCOUT_TAG:-8.1.2}
     restart: unless-stopped
     stop_grace_period: 1m
     depends_on:
@@ -49,8 +50,9 @@ services:
       COIN: ETH
       COIN_NAME: ETH
       DISABLE_MARKET: "true"
-      DATABASE_URL: postgresql://blockscout:blockscout-lab@db:5432/blockscout
+      DATABASE_URL: postgresql://blockscout:blockscout-lab@db:5432/blockscout?ssl=false
       ECTO_SSL_MODE: disable
+      ECTO_USE_SSL: "false"
       POOL_SIZE: "30"
       POOL_SIZE_API: "10"
       SECRET_KEY_BASE: 56NtB48ear7+wMSf0IQuWDAAazhpb31qyc7GiyspBP2vh7t5zlCsF5QDv76chXeN
@@ -74,6 +76,8 @@ services:
     image: ghcr.io/blockscout/smart-contract-verifier:${SC_VERIFIER_TAG:-v1.11.2}
     restart: unless-stopped
     environment:
+      # v1.11.2 refuses to start unless compiler execution is set (native = in-process solc).
+      SMART_CONTRACT_VERIFIER__COMPILERS__EXECUTION__TYPE: native
       SMART_CONTRACT_VERIFIER__SERVER__HTTP__ENABLED: "true"
       SMART_CONTRACT_VERIFIER__SERVER__HTTP__ADDR: 0.0.0.0:8050
       SMART_CONTRACT_VERIFIER__SERVER__GRPC__ENABLED: "false"
@@ -85,7 +89,8 @@ services:
     networks: [explorer]
 
   frontend:
-    image: ghcr.io/blockscout/frontend:${BLOCKSCOUT_FRONTEND_TAG:-latest}
+    # Ghim tag (không :latest). v2.3.0 đi cùng backend 8.x trên GHCR.
+    image: ghcr.io/blockscout/frontend:${BLOCKSCOUT_FRONTEND_TAG:-v2.3.0}
     restart: unless-stopped
     depends_on: [backend]
     environment:
