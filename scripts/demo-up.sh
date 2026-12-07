@@ -372,13 +372,15 @@ if [[ "$govf_rc" -ne 0 ]]; then
   echo "==> deploy governance (AssetGovernanceFactory, AdminMultisig 2-of-3, AdminTimelock)"
   registry="$(json_addr "$DEPLOY_JSON" IdentityRegistry)"
   factory="$(json_addr "$DEPLOY_JSON" AssetFactory)"
+  offering_factory="$(json_addr "$DEPLOY_JSON" OfferingAssetFactory || true)"
   cd "$ROOT/contracts"
   forge build
   extra=()
   [[ "$CHAIN" == besu ]] && extra+=(--slow)
   gov_out="$ROOT/deployments/.governance-$CHAIN.json"
-  IDENTITY_REGISTRY="$registry" ASSET_FACTORY="$factory" GOVERNANCE_OUT="$gov_out" \
-    forge script script/DeployGovernance.s.sol:DeployGovernance \
+  env_args=(IDENTITY_REGISTRY="$registry" ASSET_FACTORY="$factory" GOVERNANCE_OUT="$gov_out")
+  [[ -n "$offering_factory" ]] && env_args+=(OFFERING_ASSET_FACTORY="$offering_factory")
+  env "${env_args[@]}" forge script script/DeployGovernance.s.sol:DeployGovernance \
     --rpc-url "$ANVIL_RPC" --broadcast --non-interactive "${extra[@]}" -vv
   cd "$ROOT"
   "$PY" -c 'import json, sys
@@ -393,6 +395,46 @@ for k, v in new.items():
   rm -f "$gov_out"
 else
   echo "==> SKIP governance: $govf has code"
+fi
+
+# P1-02: second AssetGovernanceFactory bound to OfferingAssetFactory (dossier / offering tokens).
+# Runs when the main governance suite already exists but OfferingAssetGovernanceFactory is missing.
+offering_govf="$(json_addr "$DEPLOY_JSON" OfferingAssetGovernanceFactory || true)"
+offering_govf_rc=1
+if [[ -n "$offering_govf" ]]; then
+  contract_has_code "$offering_govf" && offering_govf_rc=0 || offering_govf_rc=$?
+  [[ "$offering_govf_rc" -eq 2 ]] && exit 1
+fi
+offering_factory="$(json_addr "$DEPLOY_JSON" OfferingAssetFactory || true)"
+if [[ "$offering_govf_rc" -ne 0 && -n "$offering_factory" ]]; then
+  echo "==> deploy OfferingAssetGovernanceFactory (governance for OfferingAssetFactory tokens)"
+  cd "$ROOT/contracts"
+  forge build
+  extra=()
+  [[ "$CHAIN" == besu ]] && extra+=(--slow)
+  gov_out="$ROOT/deployments/.offering-governance-$CHAIN.json"
+  OFFERING_ASSET_FACTORY="$offering_factory" \
+  GOVERNOR_DEPLOYER="$(json_addr "$DEPLOY_JSON" GovernorDeployer)" \
+  TIMELOCK_DEPLOYER="$(json_addr "$DEPLOY_JSON" TimelockDeployer)" \
+  ADMIN_MULTISIG="$(json_addr "$DEPLOY_JSON" AdminMultisig)" \
+  GOVERNANCE_OUT="$gov_out" \
+    forge script script/DeployGovernance.s.sol:DeployOfferingGovernance \
+    --rpc-url "$ANVIL_RPC" --broadcast --non-interactive "${extra[@]}" -vv
+  cd "$ROOT"
+  "$PY" -c 'import json, sys
+path, frag = sys.argv[1], sys.argv[2]
+data = json.load(open(path))
+new = json.load(open(frag))
+data.update(new)
+json.dump(data, open(path, "w"), indent=2)
+open(path, "a").write("\n")
+for k, v in new.items():
+    print("   ", k, v)' "$DEPLOY_JSON" "$gov_out"
+  rm -f "$gov_out"
+elif [[ -z "$offering_factory" ]]; then
+  echo "==> SKIP OfferingAssetGovernanceFactory: no OfferingAssetFactory in $DEPLOY_JSON"
+else
+  echo "==> SKIP OfferingAssetGovernanceFactory: $offering_govf has code"
 fi
 
 # Appraiser oracle (added after governance): a lab deployed earlier keeps its contracts and data;

@@ -36,6 +36,8 @@ contract DeployGovernance is Script {
         address governorDeployer;
         address timelockDeployer;
         address govFactory;
+        address offeringFactory;
+        address offeringGovFactory;
     }
 
     function _config() internal view returns (AssetGovernanceFactory.Config memory) {
@@ -55,6 +57,8 @@ contract DeployGovernance is Script {
         address registry = vm.envAddress("IDENTITY_REGISTRY");
         Deployed memory d;
         d.factory = vm.envAddress("ASSET_FACTORY");
+        // Optional: second AssetFactory used by the P0 dossier / OfferingEscrow flow.
+        d.offeringFactory = vm.envOr("OFFERING_ASSET_FACTORY", address(0));
 
         bool factoryHasGovernance;
         try AssetFactory(d.factory).assetPauser() returns (address) {
@@ -83,6 +87,19 @@ contract DeployGovernance is Script {
         // New assets get the multisig as PAUSER from day one (fast 2-of-3 emergency pause even
         // before the admin handover); DEFAULT_ADMIN stays with the admin wallet until handover.
         AssetFactory(d.factory).setAssetRoles(ADMIN, d.multisig);
+        if (d.offeringFactory != address(0)) {
+            d.offeringGovFactory = address(
+                new AssetGovernanceFactory(
+                    ADMIN,
+                    AssetFactory(d.offeringFactory),
+                    GovernorDeployer(d.governorDeployer),
+                    TimelockDeployer(d.timelockDeployer),
+                    _config(),
+                    d.multisig
+                )
+            );
+            AssetFactory(d.offeringFactory).setAssetRoles(ADMIN, d.multisig);
+        }
         vm.stopBroadcast();
         _write(d);
     }
@@ -111,11 +128,62 @@ contract DeployGovernance is Script {
         vm.serializeAddress(k, "AdminTimelock", d.adminTimelock);
         vm.serializeAddress(k, "GovernorDeployer", d.governorDeployer);
         vm.serializeAddress(k, "TimelockDeployer", d.timelockDeployer);
-        string memory json = vm.serializeAddress(k, "AssetGovernanceFactory", d.govFactory);
+        string memory json;
+        if (d.offeringGovFactory != address(0)) {
+            vm.serializeAddress(k, "AssetGovernanceFactory", d.govFactory);
+            json = vm.serializeAddress(k, "OfferingAssetGovernanceFactory", d.offeringGovFactory);
+        } else {
+            json = vm.serializeAddress(k, "AssetGovernanceFactory", d.govFactory);
+        }
         vm.writeJson(json, vm.envString("GOVERNANCE_OUT"));
         console2.log("AssetFactory", d.factory, d.legacy != address(0) ? "(new, old kept as legacy)" : "");
         console2.log("AdminMultisig", d.multisig);
         console2.log("AdminTimelock", d.adminTimelock);
         console2.log("AssetGovernanceFactory", d.govFactory);
+        if (d.offeringGovFactory != address(0)) {
+            console2.log("OfferingAssetGovernanceFactory", d.offeringGovFactory);
+        }
+    }
+}
+
+/// @notice Incremental: bind a second AssetGovernanceFactory to OfferingAssetFactory when the lab
+/// already has governance (AdminMultisig + deployers) but no OfferingAssetGovernanceFactory yet.
+contract DeployOfferingGovernance is Script {
+    address constant ADMIN = 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266;
+
+    function run() external {
+        uint256 deployerKey = vm.envOr(
+            "DEPLOYER_PRIVATE_KEY", uint256(0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80)
+        );
+        address offeringFactory = vm.envAddress("OFFERING_ASSET_FACTORY");
+        address governorDeployer = vm.envAddress("GOVERNOR_DEPLOYER");
+        address timelockDeployer = vm.envAddress("TIMELOCK_DEPLOYER");
+        address multisig = vm.envAddress("ADMIN_MULTISIG");
+        AssetGovernanceFactory.Config memory cfg = AssetGovernanceFactory.Config({
+            votingDelay: uint48(vm.envOr("GOV_VOTING_DELAY", uint256(1))),
+            votingPeriod: uint32(vm.envOr("GOV_VOTING_PERIOD", uint256(20))),
+            proposalThreshold: vm.envOr("GOV_PROPOSAL_THRESHOLD", uint256(1e18)),
+            quorumPercent: vm.envOr("GOV_QUORUM_PERCENT", uint256(20)),
+            timelockDelay: vm.envOr("GOV_TIMELOCK_DELAY", uint256(60))
+        });
+
+        vm.startBroadcast(deployerKey);
+        address offeringGovFactory = address(
+            new AssetGovernanceFactory(
+                ADMIN,
+                AssetFactory(offeringFactory),
+                GovernorDeployer(governorDeployer),
+                TimelockDeployer(timelockDeployer),
+                cfg,
+                multisig
+            )
+        );
+        AssetFactory(offeringFactory).setAssetRoles(ADMIN, multisig);
+        vm.stopBroadcast();
+
+        string memory k = "offeringGov";
+        string memory json = vm.serializeAddress(k, "OfferingAssetGovernanceFactory", offeringGovFactory);
+        vm.writeJson(json, vm.envString("GOVERNANCE_OUT"));
+        console2.log("OfferingAssetGovernanceFactory", offeringGovFactory);
     }
 }

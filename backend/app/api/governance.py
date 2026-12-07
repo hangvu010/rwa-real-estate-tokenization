@@ -136,7 +136,6 @@ def overview(user: User = Depends(get_current_user), db: Session = Depends(get_d
 def list_assets(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     _guard(gov.require_available)
     _sync(db)
-    asset_factory = contract("AssetFactory")
     out = []
     for row in db.query(RealEstate).filter(RealEstate.token_address.isnot(None)).order_by(RealEstate.id).all():
         ga = db.query(GovernanceAsset).filter(GovernanceAsset.real_estate_id == row.id).one_or_none()
@@ -146,7 +145,7 @@ def list_assets(user: User = Depends(get_current_user), db: Session = Depends(ge
             "symbol": row.symbol,
             "token_address": row.token_address,
             "enabled": ga is not None,
-            "supports_votes": bool(asset_factory.functions.isAsset(Web3.to_checksum_address(row.token_address)).call()),
+            "supports_votes": gov.token_supports_votes(row.token_address),
         }
         if ga is not None:
             item.update(gov.asset_live(ga))
@@ -168,17 +167,16 @@ def enable_governance(asset_id: int, user: User = Depends(require_role("issuer",
     if existing:
         return {"asset_id": row.id, "already": True, **gov.asset_live(existing)}
     token = Web3.to_checksum_address(row.token_address)
-    if not contract("AssetFactory").functions.isAsset(token).call():
-        raise HTTPException(
-            status_code=409,
-            detail="Tài sản này được tạo bởi AssetFactory cũ (chưa có phiếu bầu theo snapshot), không bật biểu quyết được. "
-            "Tạo tài sản mới, hoặc reset lab (bash scripts/demo-reset.sh).",
+
+    def _pick_and_create():
+        factory_key, f = gov.gov_factory_for_token(token)
+        tx = send_address_tx(
+            address=user.address, role_label=user.role_label, user_id=user.id, action="governance:enable",
+            contract_name=factory_key, fn=f.functions.createGovernance(token), db=db,
         )
-    f = gov.gov_factory()
-    tx = send_address_tx(
-        address=user.address, role_label=user.role_label, user_id=user.id, action="governance:enable",
-        contract_name="AssetGovernanceFactory", fn=f.functions.createGovernance(token), db=db,
-    )
+        return f, tx
+
+    f, tx = _guard(_pick_and_create)
     from web3.logs import DISCARD
 
     rcpt = _receipt(tx)
@@ -187,7 +185,7 @@ def enable_governance(asset_id: int, user: User = Depends(require_role("issuer",
         a = ev["args"]
         ga = gov.upsert_governance_asset(
             db, asset=a["asset"], governor=a["governor"], timelock=a["timelock"], record=a["record"],
-            tx=tx, block=int(rcpt["blockNumber"]),
+            tx=tx, block=int(rcpt["blockNumber"]), factory_address=f.address,
         )
     db.commit()
     if ga is None:
@@ -502,6 +500,8 @@ def _admin_targets_for_role(db: Session, role: str) -> tuple[list[tuple[str, obj
     targets: list[tuple[str, object]] = [("AssetFactory", contract("AssetFactory")), ("PrimarySale", contract("PrimarySale"))]
     if deps.get("AssetFactoryLegacy"):
         targets.append(("AssetFactoryLegacy", contract("AssetFactory", deps["AssetFactoryLegacy"])))
+    if deps.get("OfferingAssetFactory"):
+        targets.append(("OfferingAssetFactory", contract("AssetFactory", deps["OfferingAssetFactory"])))
     for r in db.query(RealEstate).filter(RealEstate.token_address.isnot(None)).order_by(RealEstate.id).all():
         targets.append((f"AssetToken:{r.symbol}", asset_token(r.token_address)))
     return targets, "ISSUER_ROLE"
@@ -647,10 +647,15 @@ def _build_multisig_action(db: Session, body: MultisigActionBody) -> dict:
             body.quorum_percent if body.quorum_percent is not None else current["quorum_percent"],
             body.timelock_delay_seconds if body.timelock_delay_seconds is not None else current["timelock_delay_seconds"],
         )
-        f = gov.gov_factory()
-        to, data, tl_info = _schedule_on_admin_timelock([f.address], [_data(f.functions.setConfig(cfg))])
+        # Apply the same config to every governance factory (legacy + offering).
+        targets, payloads = [], []
+        for _key, addr in gov.gov_factory_addresses():
+            f = gov.at("AssetGovernanceFactory", addr)
+            targets.append(f.address)
+            payloads.append(_data(f.functions.setConfig(cfg)))
+        to, data, tl_info = _schedule_on_admin_timelock(targets, payloads)
         desc = "Đổi cấu hình biểu quyết cho tài sản bật biểu quyết từ nay (qua timelock)"
-        meta = {"config": [str(x) for x in cfg]}
+        meta = {"config": [str(x) for x in cfg], "factories": len(targets)}
     elif body.action == "cancel_proposal":
         row = db.get(GovernanceProposal, body.proposal_row_id or 0)
         if not row:
@@ -885,7 +890,7 @@ def handover(admin: User = Depends(require_role("admin")), db: Session = Depends
                     send(name, c.functions.grantRole(pauser, ms), "grant PAUSER_ROLE -> AdminMultisig")
             except Exception:  # noqa: BLE001
                 pass
-        if name == "AssetFactory":
+        if name in ("AssetFactory", "OfferingAssetFactory"):
             if c.functions.admin().call() != tl or c.functions.assetPauser().call() != ms:
                 send(name, c.functions.setAssetRoles(tl, ms), "setAssetRoles(AdminTimelock, AdminMultisig)")
     # 2. renounce
