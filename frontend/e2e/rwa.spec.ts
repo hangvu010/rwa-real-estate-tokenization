@@ -110,7 +110,7 @@ test("issuer wizard: dossier, review, tokenize, terms, schedule on chain", async
   await page.getByLabel("Tên tài sản").fill(title);
   await page.getByLabel("Diện tích sử dụng").fill("74");
   await page.getByLabel("Địa chỉ").fill("12 Lam Sơn, phường Bến Nghé, TP.HCM");
-  await page.getByRole("button", { name: "Tạo hồ sơ nháp" }).click();
+  await page.getByRole("button", { name: "Tạo hồ sơ nháp", exact: true }).click();
   await page.waitForURL(/\/dashboard\/dossiers\/\d+/);
   const dossierId = Number(page.url().match(/dossiers\/(\d+)/)![1]);
 
@@ -118,15 +118,15 @@ test("issuer wizard: dossier, review, tokenize, terms, schedule on chain", async
   await page.getByLabel("Số vào sổ cấp GCN").fill(`CS ${stamp.toUpperCase()}`);
   await page.locator('input[type="file"]').setInputFiles({ name: "gcn.pdf", mimeType: "application/pdf", buffer: Buffer.from(`GCN ${stamp}`) });
   await expect(page.getByLabel("Mã băm SHA-256")).toHaveValue(/^[0-9a-f]{64}$/);
-  await page.getByRole("button", { name: "Lưu và tiếp tục" }).click();
+  await page.getByRole("button", { name: "Lưu và tiếp tục", exact: true }).click();
 
   // 3. supply + SPV (the SPV wallet defaults to the issuer's)
   await page.getByLabel("Tổng cung tối đa").fill(String(SUPPLY));
   await page.getByLabel("Tên pháp nhân SPV").fill(`SPV ${title}`);
-  await page.getByRole("button", { name: "Lưu và tiếp tục" }).click();
+  await page.getByRole("button", { name: "Lưu và tiếp tục", exact: true }).click();
 
   // 4. submit
-  await page.getByRole("button", { name: "Nộp hồ sơ" }).click();
+  await page.getByRole("button", { name: "Nộp hồ sơ", exact: true }).click();
   await expect(page.getByText("Đã nộp hồ sơ")).toBeVisible();
 
   await approveDossier(dossierId, SUPPLY * 50);
@@ -134,7 +134,7 @@ test("issuer wizard: dossier, review, tokenize, terms, schedule on chain", async
 
   // 5. tokenize
   await page.getByLabel("Mã token").fill(symbol);
-  await page.getByRole("button", { name: "Tạo token" }).click();
+  await page.getByRole("button", { name: "Tạo token", exact: true }).click();
   await expect(page.getByText(new RegExp(`Đã tạo token ${symbol}`))).toBeVisible({ timeout: 90_000 });
 
   // 6. terms: everything is offered, opening in two minutes (the test then moves the lab chain clock)
@@ -144,10 +144,10 @@ test("issuer wizard: dossier, review, tokenize, terms, schedule on chain", async
   await page.getByLabel("Hạn mức KYC cấp 1").fill(String(SUPPLY));
   await page.getByLabel("Hạn mức KYC cấp 2").fill(String(SUPPLY));
   await page.getByLabel("Mở nhận đăng ký").fill(localInput(new Date(Date.now() + 3 * 60_000)));
-  await page.getByRole("button", { name: "Lưu điều khoản" }).click();
+  await page.getByRole("button", { name: "Lưu điều khoản", exact: true }).click();
 
   // 7. schedule on OfferingEscrow
-  await page.getByRole("button", { name: "Lên lịch trên chain" }).click();
+  await page.getByRole("button", { name: "Lên lịch trên chain", exact: true }).click();
   await expect(page.getByText("Đợt chào bán đã ghi lên chain").first()).toBeVisible({ timeout: 90_000 });
   await page.getByRole("link", { name: "Mở trang đợt chào bán" }).click();
   await page.waitForURL(/\/dashboard\/offerings\/\d+/);
@@ -167,7 +167,7 @@ test("primary purchase: subscribe into escrow with OTP and wallet, issuer closes
   await page.locator("tr").filter({ hasText: title }).getByRole("link", { name: "Xem và đăng ký" }).click();
   await page.getByLabel("Số token").fill(String(SUPPLY));
   await expect(page.getByText("1.000 mUSDC").first()).toBeVisible();
-  await page.getByRole("button", { name: "Đăng ký và ký quỹ" }).click();
+  await page.getByRole("button", { name: "Đăng ký và ký quỹ", exact: true }).click();
   await confirmOtp(page);
   await expect(page.getByText(new RegExp(`Đã ký quỹ đăng ký ${SUPPLY} token`))).toBeVisible({ timeout: 90_000 });
   await expect(page.getByText("Đang ký quỹ").first()).toBeVisible();
@@ -175,9 +175,9 @@ test("primary purchase: subscribe into escrow with OTP and wallet, issuer closes
   const issuer = await (await browser.newContext()).newPage();
   await loginLab(issuer, "Issuer Lab");
   await issuer.goto(offeringPath);
-  await issuer.getByRole("button", { name: "Chốt đợt, đạt soft cap" }).click();
+  await issuer.getByRole("button", { name: "Chốt đợt, đạt soft cap", exact: true }).click();
   await expect(issuer.getByText("Đã chốt đợt chào bán")).toBeVisible({ timeout: 90_000 });
-  await issuer.getByRole("button", { name: "Phân bổ token, chuyển tiền cho SPV" }).click();
+  await issuer.getByRole("button", { name: "Phân bổ token, chuyển tiền cho SPV", exact: true }).click();
   await expect(issuer.getByText("Đã phân bổ token và chuyển tiền")).toBeVisible({ timeout: 90_000 });
 
   await page.reload();
