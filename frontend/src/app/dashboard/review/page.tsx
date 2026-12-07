@@ -31,8 +31,10 @@ function ReviewPage() {
   const { role, fail } = useShell();
   const list = useData(() => api.dossiers(), fail);
   const mine: string[] = role === "admin" ? ["listing_review"] : ["submitted", "legal_review"];
-  const [tab, setTab] = useState<TabKey>(role === "admin" ? "listing_review" : "submitted");
+  const [picked, setTab] = useState<TabKey | null>(null);
   const all = list.data;
+  // Until the user picks a filter, open the first of my own queues that has work in it.
+  const tab: TabKey = picked ?? ((mine.find((k) => (all ?? []).some((d) => d.state === k)) ?? mine[0]) as TabKey);
 
   const figures = useMemo(() => {
     const rows = all ?? [];
