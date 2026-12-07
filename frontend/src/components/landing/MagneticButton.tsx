@@ -14,29 +14,29 @@ interface MagneticButtonProps {
 
 const VARIANT_STYLES = {
   bronze: {
-    base: "bg-[#B8844A] text-[#F4F1EA] border border-[#B8844A]",
-    fill: "bg-[#1B2A24]",
-    hoverText: "group-hover:text-[#F4F1EA]",
+    base: "bg-[#2C5584] text-[#EEF1F4] border border-[#2C5584]",
+    fill: "bg-[#0D6A5B]",
+    hoverText: "group-hover:text-[#EEF1F4]",
   },
   estate: {
-    base: "bg-[#1B2A24] text-[#F4F1EA] border border-[#1B2A24]",
-    fill: "bg-[#B8844A]",
-    hoverText: "group-hover:text-[#141413]",
+    base: "bg-[#0D6A5B] text-[#EEF1F4] border border-[#142030]",
+    fill: "bg-[#2C5584]",
+    hoverText: "group-hover:text-[#142030]",
   },
   light: {
-    base: "bg-[#F4F1EA] text-[#141413] border border-[#F4F1EA]",
-    fill: "bg-[#B8844A]",
-    hoverText: "group-hover:text-[#F4F1EA]",
+    base: "bg-[#EEF1F4] text-[#142030] border border-[#EEF1F4]",
+    fill: "bg-[#2C5584]",
+    hoverText: "group-hover:text-[#EEF1F4]",
   },
   "outline-light": {
-    base: "bg-transparent text-[#F4F1EA] border border-[#F4F1EA]/35 backdrop-blur-sm",
-    fill: "bg-[#F4F1EA]",
-    hoverText: "group-hover:text-[#141413]",
+    base: "bg-transparent text-[#EEF1F4] border border-[#EEF1F4]/35 backdrop-blur-sm",
+    fill: "bg-[#EEF1F4]",
+    hoverText: "group-hover:text-[#142030]",
   },
   "outline-dark": {
-    base: "bg-transparent text-[#141413] border border-[#141413]/20",
-    fill: "bg-[#1B2A24]",
-    hoverText: "group-hover:text-[#F4F1EA]",
+    base: "bg-transparent text-[#142030] border border-[#142030]/20",
+    fill: "bg-[#0D6A5B]",
+    hoverText: "group-hover:text-[#EEF1F4]",
   },
 };
 

@@ -13,6 +13,7 @@ import { LandingNavbar } from "./LandingNavbar";
 import { MagneticButton } from "./MagneticButton";
 import { FeatureArtifacts } from "./FeatureArtifacts";
 import { ProtocolStack } from "./ProtocolStack";
+import { APP_NAME } from "@/lib/brand";
 
 gsap.registerPlugin(ScrollTrigger);
 
@@ -197,7 +198,7 @@ export function LandingPage() {
     <div
       ref={rootRef}
       data-no-i18n="true"
-      className="relative min-h-screen bg-[#F4F1EA] text-[#141413] font-jakarta antialiased overflow-x-clip"
+      className="relative min-h-screen bg-[#EEF1F4] text-[#142030] font-jakarta antialiased overflow-x-clip"
     >
       <LandingNavbar />
 
@@ -210,34 +211,34 @@ export function LandingPage() {
 
         <div
           aria-hidden="true"
-          className="absolute inset-0 bg-gradient-to-tr from-[#141413] via-[#1B2A24]/82 to-[#141413]/38"
+          className="absolute inset-0 bg-gradient-to-tr from-[#142030] via-[#142030]/82 to-[#142030]/38"
         />
         <div
           aria-hidden="true"
-          className="absolute inset-0 bg-gradient-to-t from-[#141413] via-transparent to-[#141413]/45"
+          className="absolute inset-0 bg-gradient-to-t from-[#142030] via-transparent to-[#142030]/45"
         />
 
         <div className="relative z-10 w-full max-w-7xl mx-auto px-5 sm:px-8 pb-14 sm:pb-20">
           <div className="max-w-3xl space-y-6">
-            <div className="hero-reveal inline-flex flex-wrap items-center gap-2.5 rounded-full bg-[#F4F1EA]/10 backdrop-blur-md border border-[#F4F1EA]/15 px-4 py-1.5 font-mono text-[11px] uppercase tracking-[0.16em] text-[#F4F1EA]/90">
+            <div className="hero-reveal inline-flex flex-wrap items-center gap-2.5 rounded-full bg-[#EEF1F4]/10 backdrop-blur-md border border-[#EEF1F4]/15 px-4 py-1.5 text-[11px] text-[#EEF1F4]/90">
               <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
               <span>{chainTag}</span>
-              <span className="text-[#F4F1EA]/35">•</span>
-              <span className="text-[#D7BC8D]">
+              <span className="text-[#EEF1F4]/35">•</span>
+              <span className="text-[#8FD3C1]">
                 {config?.ipfs ? "IPFS Kubo Online" : "IPFS Kubo + SHA-256"}
               </span>
             </div>
 
-            <h1 className="hero-reveal text-[#F4F1EA]">
+            <h1 className="hero-reveal text-[#EEF1F4]">
               <span className="block font-sans font-extrabold tracking-[-0.025em] text-4xl sm:text-5xl lg:text-[62px] leading-[1.22]">
                 {isEn ? "Real Estate, made" : "Sở hữu Bất động sản,"}
               </span>
-              <span className="block font-cormorant italic font-semibold tracking-[-0.015em] text-4xl sm:text-6xl lg:text-[72px] leading-[1.15] text-[#D7BC8D] mt-1.5 pb-1">
+              <span className="block font-cormorant font-semibold tracking-[-0.015em] text-4xl sm:text-6xl lg:text-[72px] leading-[1.15] text-[#8FD3C1] mt-1.5 pb-1">
                 {isEn ? "Compliant on-chain." : "Minh bạch & Tuân thủ."}
               </span>
             </h1>
 
-            <p className="hero-reveal text-sm sm:text-base text-[#F4F1EA]/80 max-w-2xl leading-relaxed font-normal">
+            <p className="hero-reveal text-sm sm:text-base text-[#EEF1F4]/80 max-w-2xl leading-relaxed font-normal">
               {isEn
                 ? "ERC-3643-style real estate tokenization on permissioned EVM (Besu QBFT / Anvil): KYC whitelist, 30% foreign ownership cap, local Kubo IPFS deeds (.docx + SHA-256), and allowance-based mUSDC settlement."
                 : "Hệ thống token hóa bất động sản chuẩn ERC-3643-style trên EVM permissioned (Besu QBFT / Anvil): kiểm tra KYC whitelist, trần sở hữu nước ngoài 30%, hồ sơ pháp lý trên IPFS Kubo (SHA-256) và thanh toán mUSDC không escrow."}
@@ -270,28 +271,28 @@ export function LandingPage() {
             </div>
           </div>
 
-          <div className="hero-reveal hidden lg:flex items-center gap-8 absolute right-8 bottom-20 font-mono text-xs text-[#F4F1EA]/70 border-l border-[#F4F1EA]/15 pl-8">
+          <div className="hero-reveal hidden lg:flex items-center gap-8 absolute right-8 bottom-20 font-mono text-xs text-[#EEF1F4]/70 border-l border-[#EEF1F4]/15 pl-8">
             <div>
-              <span className="block text-[10px] uppercase tracking-[0.18em] text-[#D7BC8D]">
+              <span className="block text-[10px] text-[#8FD3C1]">
                 {isEn ? "Token Gate" : "Chuẩn kiểm soát"}
               </span>
-              <span className="text-sm font-semibold text-[#F4F1EA] mt-0.5 block">
+              <span className="text-sm font-semibold text-[#EEF1F4] mt-0.5 block">
                 ERC-3643-style
               </span>
             </div>
             <div>
-              <span className="block text-[10px] uppercase tracking-[0.18em] text-[#D7BC8D]">
+              <span className="block text-[10px] text-[#8FD3C1]">
                 {isEn ? "Foreign Cap" : "Trần nước ngoài"}
               </span>
-              <span className="text-sm font-semibold text-[#F4F1EA] mt-0.5 block">
+              <span className="text-sm font-semibold text-[#EEF1F4] mt-0.5 block">
                 30% On-Chain
               </span>
             </div>
             <div>
-              <span className="block text-[10px] uppercase tracking-[0.18em] text-[#D7BC8D]">
+              <span className="block text-[10px] text-[#8FD3C1]">
                 {isEn ? "Infrastructure" : "Hạ tầng"}
               </span>
-              <span className="text-sm font-semibold text-[#F4F1EA] mt-0.5 block">
+              <span className="text-sm font-semibold text-[#EEF1F4] mt-0.5 block">
                 Besu · Kubo · mUSDC
               </span>
             </div>
@@ -301,7 +302,7 @@ export function LandingPage() {
 
       <FeatureArtifacts />
 
-      <section className="manifesto-section relative overflow-hidden bg-[#141413] text-[#F4F1EA] py-28 sm:py-36 px-5 sm:px-8 rounded-[2.75rem] sm:rounded-[3.5rem] mx-2 sm:mx-5">
+      <section className="manifesto-section relative overflow-hidden bg-[#142030] text-[#EEF1F4] py-28 sm:py-36 px-5 sm:px-8 rounded-[2.75rem] sm:rounded-[3.5rem] mx-2 sm:mx-5">
         <img
           src={MANIFESTO_TEXTURE}
           alt={isEn ? "Minimalist architectural interior" : "Không gian kiến trúc tối giản"}
@@ -309,17 +310,17 @@ export function LandingPage() {
         />
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#141413]/85 via-[#141413]/70 to-[#141413]/95"
+          className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#142030]/85 via-[#142030]/70 to-[#142030]/95"
         />
 
         <div className="relative z-10 max-w-5xl mx-auto space-y-12">
-          <div className="inline-flex items-center gap-3 font-mono text-[11px] uppercase tracking-[0.24em] text-[#B8844A]">
-            <span className="w-8 h-px bg-[#B8844A]" />
+          <div className="inline-flex items-center gap-3 text-[11px] text-[#2C5584]">
+            <span className="w-8 h-px bg-[#2C5584]" />
             <span>{isEn ? "Design Decisions" : "Nguyên tắc thiết kế"}</span>
           </div>
 
           <div className="space-y-10">
-            <p className="font-jakarta text-2xl sm:text-4xl lg:text-[42px] font-semibold tracking-tight text-[#F4F1EA]/45 leading-[1.4] flex flex-wrap gap-x-3.5 gap-y-3">
+            <p className="font-jakarta text-2xl sm:text-4xl lg:text-[42px] font-semibold tracking-tight text-[#EEF1F4]/45 leading-[1.4] flex flex-wrap gap-x-3.5 gap-y-3">
               {legacyWords.map((word, idx) => (
                 <span key={`${langKey}-l-${idx}`} className="overflow-hidden inline-block py-1.5 -my-1.5">
                   <span className="manifesto-word inline-block">{word}</span>
@@ -330,14 +331,14 @@ export function LandingPage() {
             <h2 className="leading-[1.3] flex flex-wrap items-baseline gap-x-4 gap-y-3.5">
               {protocolWords.map((word, idx) => (
                 <span key={`${langKey}-p-${idx}`} className="overflow-hidden inline-block py-2 -my-2">
-                  <span className="manifesto-word inline-block font-sans text-3xl sm:text-5xl lg:text-[56px] font-extrabold tracking-[-0.025em] text-[#F4F1EA]">
+                  <span className="manifesto-word inline-block font-sans text-3xl sm:text-5xl lg:text-[56px] font-extrabold tracking-[-0.025em] text-[#EEF1F4]">
                     {word}
                   </span>
                 </span>
               ))}
               {emphasisWords.map((word, idx) => (
                 <span key={`${langKey}-e-${idx}`} className="overflow-hidden inline-block py-2 -my-2">
-                  <span className="manifesto-word inline-block font-cormorant italic font-semibold text-4xl sm:text-5xl lg:text-[64px] text-[#D7BC8D]">
+                  <span className="manifesto-word inline-block font-cormorant font-semibold text-4xl sm:text-5xl lg:text-[64px] text-[#8FD3C1]">
                     {word}
                   </span>
                 </span>
@@ -345,7 +346,7 @@ export function LandingPage() {
             </h2>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-8 pt-8 border-t border-[#F4F1EA]/12 text-sm text-[#F4F1EA]/72">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-8 pt-8 border-t border-[#EEF1F4]/12 text-sm text-[#EEF1F4]/72">
             <p className="leading-relaxed">
               {isEn
                 ? "Allowance settlement without escrow: tokens stay in the seller's wallet so every primary and secondary trade passes AssetToken._update KYC & freeze checks."
@@ -369,16 +370,16 @@ export function LandingPage() {
 
       <section id="portals" className="portals-section relative py-24 sm:py-32 px-5 sm:px-8 max-w-7xl mx-auto">
         <div className="text-center max-w-2xl mx-auto mb-16 space-y-3">
-          <span className="font-mono text-[11px] uppercase tracking-[0.24em] text-[#B8844A] font-semibold block">
+          <span className=" text-[11px] text-[#2C5584] font-semibold block">
             {isEn ? "Access Portals" : "Phân hệ theo vai trò"}
           </span>
-          <h2 className="font-sans text-3xl sm:text-5xl font-bold tracking-tight text-[#141413] leading-[1.3]">
+          <h2 className="font-sans text-3xl sm:text-5xl font-bold tracking-tight text-[#142030] leading-[1.3]">
             {isEn ? "Separated roles, " : "Phân quyền rạch ròi, "}
-            <span className="font-cormorant italic font-semibold text-[#1B2A24] whitespace-nowrap">
+            <span className="font-cormorant font-semibold text-[#142030] whitespace-nowrap">
               {isEn ? "unified flow." : "vận hành đồng bộ."}
             </span>
           </h2>
-          <p className="text-sm text-[#141413]/65 leading-relaxed">
+          <p className="text-sm text-[#142030]/65 leading-relaxed">
             {isEn
               ? "Try pre-configured lab accounts or self-register as a new investor using funded lab wallets #5–#9."
               : "Chọn nhanh các tài khoản lab sẵn có hoặc tự đăng ký tài khoản nhà đầu tư mới với ví lab #5–#9."}
@@ -393,17 +394,17 @@ export function LandingPage() {
                 key={portal.key}
                 className={`portal-card rounded-[2.5rem] p-8 sm:p-9 flex flex-col justify-between transition-transform duration-300 ${
                   portal.featured
-                    ? "bg-[#1B2A24] text-[#F4F1EA] border border-[#B8844A]/40 shadow-[0_28px_70px_-20px_rgba(27,42,36,0.55)] lg:-translate-y-4"
-                    : "bg-white text-[#141413] border border-[#1B2A24]/12 shadow-[0_18px_45px_-22px_rgba(20,20,19,0.12)]"
+                    ? "bg-[#142030] text-[#EEF1F4] border border-[#2C5584]/40 shadow-[0_28px_70px_-20px_rgba(20, 32, 48,0.55)] lg:-translate-y-4"
+                    : "bg-white text-[#142030] border border-[#142030]/12 shadow-[0_18px_45px_-22px_rgba(20, 32, 48,0.12)]"
                 }`}
               >
                 <div className="space-y-6">
                   <div className="flex items-center justify-between gap-2">
                     <span
-                      className={`font-mono text-[10px] uppercase tracking-[0.18em] px-3 py-1 rounded-full font-semibold ${
+                      className={` text-[10px] px-3 py-1 rounded-full font-semibold ${
                         portal.featured
-                          ? "bg-[#B8844A]/20 text-[#D7BC8D] border border-[#B8844A]/35"
-                          : "bg-[#F4F1EA] text-[#1B2A24] border border-[#1B2A24]/10"
+                          ? "bg-[#2C5584]/20 text-[#8FD3C1] border border-[#2C5584]/35"
+                          : "bg-[#EEF1F4] text-[#142030] border border-[#142030]/10"
                       }`}
                     >
                       {portal.badge[langKey]}
@@ -411,8 +412,8 @@ export function LandingPage() {
                     <span
                       className={`w-10 h-10 rounded-full flex items-center justify-center ${
                         portal.featured
-                          ? "bg-[#F4F1EA]/10 text-[#D7BC8D]"
-                          : "bg-[#F4F1EA] text-[#1B2A24]"
+                          ? "bg-[#EEF1F4]/10 text-[#8FD3C1]"
+                          : "bg-[#EEF1F4] text-[#142030]"
                       }`}
                     >
                       <Icon className="w-4 h-4" strokeWidth={1.75} />
@@ -424,15 +425,15 @@ export function LandingPage() {
                       {portal.title[langKey]}
                     </h3>
                     <p
-                      className={`font-cormorant italic font-semibold text-base mt-0.5 ${
-                        portal.featured ? "text-[#D7BC8D]" : "text-[#B8844A]"
+                      className={`font-cormorant font-semibold text-base mt-0.5 ${
+                        portal.featured ? "text-[#8FD3C1]" : "text-[#2C5584]"
                       }`}
                     >
                       {portal.italicSubtitle[langKey]}
                     </p>
                     <p
                       className={`text-xs sm:text-[13px] leading-relaxed mt-3 ${
-                        portal.featured ? "text-[#F4F1EA]/78" : "text-[#141413]/65"
+                        portal.featured ? "text-[#EEF1F4]/78" : "text-[#142030]/65"
                       }`}
                     >
                       {portal.summary[langKey]}
@@ -442,15 +443,15 @@ export function LandingPage() {
                   <ul
                     className={`space-y-3 pt-5 border-t text-xs ${
                       portal.featured
-                        ? "border-[#F4F1EA]/12 text-[#F4F1EA]/85"
-                        : "border-[#1B2A24]/10 text-[#141413]/75"
+                        ? "border-[#EEF1F4]/12 text-[#EEF1F4]/85"
+                        : "border-[#142030]/10 text-[#142030]/75"
                     }`}
                   >
                     {portal.capabilities[langKey].map((cap) => (
                       <li key={cap} className="flex items-start gap-2.5">
                         <Check
                           className={`w-4 h-4 shrink-0 mt-0.5 ${
-                            portal.featured ? "text-[#D7BC8D]" : "text-[#1B2A24]"
+                            portal.featured ? "text-[#8FD3C1]" : "text-[#142030]"
                           }`}
                           strokeWidth={2}
                         />
@@ -483,57 +484,57 @@ export function LandingPage() {
         </div>
       </section>
 
-      <footer className="bg-[#141413] text-[#F4F1EA] rounded-t-[3rem] sm:rounded-t-[4rem] pt-16 sm:pt-20 pb-12 px-6 sm:px-10 mt-8">
+      <footer className="bg-[#142030] text-[#EEF1F4] rounded-t-[3rem] sm:rounded-t-[4rem] pt-16 sm:pt-20 pb-12 px-6 sm:px-10 mt-8">
         <div className="max-w-7xl mx-auto space-y-14">
           <div className="grid grid-cols-1 md:grid-cols-12 gap-10 items-start">
             <div className="md:col-span-5 space-y-4">
               <div className="flex items-center gap-3">
-                <span className="w-9 h-9 rounded-full bg-[#F4F1EA] text-[#141413] flex items-center justify-center font-cormorant italic font-bold text-lg">
+                <span className="w-9 h-9 rounded-full bg-[#EEF1F4] text-[#142030] flex items-center justify-center font-cormorant font-bold text-lg">
                   R
                 </span>
                 <div>
                   <span className="font-jakarta font-bold text-base tracking-tight block">
-                    {isEn ? "RWA Real Estate" : "Cổng Bất Động Sản RWA"}
+                    {APP_NAME}
                   </span>
-                  <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-[#B8844A]">
+                  <span className=" text-[10px] text-[#2C5584]">
                     {isEn ? "ERC-3643-Style Tokenization Lab" : "Đồ án Token hóa Tài sản Thực"}
                   </span>
                 </div>
               </div>
-              <p className="text-xs text-[#F4F1EA]/60 max-w-sm leading-relaxed">
+              <p className="text-xs text-[#EEF1F4]/60 max-w-sm leading-relaxed">
                 {isEn
                   ? "Academic real-estate tokenization lab on permissioned EVM (Besu QBFT / Anvil), local Kubo IPFS, and mUSDC."
                   : "Hệ thống lab token hóa bất động sản trên EVM permissioned (Besu QBFT / Anvil), lưu chứng thư trên Kubo IPFS local và thanh toán mUSDC."}
               </p>
 
-              <div className="inline-flex items-center gap-2.5 rounded-full bg-[#1C1D1B] border border-[#F4F1EA]/10 px-4 py-2 font-mono text-[11px] text-emerald-300">
+              <div className="inline-flex items-center gap-2.5 rounded-full bg-[#1B2B40] border border-[#EEF1F4]/10 px-4 py-2 font-mono text-[11px] text-emerald-300">
                 <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
                 <span>{chainTag}</span>
               </div>
             </div>
 
             <div className="md:col-span-3 space-y-3 text-xs">
-              <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-[#B8844A] block">
+              <span className=" text-[10px] text-[#2C5584] block">
                 {isEn ? "Quick Links" : "Điều hướng"}
               </span>
-              <ul className="space-y-2.5 text-[#F4F1EA]/70">
+              <ul className="space-y-2.5 text-[#EEF1F4]/70">
                 <li>
-                  <Link href="/login" className="hover:text-[#F4F1EA] transition-colors">
+                  <Link href="/login" className="hover:text-[#EEF1F4] transition-colors">
                     {isEn ? "Sign In / Lab Accounts" : "Đăng nhập / Tài khoản lab"}
                   </Link>
                 </li>
                 <li>
-                  <Link href="/register" className="hover:text-[#F4F1EA] transition-colors">
+                  <Link href="/register" className="hover:text-[#EEF1F4] transition-colors">
                     {isEn ? "Investor Self-Registration" : "Tự đăng ký nhà đầu tư"}
                   </Link>
                 </li>
                 <li>
-                  <Link href="/dashboard" className="hover:text-[#F4F1EA] transition-colors">
+                  <Link href="/dashboard" className="hover:text-[#EEF1F4] transition-colors">
                     {isEn ? "Role Dashboard" : "Bảng điều khiển theo vai trò"}
                   </Link>
                 </li>
                 <li>
-                  <a href="#instruments" className="hover:text-[#F4F1EA] transition-colors">
+                  <a href="#instruments" className="hover:text-[#EEF1F4] transition-colors">
                     {isEn ? "Core Architecture" : "Kiến trúc lõi"}
                   </a>
                 </li>
@@ -541,22 +542,22 @@ export function LandingPage() {
             </div>
 
             <div className="md:col-span-4 space-y-3 text-xs">
-              <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-[#B8844A] block">
+              <span className=" text-[10px] text-[#2C5584] block">
                 {isEn ? "Technical Stack" : "Hạ tầng kỹ thuật"}
               </span>
-              <ul className="space-y-2.5 text-[#F4F1EA]/70">
+              <ul className="space-y-2.5 text-[#EEF1F4]/70">
                 <li>
-                  <span className="text-[#F4F1EA]/85">
+                  <span className="text-[#EEF1F4]/85">
                     {isEn ? "Smart Contracts: Foundry · ERC-3643-style" : "Smart Contract: Foundry · ERC-3643-style"}
                   </span>
                 </li>
                 <li>
-                  <span className="text-[#F4F1EA]/85">
+                  <span className="text-[#EEF1F4]/85">
                     {isEn ? "Network: Besu QBFT (2026) / Anvil (31337)" : "Mạng: Besu QBFT (2026) / Anvil (31337)"}
                   </span>
                 </li>
                 <li>
-                  <span className="text-[#F4F1EA]/85">
+                  <span className="text-[#EEF1F4]/85">
                     {isEn ? "Storage: Kubo IPFS Local + SHA-256" : "Lưu trữ: Kubo IPFS Local + SHA-256"}
                   </span>
                 </li>
@@ -565,7 +566,7 @@ export function LandingPage() {
                     href={`${API_URL}/docs`}
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex items-center gap-1 hover:text-[#D7BC8D] transition-colors font-mono text-[11px]"
+                    className="inline-flex items-center gap-1 hover:text-[#8FD3C1] transition-colors font-mono text-[11px]"
                   >
                     <span>{isEn ? "FastAPI Swagger Docs" : "Tài liệu FastAPI Swagger"}</span>
                     <ArrowUpRight className="w-3.5 h-3.5" />
@@ -575,7 +576,7 @@ export function LandingPage() {
             </div>
           </div>
 
-          <div className="pt-8 border-t border-[#F4F1EA]/10 flex flex-col sm:flex-row items-center justify-between gap-3 font-mono text-[11px] text-[#F4F1EA]/45">
+          <div className="pt-8 border-t border-[#EEF1F4]/10 flex flex-col sm:flex-row items-center justify-between gap-3 font-mono text-[11px] text-[#EEF1F4]/45">
             <span>{isEn ? "TTCS RWA Real Estate · Academic Lab" : "TTCS RWA Bất động sản · Môi trường Lab"}</span>
             <span>ERC-3643-Style · Besu QBFT · Kubo</span>
           </div>

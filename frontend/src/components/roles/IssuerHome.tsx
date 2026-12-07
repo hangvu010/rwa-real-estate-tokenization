@@ -105,7 +105,7 @@ export function IssuerHome() {
             <Card
               title={
                 <span className="inline-flex items-center gap-2">
-                  <FileClock className="h-4 w-4 text-[#B8844A]" strokeWidth={1.75} /> Bản nháp
+                  <FileClock className="h-4 w-4 text-[#2C5584]" strokeWidth={1.75} /> Bản nháp
                 </span>
               }
               flush
@@ -211,7 +211,7 @@ export function IssuerHome() {
               </select>
             </Field>
             <Field label="Mã token">
-              <input className="input uppercase" name="symbol" required maxLength={8} placeholder="SUN" />
+              <input className="input" name="symbol" required maxLength={8} placeholder="SUN" />
             </Field>
             <Field label="Địa chỉ" className="col-span-2">
               <input className="input" name="location" required placeholder="Quận 7, TP.HCM" />

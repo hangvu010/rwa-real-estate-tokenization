@@ -73,15 +73,15 @@ function SyncPage() {
             !r ? (
               "…"
             ) : r.status === "SYNCED" ? (
-              <span className="inline-flex items-center gap-1.5 text-[#1E6B52]">
+              <span className="inline-flex items-center gap-1.5 text-[#0D6A5B]">
                 <CheckCircle2 className="h-5 w-5" strokeWidth={1.75} /> Đồng bộ
               </span>
             ) : r.status === "OFFLINE" ? (
-              <span className="inline-flex items-center gap-1.5 text-[#A63A3A]">
+              <span className="inline-flex items-center gap-1.5 text-[#AD2417]">
                 <WifiOff className="h-5 w-5" strokeWidth={1.75} /> Mất kết nối
               </span>
             ) : (
-              <span className="inline-flex items-center gap-1.5 text-[#8F622C]">
+              <span className="inline-flex items-center gap-1.5 text-[#8A5300]">
                 <TriangleAlert className="h-5 w-5" strokeWidth={1.75} /> Có sai lệch
               </span>
             )

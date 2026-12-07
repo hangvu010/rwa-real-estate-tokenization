@@ -8,10 +8,13 @@ import {
   Bell,
   Building2,
   Calculator,
+  ClipboardCheck,
   Coins,
+  FilePlus2,
   FileText,
   Gavel,
   Home,
+  Landmark,
   LayoutDashboard,
   ListChecks,
   LogOut,
@@ -38,6 +41,7 @@ import { LanguageSwitcher } from "@/components/ui/LanguageSwitcher";
 import { NotificationBell, pingNotifications } from "@/components/ui/NotificationBell";
 import { SyncHealthBadge } from "@/components/ui/SyncHealthBadge";
 import { WalletChip } from "@/components/ui/WalletChip";
+import { APP_NAME } from "@/lib/brand";
 
 type Role = "admin" | "compliance" | "issuer" | "investor";
 
@@ -52,6 +56,8 @@ const NAV: Record<Role, NavGroup[]> = {
       items: [
         { href: "/dashboard", label: "Tổng quan", icon: LayoutDashboard },
         { href: "/dashboard/roles", label: "Vai trò", icon: Users },
+        { href: "/dashboard/review", label: "Duyệt niêm yết", icon: ClipboardCheck },
+        { href: "/dashboard/offerings", label: "Đợt chào bán", icon: Landmark },
       ],
     },
     {
@@ -71,6 +77,8 @@ const NAV: Record<Role, NavGroup[]> = {
       title: "Tuân thủ",
       items: [
         { href: "/dashboard", label: "KYC & whitelist", icon: ShieldCheck },
+        { href: "/dashboard/review", label: "Duyệt hồ sơ tài sản", icon: ClipboardCheck },
+        { href: "/dashboard/offerings", label: "Đợt chào bán", icon: Landmark },
         { href: "/dashboard/rules", label: "Luật tuân thủ", icon: Scale },
         { href: "/dashboard/freeze", label: "Đóng băng", icon: Snowflake },
         { href: "/dashboard/forced", label: "Chuyển cưỡng chế", icon: Gavel },
@@ -94,7 +102,9 @@ const NAV: Record<Role, NavGroup[]> = {
       title: "Phát hành",
       items: [
         { href: "/dashboard", label: "Tài sản", icon: Building2 },
-        { href: "/dashboard/sale", label: "Bán sơ cấp", icon: Store },
+        { href: "/dashboard/dossiers", label: "Hồ sơ phát hành", icon: FilePlus2 },
+        { href: "/dashboard/offerings", label: "Đợt chào bán", icon: Landmark },
+        { href: "/dashboard/sale", label: "Bán sơ cấp (tài sản cũ)", icon: Store },
         { href: "/dashboard/transfer", label: "Chuyển token", icon: ArrowLeftRight },
         { href: "/dashboard/dividends", label: "Cổ tức", icon: Coins },
         { href: "/dashboard/governance", label: "Biểu quyết", icon: Vote },
@@ -114,7 +124,8 @@ const NAV: Record<Role, NavGroup[]> = {
       title: "Đầu tư",
       items: [
         { href: "/dashboard", label: "Danh mục", icon: Wallet },
-        { href: "/dashboard/sale", label: "Sơ cấp", icon: Store },
+        { href: "/dashboard/offerings", label: "Đợt chào bán", icon: Landmark },
+        { href: "/dashboard/sale", label: "Sơ cấp (tài sản cũ)", icon: Store },
         { href: "/dashboard/market", label: "Thị trường", icon: ListChecks },
         { href: "/dashboard/transfer", label: "Chuyển token", icon: ArrowLeftRight },
         { href: "/dashboard/dividends", label: "Cổ tức", icon: Coins },
@@ -130,13 +141,6 @@ const COMMON: NavItem[] = [
   { href: "/dashboard/notifications", label: "Thông báo", icon: Bell },
   { href: "/dashboard/profile", label: "Hồ sơ", icon: UserCircle },
 ];
-
-const ROLE_PILL: Record<Role, string> = {
-  admin: "DEFAULT_ADMIN_ROLE",
-  compliance: "COMPLIANCE_ROLE",
-  issuer: "ISSUER_ROLE",
-  investor: "INVESTOR",
-};
 
 const HOLDS_FUNDS: Role[] = ["issuer", "investor"];
 
@@ -165,6 +169,8 @@ function isActive(path: string, href: string) {
 
 function currentLabel(role: Role, path: string): string {
   if (path.startsWith("/dashboard/assets/")) return "Chi tiết tài sản";
+  if (/^\/dashboard\/offerings\/\d+/.test(path)) return "Chi tiết đợt chào bán";
+  if (/^\/dashboard\/dossiers\/(\d+|new)/.test(path)) return "Hồ sơ phát hành";
   for (const g of NAV[role]) for (const item of g.items) if (isActive(path, item.href)) return item.label;
   for (const item of COMMON) if (isActive(path, item.href)) return item.label;
   return "Tổng quan";
@@ -237,125 +243,106 @@ export function AppShell({ allow, children }: { allow?: Role[]; children: ReactN
     }
   };
 
-  if (loading || !user || !allowed) return <main className="min-h-screen bg-[#F4F1EA]" />;
+  if (loading || !user || !allowed) return <main className="min-h-screen bg-[var(--ds-paper)]" />;
 
   const navItemClass = (active: boolean) =>
-    `mx-2.5 flex items-center gap-3 rounded-xl px-3 py-2 transition-colors ${
-      active
-        ? "bg-[#F4F1EA]/12 font-semibold text-[#F4F1EA] ring-1 ring-[#D7BC8D]/25"
-        : "text-[#F4F1EA]/65 hover:bg-[#F4F1EA]/[0.07] hover:text-[#F4F1EA]"
-    }`;
+    `ds-nav-item${active ? " is-active" : ""}`;
 
   const networkLabel = config
-    ? `${config.network_name}${config.chain_id != null ? ` · chainId ${config.chain_id}` : ""}`
-    : "…";
+    ? `${config.network_name}${config.chain_id != null ? `, chainId ${config.chain_id}` : ""}`
+    : "Đang kết nối…";
 
   return (
     <Ctx.Provider value={{ role, notify, fail, usdcRaw, refreshUsdc, config }}>
-      <div className="flex min-h-screen bg-[#F4F1EA] text-[#141413]">
-        {/* Estate Dark Green Sidebar */}
-        <aside
-          className={`${
-            collapsed ? "w-[72px]" : "w-[264px]"
-          } shrink-0 border-r border-[#F4F1EA]/10 bg-[#1B2A24] text-[#F4F1EA]/70 transition-all duration-200 select-none`}
-        >
+      <div className="flex min-h-screen bg-[var(--ds-paper)] text-[var(--ds-ink)]">
+        <a href="#main" className="ds-skip">Bỏ qua menu</a>
+        <aside className={`ds-side${collapsed ? " is-collapsed" : ""}`} aria-label="Menu chính">
           <div className="sticky top-0 flex h-screen flex-col">
-            <div className="flex items-center justify-between gap-2 border-b border-[#F4F1EA]/10 bg-[#14201B]/60 px-3.5 py-3.5">
-              <Link href="/dashboard" className="flex items-center gap-2.5 overflow-hidden">
-                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#F4F1EA] font-cormorant text-base font-bold italic text-[#1B2A24] shadow-xs">
-                  R
-                </div>
+            <div className="ds-side-head">
+              <Link href="/dashboard" className="ds-brand-link" aria-label={`${APP_NAME}, về tổng quan`}>
+                <span className="ds-brand-mark" aria-hidden="true">Đ</span>
                 {!collapsed && (
-                  <div className="truncate leading-tight">
-                    <span className="block truncate text-sm font-bold tracking-tight text-[#F4F1EA]">
-                      Cổng Bất Động Sản
-                    </span>
-                    <span className="block truncate font-mono text-[10.5px] text-[#D7BC8D]/85" data-no-i18n="true">
-                      {ROLE_PILL[role]}
-                    </span>
-                  </div>
+                  <span className="min-w-0">
+                    <span className="ds-brand-name">{APP_NAME}</span>
+                    <span className="ds-brand-role">{ROLE_LABEL[role]}</span>
+                  </span>
                 )}
               </Link>
               <button
+                type="button"
                 onClick={toggleCollapsed}
-                title={collapsed ? "Mở rộng sidebar" : "Thu gọn sidebar"}
-                className="shrink-0 rounded-lg p-1.5 text-[#F4F1EA]/55 transition-colors hover:bg-[#F4F1EA]/10 hover:text-[#F4F1EA] cursor-pointer"
+                aria-label={collapsed ? "Mở rộng menu" : "Thu gọn menu"}
+                aria-expanded={!collapsed}
+                className="ds-icon-btn"
               >
                 {collapsed ? (
-                  <PanelLeftOpen className="h-4 w-4" strokeWidth={1.75} />
+                  <PanelLeftOpen className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
                 ) : (
-                  <PanelLeftClose className="h-4 w-4" strokeWidth={1.75} />
+                  <PanelLeftClose className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
                 )}
               </button>
             </div>
 
-            <nav className="flex-1 space-y-3.5 overflow-y-auto py-3.5 text-[13px]">
+            <nav className="flex-1 space-y-4 overflow-y-auto py-4" aria-label="Chức năng">
               {NAV[role].map((group) => (
                 <div key={group.title} className="space-y-0.5">
-                  {!collapsed && (
-                    <div className="px-4 pb-1 font-mono text-[10px] font-semibold tracking-[0.16em] text-[#F4F1EA]/40 uppercase">
-                      {group.title}
-                    </div>
-                  )}
+                  {!collapsed && <div className="ds-nav-title">{group.title}</div>}
                   {group.items.map((item) => {
                     const active = isActive(path, item.href);
                     return (
                       <Link
                         key={item.href}
                         href={item.href}
-                        title={item.label}
+                        title={collapsed ? item.label : undefined}
+                        aria-current={active ? "page" : undefined}
                         className={navItemClass(active)}
                       >
-                        <item.icon
-                          className={`h-4 w-4 shrink-0 ${active ? "text-[#D7BC8D]" : ""}`}
-                          strokeWidth={1.75}
-                        />
-                        {!collapsed && <span className="truncate">{item.label}</span>}
+                        <item.icon className="h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                        {!collapsed ? <span className="truncate">{item.label}</span> : <span className="sr-only">{item.label}</span>}
                       </Link>
                     );
                   })}
                 </div>
               ))}
-              <div className="mt-2 space-y-0.5 border-t border-[#F4F1EA]/10 pt-2.5">
+              <div className="ds-nav-sep space-y-0.5">
                 {COMMON.map((item) => {
                   const active = isActive(path, item.href);
                   return (
-                    <Link key={item.href} href={item.href} title={item.label} className={navItemClass(active)}>
-                      <item.icon
-                        className={`h-4 w-4 shrink-0 ${active ? "text-[#D7BC8D]" : ""}`}
-                        strokeWidth={1.75}
-                      />
-                      {!collapsed && <span className="truncate">{item.label}</span>}
+                    <Link
+                      key={item.href}
+                      href={item.href}
+                      title={collapsed ? item.label : undefined}
+                      aria-current={active ? "page" : undefined}
+                      className={navItemClass(active)}
+                    >
+                      <item.icon className="h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                      {!collapsed ? <span className="truncate">{item.label}</span> : <span className="sr-only">{item.label}</span>}
                     </Link>
                   );
                 })}
-                <Link href="/" title="Trang giới thiệu" className={navItemClass(false)}>
-                  <Home className="h-4 w-4 shrink-0" strokeWidth={1.75} />
-                  {!collapsed && <span className="truncate">Trang giới thiệu</span>}
+                <Link href="/" title={collapsed ? "Trang giới thiệu" : undefined} className={navItemClass(false)}>
+                  <Home className="h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  {!collapsed ? <span className="truncate">Trang giới thiệu</span> : <span className="sr-only">Trang giới thiệu</span>}
                 </Link>
                 <button
                   type="button"
-                  title="Đăng xuất"
+                  title={collapsed ? "Đăng xuất" : undefined}
                   onClick={async () => {
                     await logout();
                     router.push("/login");
                   }}
-                  className={`w-[calc(100%-1.25rem)] cursor-pointer ${navItemClass(false)}`}
+                  className={`${navItemClass(false)} w-[calc(100%-1rem)]`}
                 >
-                  <LogOut className="h-4 w-4 shrink-0" strokeWidth={1.75} />
-                  {!collapsed && <span>Đăng xuất</span>}
+                  <LogOut className="h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  {!collapsed ? <span>Đăng xuất</span> : <span className="sr-only">Đăng xuất</span>}
                 </button>
               </div>
             </nav>
 
-            <div className="space-y-2 border-t border-[#F4F1EA]/10 bg-[#14201B]/60 p-3 text-[11px] text-[#F4F1EA]/65">
+            <div className="ds-side-foot">
               <SyncHealthBadge compact={collapsed} role={role} />
-              <div
-                className="flex items-center gap-2 px-1 font-medium text-emerald-300"
-                title={config ? `RPC ${config.rpc_url}` : undefined}
-                data-no-i18n="true"
-              >
-                <span className={`h-2 w-2 shrink-0 rounded-full ${config ? "animate-pulse bg-emerald-400" : "bg-[#F4F1EA]/30"}`} />
+              <div className="ds-net" title={config ? `RPC ${config.rpc_url}` : undefined} data-no-i18n="true">
+                <span className={`ds-net-dot${config ? " is-up" : ""}`} aria-hidden="true" />
                 {!collapsed && <span className="truncate">{networkLabel}</span>}
               </div>
             </div>
@@ -363,29 +350,26 @@ export function AppShell({ allow, children }: { allow?: Role[]; children: ReactN
         </aside>
 
         <div className="flex min-w-0 flex-1 flex-col">
-          <header className="sticky top-0 z-30 flex flex-wrap items-center justify-between gap-3 border-b border-[#1B2A24]/10 bg-[#F4F1EA]/90 px-6 py-2.5 backdrop-blur-md lg:flex-nowrap">
-            <div className="flex min-w-0 items-center gap-1.5 overflow-hidden font-mono text-[11px] font-semibold tracking-[0.12em] uppercase">
-              <span className="hidden whitespace-nowrap text-[#141413]/45 md:inline">Bảng điều khiển</span>
-              <span className="hidden font-normal text-[#B8844A]/70 md:inline">/</span>
-              <span className="hidden whitespace-nowrap text-[#141413]/45 md:inline">{ROLE_LABEL[role]}</span>
-              <span className="hidden font-normal text-[#B8844A]/70 md:inline">/</span>
-              <span className="truncate whitespace-nowrap text-[#141413]">{currentLabel(role, path)}</span>
-            </div>
+          <header className="ds-top">
+            <nav aria-label="Vị trí" className="ds-top-crumbs">
+              <span className="hidden md:inline">{ROLE_LABEL[role]}</span>
+              <span className="hidden md:inline" aria-hidden="true">/</span>
+              <span className="ds-top-here">{currentLabel(role, path)}</span>
+            </nav>
 
             <div className="ml-auto flex shrink-0 items-center gap-2.5">
               {holdsFunds && (
-                <div className="inline-flex items-center gap-2 rounded-xl border border-[#1B2A24]/12 bg-white px-3 py-1.5 text-xs tabular-nums shadow-xs">
-                  <span className="font-medium text-[#141413]/55">mUSDC:</span>
-                  <span className="font-mono font-semibold text-[#141413]">
-                    {usdcRaw == null ? "…" : usdc(usdcRaw, false)}
-                  </span>
+                <div className="ds-chip">
+                  <span className="ds-faint">mUSDC</span>
+                  <span className="num font-semibold">{usdcRaw == null ? "…" : usdc(usdcRaw, false)}</span>
                   <button
+                    type="button"
                     onClick={faucet}
                     disabled={fauceting}
                     title="Nhận 10.000 MockUSDC thử nghiệm"
-                    className="rounded-full bg-[#1B2A24]/8 px-2.5 py-0.5 text-[11px] font-semibold text-[#1B2A24] transition-colors hover:bg-[#1B2A24] hover:text-[#F4F1EA] disabled:opacity-50 cursor-pointer"
+                    className="ds-chip-btn"
                   >
-                    + Nạp thử
+                    Nạp thử
                   </button>
                 </div>
               )}
@@ -394,31 +378,28 @@ export function AppShell({ allow, children }: { allow?: Role[]; children: ReactN
               )}
               <LanguageSwitcher />
               <NotificationBell />
-              <Link
-                href="/dashboard/profile"
-                className="flex items-center gap-2 rounded-xl border border-[#1B2A24]/12 bg-white px-2.5 py-1 shadow-xs transition-colors hover:border-[#B8844A]/50 hover:bg-[#FAF8F4]"
-              >
-                <span className="grid h-7 w-7 place-items-center rounded-full bg-[#1B2A24] text-[10.5px] font-bold text-[#D7BC8D]">
+              <Link href="/dashboard/profile" className="ds-chip ds-chip-link">
+                <span className="ds-avatar" aria-hidden="true">
                   {user.display_name.slice(0, 1).toUpperCase()}
                 </span>
-                <span className="hidden text-right leading-tight sm:block">
-                  <span className="block text-[12px] font-semibold text-[#141413]">{user.display_name}</span>
-                  <span className="block text-[10px] text-[#141413]/55">
-                    {ROLE_LABEL[role]} · <span className="mono">{shortAddr(user.address)}</span>
+                <span className="hidden text-left leading-tight sm:block">
+                  <span className="block text-[13px] font-semibold">{user.display_name}</span>
+                  <span className="block text-[12px] ds-faint">
+                    {ROLE_LABEL[role]}, <span className="mono">{shortAddr(user.address)}</span>
                   </span>
                 </span>
               </Link>
             </div>
           </header>
 
-          <main className="mx-auto w-full max-w-[1420px] flex-1 px-6 py-7 lg:px-8">{children}</main>
+          <main id="main" className="mx-auto w-full max-w-[1420px] flex-1 px-6 py-7 lg:px-8">{children}</main>
 
-          <footer className="flex flex-wrap items-center justify-center gap-2 border-t border-[#1B2A24]/10 bg-[#EAE5DA]/50 px-6 py-3 text-center text-[11px] text-[#141413]/55">
-            <ShieldAlert className="h-3.5 w-3.5 text-[#B8844A]" strokeWidth={1.75} />
+          <footer className="ds-foot">
+            <ShieldAlert className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
             <span>{t("footer.disclaimerBody")}</span>
             {config && (
-              <span className="mono text-[#1B2A24]/75" data-no-i18n="true">
-                {config.network_name} · {config.rpc_url}
+              <span className="mono" data-no-i18n="true">
+                {config.network_name}, {config.rpc_url}
               </span>
             )}
           </footer>
@@ -427,11 +408,8 @@ export function AppShell({ allow, children }: { allow?: Role[]; children: ReactN
         {toast && (
           <div
             role="status"
-            className={`fixed right-5 bottom-5 z-50 max-w-sm rounded-xl px-4 py-3 text-[13px] font-medium shadow-xl ${
-              toast.kind === "ok"
-                ? "border border-[#B8844A]/35 bg-[#1B2A24] text-[#F4F1EA]"
-                : "bg-[#A63A3A] text-white"
-            }`}
+            aria-live="polite"
+            className={`ds-toast ${toast.kind === "ok" ? "is-ok" : "is-err"}`}
           >
             {toast.text}
           </div>

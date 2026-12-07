@@ -24,7 +24,7 @@ function Meter({ value, max }: { value: number; max: number }) {
   const ratio = max <= 0 ? (value > 0 ? 1 : 0) : Math.min(value / max, 1);
   const over = max <= 0 ? value > 0 : value > max;
   return (
-    <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[#eceeea]">
+    <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[#E4E8ED]">
       <div
         className="h-full rounded-full"
         style={{ width: `${ratio * 100}%`, background: over ? "var(--danger)" : "var(--accent)" }}

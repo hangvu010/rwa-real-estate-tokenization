@@ -116,13 +116,13 @@ export function ComplianceHome() {
                           {k.ocr.mrz_ok ? " · MRZ đạt" : ""}
                         </span>
                         {(k.ocr.warnings || []).length > 0 ? (
-                          <ul className="mt-0.5 list-disc pl-4 break-words text-[#9b2c2c]">
+                          <ul className="mt-0.5 list-disc pl-4 break-words text-[#AD2417]">
                             {k.ocr.warnings.map((w) => (
                               <li key={w.code}>{w.message}</li>
                             ))}
                           </ul>
                         ) : (
-                          <div className="text-[#2f6b3a]">Không có lệch mặt trước / MRZ</div>
+                          <div className="text-[#0D6A5B]">Không có lệch mặt trước / MRZ</div>
                         )}
                         {k.ocr.fields_hash && (
                           <div className="mono mt-0.5 break-all text-[var(--muted)]" data-no-i18n="true">
@@ -219,7 +219,7 @@ export function ComplianceHome() {
           className="lg:col-span-5"
           title={
             <span className="inline-flex items-center gap-2">
-              <FileSignature className="h-4 w-4 text-[#B8844A]" strokeWidth={1.75} /> Hồ sơ pháp lý chờ thẩm định (EIP-712)
+              <FileSignature className="h-4 w-4 text-[#2C5584]" strokeWidth={1.75} /> Hồ sơ pháp lý chờ thẩm định (EIP-712)
             </span>
           }
           actions={reviews.data && reviews.data.length > 0 ? <Badge tone="warn">{reviews.data.length}</Badge> : null}

@@ -45,9 +45,9 @@ const PROTOCOL_STEPS: ProtocolStep[] = [
         "Self-registration assigns funded lab wallets #5–#9 with audited ID reveal",
       ],
     },
-    bg: "bg-[#F4F1EA]",
-    text: "text-[#141413]",
-    accent: "text-[#B8844A]",
+    bg: "bg-[#EEF1F4]",
+    text: "text-[#142030]",
+    accent: "text-[#2C5584]",
     artifact: "seal",
   },
   {
@@ -74,9 +74,9 @@ const PROTOCOL_STEPS: ProtocolStep[] = [
         "Runs seamlessly on Anvil (31337) or 4-validator Besu QBFT (chainId 2026)",
       ],
     },
-    bg: "bg-[#1B2A24]",
-    text: "text-[#F4F1EA]",
-    accent: "text-[#D7BC8D]",
+    bg: "bg-[#142030]",
+    text: "text-[#EEF1F4]",
+    accent: "text-[#8FD3C1]",
     artifact: "laser",
   },
   {
@@ -103,9 +103,9 @@ const PROTOCOL_STEPS: ProtocolStep[] = [
         "Pro-rata mUSDC dividends at snapshot block excluding frozen/unverified",
       ],
     },
-    bg: "bg-[#141413]",
-    text: "text-[#F4F1EA]",
-    accent: "text-[#B8844A]",
+    bg: "bg-[#142030]",
+    text: "text-[#EEF1F4]",
+    accent: "text-[#2C5584]",
     artifact: "waveform",
   },
 ];
@@ -120,20 +120,20 @@ function CryptographicSealArtifact({ isEn }: { isEn: boolean }) {
             cy="140"
             r="118"
             fill="none"
-            stroke="#1B2A24"
+            stroke="#142030"
             strokeOpacity="0.22"
             strokeWidth="1.2"
             strokeDasharray="6 8"
           />
-          <circle cx="140" cy="22" r="4" fill="#B8844A" />
-          <circle cx="140" cy="258" r="4" fill="#1B2A24" />
+          <circle cx="140" cy="22" r="4" fill="#2C5584" />
+          <circle cx="140" cy="258" r="4" fill="#142030" />
         </g>
 
         <g className="protocol-spin-reverse origin-center">
           <polygon
             points="140,48 205,75 232,140 205,205 140,232 75,205 48,140 75,75"
             fill="none"
-            stroke="#B8844A"
+            stroke="#2C5584"
             strokeOpacity="0.65"
             strokeWidth="1.5"
           />
@@ -142,25 +142,25 @@ function CryptographicSealArtifact({ isEn }: { isEn: boolean }) {
             cy="140"
             r="74"
             fill="none"
-            stroke="#1B2A24"
+            stroke="#142030"
             strokeOpacity="0.18"
             strokeWidth="1"
             strokeDasharray="3 5"
           />
         </g>
 
-        <circle cx="140" cy="140" r="46" fill="#1B2A24" />
-        <circle cx="140" cy="140" r="38" fill="none" stroke="#B8844A" strokeWidth="1" strokeOpacity="0.6" />
+        <circle cx="140" cy="140" r="46" fill="#142030" />
+        <circle cx="140" cy="140" r="38" fill="none" stroke="#2C5584" strokeWidth="1" strokeOpacity="0.6" />
         <path
           d="M127 140.5L136 149.5L154 131.5"
           fill="none"
-          stroke="#F4F1EA"
+          stroke="#EEF1F4"
           strokeWidth="2.8"
           strokeLinecap="round"
           strokeLinejoin="round"
         />
       </svg>
-      <span className="absolute bottom-2 font-mono text-[10px] uppercase tracking-[0.2em] text-[#1B2A24]/60">
+      <span className="absolute bottom-2 text-[10px] text-[#142030]/60">
         {isEn ? "KYC · 30% CAP · SEPARATED RBAC" : "KYC · TRẦN 30% · TÁCH QUYỀN"}
       </span>
     </div>
@@ -172,8 +172,8 @@ function ScanningParcelGridArtifact({ isEn }: { isEn: boolean }) {
   const highlighted = new Set([6, 7, 8, 11, 12, 13, 16, 17, 18]);
 
   return (
-    <div className="relative w-full max-w-[330px] aspect-square mx-auto rounded-[2rem] bg-[#131F1A] border border-[#F4F1EA]/12 p-6 overflow-hidden flex flex-col justify-between">
-      <div className="flex items-center justify-between font-mono text-[10px] uppercase tracking-[0.16em] text-[#D7BC8D]/85">
+    <div className="relative w-full max-w-[330px] aspect-square mx-auto rounded-[2rem] bg-[#131F1A] border border-[#EEF1F4]/12 p-6 overflow-hidden flex flex-col justify-between">
+      <div className="flex items-center justify-between text-[10px] text-[#8FD3C1]/85">
         <span>{isEn ? "SHA-256 PROOF" : "BĂM SHA-256"}</span>
         <span>KUBO IPFS</span>
       </div>
@@ -185,8 +185,8 @@ function ScanningParcelGridArtifact({ isEn }: { isEn: boolean }) {
               key={idx}
               className={`aspect-square rounded-lg border transition-colors ${
                 highlighted.has(idx)
-                  ? "bg-[#B8844A]/25 border-[#D7BC8D]/60"
-                  : "bg-[#F4F1EA]/[0.04] border-[#F4F1EA]/10"
+                  ? "bg-[#2C5584]/25 border-[#C9D3DF]/60"
+                  : "bg-[#EEF1F4]/[0.04] border-[#EEF1F4]/10"
               }`}
             />
           ))}
@@ -194,11 +194,11 @@ function ScanningParcelGridArtifact({ isEn }: { isEn: boolean }) {
 
         <div
           aria-hidden="true"
-          className="protocol-laser-beam pointer-events-none absolute inset-x-0 top-2 h-0.5 bg-gradient-to-r from-transparent via-[#D7BC8D] to-transparent shadow-[0_0_18px_4px_rgba(184,132,74,0.65)]"
+          className="protocol-laser-beam pointer-events-none absolute inset-x-0 top-2 h-0.5 bg-gradient-to-r from-transparent via-[#C9D3DF] to-transparent shadow-[0_0_18px_4px_rgba(44, 85, 132,0.65)]"
         />
       </div>
 
-      <div className="flex items-center justify-between font-mono text-[10px] text-[#F4F1EA]/60">
+      <div className="flex items-center justify-between font-mono text-[10px] text-[#EEF1F4]/60">
         <span>{isEn ? "A4 .DOCX VERIFIED" : "HỒ SƠ .DOCX KHỚP"}</span>
         <span className="text-emerald-300">ON-CHAIN</span>
       </div>
@@ -208,8 +208,8 @@ function ScanningParcelGridArtifact({ isEn }: { isEn: boolean }) {
 
 function LiquidityWaveformArtifact({ isEn }: { isEn: boolean }) {
   return (
-    <div className="relative w-full max-w-[350px] aspect-square mx-auto rounded-[2rem] bg-[#1C1D1B] border border-[#F4F1EA]/10 p-6 flex flex-col justify-between overflow-hidden">
-      <div className="flex items-center justify-between font-mono text-[10px] uppercase tracking-[0.16em] text-[#B8844A]">
+    <div className="relative w-full max-w-[350px] aspect-square mx-auto rounded-[2rem] bg-[#1B2B40] border border-[#EEF1F4]/10 p-6 flex flex-col justify-between overflow-hidden">
+      <div className="flex items-center justify-between text-[10px] text-[#2C5584]">
         <span>{isEn ? "SETTLEMENT & YIELD" : "THANH TOÁN & CỔ TỨC"}</span>
         <span className="inline-flex items-center gap-1.5 text-emerald-300">
           <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
@@ -220,20 +220,20 @@ function LiquidityWaveformArtifact({ isEn }: { isEn: boolean }) {
       <svg viewBox="0 0 320 140" className="w-full h-36 overflow-visible">
         <defs>
           <linearGradient id="waveGrad" x1="0%" y1="0%" x2="100%" y2="0%">
-            <stop offset="0%" stopColor="#B8844A" stopOpacity="0.25" />
-            <stop offset="50%" stopColor="#D7BC8D" stopOpacity="1" />
+            <stop offset="0%" stopColor="#2C5584" stopOpacity="0.25" />
+            <stop offset="50%" stopColor="#C9D3DF" stopOpacity="1" />
             <stop offset="100%" stopColor="#4EB883" stopOpacity="0.9" />
           </linearGradient>
         </defs>
 
-        <line x1="0" y1="35" x2="320" y2="35" stroke="#F4F1EA" strokeOpacity="0.06" strokeDasharray="3 5" />
-        <line x1="0" y1="70" x2="320" y2="70" stroke="#F4F1EA" strokeOpacity="0.1" />
-        <line x1="0" y1="105" x2="320" y2="105" stroke="#F4F1EA" strokeOpacity="0.06" strokeDasharray="3 5" />
+        <line x1="0" y1="35" x2="320" y2="35" stroke="#EEF1F4" strokeOpacity="0.06" strokeDasharray="3 5" />
+        <line x1="0" y1="70" x2="320" y2="70" stroke="#EEF1F4" strokeOpacity="0.1" />
+        <line x1="0" y1="105" x2="320" y2="105" stroke="#EEF1F4" strokeOpacity="0.06" strokeDasharray="3 5" />
 
         <path
           d="M 0 78 L 48 78 L 68 78 L 84 42 L 102 102 L 122 22 L 142 94 L 160 66 L 195 66 L 214 48 L 234 86 L 254 34 L 272 78 L 320 78"
           fill="none"
-          stroke="#F4F1EA"
+          stroke="#EEF1F4"
           strokeOpacity="0.12"
           strokeWidth="2"
         />
@@ -251,18 +251,18 @@ function LiquidityWaveformArtifact({ isEn }: { isEn: boolean }) {
         />
       </svg>
 
-      <div className="grid grid-cols-2 gap-3 pt-3 border-t border-[#F4F1EA]/10 font-mono">
+      <div className="grid grid-cols-2 gap-3 pt-3 border-t border-[#EEF1F4]/10 font-mono">
         <div>
-          <span className="block text-[9.5px] uppercase text-[#F4F1EA]/45">
+          <span className="block text-[9.5px] text-[#EEF1F4]/45">
             {isEn ? "Market Model" : "Cơ chế sàn"}
           </span>
-          <span className="text-sm font-semibold text-[#F4F1EA] tabular-nums">Allowance</span>
+          <span className="text-sm font-semibold text-[#EEF1F4] tabular-nums">Allowance</span>
         </div>
         <div className="text-right">
-          <span className="block text-[9.5px] uppercase text-[#F4F1EA]/45">
+          <span className="block text-[9.5px] text-[#EEF1F4]/45">
             {isEn ? "2FA Protection" : "Bảo mật thanh toán"}
           </span>
-          <span className="text-sm font-semibold text-[#D7BC8D] tabular-nums">OTP 6-Digit</span>
+          <span className="text-sm font-semibold text-[#8FD3C1] tabular-nums">OTP 6-Digit</span>
         </div>
       </div>
     </div>
@@ -341,12 +341,12 @@ export function ProtocolStack() {
       className="relative py-24 sm:py-32 px-4 sm:px-8 max-w-6xl mx-auto"
     >
       <div className="max-w-2xl mb-16 space-y-3 px-1">
-        <span className="font-mono text-[11px] uppercase tracking-[0.24em] text-[#B8844A] font-semibold block">
+        <span className=" text-[11px] text-[#2C5584] font-semibold block">
           {isEn ? "End-to-End Architecture" : "Quy trình 3 lớp khép kín"}
         </span>
-        <h2 className="font-sans text-3xl sm:text-5xl font-bold tracking-tight text-[#141413] leading-[1.3]">
+        <h2 className="font-sans text-3xl sm:text-5xl font-bold tracking-tight text-[#142030] leading-[1.3]">
           {isEn ? "Three layers of " : "Ba tầng bảo chứng "}
-          <span className="font-cormorant italic font-semibold text-[#1B2A24]">
+          <span className="font-cormorant font-semibold text-[#142030]">
             {isEn ? "protocol certainty." : "tài sản thực."}
           </span>
         </h2>
@@ -356,18 +356,18 @@ export function ProtocolStack() {
         {PROTOCOL_STEPS.map((step) => (
           <div
             key={step.number}
-            className={`protocol-stack-card sticky top-20 rounded-[2.5rem] sm:rounded-[3rem] border border-[#1B2A24]/15 ${step.bg} ${step.text} p-7 sm:p-12 shadow-[0_28px_70px_-24px_rgba(20,20,19,0.28)] min-h-[540px] flex flex-col justify-between gap-10`}
+            className={`protocol-stack-card sticky top-20 rounded-[2.5rem] sm:rounded-[3rem] border border-[#142030]/15 ${step.bg} ${step.text} p-7 sm:p-12 shadow-[0_28px_70px_-24px_rgba(20, 32, 48,0.28)] min-h-[540px] flex flex-col justify-between gap-10`}
           >
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-current/10 pb-5">
               <div className="flex items-center gap-3">
                 <span className="font-mono text-xs font-bold px-3 py-1 rounded-full border border-current/20">
                   {step.number}
                 </span>
-                <span className="font-mono text-[11px] uppercase tracking-[0.18em] opacity-70">
+                <span className=" text-[11px] opacity-70">
                   {step.contract[langKey]}
                 </span>
               </div>
-              <span className="font-mono text-[10.5px] uppercase tracking-[0.18em] text-[#B8844A]">
+              <span className=" text-[10.5px] text-[#2C5584]">
                 {isEn ? "PROTOCOL LAYER" : "TẦNG GIAO THỨC"}
               </span>
             </div>
@@ -376,7 +376,7 @@ export function ProtocolStack() {
               <div className="lg:col-span-7 space-y-5">
                 <h3 className="font-sans text-3xl sm:text-4xl lg:text-[42px] font-bold tracking-tight leading-[1.25]">
                   <span className="block">{step.title[langKey]}</span>
-                  <span className={`block mt-1.5 font-cormorant italic font-semibold ${step.accent}`}>
+                  <span className={`block mt-1.5 font-cormorant font-semibold ${step.accent}`}>
                     {step.italicWord[langKey]}
                   </span>
                 </h3>
@@ -386,7 +386,7 @@ export function ProtocolStack() {
                 <ul className="space-y-2.5 pt-2">
                   {step.specs[langKey].map((spec) => (
                     <li key={spec} className="flex items-center gap-3 text-xs sm:text-[13px] opacity-85">
-                      <span className="w-1.5 h-1.5 rounded-full bg-[#B8844A] shrink-0" />
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#2C5584] shrink-0" />
                       <span>{spec}</span>
                     </li>
                   ))}
@@ -400,7 +400,7 @@ export function ProtocolStack() {
               </div>
             </div>
 
-            <div className="flex items-center justify-between text-[11px] font-mono uppercase tracking-[0.18em] opacity-55 pt-4 border-t border-current/10">
+            <div className="flex items-center justify-between text-[11px] opacity-55 pt-4 border-t border-current/10">
               <span>FOUNDRY + FASTAPI + NEXT.JS</span>
               <span>BESU QBFT · ANVIL · KUBO</span>
             </div>

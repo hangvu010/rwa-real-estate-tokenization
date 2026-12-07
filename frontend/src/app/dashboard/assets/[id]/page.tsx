@@ -283,7 +283,7 @@ function AssetPage() {
           ← Quay lại
         </Link>
         <div className="mt-1 flex flex-wrap items-center gap-3">
-          <h1 className="text-xl font-bold tracking-tight text-[#141413]">{asset.title}</h1>
+          <h1 className="text-xl font-bold tracking-tight text-[#142030]">{asset.title}</h1>
           <Badge>{SUBTYPE_LABEL[asset.subtype] ?? asset.subtype}</Badge>
           {isDraft ? (
             <StatusBadge variant="warning" dot>
@@ -307,7 +307,7 @@ function AssetPage() {
       )}
 
       {isDraft && isOwner && (
-        <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#B8844A]/35 bg-[#F8EFE2] px-4 py-3 text-[13px] text-[#8F622C]">
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#2C5584]/35 bg-[#F9EED9] px-4 py-3 text-[13px] text-[#8A5300]">
           <span>
             Bản nháp chưa có token. Hoàn thiện hồ sơ rồi token hóa (tạo AssetToken qua AssetFactory) hoặc xóa nếu không dùng.
           </span>
@@ -364,7 +364,7 @@ function AssetPage() {
             <Card
               title={
                 <span className="inline-flex items-center gap-2">
-                  <TrendingUp className="h-4 w-4 text-[#B8844A]" strokeWidth={1.75} /> Định giá on-chain
+                  <TrendingUp className="h-4 w-4 text-[#2C5584]" strokeWidth={1.75} /> Định giá on-chain
                 </span>
               }
             >
@@ -462,7 +462,7 @@ function AssetPage() {
                         <td className="font-medium">
                           {doc.filename}
                           {doc.doc_type === "legal_deed" && (
-                            <div className="text-[11px] font-normal text-[#8F622C]">Hồ sơ pháp lý chính (.docx)</div>
+                            <div className="text-[11px] font-normal text-[#8A5300]">Hồ sơ pháp lý chính (.docx)</div>
                           )}
                         </td>
                         <td className="text-[var(--muted)]">{sizeLabel(doc.size_bytes)}</td>
@@ -561,13 +561,13 @@ function AssetPage() {
                   })}
                 </dl>
                 {(ocr.warnings || []).length > 0 ? (
-                  <ul className="mt-2 list-disc pl-5 text-[12px] text-[#9b2c2c]">
+                  <ul className="mt-2 list-disc pl-5 text-[12px] text-[#AD2417]">
                     {ocr.warnings.map((w) => (
                       <li key={w.code}>{w.message}</li>
                     ))}
                   </ul>
                 ) : (
-                  <p className="mt-2 text-[12px] text-[#2f6b3a]">Không có lệch so với form tài sản / tên chủ / metadataHash.</p>
+                  <p className="mt-2 text-[12px] text-[#0D6A5B]">Không có lệch so với form tài sản / tên chủ / metadataHash.</p>
                 )}
               </div>
             )}
@@ -601,7 +601,7 @@ function AssetPage() {
               <p className="mb-3 text-[13px] text-[var(--muted)]">{sale ? "Đợt bán đã đóng" : "Chưa mở bán"}</p>
             )}
             {isIssuer && !(sale && sale.open) && saleBlocked && (
-              <p className="mb-3 rounded-xl border border-[#B8844A]/35 bg-[#F8EFE2] px-3 py-2 text-xs text-[#8F622C]">
+              <p className="mb-3 rounded-xl border border-[#2C5584]/35 bg-[#F9EED9] px-3 py-2 text-xs text-[#8A5300]">
                 {signing?.deed_id
                   ? "Hồ sơ pháp lý (.docx) cần đủ chữ ký EIP-712 của Issuer và Compliance trước khi mở bán."
                   : "Hãy lập hồ sơ .docx, ký xác nhận và chờ Compliance thẩm định trước khi mở bán."}

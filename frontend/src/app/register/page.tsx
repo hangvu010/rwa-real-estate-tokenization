@@ -75,16 +75,16 @@ export default function RegisterPage() {
   const full = !ownWallet && slots != null && slots.free === 0;
 
   return (
-    <main className="grid min-h-screen bg-[#F4F1EA] text-[#141413] lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
+    <main className="grid min-h-screen bg-[#EEF1F4] text-[#142030] lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
       <AuthBrandPanel config={config} />
       <section className="flex flex-col px-5 py-7 sm:px-10">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-4 font-mono text-xs">
-            <Link href="/login" className="text-[#141413]/60 transition-colors hover:text-[#1B2A24]">
+            <Link href="/login" className="text-[#142030]/60 transition-colors hover:text-[#142030]">
               ← Đăng nhập
             </Link>
-            <span className="text-[#B8844A]/50">/</span>
-            <Link href="/" className="text-[#141413]/60 transition-colors hover:text-[#1B2A24]">
+            <span className="text-[#2C5584]/50">/</span>
+            <Link href="/" className="text-[#142030]/60 transition-colors hover:text-[#142030]">
               Trang chủ
             </Link>
           </div>
@@ -92,32 +92,32 @@ export default function RegisterPage() {
         </div>
 
         <div className="mx-auto w-full max-w-lg flex-1 py-8">
-          <div className="mb-1 font-mono text-[11px] font-semibold tracking-[0.2em] text-[#B8844A] uppercase">
+          <div className="mb-1 text-[11px] font-semibold text-[#2C5584]">
             Khởi tạo ví &amp; hồ sơ KYC
           </div>
-          <h1 className="text-2xl font-bold tracking-tight text-[#141413]">
+          <h1 className="text-2xl font-bold tracking-tight text-[#142030]">
             Đăng ký{" "}
-            <span className="font-cormorant italic font-semibold text-[#B8844A]">nhà đầu tư</span>
+            <span className="font-cormorant font-semibold text-[#2C5584]">nhà đầu tư</span>
           </h1>
-          <p className="mt-1.5 text-[13px] leading-relaxed text-[#141413]/65">
+          <p className="mt-1.5 text-[13px] leading-relaxed text-[#142030]/65">
             Dùng ví MetaMask của bạn, hoặc nhận một ví lab đã cấp sẵn ETH trên mạng lab
             {slots ? ` (còn ${slots.free}/${slots.total} ví)` : ""}. Bạn tự ký mọi giao dịch mua, bán, nhận cổ tức bằng
             ví; hồ sơ KYC được gửi tới bộ phận Tuân thủ để duyệt trước khi giao dịch.
           </p>
 
           {error && (
-            <p className="mt-4 rounded-xl border border-[#A63A3A]/20 bg-[#FBF0F0] px-3.5 py-2.5 text-[13px] text-[#A63A3A]">
+            <p className="mt-4 rounded-xl border border-[#AD2417]/20 bg-[#FBE7E4] px-3.5 py-2.5 text-[13px] text-[#AD2417]">
               {error}
             </p>
           )}
           {full && (
-            <p className="mt-4 rounded-xl border border-[#B8844A]/35 bg-[#F8EFE2] px-3.5 py-2.5 text-[13px] text-[#8F622C]">
+            <p className="mt-4 rounded-xl border border-[#2C5584]/35 bg-[#F9EED9] px-3.5 py-2.5 text-[13px] text-[#8A5300]">
               Đã hết ví lab để cấp. Liên hệ quản trị để thêm EXTRA_LAB_KEYS.
             </p>
           )}
 
           <form className="card mt-5 grid grid-cols-2 gap-3.5 p-5 sm:p-6" onSubmit={onSubmit}>
-            <div className="col-span-2 font-mono text-[10.5px] font-semibold tracking-[0.16em] text-[#B8844A] uppercase">
+            <div className="col-span-2 text-[10.5px] font-semibold text-[#2C5584]">
               Tài khoản
             </div>
             <label className="block">
@@ -141,7 +141,7 @@ export default function RegisterPage() {
               <input className="input" name="password2" type="password" minLength={8} required autoComplete="new-password" />
             </label>
 
-            <div className="col-span-2 mt-2 border-t border-[#1B2A24]/10 pt-3 font-mono text-[10.5px] font-semibold tracking-[0.16em] text-[#B8844A] uppercase">
+            <div className="col-span-2 mt-2 border-t border-[#142030]/10 pt-3 text-[10.5px] font-semibold text-[#2C5584]">
               Hồ sơ KYC
             </div>
             <label className="block">
@@ -156,8 +156,8 @@ export default function RegisterPage() {
               <span className="label">Ghi chú (tùy chọn)</span>
               <input className="input" name="note" placeholder="Quốc tịch, nguồn vốn…" />
             </label>
-            <p className="col-span-2 flex items-start gap-2 rounded-xl bg-[#FAF8F4] px-3 py-2.5 text-xs text-[#141413]/65">
-              <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#B8844A]" strokeWidth={1.75} />
+            <p className="col-span-2 flex items-start gap-2 rounded-xl bg-[#F7F9FA] px-3 py-2.5 text-xs text-[#142030]/65">
+              <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#2C5584]" strokeWidth={1.75} />
               <span>
                 Số CCCD được mã hóa AES-256-GCM trong cơ sở dữ liệu, không bao giờ ghi lên blockchain; chỉ bộ phận Tuân thủ
                 xem được bản đầy đủ (có ghi nhật ký).
@@ -166,20 +166,20 @@ export default function RegisterPage() {
             <fieldset className="col-span-2">
               <legend className="label">Ví nhận token</legend>
               <div className="mt-1 grid grid-cols-1 gap-2 sm:grid-cols-2 text-[13px]">
-                <label className={`flex cursor-pointer items-start gap-2 rounded-xl border px-3 py-2.5 ${!ownWallet ? "border-[#1B2A24]/45 bg-white" : "border-[#1B2A24]/12"}`}>
+                <label className={`flex cursor-pointer items-start gap-2 rounded-xl border px-3 py-2.5 ${!ownWallet ? "border-[#142030]/45 bg-white" : "border-[#142030]/12"}`}>
                   <input type="radio" name="wallet_mode" className="mt-1" checked={!ownWallet} onChange={() => setOwnWallet(false)} />
                   <span>
                     <span className="block font-semibold">Ví lab cấp sẵn</span>
-                    <span className="block text-xs text-[#141413]/60">Nhập khóa lab vào MetaMask để ký</span>
+                    <span className="block text-xs text-[#142030]/60">Nhập khóa lab vào MetaMask để ký</span>
                   </span>
                 </label>
                 <label
-                  className={`flex items-start gap-2 rounded-xl border px-3 py-2.5 ${hasProvider ? "cursor-pointer" : "cursor-not-allowed opacity-55"} ${ownWallet ? "border-[#1B2A24]/45 bg-white" : "border-[#1B2A24]/12"}`}
+                  className={`flex items-start gap-2 rounded-xl border px-3 py-2.5 ${hasProvider ? "cursor-pointer" : "cursor-not-allowed opacity-55"} ${ownWallet ? "border-[#142030]/45 bg-white" : "border-[#142030]/12"}`}
                 >
                   <input type="radio" name="wallet_mode" className="mt-1" checked={ownWallet} disabled={!hasProvider} onChange={() => setOwnWallet(true)} />
                   <span>
                     <span className="flex items-center gap-1.5 font-semibold"><Wallet className="h-3.5 w-3.5" strokeWidth={1.75} />Ví MetaMask của tôi</span>
-                    <span className="block text-xs text-[#141413]/60">
+                    <span className="block text-xs text-[#142030]/60">
                       {hasProvider ? "Ký một tin nhắn để chứng minh bạn giữ ví" : "Chưa thấy ví trình duyệt"}
                     </span>
                   </span>

@@ -13,24 +13,22 @@ export const ASSET_STATES = {
   submitted: { label: "Đã nộp", tone: "review" },
   legal_review: { label: "Thẩm định pháp lý", tone: "legal" },
   needs_info: { label: "Cần bổ sung", tone: "action" },
-  valuation: { label: "Đang định giá", tone: "review" },
-  spv_setup: { label: "Chờ cấu trúc SPV", tone: "review" },
   listing_review: { label: "Chờ duyệt niêm yết", tone: "review" },
-  approved: { label: "Đã duyệt", tone: "good" },
+  approved: { label: "Đã duyệt niêm yết", tone: "good" },
   offering: { label: "Đang chào bán", tone: "live" },
   operating: { label: "Đang vận hành", tone: "good" },
+  offering_failed: { label: "Chào bán không đạt", tone: "bad" },
+  liquidating: { label: "Đang thanh lý", tone: "action" },
+  closed: { label: "Đã đóng", tone: "closed" },
   rejected: { label: "Từ chối", tone: "bad" },
-  withdrawn: { label: "Rút niêm yết", tone: "closed" },
 } satisfies Record<string, StateDef>;
 export type AssetState = keyof typeof ASSET_STATES;
 
-/** Thứ tự các bước của hồ sơ, dùng cho thanh tiến trình. */
+/** Thứ tự các bước của hồ sơ (máy trạng thái backend), dùng cho thanh tiến trình. */
 export const ASSET_FLOW: AssetState[] = [
   "draft",
   "submitted",
   "legal_review",
-  "valuation",
-  "spv_setup",
   "listing_review",
   "approved",
   "offering",
@@ -41,12 +39,11 @@ export const OFFERING_STATES = {
   draft: { label: "Nháp", tone: "neutral" },
   scheduled: { label: "Đã lên lịch", tone: "review" },
   open: { label: "Đang mở", tone: "live" },
-  soft_cap_reached: { label: "Đã đạt soft cap", tone: "good" },
   paused: { label: "Tạm dừng", tone: "action" },
-  succeeded: { label: "Thành công, đã mint", tone: "good" },
-  failed: { label: "Không đạt, đang hoàn tiền", tone: "bad" },
-  cancelled: { label: "Đã hủy, đang hoàn tiền", tone: "bad" },
-  closed: { label: "Đã đóng", tone: "closed" },
+  succeeded: { label: "Thành công, chờ phân bổ", tone: "good" },
+  settled: { label: "Đã phân bổ token", tone: "good" },
+  failed: { label: "Không đạt soft cap, hoàn tiền", tone: "bad" },
+  cancelled: { label: "Đã hủy, hoàn tiền", tone: "bad" },
 } satisfies Record<string, StateDef>;
 export type OfferingState = keyof typeof OFFERING_STATES;
 
@@ -60,11 +57,12 @@ export const KYC_STATES = {
 } satisfies Record<string, StateDef>;
 export type KycState = keyof typeof KYC_STATES;
 
+/** OfferingEscrow.PositionState */
 export const SUBSCRIPTION_STATES = {
-  escrowed: { label: "Đã ký quỹ", tone: "review" },
-  withdrawn: { label: "Đã rút", tone: "closed" },
-  held: { label: "Bị giữ, chờ Compliance", tone: "action" },
-  allocated: { label: "Đã nhận token", tone: "good" },
-  refunded: { label: "Đã hoàn tiền", tone: "closed" },
+  None: { label: "Chưa đăng ký", tone: "neutral" },
+  Escrowed: { label: "Đã ký quỹ", tone: "review" },
+  Held: { label: "Bị giữ, chờ Compliance", tone: "action" },
+  Allocated: { label: "Đã nhận token", tone: "good" },
+  Refunded: { label: "Đã hoàn tiền", tone: "closed" },
 } satisfies Record<string, StateDef>;
 export type SubscriptionState = keyof typeof SUBSCRIPTION_STATES;

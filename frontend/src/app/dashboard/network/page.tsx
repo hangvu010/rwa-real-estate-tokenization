@@ -64,7 +64,7 @@ function NetworkPage() {
         actions={
           <>
             <label className="btn btn-ghost cursor-pointer select-none">
-              <input type="checkbox" className="accent-[#1E6B52]" checked={live} onChange={(e) => setLive(e.target.checked)} />
+              <input type="checkbox" className="accent-[#0D6A5B]" checked={live} onChange={(e) => setLive(e.target.checked)} />
               Tự làm mới mỗi 3 giây
             </label>
             <button className="btn btn-ghost" onClick={() => void reload()}>
@@ -106,7 +106,7 @@ function NetworkPage() {
           {note && (
             <p
               className={`mb-5 rounded-md border px-4 py-3 text-[13px] ${
-                r.status === "degraded" ? "border-[#B7791F]/30 bg-[#B7791F]/[0.06]" : "border-[#A63A3A]/30 bg-[#A63A3A]/[0.05]"
+                r.status === "degraded" ? "border-[#8A5300]/30 bg-[#8A5300]/[0.06]" : "border-[#AD2417]/30 bg-[#AD2417]/[0.05]"
               }`}
             >
               {note}
@@ -115,7 +115,7 @@ function NetworkPage() {
 
           {!qbft && r.connected && (
             <Card className="mb-5">
-              <p className="text-[13px] text-[#141413]/70">
+              <p className="text-[13px] text-[#142030]/70">
                 Lab đang chạy trên Anvil (một node, khối chỉ sinh khi có giao dịch). Để xem mạng 4 validator, chạy{" "}
                 <span className="mono" data-no-i18n="true">
                   make demo-up CHAIN=besu
@@ -143,7 +143,7 @@ function NetworkPage() {
                     <tr key={n.name}>
                       <td>
                         <div className="font-medium">{n.name}</div>
-                        <div className="mono text-[#141413]/55" title={n.address ?? ""}>
+                        <div className="mono text-[#142030]/55" title={n.address ?? ""}>
                           {shortAddr(n.address)}
                         </div>
                       </td>
@@ -151,12 +151,12 @@ function NetworkPage() {
                       <td className="text-right tabular-nums">
                         {n.block_number != null ? `#${n.block_number}` : "—"}
                         {n.up && r.block_number != null && n.block_number != null && n.block_number < r.block_number - 1 && (
-                          <div className="text-xs text-[#B7791F]">chậm {r.block_number - n.block_number} khối</div>
+                          <div className="text-xs text-[#8A5300]">chậm {r.block_number - n.block_number} khối</div>
                         )}
                       </td>
                       <td className="text-right tabular-nums">{n.peer_count ?? "—"}</td>
                       <td>{n.is_validator ? "Validator" : "Full node"}</td>
-                      <td className="mono text-[#141413]/55" data-no-i18n="true">
+                      <td className="mono text-[#142030]/55" data-no-i18n="true">
                         {n.rpc_url.replace("http://", "")}
                       </td>
                     </tr>
@@ -183,9 +183,9 @@ function NetworkPage() {
                         <td>
                           <div className="font-medium">
                             {v.name ?? "Node ngoài lab"}
-                            {v.up === false && <span className="ml-2 text-xs font-normal text-[#A63A3A]">đang tắt</span>}
+                            {v.up === false && <span className="ml-2 text-xs font-normal text-[#AD2417]">đang tắt</span>}
                           </div>
-                          <div className="mono text-[#141413]/55" title={v.address}>
+                          <div className="mono text-[#142030]/55" title={v.address}>
                             {shortAddr(v.address)}
                           </div>
                         </td>
@@ -228,7 +228,7 @@ function NetworkPage() {
                         <tr key={b.number}>
                           <td className="tabular-nums font-medium">#{b.number}</td>
                           <td className="whitespace-nowrap tabular-nums">{clock(b.timestamp)}</td>
-                          <td className={`text-right whitespace-nowrap tabular-nums ${slow ? "font-semibold text-[#B7791F]" : ""}`}>
+                          <td className={`text-right whitespace-nowrap tabular-nums ${slow ? "font-semibold text-[#8A5300]" : ""}`}>
                             {gap != null ? `${gap} giây` : "—"}
                           </td>
                           {qbft && <td className="whitespace-nowrap">{b.proposer_name ?? shortAddr(b.proposer)}</td>}

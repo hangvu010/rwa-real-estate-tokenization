@@ -90,9 +90,9 @@ function AssetRegistryShuffler({ isEn }: { isEn: boolean }) {
   }, []);
 
   const renderIcon = (kind: ShufflerItem["icon"]) => {
-    if (kind === "building") return <Building2 className="w-4 h-4 text-[#1B2A24]" strokeWidth={1.75} />;
-    if (kind === "shield") return <ShieldCheck className="w-4 h-4 text-[#1B2A24]" strokeWidth={1.75} />;
-    return <FileCheck2 className="w-4 h-4 text-[#1B2A24]" strokeWidth={1.75} />;
+    if (kind === "building") return <Building2 className="w-4 h-4 text-[#142030]" strokeWidth={1.75} />;
+    if (kind === "shield") return <ShieldCheck className="w-4 h-4 text-[#142030]" strokeWidth={1.75} />;
+    return <FileCheck2 className="w-4 h-4 text-[#142030]" strokeWidth={1.75} />;
   };
 
   const langKey = isEn ? "en" : "vi";
@@ -109,18 +109,18 @@ function AssetRegistryShuffler({ isEn }: { isEn: boolean }) {
         }
       }}
       aria-label={isEn ? "Cycle compliance and proof cards" : "Chuyển đổi thẻ kiến trúc tuân thủ"}
-      className="group relative rounded-[2.25rem] bg-[#EAE5DA]/75 border border-[#1B2A24]/10 p-7 flex flex-col justify-between min-h-[395px] cursor-pointer select-none shadow-[0_18px_45px_-22px_rgba(20,20,19,0.16)]"
+      className="group relative rounded-[2.25rem] bg-[#E4E8ED]/75 border border-[#142030]/10 p-7 flex flex-col justify-between min-h-[395px] cursor-pointer select-none shadow-[0_18px_45px_-22px_rgba(20, 32, 48,0.16)]"
     >
       <div className="flex items-start justify-between gap-3">
         <div>
-          <span className="font-mono text-[10.5px] uppercase tracking-[0.2em] text-[#B8844A] font-semibold block">
+          <span className=" text-[10.5px] text-[#2C5584] font-semibold block">
             {isEn ? "01 / Token & Legal Proof" : "01 / Token & Chứng thư"}
           </span>
-          <h3 className="font-jakarta text-xl font-bold tracking-tight text-[#141413] mt-1">
+          <h3 className="font-jakarta text-xl font-bold tracking-tight text-[#142030] mt-1">
             {isEn ? "ERC-3643-Style Architecture" : "Chuẩn Tuân Thủ ERC-3643-Style"}
           </h3>
         </div>
-        <span className="font-mono text-[10px] uppercase tracking-wider px-2.5 py-1 rounded-full bg-white/80 text-[#1B2A24] border border-[#1B2A24]/10">
+        <span className=" text-[10px] px-2.5 py-1 rounded-full bg-white/80 text-[#142030] border border-[#142030]/10">
           {isEn ? "Live Stack" : "Tự động"}
         </span>
       </div>
@@ -141,30 +141,30 @@ function AssetRegistryShuffler({ isEn }: { isEn: boolean }) {
                 zIndex,
                 transition: "transform 680ms cubic-bezier(0.34, 1.56, 0.64, 1), opacity 500ms ease",
               }}
-              className="absolute inset-x-0 top-0 rounded-[1.5rem] bg-white border border-[#1B2A24]/10 p-5 shadow-[0_14px_32px_-14px_rgba(20,20,19,0.18)]"
+              className="absolute inset-x-0 top-0 rounded-[1.5rem] bg-white border border-[#142030]/10 p-5 shadow-[0_14px_32px_-14px_rgba(20, 32, 48,0.18)]"
             >
               <div className="flex items-center justify-between gap-2">
                 <div className="inline-flex items-center gap-2">
-                  <span className="w-7 h-7 rounded-full bg-[#F4F1EA] flex items-center justify-center">
+                  <span className="w-7 h-7 rounded-full bg-[#EEF1F4] flex items-center justify-center">
                     {renderIcon(card.icon)}
                   </span>
-                  <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#1B2A24]/65 font-semibold">
+                  <span className=" text-[10px] text-[#142030]/65 font-semibold">
                     {card.tag[langKey]}
                   </span>
                 </div>
-                <span className="font-mono text-[9.5px] px-2 py-0.5 rounded-full bg-[#1B2A24]/8 text-[#1B2A24] font-semibold">
+                <span className="font-mono text-[9.5px] px-2 py-0.5 rounded-full bg-[#142030]/8 text-[#142030] font-semibold">
                   {card.status[langKey]}
                 </span>
               </div>
 
               <div className="mt-3.5">
-                <p className="font-jakarta text-sm font-bold text-[#141413] tracking-tight">
+                <p className="font-jakarta text-sm font-bold text-[#142030] tracking-tight">
                   {card.title[langKey]}
                 </p>
-                <p className="font-mono text-xs font-semibold text-[#B8844A] mt-1 tabular-nums">
+                <p className="font-mono text-xs font-semibold text-[#2C5584] mt-1 tabular-nums">
                   {card.metric[langKey]}
                 </p>
-                <p className="text-[11.5px] text-[#141413]/65 mt-1.5 leading-relaxed line-clamp-1">
+                <p className="text-[11.5px] text-[#142030]/65 mt-1.5 leading-relaxed line-clamp-1">
                   {card.meta[langKey]}
                 </p>
               </div>
@@ -173,7 +173,7 @@ function AssetRegistryShuffler({ isEn }: { isEn: boolean }) {
         })}
       </div>
 
-      <p className="text-xs text-[#141413]/65 leading-relaxed pt-2">
+      <p className="text-xs text-[#142030]/65 leading-relaxed pt-2">
         {isEn
           ? "Every token transfer checks KYC, freeze, pause, 30% foreign cap, holder limit and lockup inside _update."
           : "Mọi giao dịch chuyển token đều đi qua cổng _update kiểm tra KYC, đóng băng, trần nước ngoài 30% và khóa sơ cấp."}
@@ -272,38 +272,38 @@ function TelemetryTypewriter({ isEn }: { isEn: boolean }) {
   ];
 
   return (
-    <div className="rounded-[2.25rem] bg-[#141413] text-[#F4F1EA] border border-[#F4F1EA]/10 p-7 flex flex-col justify-between min-h-[395px] shadow-[0_22px_50px_-20px_rgba(20,20,19,0.45)]">
+    <div className="rounded-[2.25rem] bg-[#142030] text-[#EEF1F4] border border-[#EEF1F4]/10 p-7 flex flex-col justify-between min-h-[395px] shadow-[0_22px_50px_-20px_rgba(20, 32, 48,0.45)]">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <span className="font-mono text-[10.5px] uppercase tracking-[0.2em] text-[#B8844A] font-semibold block">
+          <span className=" text-[10.5px] text-[#2C5584] font-semibold block">
             {isEn ? "02 / Execution & Audit" : "02 / Thực thi & Kiểm toán"}
           </span>
-          <h3 className="font-jakarta text-xl font-bold tracking-tight text-[#F4F1EA] mt-1">
+          <h3 className="font-jakarta text-xl font-bold tracking-tight text-[#EEF1F4] mt-1">
             {isEn ? "On-Chain Event Stream" : "Dòng Sự Kiện Trên Chuỗi"}
           </h3>
         </div>
-        <span className="inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-400/25">
+        <span className="inline-flex items-center gap-1.5 text-[10px] px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-400/25">
           <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
           Besu / Anvil
         </span>
       </div>
 
-      <div className="mt-6 rounded-[1.5rem] bg-[#1C1D1B] border border-[#F4F1EA]/10 p-5 font-mono space-y-4">
-        <div className="flex items-center justify-between text-[10px] text-[#F4F1EA]/45 border-b border-[#F4F1EA]/10 pb-2.5">
+      <div className="mt-6 rounded-[1.5rem] bg-[#1B2B40] border border-[#EEF1F4]/10 p-5 font-mono space-y-4">
+        <div className="flex items-center justify-between text-[10px] text-[#EEF1F4]/45 border-b border-[#EEF1F4]/10 pb-2.5">
           <span className="inline-flex items-center gap-1.5">
-            <Terminal className="w-3.5 h-3.5 text-[#B8844A]" />
+            <Terminal className="w-3.5 h-3.5 text-[#2C5584]" />
             <span>{isEn ? "settlement.ledger" : "nhat_ky_onchain"}</span>
           </span>
           <span>ALLOWANCE</span>
         </div>
 
         <div className="min-h-[64px]">
-          <div className="text-xs sm:text-[13px] text-[#F4F1EA] leading-relaxed break-words">
-            <span className="text-[#B8844A] mr-1.5">&gt;</span>
+          <div className="text-xs sm:text-[13px] text-[#EEF1F4] leading-relaxed break-words">
+            <span className="text-[#2C5584] mr-1.5">&gt;</span>
             <span>{activeCmd.slice(0, charCount)}</span>
-            <span className="inline-block w-2 h-3.5 ml-0.5 align-middle bg-[#B8844A] animate-pulse" />
+            <span className="inline-block w-2 h-3.5 ml-0.5 align-middle bg-[#2C5584] animate-pulse" />
           </div>
-          <div className="text-[10px] text-emerald-300/80 mt-2 tracking-wider uppercase">
+          <div className="text-[10px] text-emerald-300/80 mt-2">
             {charCount >= activeCmd.length
               ? activeMeta
               : isEn
@@ -312,7 +312,7 @@ function TelemetryTypewriter({ isEn }: { isEn: boolean }) {
           </div>
         </div>
 
-        <div className="space-y-2 pt-3 border-t border-[#F4F1EA]/10 text-[10.5px] text-[#F4F1EA]/50">
+        <div className="space-y-2 pt-3 border-t border-[#EEF1F4]/10 text-[10.5px] text-[#EEF1F4]/50">
           {previousMsgs.map((item, i) => (
             <div key={i} className="flex items-center justify-between gap-2 truncate">
               <span className="truncate">{item.cmd[langKey]}</span>
@@ -322,7 +322,7 @@ function TelemetryTypewriter({ isEn }: { isEn: boolean }) {
         </div>
       </div>
 
-      <p className="text-xs text-[#F4F1EA]/65 leading-relaxed pt-2">
+      <p className="text-xs text-[#EEF1F4]/65 leading-relaxed pt-2">
         {isEn
           ? "Allowance-based PrimarySale and Marketplace keep tokens in the holder's wallet until atomic settlement—no escrow lock-in."
           : "PrimarySale và Marketplace dùng allowance (không escrow): token giữ nguyên trong ví đến khi khớp lệnh atomic bằng mUSDC."}
@@ -407,25 +407,25 @@ function GovernanceCursorScheduler({ isEn }: { isEn: boolean }) {
   })();
 
   return (
-    <div className="rounded-[2.25rem] bg-white border border-[#1B2A24]/12 p-7 flex flex-col justify-between min-h-[395px] shadow-[0_18px_45px_-22px_rgba(20,20,19,0.12)]">
+    <div className="rounded-[2.25rem] bg-white border border-[#142030]/12 p-7 flex flex-col justify-between min-h-[395px] shadow-[0_18px_45px_-22px_rgba(20, 32, 48,0.12)]">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <span className="font-mono text-[10.5px] uppercase tracking-[0.2em] text-[#B8844A] font-semibold block">
+          <span className=" text-[10.5px] text-[#2C5584] font-semibold block">
             {isEn ? "03 / Lifecycle" : "03 / Vòng đời tài sản"}
           </span>
-          <h3 className="font-jakarta text-xl font-bold tracking-tight text-[#141413] mt-1">
+          <h3 className="font-jakarta text-xl font-bold tracking-tight text-[#142030] mt-1">
             {isEn ? "Asset & Sync Pipeline" : "Quy Trình Khép Kín"}
           </h3>
         </div>
-        <span className="font-mono text-[10px] uppercase tracking-wider px-2.5 py-1 rounded-full bg-[#1B2A24] text-[#F4F1EA]">
+        <span className=" text-[10px] px-2.5 py-1 rounded-full bg-[#142030] text-[#EEF1F4]">
           Chain–DB
         </span>
       </div>
 
-      <div className="relative mt-6 rounded-[1.5rem] bg-[#F4F1EA]/85 border border-[#1B2A24]/10 p-5 overflow-hidden select-none">
-        <div className="flex items-center justify-between text-[10px] font-mono text-[#141413]/55 mb-3">
+      <div className="relative mt-6 rounded-[1.5rem] bg-[#EEF1F4]/85 border border-[#142030]/10 p-5 overflow-hidden select-none">
+        <div className="flex items-center justify-between text-[10px] font-mono text-[#142030]/55 mb-3">
           <span className="inline-flex items-center gap-1.5">
-            <Lock className="w-3 h-3 text-[#B8844A]" />
+            <Lock className="w-3 h-3 text-[#2C5584]" />
             <span>{isEn ? "ASSET WORKFLOW" : "LUỒNG VẬN HÀNH"}</span>
           </span>
           <span>{savedToast ? (isEn ? "RECONCILED" : "ĐÃ ĐỐI SOÁT") : isEn ? "READY" : "SẴN SÀNG"}</span>
@@ -440,9 +440,9 @@ function GovernanceCursorScheduler({ isEn }: { isEn: boolean }) {
                 key={stage.key}
                 className={`rounded-xl py-2.5 px-1 text-center font-mono text-[9.5px] font-semibold border transition-all duration-300 ${
                   active
-                    ? "bg-[#1B2A24] text-[#F4F1EA] border-[#1B2A24] shadow-xs"
-                    : "bg-white text-[#141413]/65 border-[#1B2A24]/12"
-                } ${isClicked ? "scale-95 ring-2 ring-[#B8844A]/50" : ""}`}
+                    ? "bg-[#142030] text-[#EEF1F4] border-[#142030] shadow-xs"
+                    : "bg-white text-[#142030]/65 border-[#142030]/12"
+                } ${isClicked ? "scale-95 ring-2 ring-[#2C5584]/50" : ""}`}
               >
                 {isEn ? stage.en : stage.vi}
               </div>
@@ -450,8 +450,8 @@ function GovernanceCursorScheduler({ isEn }: { isEn: boolean }) {
           })}
         </div>
 
-        <div className="mt-4 pt-3 border-t border-[#1B2A24]/10 flex items-center justify-between gap-2">
-          <span className="text-[11px] font-mono text-[#141413]/60 truncate">
+        <div className="mt-4 pt-3 border-t border-[#142030]/10 flex items-center justify-between gap-2">
+          <span className="text-[11px] font-mono text-[#142030]/60 truncate">
             {savedToast
               ? isEn
                 ? "Chain & DB state verified"
@@ -463,8 +463,8 @@ function GovernanceCursorScheduler({ isEn }: { isEn: boolean }) {
           <span
             className={`px-3 py-1.5 rounded-full font-mono text-[10px] font-semibold transition-transform duration-200 ${
               phase === "click-save"
-                ? "scale-95 bg-[#B8844A] text-[#F4F1EA]"
-                : "bg-[#1B2A24] text-[#F4F1EA]"
+                ? "scale-95 bg-[#2C5584] text-[#EEF1F4]"
+                : "bg-[#142030] text-[#EEF1F4]"
             }`}
           >
             {isEn ? "Reconcile" : "Đồng bộ"}
@@ -484,15 +484,15 @@ function GovernanceCursorScheduler({ isEn }: { isEn: boolean }) {
         >
           <path
             d="M4 3L19 11L11.8 13.4L9.2 20.5L4 3Z"
-            fill="#B8844A"
-            stroke="#141413"
+            fill="#2C5584"
+            stroke="#142030"
             strokeWidth="1.5"
             strokeLinejoin="round"
           />
         </svg>
       </div>
 
-      <p className="text-xs text-[#141413]/65 leading-relaxed pt-2">
+      <p className="text-xs text-[#142030]/65 leading-relaxed pt-2">
         {isEn
           ? "Full lifecycle from off-chain draft, Kubo deed & tokenization to primary sale, P2P market, mUSDC dividends and Chain–DB reconciliation."
           : "Khép kín từ bản nháp, chứng thư Kubo, token hóa qua AssetFactory tới sơ cấp, thứ cấp, chia cổ tức mUSDC và đối soát Chain–DB."}
@@ -513,17 +513,17 @@ export function FeatureArtifacts() {
     >
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-14">
         <div className="max-w-2xl space-y-3">
-          <span className="font-mono text-[11px] uppercase tracking-[0.24em] text-[#B8844A] font-semibold block">
+          <span className=" text-[11px] text-[#2C5584] font-semibold block">
             {isEn ? "Core Platform Pillars" : "Trụ cột kiến trúc hệ thống"}
           </span>
-          <h2 className="font-sans text-3xl sm:text-5xl font-bold tracking-tight text-[#141413] leading-[1.3]">
+          <h2 className="font-sans text-3xl sm:text-5xl font-bold tracking-tight text-[#142030] leading-[1.3]">
             {isEn ? "On-chain compliance, " : "Tuân thủ ngay trong token, "}
-            <span className="font-cormorant italic font-semibold text-[#B8844A]">
+            <span className="font-cormorant font-semibold text-[#2C5584]">
               {isEn ? "verified off-chain proof." : "bằng chứng minh bạch."}
             </span>
           </h2>
         </div>
-        <p className="text-sm text-[#141413]/65 max-w-sm leading-relaxed">
+        <p className="text-sm text-[#142030]/65 max-w-sm leading-relaxed">
           {isEn
             ? "ERC-3643-style transfer gating, separated RBAC, local Kubo IPFS deeds, and allowance-based mUSDC settlement."
             : "Cổng kiểm soát _update chuẩn ERC-3643-style, phân tách vai trò chặt chẽ, lưu chứng thư trên Kubo local và thanh toán mUSDC không escrow."}

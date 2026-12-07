@@ -55,7 +55,7 @@ function NotificationsPage() {
               <li
                 key={n.id}
                 onClick={() => !n.is_read && void markOne(n.id)}
-                className={`flex cursor-pointer items-start gap-3 px-4 py-3 ${n.is_read ? "" : "bg-[#F8EFE2]/55"}`}
+                className={`flex cursor-pointer items-start gap-3 px-4 py-3 ${n.is_read ? "" : "bg-[#F9EED9]/55"}`}
               >
                 <div className="mt-0.5">{notificationIcon(n.category)}</div>
                 <div className="min-w-0 flex-1">
@@ -63,14 +63,14 @@ function NotificationsPage() {
                     <span className={n.is_read ? "font-medium" : "font-semibold"}>{n.title}</span>
                     <span className="shrink-0 text-xs text-[var(--muted)] tabular-nums">{formatNotifTime(n.created_at, lang)}</span>
                   </div>
-                  <p className="mt-0.5 text-[13px] text-[#141413]/65">{n.message}</p>
+                  <p className="mt-0.5 text-[13px] text-[#142030]/65">{n.message}</p>
                   {n.tx_hash && (
                     <div className="mono mt-1 text-[var(--muted)]" title={n.tx_hash}>
                       tx {shortAddr(n.tx_hash)}
                     </div>
                   )}
                 </div>
-                {!n.is_read && <span className="mt-2 h-2 w-2 shrink-0 rounded-full bg-[#B8844A]" />}
+                {!n.is_read && <span className="mt-2 h-2 w-2 shrink-0 rounded-full bg-[#2C5584]" />}
               </li>
             ))}
           </ul>

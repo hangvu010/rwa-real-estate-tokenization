@@ -1,39 +1,41 @@
 @import "tailwindcss";
+@import "../styles/ds.css";
 
 :root {
-  --background: #F4F1EA;
-  --foreground: #141413;
-  --estate: #1B2A24;
-  --bronze: #B8844A;
-  --bronze-light: #D7BC8D;
-  --surface: #FFFFFF;
-  --surface-muted: #EAE5DA;
-  --border-subtle: rgba(27, 42, 36, 0.12);
+  /* Lớp tương thích: tên token cũ trỏ vào hệ "Sổ cái" (src/styles/ds.css). */
+  --background: var(--ds-paper);
+  --foreground: var(--ds-ink);
+  --estate: var(--ds-ink);
+  --bronze: var(--ds-blue);
+  --bronze-light: #c9d3df;
+  --surface: var(--ds-surface);
+  --surface-muted: var(--ds-sunken);
+  --border-subtle: var(--ds-line);
 
-  /* Semantic tokens mapped to the Estate / Cream / Bronze palette */
-  --bg: #F4F1EA;
-  --ink: #141413;
-  --muted: rgba(20, 20, 19, 0.58);
-  --panel: #FFFFFF;
-  --line: rgba(27, 42, 36, 0.12);
-  --accent: #1B2A24;
-  --accent-ink: #14201B;
-  --accent-soft: #EEF2F0;
-  --ok: #1E6B52;
-  --ok-soft: #E9F4EF;
-  --danger: #A63A3A;
-  --danger-soft: #FBF0F0;
-  --warn: #8F622C;
-  --warn-soft: #F8EFE2;
-  --sidebar: #1B2A24;
+  --bg: var(--ds-paper);
+  --ink: var(--ds-ink);
+  --muted: var(--ds-ink-2);
+  --panel: var(--ds-surface);
+  --line: var(--ds-line);
+  --accent: var(--ds-jade);
+  --accent-ink: var(--ds-jade-hover);
+  --accent-soft: var(--ds-blue-soft);
+  --ok: var(--ds-jade);
+  --ok-soft: var(--ds-jade-soft);
+  --danger: var(--ds-red);
+  --danger-soft: var(--ds-red-soft);
+  --warn: var(--ds-amber);
+  --warn-soft: var(--ds-amber-soft);
+  --sidebar: var(--ds-surface);
 }
 
 @theme inline {
   --color-background: var(--bg);
   --color-foreground: var(--ink);
-  --font-sans: var(--font-sans-vn), system-ui, sans-serif;
-  --font-jakarta: var(--font-sans-vn), system-ui, sans-serif;
-  --font-cormorant: var(--font-serif-accent), Georgia, serif;
+  --font-sans: var(--font-ds-sans), system-ui, sans-serif;
+  --font-jakarta: var(--font-ds-sans), system-ui, sans-serif;
+  /* The old serif accent is gone: "cormorant" classes now use the condensed figure face. */
+  --font-cormorant: var(--font-ds-cond), var(--font-ds-sans), system-ui, sans-serif;
   --font-mono: var(--font-mono-code), ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
@@ -46,7 +48,6 @@ body {
 
 body {
   font-size: 14px;
-  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
 }
 
 td,
@@ -54,7 +55,7 @@ th {
   font-variant-numeric: tabular-nums;
 }
 
-/* Scrollbar tinh gọn tông màu đồng trầm & đá vôi */
+/* Thanh cuộn mảnh theo màu mực */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -65,20 +66,19 @@ th {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(27, 42, 36, 0.22);
+  background: rgba(20, 32, 48, 0.22);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(184, 132, 74, 0.55);
+  background: rgba(20, 32, 48, 0.4);
 }
 
 @layer components {
   .card {
     background: var(--panel);
     border: 1px solid var(--line);
-    border-radius: 16px;
-    box-shadow: 0 1px 2px 0 rgba(20, 20, 19, 0.04);
+    border-radius: var(--ds-r-panel);
   }
 
   .btn {
@@ -86,14 +86,13 @@ th {
     align-items: center;
     justify-content: center;
     gap: 0.375rem;
-    height: 2.375rem;
-    padding: 0 1rem;
-    border-radius: 10px;
+    height: 2.25rem;
+    padding: 0 0.875rem;
+    border-radius: var(--ds-r-control);
     font-weight: 600;
     font-size: 0.8125rem;
     background: var(--accent);
-    box-shadow: 0 1px 2px 0 rgba(27, 42, 36, 0.18);
-    color: #F4F1EA;
+    color: #fff;
     white-space: nowrap;
     transition: background 140ms ease, opacity 140ms ease, border-color 140ms ease;
     cursor: pointer;
@@ -108,17 +107,15 @@ th {
   .btn-ghost {
     background: #FFFFFF;
     color: var(--ink);
-    border: 1px solid rgba(27, 42, 36, 0.16);
-    box-shadow: 0 1px 1px 0 rgba(20, 20, 19, 0.03);
+    border: 1px solid var(--ds-line-strong);
   }
   .btn-ghost:hover {
-    background: #F4F1EA;
-    border-color: rgba(184, 132, 74, 0.5);
+    background: var(--ds-sunken);
   }
   .btn-danger {
     background: #FFFFFF;
     color: var(--danger);
-    border: 1px solid rgba(166, 58, 58, 0.28);
+    border: 1px solid #e2b4ae;
     box-shadow: none;
   }
   .btn-danger:hover {
@@ -128,14 +125,19 @@ th {
     height: 1.9375rem;
     padding: 0 0.7rem;
     font-size: 0.75rem;
-    border-radius: 8px;
+    border-radius: var(--ds-r-control);
+  }
+  .btn:focus-visible,
+  .input:focus-visible {
+    outline: 2px solid var(--ds-focus);
+    outline-offset: 2px;
   }
 
   .input {
     width: 100%;
     height: 2.375rem;
-    border: 1px solid rgba(27, 42, 36, 0.16);
-    border-radius: 10px;
+    border: 1px solid var(--ds-line-strong);
+    border-radius: var(--ds-r-control);
     background: #FFFFFF;
     padding: 0 0.75rem;
     color: var(--ink);
@@ -151,15 +153,15 @@ th {
     padding: 0.4rem 0.55rem;
   }
   .input:focus {
-    border-color: var(--bronze);
-    box-shadow: 0 0 0 3px rgba(184, 132, 74, 0.16);
+    border-color: var(--ds-focus);
+    box-shadow: 0 0 0 1px var(--ds-focus);
   }
 
   .label {
     display: block;
-    font-size: 0.75rem;
-    font-weight: 600;
-    color: rgba(20, 20, 19, 0.65);
+    font-size: 0.8125rem;
+    font-weight: 500;
+    color: var(--ds-ink);
     margin-bottom: 0.32rem;
   }
 
@@ -169,22 +171,20 @@ th {
   }
   .table th {
     text-align: left;
-    font-family: var(--font-mono);
-    font-size: 0.65625rem;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-    color: rgba(20, 20, 19, 0.55);
-    padding: 0.7rem 1rem;
-    border-bottom: 1px solid var(--line);
-    background: #FAF8F4;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    color: var(--ds-ink-2);
+    padding: 0.625rem 1rem;
+    border-bottom: 1px solid var(--ds-line-strong);
+    background: #f7f9fa;
+    white-space: nowrap;
   }
   .table tbody tr:hover td {
-    background: rgba(244, 241, 234, 0.6);
+    background: #f7f9fb;
   }
   .table td {
     padding: 0.75rem 1rem;
-    border-bottom: 1px solid rgba(27, 42, 36, 0.08);
+    border-bottom: 1px solid var(--ds-line);
     vertical-align: middle;
   }
   .table tr:last-child td {
@@ -195,35 +195,33 @@ th {
     display: inline-flex;
     align-items: center;
     gap: 0.3rem;
-    height: 1.4375rem;
-    padding: 0 0.58rem;
-    border-radius: 999px;
+    height: 1.375rem;
+    padding: 0 0.5rem;
+    border-radius: var(--ds-r-tag);
     white-space: nowrap;
-    font-size: 0.7rem;
+    font-size: 0.75rem;
     font-weight: 600;
-    background: #EAE5DA;
-    color: rgba(20, 20, 19, 0.78);
-    box-shadow: inset 0 0 0 1px rgba(20, 20, 19, 0.12);
+    background: var(--ds-sunken);
+    color: var(--ds-ink-2);
   }
   .badge-ok {
     background: var(--ok-soft);
     color: var(--ok);
-    box-shadow: inset 0 0 0 1px rgba(30, 107, 82, 0.22);
+
   }
   .badge-bad {
     background: var(--danger-soft);
     color: var(--danger);
-    box-shadow: inset 0 0 0 1px rgba(166, 58, 58, 0.22);
+
   }
   .badge-warn {
     background: var(--warn-soft);
     color: var(--warn);
-    box-shadow: inset 0 0 0 1px rgba(184, 132, 74, 0.32);
+
   }
   .badge-info {
-    background: var(--accent-soft);
-    color: var(--accent);
-    box-shadow: inset 0 0 0 1px rgba(27, 42, 36, 0.2);
+    background: var(--ds-blue-soft);
+    color: var(--ds-blue);
   }
   .mono {
     font-family: var(--font-mono);
@@ -239,11 +237,11 @@ th {
   margin: 0 auto;
   background: #fff;
   padding: 22mm 20mm;
-  box-shadow: 0 12px 32px rgba(20, 20, 19, 0.16);
+  box-shadow: 0 12px 32px rgba(20, 32, 48, 0.16);
   font-family: "Times New Roman", Times, serif;
   font-size: 13pt;
   line-height: 1.5;
-  color: #141413;
+  color: var(--ds-ink);
 }
 .a4-page h1,
 .a4-page h2,

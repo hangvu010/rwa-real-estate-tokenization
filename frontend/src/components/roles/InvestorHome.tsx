@@ -112,9 +112,9 @@ export function InvestorHome() {
             <Empty>Đang tải…</Empty>
           ) : owned.length === 0 ? (
             <Empty>
-              Chưa có token ·{" "}
-              <Link className="font-medium text-[var(--accent)]" href="/dashboard/sale">
-                Mua sơ cấp
+              Chưa có token.{" "}
+              <Link className="font-medium text-[var(--accent)]" href="/dashboard/offerings">
+                Xem đợt chào bán đang mở
               </Link>
             </Empty>
           ) : (
@@ -206,7 +206,7 @@ export function InvestorHome() {
                 {busy === "ocr" ? "Đang đọc…" : "Đọc OCR & điền sẵn"}
               </button>
               {ocr && (
-                <div className="rounded-lg border border-[var(--line)] bg-[#fbfaf6] px-3 py-2 text-[12px]">
+                <div className="rounded-lg border border-[var(--line)] bg-[#F7F9FA] px-3 py-2 text-[12px]">
                   <div>
                     Độ tin cậy {ocr.confidence.toFixed(0)}% · {ocr.engine}
                   </div>
@@ -219,7 +219,7 @@ export function InvestorHome() {
                   {ocr.fields.nationality ? <div>Quốc tịch (từ MRZ/QR): {String(ocr.fields.nationality)}</div> : null}
                   {ocr.fields.residence ? <div>Nơi thường trú: {String(ocr.fields.residence)}</div> : null}
                   {(ocr.warnings || []).length > 0 && (
-                    <ul className="mt-1 list-disc pl-4 break-words text-[#9b2c2c]">
+                    <ul className="mt-1 list-disc pl-4 break-words text-[#AD2417]">
                       {ocr.warnings.map((w) => (
                         <li key={w.code}>{w.message}</li>
                       ))}
@@ -244,8 +244,8 @@ function Banner({ tone = "bad", children }: { tone?: "bad" | "warn"; children: R
       role="alert"
       className={`mb-3 rounded-lg border px-4 py-3 text-[13px] font-medium ${
         tone === "bad"
-          ? "border-[var(--danger)] bg-[#fdf1f0] text-[var(--danger)]"
-          : "border-[#e0b44a] bg-[#fdf7e8] text-[#7a5a12]"
+          ? "border-[var(--danger)] bg-[#FBE7E4] text-[var(--danger)]"
+          : "border-[#8A5300] bg-[#F9EED9] text-[#8A5300]"
       }`}
     >
       {children}

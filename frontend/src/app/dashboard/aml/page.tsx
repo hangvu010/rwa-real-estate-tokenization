@@ -145,7 +145,7 @@ function AmlPage() {
           className="lg:col-span-3"
           title="Hàng đợi rủi ro"
           flush
-          actions={<span className="text-xs text-[#141413]/50">{items.length} cảnh báo</span>}
+          actions={<span className="text-xs text-[#142030]/50">{items.length} cảnh báo</span>}
         >
           {!list.data ? (
             <Empty>Đang tải…</Empty>
@@ -167,7 +167,7 @@ function AmlPage() {
                 {items.map((row) => (
                   <tr
                     key={row.id}
-                    className={`cursor-pointer ${current?.id === row.id ? "bg-[#EAE5DA]/80" : ""}`}
+                    className={`cursor-pointer ${current?.id === row.id ? "bg-[#E4E8ED]/80" : ""}`}
                     onClick={() => {
                       setSelected(row);
                       setNote(row.note ?? "");
@@ -201,16 +201,16 @@ function AmlPage() {
               <div className="flex flex-wrap items-center gap-2">
                 <Badge tone={scoreTone(current.risk_score)}>Điểm {current.risk_score.toFixed(1)} / 100</Badge>
                 <Badge tone={STATUS_TONE[current.status] ?? "plain"}>{STATUS_LABEL[current.status] ?? current.status}</Badge>
-                <span className="text-xs text-[#141413]/50">{current.model_version}</span>
+                <span className="text-xs text-[#142030]/50">{current.model_version}</span>
               </div>
               <dl className="grid grid-cols-[8.5rem_1fr] gap-x-3 gap-y-1.5 text-[13px]">
-                <dt className="text-[#141413]/50">Loại</dt>
+                <dt className="text-[#142030]/50">Loại</dt>
                 <dd>{KIND_LABEL[current.kind] ?? current.kind}</dd>
-                <dt className="text-[#141413]/50">Ví</dt>
+                <dt className="text-[#142030]/50">Ví</dt>
                 <dd>
                   <Who name={current.wallet_name || shortAddr(current.wallet)} address={current.wallet} />
                 </dd>
-                <dt className="text-[#141413]/50">Đối tác</dt>
+                <dt className="text-[#142030]/50">Đối tác</dt>
                 <dd>
                   {current.counterparty ? (
                     <Who name={current.counterparty_name || shortAddr(current.counterparty)} address={current.counterparty} />
@@ -218,33 +218,33 @@ function AmlPage() {
                     "—"
                   )}
                 </dd>
-                <dt className="text-[#141413]/50">Tài sản</dt>
+                <dt className="text-[#142030]/50">Tài sản</dt>
                 <dd>{current.title ? `${current.title} (${current.symbol})` : (current.symbol ?? "—")}</dd>
-                <dt className="text-[#141413]/50">Số lượng</dt>
+                <dt className="text-[#142030]/50">Số lượng</dt>
                 <dd>{tokens(current.amount, current.symbol ?? "")}</dd>
-                <dt className="text-[#141413]/50">Giá trị</dt>
+                <dt className="text-[#142030]/50">Giá trị</dt>
                 <dd>{current.cost ? usdc(current.cost) : "—"}</dd>
-                <dt className="text-[#141413]/50">Thời điểm</dt>
+                <dt className="text-[#142030]/50">Thời điểm</dt>
                 <dd>{current.block_timestamp ? dateTime(current.block_timestamp) : "—"}</dd>
-                <dt className="text-[#141413]/50">Giao dịch</dt>
+                <dt className="text-[#142030]/50">Giao dịch</dt>
                 <dd className="break-all font-mono text-[11px]">{current.tx_hash}</dd>
               </dl>
 
               <div>
                 <h3 className="mb-1.5 text-[13px] font-semibold">Rule đã kích hoạt</h3>
                 {current.rule_flags.length === 0 ? (
-                  <p className="text-[13px] text-[#141413]/60">Không có rule đỏ; Isolation Forest đánh dấu điểm bất thường.</p>
+                  <p className="text-[13px] text-[#142030]/60">Không có rule đỏ; Isolation Forest đánh dấu điểm bất thường.</p>
                 ) : (
                   <ul className="space-y-1.5">
                     {current.rule_flags.map((f) => (
-                      <li key={f.code} className="rounded-md border border-[#EAE5DA] bg-[#F4F1EA] px-2.5 py-1.5">
+                      <li key={f.code} className="rounded-md border border-[#E4E8ED] bg-[#EEF1F4] px-2.5 py-1.5">
                         <div className="flex items-center gap-2">
                           <Badge tone={f.severity === "high" ? "bad" : f.severity === "medium" ? "warn" : "plain"}>
                             {f.severity}
                           </Badge>
                           <span className="font-medium">{f.label}</span>
                         </div>
-                        <p className="mt-0.5 text-[12px] text-[#141413]/70">{f.detail}</p>
+                        <p className="mt-0.5 text-[12px] text-[#142030]/70">{f.detail}</p>
                       </li>
                     ))}
                   </ul>
@@ -254,7 +254,7 @@ function AmlPage() {
               <div>
                 <h3 className="mb-1.5 text-[13px] font-semibold">Top 5 đặc trưng (z-score)</h3>
                 {current.contributions.length === 0 ? (
-                  <p className="text-[13px] text-[#141413]/60">Chưa có thống kê train để giải thích.</p>
+                  <p className="text-[13px] text-[#142030]/60">Chưa có thống kê train để giải thích.</p>
                 ) : (
                   <table className="table text-[12px]">
                     <thead>
@@ -281,11 +281,11 @@ function AmlPage() {
 
               {current.report_hash && (
                 <div className="text-[12px]">
-                  <div className="text-[#141413]/50">reportHash (keccak256)</div>
+                  <div className="text-[#142030]/50">reportHash (keccak256)</div>
                   <div className="break-all font-mono text-[11px]">{current.report_hash}</div>
                   {current.anchor_tx_hash && (
                     <>
-                      <div className="mt-1 text-[#141413]/50">Neo on-chain (RiskAnchor)</div>
+                      <div className="mt-1 text-[#142030]/50">Neo on-chain (RiskAnchor)</div>
                       <div className="break-all font-mono text-[11px]">{current.anchor_tx_hash}</div>
                     </>
                   )}
@@ -293,14 +293,14 @@ function AmlPage() {
               )}
 
               {current.reviewer && (
-                <p className="text-[12px] text-[#141413]/60">
+                <p className="text-[12px] text-[#142030]/60">
                   {current.reviewer} · {isoTime(current.reviewed_at)} {current.note ? `· ${current.note}` : ""}
                 </p>
               )}
 
               {current.status === "open" || current.status === "escalated" ? (
-                <div className="space-y-2 border-t border-[#EAE5DA] pt-3">
-                  <label className="block text-[12px] text-[#141413]/60">
+                <div className="space-y-2 border-t border-[#E4E8ED] pt-3">
+                  <label className="block text-[12px] text-[#142030]/60">
                     Ghi chú quyết định
                     <textarea
                       className="input mt-1 min-h-[4.5rem] w-full"
@@ -345,7 +345,7 @@ function AmlPage() {
                       {busy === "freeze" ? "…" : "Đóng băng ví"}
                     </button>
                   </div>
-                  <p className="text-[11px] text-[#141413]/50">Không tự đóng băng. Mỗi quyết định được neo hash lên RiskAnchor.</p>
+                  <p className="text-[11px] text-[#142030]/50">Không tự đóng băng. Mỗi quyết định được neo hash lên RiskAnchor.</p>
                 </div>
               ) : null}
             </div>

@@ -52,8 +52,8 @@ export function Button({ variant = "secondary", size = "md", block, className = 
  */
 export function ProcessTrack({ state, stoppedAt }: { state: AssetState; stoppedAt?: AssetState }) {
   const offFlow = !ASSET_FLOW.includes(state);
-  const at = ASSET_FLOW.indexOf(offFlow ? (stoppedAt ?? "draft") : state);
-  const mark = state === "needs_info" ? "stuck" : state === "rejected" || state === "withdrawn" ? "fail" : "now";
+  const at = ASSET_FLOW.indexOf(offFlow ? (stoppedAt ?? (state === "needs_info" ? "legal_review" : state === "offering_failed" ? "offering" : "draft")) : state);
+  const mark = state === "needs_info" ? "stuck" : state === "rejected" || state === "offering_failed" ? "fail" : "now";
   return (
     <div>
       <div className="ds-track" role="img" aria-label={`Bước ${at + 1} trên ${ASSET_FLOW.length}: ${ASSET_STATES[state].label}`}>

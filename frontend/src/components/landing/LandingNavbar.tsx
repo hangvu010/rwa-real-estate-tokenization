@@ -6,6 +6,7 @@ import { ArrowUpRight } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { useLanguage } from "@/context/LanguageContext";
 import { MagneticButton } from "./MagneticButton";
+import { APP_NAME } from "@/lib/brand";
 
 export function LandingNavbar() {
   const { user } = useAuth();
@@ -29,27 +30,27 @@ export function LandingNavbar() {
         aria-label={isEn ? "Primary Landing Navigation" : "Điều hướng chính"}
         className={`pointer-events-auto mx-auto max-w-5xl rounded-full px-4 sm:px-6 py-2.5 flex items-center justify-between gap-3 transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
           scrolled
-            ? "bg-[#F4F1EA]/88 backdrop-blur-xl text-[#1B2A24] border border-[#1B2A24]/15 shadow-[0_14px_40px_-14px_rgba(20,20,19,0.22)]"
-            : "bg-[#141413]/35 backdrop-blur-md text-[#F4F1EA] border border-[#F4F1EA]/15"
+            ? "bg-[#EEF1F4]/88 backdrop-blur-xl text-[#142030] border border-[#142030]/15 shadow-[0_14px_40px_-14px_rgba(20, 32, 48,0.22)]"
+            : "bg-[#142030]/35 backdrop-blur-md text-[#EEF1F4] border border-[#EEF1F4]/15"
         }`}
       >
         <Link href="/" className="flex items-center gap-2.5 group shrink-0">
           <span
-            className={`w-8 h-8 rounded-full flex items-center justify-center font-cormorant italic font-bold text-base transition-colors ${
+            className={`w-8 h-8 rounded-full flex items-center justify-center font-cormorant font-bold text-base transition-colors ${
               scrolled
-                ? "bg-[#1B2A24] text-[#F4F1EA]"
-                : "bg-[#F4F1EA] text-[#141413]"
+                ? "bg-[#142030] text-[#EEF1F4]"
+                : "bg-[#EEF1F4] text-[#142030]"
             }`}
           >
             R
           </span>
           <div className="leading-none">
             <span className="font-jakarta font-bold text-sm tracking-tight block">
-              {isEn ? "RWA Real Estate" : "Cổng Bất Động Sản RWA"}
+              {APP_NAME}
             </span>
             <span
-              className={`font-mono text-[9.5px] tracking-[0.16em] uppercase block mt-0.5 ${
-                scrolled ? "text-[#1B2A24]/60" : "text-[#F4F1EA]/65"
+              className={` text-[9.5px] block mt-0.5 ${
+                scrolled ? "text-[#142030]/60" : "text-[#EEF1F4]/65"
               }`}
             >
               ERC-3643-Style · EVM
@@ -61,7 +62,7 @@ export function LandingNavbar() {
           <a
             href="#instruments"
             className={`transition-colors ${
-              scrolled ? "text-[#1B2A24]/80 hover:text-[#1B2A24]" : "text-[#F4F1EA]/80 hover:text-white"
+              scrolled ? "text-[#142030]/80 hover:text-[#142030]" : "text-[#EEF1F4]/80 hover:text-white"
             }`}
           >
             {isEn ? "Architecture" : "Kiến trúc lõi"}
@@ -69,7 +70,7 @@ export function LandingNavbar() {
           <a
             href="#protocol"
             className={`transition-colors ${
-              scrolled ? "text-[#1B2A24]/80 hover:text-[#1B2A24]" : "text-[#F4F1EA]/80 hover:text-white"
+              scrolled ? "text-[#142030]/80 hover:text-[#142030]" : "text-[#EEF1F4]/80 hover:text-white"
             }`}
           >
             {isEn ? "Compliance" : "Quy trình tuân thủ"}
@@ -77,7 +78,7 @@ export function LandingNavbar() {
           <a
             href="#portals"
             className={`transition-colors ${
-              scrolled ? "text-[#1B2A24]/80 hover:text-[#1B2A24]" : "text-[#F4F1EA]/80 hover:text-white"
+              scrolled ? "text-[#142030]/80 hover:text-[#142030]" : "text-[#EEF1F4]/80 hover:text-white"
             }`}
           >
             {isEn ? "Roles" : "Vai trò"}
@@ -85,7 +86,7 @@ export function LandingNavbar() {
           <Link
             href="/register"
             className={`transition-colors ${
-              scrolled ? "text-[#1B2A24]/80 hover:text-[#1B2A24]" : "text-[#F4F1EA]/80 hover:text-white"
+              scrolled ? "text-[#142030]/80 hover:text-[#142030]" : "text-[#EEF1F4]/80 hover:text-white"
             }`}
           >
             {isEn ? "Register" : "Đăng ký NĐT"}
@@ -96,8 +97,8 @@ export function LandingNavbar() {
           <div
             className={`inline-flex items-center rounded-full p-0.5 text-[10.5px] font-mono font-semibold border transition-colors ${
               scrolled
-                ? "bg-[#1B2A24]/8 border-[#1B2A24]/15"
-                : "bg-[#F4F1EA]/12 border-[#F4F1EA]/20"
+                ? "bg-[#142030]/8 border-[#142030]/15"
+                : "bg-[#EEF1F4]/12 border-[#EEF1F4]/20"
             }`}
           >
             <button
@@ -106,11 +107,11 @@ export function LandingNavbar() {
               className={`px-2 py-1 rounded-full transition-colors cursor-pointer ${
                 lang === "vi"
                   ? scrolled
-                    ? "bg-[#1B2A24] text-[#F4F1EA]"
-                    : "bg-[#F4F1EA] text-[#141413]"
+                    ? "bg-[#142030] text-[#EEF1F4]"
+                    : "bg-[#EEF1F4] text-[#142030]"
                   : scrolled
-                  ? "text-[#1B2A24]/65 hover:text-[#1B2A24]"
-                  : "text-[#F4F1EA]/70 hover:text-white"
+                  ? "text-[#142030]/65 hover:text-[#142030]"
+                  : "text-[#EEF1F4]/70 hover:text-white"
               }`}
             >
               VI
@@ -121,11 +122,11 @@ export function LandingNavbar() {
               className={`px-2 py-1 rounded-full transition-colors cursor-pointer ${
                 lang === "en"
                   ? scrolled
-                    ? "bg-[#1B2A24] text-[#F4F1EA]"
-                    : "bg-[#F4F1EA] text-[#141413]"
+                    ? "bg-[#142030] text-[#EEF1F4]"
+                    : "bg-[#EEF1F4] text-[#142030]"
                   : scrolled
-                  ? "text-[#1B2A24]/65 hover:text-[#1B2A24]"
-                  : "text-[#F4F1EA]/70 hover:text-white"
+                  ? "text-[#142030]/65 hover:text-[#142030]"
+                  : "text-[#EEF1F4]/70 hover:text-white"
               }`}
             >
               EN
