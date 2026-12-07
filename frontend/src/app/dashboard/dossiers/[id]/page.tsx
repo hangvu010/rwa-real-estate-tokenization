@@ -615,6 +615,9 @@ function StepTokenize({ d, busy, onTokenize }: { d: Dossier; busy: boolean; onTo
 
 // ---------------------------------------------------------------- step 6
 
+/** Spec decision 4: offerings default to 50 mUSDC per token; the issuer may change it per asset. */
+const DEFAULT_PRICE_MUSDC = 50;
+
 function StepTerms({ d, busy, onCreate }: { d: Dossier; busy: boolean; onCreate: (body: Parameters<typeof api.createOffering>[1]) => void }) {
   const existing = draftOffering(d) ?? liveOffering(d);
   const defaults = useMemo(() => {
@@ -630,7 +633,7 @@ function StepTerms({ d, busy, onCreate }: { d: Dossier; busy: boolean; onCreate:
       </div>
     );
   const valuation = Number(d.valuation_raw || 0) / 1e6;
-  const suggested = d.max_supply_tokens ? Math.max(1, Math.round(valuation / d.max_supply_tokens)) : 50;
+  const perToken = d.max_supply_tokens ? Math.max(1, Math.round(valuation / d.max_supply_tokens)) : 0;
   return (
     <form
       className="ds-stack"
@@ -656,12 +659,13 @@ function StepTerms({ d, busy, onCreate }: { d: Dossier; busy: boolean; onCreate:
     >
       <h2>6. Điều khoản chào bán</h2>
       <p className="ds-muted">
-        Định giá {musdc(d.valuation_raw)} mUSDC trên {n0(d.max_supply_tokens)} token, khoảng {n0(suggested)} mUSDC mỗi token.
+        Giá mặc định {DEFAULT_PRICE_MUSDC} mUSDC mỗi token, Issuer được đổi. Định giá {musdc(d.valuation_raw)} mUSDC trên {n0(d.max_supply_tokens)} token,
+        tức khoảng {n0(perToken)} mUSDC mỗi token.
       </p>
       <div className="ds-grid3">
         <Field id="price" label="Giá mỗi token">
           <div className="ds-affix">
-            <input id="price" name="price" className="ds-input num" type="number" min="0.01" step="0.01" required defaultValue={suggested} inputMode="decimal" />
+            <input id="price" name="price" className="ds-input num" type="number" min="0.01" step="0.01" required defaultValue={DEFAULT_PRICE_MUSDC} inputMode="decimal" />
             <span>mUSDC</span>
           </div>
         </Field>
