@@ -13,16 +13,6 @@ from datetime import datetime
 
 log = logging.getLogger("rwa.ocr.qr")
 
-CCCD_QR_FIELDS = (
-    "id_number",
-    "old_id",
-    "full_name",
-    "birth_date_raw",
-    "sex_raw",
-    "residence",
-    "issue_date_raw",
-)
-
 META_QR_PREFIXES = ("TTCS-META:", "SHA256:", "METADATA:", "META:")
 
 

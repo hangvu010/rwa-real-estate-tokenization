@@ -26,12 +26,6 @@ PRICE = 50 * USDC  # 50 mUSDC / token, khớp valuationPerToken
 OFF = 150 * USDC  # 3× định giá
 
 
-def _train() -> None:
-    from scripts_train import main as train_main  # type: ignore
-
-    raise SystemExit("Dùng scripts/train_aml.py để huấn luyện lại.")
-
-
 def _print_offline() -> None:
     from app.services.aml.constants import META_PATH, MODEL_PATH
     from app.services.aml.eval import format_markdown

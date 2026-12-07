@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import json
-
 from web3 import Web3
 
 from app.services.ocr.normalize import collapse
@@ -32,7 +30,3 @@ def hash_fields(fields: dict, *, kind: str = "cccd") -> str:
     payload = canonical_payload(fields, keys)
     return "0x" + Web3.keccak(text=payload).hex().removeprefix("0x")
 
-
-def payload_json(fields: dict, keys: tuple[str, ...] | list[str]) -> str:
-    out = {k: fields.get(k) for k in keys}
-    return json.dumps(out, ensure_ascii=False, sort_keys=True)

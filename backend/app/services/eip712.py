@@ -51,7 +51,6 @@ DOCUMENT_ATTESTATION_TYPE = [
 # Off-chain attestation of confirmed OCR / KYC fields. Same EIP-712 domain as
 # DocumentRegistry, but a *new* struct — DocumentAttestation is unchanged so
 # existing DOC_SIGNING_GATE tests and on-chain attest() keep working.
-PURPOSE_KYC_FIELDS = "kyc_fields"
 KYC_FIELDS_TAG = "KYC_FIELDS"
 KYC_FIELDS_ATTESTATION_TYPE = [
     {"name": "account", "type": "address"},

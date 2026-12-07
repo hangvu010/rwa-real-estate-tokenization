@@ -25,10 +25,6 @@ def strip_diacritics(text: str | None) -> str:
     return collapse("".join(ch for ch in decomposed if unicodedata.category(ch) != "Mn"))
 
 
-def alnum_upper(text: str | None) -> str:
-    return re.sub(r"[^A-Z0-9]", "", strip_diacritics(text).upper())
-
-
 def digits_only(text: str | None) -> str:
     return re.sub(r"\D+", "", text or "")
 

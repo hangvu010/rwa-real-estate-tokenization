@@ -15,7 +15,6 @@ from app.services.chain import asset_token, contract, get_web3, load_deployments
 
 log = logging.getLogger("rwa.aml.indexer")
 CHUNK = 2_000
-SKIP_EVENTS = {"MetadataURIUpdated", "MetadataUpdated", "TokensLockedUntil", "ForeignStatusSynced"}
 
 
 def _cs(addr: str | None) -> str | None:
@@ -358,7 +357,7 @@ def _event_specs(db: Session):
     return specs, assets
 
 
-def _persist_collected(db: Session, *, chain_id: int, collected: list, assets: dict, times: dict, scanned: int, update_cursors: bool = True) -> dict:
+def _persist_collected(db: Session, *, chain_id: int, collected: list, assets: dict, times: dict, scanned: int) -> dict:
     existing = _existing_keys(db, [(_hx(ev["transactionHash"]), int(ev["logIndex"])) for _, ev, _ in collected])
     inserted = 0
     for name, ev, fields in collected:

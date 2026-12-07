@@ -4,12 +4,8 @@ from pathlib import Path
 
 from app.core.config import ROOT
 
-ASSET_UNIT = 10**18
 USDC_UNIT = 10**6
 ZERO = "0x0000000000000000000000000000000000000000"
-
-# Trade kinds that the detector scores.
-TRADE_KINDS = ("primary_buy", "market_buy", "p2p_transfer")
 
 FEATURE_NAMES = [
     "price_deviation",

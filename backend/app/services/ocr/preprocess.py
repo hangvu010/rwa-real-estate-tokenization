@@ -9,19 +9,6 @@ log = logging.getLogger("rwa.ocr.preprocess")
 
 # Canonical sizes used by the synthetic templates (and by ROI maps).
 CCCD_SIZE = (1012, 638)
-GCN_SIZE = (1240, 1754)
-
-
-def _cv2():
-    import cv2
-
-    return cv2
-
-
-def _np():
-    import numpy as np
-
-    return np
 
 
 def decode_bgr(data: bytes):

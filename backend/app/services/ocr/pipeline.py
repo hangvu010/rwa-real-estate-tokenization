@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.services.crypto import encrypt_pii, mask_tail
 from app.services.docx_service import is_docx_bytes
 from app.services.ocr.address import normalize_address
-from app.services.ocr.cccd import _conf_from_page, cross_check, extract_front, merge_cccd, merge_front_and_mrz, sex_label
+from app.services.ocr.cccd import cross_check, extract_front, merge_cccd, sex_label
 from app.services.ocr.docx_text import docx_to_text
 from app.services.ocr.engine import OcrUnavailable, ocr_available, ocr_crop, ocr_image, ocr_mrz_region, render_pdf_pages
 from app.services.ocr.fields_hash import hash_fields
@@ -25,7 +25,7 @@ from app.services.ocr.qr import (
     parse_cccd_qr,
     parse_meta_qr,
 )
-from app.services.ocr.roi import CCCD_BACK_ROIS, CCCD_FRONT_ROIS, GCN_ROIS, crop_rois
+from app.services.ocr.roi import CCCD_FRONT_ROIS, GCN_ROIS, crop_rois
 from app.services.ocr.vietocr_engine import ocr_crop_vietocr, vietocr_available
 
 
@@ -38,15 +38,6 @@ def _is_pdf(data: bytes, filename: str = "", content_type: str = "") -> bool:
         return True
     name = (filename or "").lower()
     return name.endswith(".pdf") or "pdf" in (content_type or "").lower()
-
-
-def _is_image(data: bytes, filename: str = "", content_type: str = "") -> bool:
-    if data[:8] == b"\x89PNG\r\n\x1a\n" or data[:3] == b"\xff\xd8\xff" or data[:4] == b"RIFF":
-        return True
-    name = (filename or "").lower()
-    return any(name.endswith(ext) for ext in (".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff", ".bmp")) or (
-        content_type or ""
-    ).startswith("image/")
 
 
 def text_from_upload(data: bytes, *, filename: str = "", content_type: str = "") -> dict:
@@ -250,41 +241,6 @@ def _decode_meta_qr(*images: bytes | None) -> dict:
     return last
 
 
-def _ocr_legal_rois(flat: bytes) -> tuple[dict, str, float]:
-    crops = crop_rois(flat, GCN_ROIS)
-    texts: dict[str, str] = {}
-    confs: list[float] = []
-    for name, blob in crops.items():
-        if name == "qr":
-            continue
-        text = ""
-        if name in {"address", "owner"} and vietocr_available():
-            text = ocr_crop_vietocr(blob) or ""
-        whitelist = None
-        lang, psm = "vie+eng", 6
-        if name in {"parcel_number", "map_sheet"}:
-            whitelist, lang, psm = "0123456789", "eng", 7
-        elif name == "area_m2":
-            whitelist, lang, psm = "0123456789.,m²2 ", "vie+eng", 7
-        if not text:
-            page = ocr_crop(blob, lang=lang, psm=psm, whitelist=whitelist)
-            text = (page.text or "").strip()
-            confs.append(page.mean_confidence)
-        texts[name] = text
-    blob = "\n".join(
-        [
-            f"Số Giấy CN QSDĐ (serial): {texts.get('serial') or ''}",
-            f"Thửa đất số: {texts.get('parcel_number') or ''}",
-            f"Tờ bản đồ số: {texts.get('map_sheet') or ''}",
-            f"Diện tích: {texts.get('area_m2') or ''}",
-            f"Địa chỉ: {texts.get('address') or ''}",
-            f"Chủ sở hữu: {texts.get('owner') or ''}",
-        ]
-    )
-    mean = sum(confs) / len(confs) if confs else 0.0
-    return texts, blob, mean
-
-
 def _extract_qr_from_docx(data: bytes) -> dict:
     """Decode a metadata QR embedded in a .docx (word/media/*)."""
     import zipfile, io
@@ -327,7 +283,7 @@ def read_legal(data: bytes, *, filename: str = "", content_type: str = "", asset
         texts = []
         confs = []
         for img in images:
-            # Light deskew only: a hard warp to GCN_SIZE often distorts printed
+            # Light deskew only: a hard warp to a fixed GCN page size often distorts printed
             # labels on already-full-page scans and hurts field regexes.
             try:
                 from app.services.ocr.preprocess import decode_bgr, encode_png, _deskew

@@ -197,7 +197,7 @@ Luật trần 30% là mô hình giản lược theo hướng Luật Nhà ở 202
 
 ### Biến môi trường chính
 
-Sao chép từ `.env.example`. Khi chạy `make demo-up`, script tự export `LAB_CHAIN`, `CHAIN_RPC_URL`, `CHAIN_ID`, `DEPLOYMENTS_PATH`, `DATABASE_URL` theo mạng (ghi đè giá trị trong file). Backend từ chối ký nếu `CHAIN_ID` khác chainId của RPC. Một số biến hay dùng: `JWT_SECRET`, `PII_ENC_KEY`, `IPFS_API_URL`, `PAYMENT_OTP`, `OTP_TTL_SECONDS`, `SMTP_*`, `LAB_SHOW_OTP`, `NEXT_PUBLIC_API_URL`, `BESU_RPC_PORT`, `BESU_RPC_PORT_2..5`, `BESU_NODE_RPC_URLS`, `BESU_VERSION`, `BLOCKSCOUT_PORT`. Không điền `PINATA_JWT` — lab không dùng Pinata.
+Sao chép từ `.env.example`. Khi chạy `make demo-up`, script tự export `LAB_CHAIN`, `CHAIN_RPC_URL`, `CHAIN_ID`, `DEPLOYMENTS_PATH`, `DATABASE_URL` theo mạng (ghi đè giá trị trong file). Backend từ chối ký nếu `CHAIN_ID` khác chainId của RPC. Một số biến hay dùng: `JWT_SECRET`, `PII_ENC_KEY`, `IPFS_API_URL`, `PAYMENT_OTP`, `OTP_TTL_SECONDS`, `SMTP_*`, `LAB_SHOW_OTP`, `NEXT_PUBLIC_API_URL`, `BESU_RPC_PORT`, `BESU_RPC_PORT_2..5`, `BESU_NODE_RPC_URLS`, `BESU_VERSION`, `BLOCKSCOUT_PORT`.
 
 ## Script minh họa
 

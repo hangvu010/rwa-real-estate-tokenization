@@ -13,7 +13,6 @@ import logging
 from datetime import datetime
 
 from eth_account import Account
-from eth_abi import decode as abi_decode
 from sqlalchemy.orm import Session
 from web3 import Web3
 

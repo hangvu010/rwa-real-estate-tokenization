@@ -5,7 +5,6 @@ from __future__ import annotations
 import statistics
 from typing import Iterable
 
-from app.services.ocr.cccd import cross_check, extract_front, merge_front_and_mrz
 from app.services.ocr.engine import ocr_available, ocr_image, ocr_mrz_region
 from app.services.ocr.legal import extract_legal
 from app.services.ocr.mrz import parse_td1

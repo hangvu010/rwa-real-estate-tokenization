@@ -114,7 +114,6 @@ class Settings(BaseSettings):
     aml_wash_window_seconds: int = 6 * 3600
     aml_wash_amount_tol: float = 0.15
 
-    pinata_jwt: str = ""  # unused — week 2 uses a local Kubo node, not Pinata
     # Kubo HTTP API. Must stay on loopback; the service rejects any other host.
     ipfs_api_url: str = "http://127.0.0.1:5001"
     cors_origins: str = "http://127.0.0.1:3000,http://localhost:3000"

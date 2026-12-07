@@ -8,8 +8,6 @@ from collections import defaultdict
 import numpy as np
 from sklearn.metrics import (
     average_precision_score,
-    confusion_matrix,
-    f1_score,
     precision_recall_fscore_support,
     roc_auc_score,
 )

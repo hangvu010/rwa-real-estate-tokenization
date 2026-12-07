@@ -166,12 +166,6 @@ def extract_front(text: str) -> dict:
     return out
 
 
-def _conf_from_page(mean: float, filled: int, total: int) -> float:
-    fill = filled / total if total else 0.0
-    # Mix Tesseract word confidence (0-100) with field coverage
-    return round(0.6 * max(mean, 0.0) + 0.4 * fill * 100.0, 2)
-
-
 def cross_check(front: dict, mrz: dict, qr: dict | None = None) -> list[dict]:
     """Warnings when QR, front-side OCR and MRZ disagree.
 
@@ -353,11 +347,6 @@ def merge_cccd(qr: dict | None, front: dict, mrz: dict, *, mrz_ok: bool = False,
         "sources": sources,
     }
     return fields
-
-
-def merge_front_and_mrz(front: dict, mrz: dict, *, front_conf: float = 0.0, mrz_ok: bool = False, qr: dict | None = None, qr_ok: bool = False) -> dict:
-    """Back-compat wrapper; prefer ``merge_cccd``."""
-    return merge_cccd(qr, front, mrz, mrz_ok=mrz_ok, qr_ok=qr_ok)
 
 
 def sex_label(code: str | None) -> str | None:

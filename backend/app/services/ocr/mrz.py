@@ -166,16 +166,6 @@ def correct_nationality(code: str) -> str:
     return "VNM" if cand == "VNM" or cand in {"VN0", "VNQ", "VNM"} else (raw or "VNM")
 
 
-def correct_sex(ch: str) -> str:
-    c = (ch or "").upper()[:1]
-    if c in {"M", "F"}:
-        return c
-    # Common OCR misses: N, H, E... don't guess freely; only confusable
-    if c in {"N", "W"}:  # N often a broken M on some fonts? skip
-        return c
-    return c
-
-
 def correct_td1_lines(l1: str, l2: str, l3: str) -> tuple[str, str, str, list[str]]:
     """Checksum-guided repair of three 30-char TD1 lines. Returns lines + list of fix notes."""
     l1 = (l1 + "<" * 30)[:30].upper()
@@ -479,19 +469,6 @@ def _clean_lines(text: str) -> list[str]:
                     if score == (1, 4):
                         return best
     return best or [_pad30(l1s[0]), _pad30(l2s[0]), _pad30(l3s[0])]
-
-
-
-def _fix_ocr_confusions(line: str, *, numeric_hint: bool = False) -> str:
-    out = []
-    for ch in line:
-        if numeric_hint and ch in "OQ":
-            out.append("0")
-        elif numeric_hint and ch == "I":
-            out.append("1")
-        else:
-            out.append(ch)
-    return "".join(out)
 
 
 def _parse_date(yymmdd: str) -> str | None:
