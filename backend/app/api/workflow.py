@@ -56,6 +56,11 @@ def _offering(o: Offering, user: User | None = None) -> dict:
     }
 
 
+def _latest_offering(d: AssetDossier) -> dict | None:
+    o = max(d.offerings, key=lambda x: x.id, default=None)
+    return None if o is None else {"id": o.id, "state": o.state}
+
+
 def _dossier(db: Session, d: AssetDossier, user: User, full: bool = False) -> dict:
     out = {
         "id": d.id, "issuer_id": d.issuer_id, "state": d.state, "title": d.title, "subtype": d.subtype,
@@ -70,6 +75,8 @@ def _dossier(db: Session, d: AssetDossier, user: User, full: bool = False) -> di
         "allowed_transitions": wf.allowed(d, user),
         "token_address": d.token_address, "real_estate_id": d.real_estate_id,
         "updated_at": _iso(d.updated_at),
+        # Latest offering in short, so list screens can show the next action without a second request.
+        "offering": _latest_offering(d),
     }
     if full:
         out["timeline"] = [_row(t) for t in wf.timeline(db, "asset", d.id)]

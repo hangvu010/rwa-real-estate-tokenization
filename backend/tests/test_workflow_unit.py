@@ -423,6 +423,17 @@ class WorkflowApi(DbCase):
         r = self.client.get("/workflow/audit/verify")
         self.assertEqual(r.json(), {"ok": True, "first_bad_id": None, "entries": 2})
 
+    def test_dossier_list_carries_the_latest_offering_for_the_next_action(self):
+        # The issuer's asset list shows one next action per row; for an approved asset that depends on
+        # whether an offering exists yet and in which state, so the list row carries a short summary.
+        d = self.dossier()
+        r = self.client.get("/workflow/dossiers")
+        self.assertIsNone(r.json()[0]["offering"])
+        self.to_approved(d)
+        o = self.offering(d)
+        row = self.client.get("/workflow/dossiers").json()[0]
+        self.assertEqual(row["offering"], {"id": o.id, "state": "draft"})
+
     def test_investor_cannot_create_dossiers_or_read_audit(self):
         self.as_user = INVESTOR
         self.assertEqual(self.client.post("/workflow/dossiers", json={"title": "x"}).status_code, 403)
