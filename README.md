@@ -234,7 +234,7 @@ cd backend && pytest -q                       # unit (một số test live tự 
 
 Một lệnh cho tất cả (giống CI `.github/workflows/check.yml`): `make check` = `forge test` + pytest unit (bỏ test live) + `tsc` + `eslint` của frontend. Phân tích tĩnh: `make slither` (cần `pip install slither-analyzer`), kết quả đã phân loại ở `docs/slither.md`.
 
-Test live (EIP-712, chuyển cưỡng chế, luật tuân thủ, tính năng cổ tức / đăng ký, …) cần `make demo-up`. Phần tự đăng ký dùng lần lượt ví #5–#9; hết ví thì test đó bỏ qua — `make demo-reset` để cấp lại. Test đơn vị OCR không cần Tesseract; một test tùy chọn bỏ qua khi thiếu `tesseract-ocr-vie`.
+Test live (EIP-712, chuyển cưỡng chế, luật tuân thủ, tính năng cổ tức / đăng ký, …) cần `LAB_CUSTODIAL_SIGNING=true make demo-up` (các test này gọi API thay nhà đầu tư). Phần tự đăng ký dùng lần lượt ví #5–#9; hết ví thì test đó bỏ qua — `make demo-reset` để cấp lại. Test đơn vị OCR không cần Tesseract; một test tùy chọn bỏ qua khi thiếu `tesseract-ocr-vie`.
 
 ## Giới hạn và mô hình lưu ký
 
@@ -246,7 +246,7 @@ Test live (EIP-712, chuyển cưỡng chế, luật tuân thủ, tính năng c�
 
 **Vẫn chỉ dành cho lab** (`LAB_MODE=true`, `scripts/demo-up.sh` tự bật)
 - Các khóa trong `.env.example` là khóa của mnemonic Anvil công khai (`test test ... junk`), ai cũng ký được. 5 tài khoản mẫu dùng mật khẩu `lab` (đã băm trong DB).
-- Mô hình lưu ký: backend giữ khóa của admin, issuer, compliance và ký giao dịch cho các vai trò này. Trong lab, backend còn giữ khóa các ví nhà đầu tư (Anvil #3–#9), ký thay hội đồng multisig và thẩm định viên. Thực tế, mỗi người ký bằng ví của mình và khóa vận hành nằm trong HSM/KMS.
+- Mô hình lưu ký: backend chỉ giữ khóa của admin, issuer, compliance. **Nhà đầu tư tự ký** mọi giao dịch (mua, niêm yết, hủy, nhận cổ tức) và chữ ký EIP-712 bằng ví trình duyệt; backend chỉ chuẩn bị giao dịch, đối chiếu giao dịch đã đào rồi ghi sổ (`docs/vi-nha-dau-tu-tu-ky.md`). Còn lại cho lab: `LAB_CUSTODIAL_SIGNING=true` cho backend ký thay ví nhà đầu tư lab (chỉ để script curl / test live chạy), và máy chủ ký hộ hội đồng multisig và thẩm định viên. Thực tế, khóa vận hành nằm trong HSM/KMS.
 - SQLite, không giới hạn tần suất đăng nhập, JWT ký HS256 bằng một bí mật dùng chung, IPFS/Kubo và RPC chỉ trên loopback.
 
 Đưa ra ngoài lab: bỏ `LAB_MODE`, sinh bí mật mới (`python3 -c "import secrets; print(secrets.token_hex(32))"`), dùng khóa vận hành riêng, đặt `SEED_PASSWORD` rồi chạy `make migrate seed`.

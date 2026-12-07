@@ -26,6 +26,7 @@ from web3 import Web3
 from app.api.units import fmt_tokens, fmt_usdc, parse_positive_int
 from app.models.db import DividendDistribution, DividendPayout, RealEstate, User, get_db
 from app.services.auth import get_current_user, require_role
+from app.services.wallet import finalizer
 from app.services.chain import (
     ChainError,
     asset_token,
@@ -462,6 +463,7 @@ def claim(dist_id: int, user: User = Depends(require_role("investor")), db: Sess
     if asset_token(d.token_address).functions.isFrozen(account).call():
         raise HTTPException(status_code=400, detail=revert_detail("AccountFrozen(address)"))
     args = _claim_args(d, p)
+    ctx = {"dist_id": d.id}
     try:
         tx_hash = send_address_tx(
             address=user.address,
@@ -476,9 +478,19 @@ def claim(dist_id: int, user: User = Depends(require_role("investor")), db: Sess
                 [bytes.fromhex(x.removeprefix("0x")) for x in args["proof"]],
             ),
             db=db,
+            wallet_action=("dividends.claim", ctx),
         )
     except (ChainError, RuntimeError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return finish_claim(db, user, tx_hash, ctx)
+
+
+@finalizer("dividends.claim")
+def finish_claim(db: Session, user: User, tx_hash: str, ctx: dict) -> dict:
+    """After DividendDistributor.claim is mined (server or the investor's wallet)."""
+    d, p = _my_merkle_payout(int(ctx["dist_id"]), user, db)
+    dd = _distributor(d)
+    w3 = get_web3()
     # Index this receipt (chain_events) and mark the claim from its Claimed event.
     receipt = w3.eth.get_transaction_receipt(tx_hash)
     ts = int(w3.eth.get_block(receipt["blockNumber"])["timestamp"])

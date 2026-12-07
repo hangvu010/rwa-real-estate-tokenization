@@ -38,6 +38,7 @@ import { useLanguage } from "@/context/LanguageContext";
 import { LanguageSwitcher } from "@/components/ui/LanguageSwitcher";
 import { NotificationBell, pingNotifications } from "@/components/ui/NotificationBell";
 import { SyncHealthBadge } from "@/components/ui/SyncHealthBadge";
+import { WalletChip } from "@/components/ui/WalletChip";
 
 type Role = "admin" | "compliance" | "issuer" | "investor";
 
@@ -389,6 +390,9 @@ export function AppShell({ allow, children }: { allow?: Role[]; children: ReactN
                     + Nạp thử
                   </button>
                 </div>
+              )}
+              {role === "investor" && (
+                <WalletChip address={user.address} chainId={config?.chain_id ?? null} rpcUrl={config?.rpc_url} />
               )}
               <LanguageSwitcher />
               <NotificationBell />

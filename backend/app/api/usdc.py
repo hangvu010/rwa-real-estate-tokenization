@@ -6,7 +6,7 @@ from web3 import Web3
 from app.api.units import parse_positive_int
 from app.models.db import User, get_db
 from app.services.auth import get_current_user, require_role
-from app.services.chain import contract, send_address_tx
+from app.services.chain import contract, key_for_address, send_address_tx, send_role_tx, top_up_gas
 
 router = APIRouter(prefix="/usdc", tags=["usdc"])
 
@@ -49,15 +49,25 @@ def faucet(
     if amount > _FAUCET_CAP:
         raise HTTPException(status_code=400, detail="Mỗi lần nhận tối đa 1.000.000 mUSDC")
     usdc = contract("MockUSDC")
-    tx_hash = send_address_tx(
-        address=user.address,
-        role_label=user.role_label,
-        user_id=user.id,
-        action="faucet",
-        contract_name="MockUSDC",
-        fn=usdc.functions.faucet(amount),
-        db=db,
-    )
+    if key_for_address(user.address):
+        tx_hash = send_address_tx(
+            address=user.address,
+            role_label=user.role_label,
+            user_id=user.id,
+            action="faucet",
+            contract_name="MockUSDC",
+            fn=usdc.functions.faucet(amount),
+            db=db,
+        )
+    else:
+        # Browser-wallet investor: the lab faucet costs them nothing. The admin wallet mints to itself
+        # and transfers, and (lab chain only) tops up a little ETH for gas on Anvil.
+        send_role_tx("admin", user.id, "faucet", "MockUSDC", usdc.functions.faucet(amount), db)
+        tx_hash = send_role_tx(
+            "admin", user.id, "faucetTransfer", "MockUSDC",
+            usdc.functions.transfer(Web3.to_checksum_address(user.address), amount), db,
+        )
+        top_up_gas(user.address)
     return {
         "address": user.address,
         "amount": str(amount),

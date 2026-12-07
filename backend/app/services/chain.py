@@ -220,7 +220,6 @@ def private_key_for_role(role: str) -> str:
         "admin": s.admin_private_key,
         "issuer": s.issuer_private_key,
         "compliance": s.compliance_private_key,
-        "investor": s.investor_a_private_key,  # default; prefer per-user address match
     }
     if role not in mapping:
         raise ValueError(f"No signing key for role={role}")
@@ -236,18 +235,23 @@ def extra_lab_addresses() -> list[str]:
     return [Account.from_key(k).address for k in extra_lab_keys()]
 
 
-def key_for_address(address: str) -> str | None:
+def operator_keys() -> list[str]:
+    """The only keys the backend holds outside the lab fallback: admin, issuer, compliance."""
     s = get_settings()
-    pairs = [
-        s.admin_private_key,
-        s.issuer_private_key,
-        s.compliance_private_key,
-        s.investor_a_private_key,
-        s.investor_b_private_key,
-        *extra_lab_keys(),
-    ]
+    return [k for k in (s.admin_private_key, s.issuer_private_key, s.compliance_private_key) if k]
+
+
+def custodial_lab_keys() -> list[str]:
+    """Public lab investor keys the backend may sign with, only with LAB_MODE + LAB_CUSTODIAL_SIGNING."""
+    s = get_settings()
+    if not (s.lab_mode and s.lab_custodial_signing):
+        return []
+    return [k for k in (s.investor_a_private_key, s.investor_b_private_key, *extra_lab_keys()) if k]
+
+
+def key_for_address(address: str) -> str | None:
     target = Web3.to_checksum_address(address)
-    for pk in pairs:
+    for pk in [*operator_keys(), *custodial_lab_keys()]:
         if Account.from_key(pk).address == target:
             return pk
     return None
@@ -279,7 +283,6 @@ def send_signed_tx(
     note: str | None = None,
 ) -> str:
     """Sign & send a contract function call; append audit_signs row."""
-    from app.models.db import AuditSign
 
     w3 = get_web3()
     acct = Account.from_key(private_key)
@@ -308,6 +311,17 @@ def send_signed_tx(
     hex_hash = tx_hash.hex() if hasattr(tx_hash, "hex") else w3.to_hex(tx_hash)
     if not hex_hash.startswith("0x"):
         hex_hash = f"0x{hex_hash}"
+    record_tx(db, receipt=receipt, tx_hash=hex_hash, role_label=role_label, user_id=user_id, action=action,
+              contract_name=contract_name, fn=fn, note=note)
+    return hex_hash
+
+
+def record_tx(db, *, receipt, tx_hash: str, role_label: str, user_id: int | None, action: str, contract_name: str,
+              fn=None, note: str | None = None) -> None:
+    """audit_signs row + AML hook for a mined transaction (sent by the backend or by a wallet)."""
+    from app.models.db import AuditSign
+
+    hex_hash = tx_hash
     db.add(
         AuditSign(
             user_id=user_id,
@@ -325,7 +339,6 @@ def send_signed_tx(
         on_new_transaction(db, receipt=receipt)
     except Exception:  # noqa: BLE001
         log.exception("AML post-tx hook failed")
-    return hex_hash
 
 
 def send_role_tx(
@@ -372,16 +385,91 @@ def ensure_allowance(
     )
 
 
-def send_address_tx(address: str, role_label: str, user_id: int | None, action: str, contract_name: str, fn, db) -> str:
+def send_address_tx(
+    address: str,
+    role_label: str,
+    user_id: int | None,
+    action: str,
+    contract_name: str,
+    fn,
+    db,
+    wallet_action: tuple[str, dict] | None = None,
+) -> str:
+    """Send `fn` from `address`.
+
+    Operator wallets (admin / issuer / compliance, and lab investor wallets with
+    LAB_CUSTODIAL_SIGNING) are signed here. Any other wallet signs in the browser: a matching
+    transaction submitted with X-Wallet-Tx is verified and recorded, otherwise this raises
+    WalletActionRequired with the unsigned transaction (and stores `wallet_action` = (finalizer
+    kind, context) so POST /wallet/actions/{id}/confirm can finish the request later)."""
+    from app.services import wallet
+
     pk = key_for_address(address)
-    if not pk:
-        raise RuntimeError(f"No lab private key for {address}")
+    if pk:
+        return send_signed_tx(
+            private_key=pk,
+            role_label=role_label,
+            user_id=user_id,
+            action=action,
+            contract_name=contract_name,
+            fn=fn,
+            db=db,
+        )
+    sender = Web3.to_checksum_address(address)
+    found = wallet.verify_submitted(
+        db, sender=sender, to=fn.address, data=fn._encode_transaction_data(), candidates=wallet.submitted_tx_hashes()
+    )
+    if found:
+        tx_hash, receipt = found
+        record_tx(db, receipt=receipt, tx_hash=tx_hash, role_label=role_label, user_id=user_id, action=action,
+                  contract_name=contract_name, fn=fn, note="wallet")
+        return tx_hash
+    wallet.require_tx(db, fn=fn, sender=sender, action=action, contract_name=contract_name, user_id=user_id,
+                      wallet_action=wallet_action)
+    raise AssertionError("unreachable")
+
+
+GAS_TOP_UP_WEI = 10**17  # 0.1 ETH
+
+
+def top_up_gas(address: str) -> str | None:
+    """Lab only: send 0.1 ETH from the admin wallet to a browser-wallet investor below 0.05 ETH, so
+    they can pay gas on Anvil. Besu QBFT here has zero base fee, so nothing is needed there."""
+    s = get_settings()
+    if not s.lab_mode:
+        return None
+    w3 = get_web3()
+    target = Web3.to_checksum_address(address)
+    fees = fee_fields(w3)
+    if fees.get("maxFeePerGas") == 0 or w3.eth.get_balance(target) >= GAS_TOP_UP_WEI // 2:
+        return None
+    acct = Account.from_key(s.admin_private_key)
+    tx = {
+        "from": acct.address,
+        "to": target,
+        "value": GAS_TOP_UP_WEI,
+        "gas": 21_000,
+        "nonce": w3.eth.get_transaction_count(acct.address, "pending"),
+        "chainId": expected_chain_id(w3),
+        **fees,
+    }
+    signed = acct.sign_transaction(tx)
+    raw = getattr(signed, "raw_transaction", None) or signed.rawTransaction
+    h = w3.eth.send_raw_transaction(raw)
+    w3.eth.wait_for_transaction_receipt(h, timeout=120, poll_latency=0.25)
+    return w3.to_hex(h)
+
+
+def relay_tx(role_label: str, user_id: int | None, action: str, contract_name: str, fn, db) -> str:
+    """Relay a call whose authority is an EIP-712 signature checked on-chain (DocumentRegistry):
+    the admin wallet only pays gas, it cannot forge the signer."""
     return send_signed_tx(
-        private_key=pk,
+        private_key=get_settings().admin_private_key,
         role_label=role_label,
         user_id=user_id,
         action=action,
         contract_name=contract_name,
         fn=fn,
         db=db,
+        note="relayed",
     )

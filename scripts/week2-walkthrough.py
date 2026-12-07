@@ -22,6 +22,9 @@ import time
 import urllib.error
 import urllib.request
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import lab_wallet  # noqa: E402
+
 API = os.environ.get("API_URL", "http://127.0.0.1:8000")
 RPC = os.environ.get("RPC_URL", "")  # default: the RPC the API reports in /health
 TOKEN = 10**18
@@ -30,9 +33,12 @@ CHAIN = "anvil"
 LOCKUP = 120
 
 
-def call(method: str, path: str, token: str | None = None, body=None, raw: bytes | None = None, content_type: str | None = None):
+def call(method: str, path: str, token: str | None = None, body=None, raw: bytes | None = None,
+         content_type: str | None = None, _extra: dict | None = None, _hashes: tuple = ()):
+    """API call. Investor signing goes through scripts/lab_wallet.py, like MetaMask in the UI:
+    a 409 wallet_action_required is signed client-side and retried / confirmed."""
     data = raw if raw is not None else (None if body is None else json.dumps(body).encode())
-    headers = {}
+    headers = dict(_extra or {})
     if body is not None:
         headers["content-type"] = "application/json"
     if content_type:
@@ -48,7 +54,25 @@ def call(method: str, path: str, token: str | None = None, body=None, raw: bytes
             return payload
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode()
-        raise SystemExit(f"{method} {path} -> {exc.code} {detail}") from exc
+        action = None
+        if exc.code == 409:
+            try:
+                action = lab_wallet.wallet_action(json.loads(detail).get("detail"))
+            except ValueError:
+                action = None
+        if action is None:
+            raise SystemExit(f"{method} {path} -> {exc.code} {detail}") from exc
+        extra = {k: v for k, v in (_extra or {}).items()}
+        if action["kind"] == "typed_data":
+            extra["X-Wallet-Signature"] = lab_wallet.sign_typed(action["signer"], action["typed_data"])
+            extra["X-Wallet-Deadline"] = str(action["deadline"])
+            return call(method, path, token, body, raw, content_type, extra, _hashes)
+        tx_hash = lab_wallet.send_tx(RPC or lab_chain()[1], action["tx"])
+        print(f"   wallet {action['tx']['from'][:10]}… signed {action['action']} {tx_hash[:12]}…")
+        if action.get("action_id"):
+            return call("POST", f"/wallet/actions/{action['action_id']}/confirm", token, {"tx_hash": tx_hash})
+        extra["X-Wallet-Tx"] = ",".join((*_hashes, tx_hash))
+        return call(method, path, token, body, raw, content_type, extra, (*_hashes, tx_hash))
 
 
 def expect_error(selector: str, method: str, path: str, token: str, body=None) -> str:

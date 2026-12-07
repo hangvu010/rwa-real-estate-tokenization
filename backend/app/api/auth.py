@@ -1,5 +1,9 @@
 import re
 
+from eth_account import Account
+from eth_account.messages import encode_defunct
+from web3 import Web3
+
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 from sqlalchemy import func
@@ -28,6 +32,10 @@ class RegisterBody(BaseModel):
     full_name: str
     cccd: str  # 12-digit citizen id; stored AES-256-GCM encrypted, never on-chain
     note: str = ""
+    # Own wallet (MetaMask): the address plus a personal_sign of wallet_link_message(username, address).
+    # Without it the account gets a free lab wallet (#5..#9, lab mode only).
+    wallet_address: str | None = None
+    wallet_signature: str | None = None
 
 
 class ProfileBody(BaseModel):
@@ -37,6 +45,27 @@ class ProfileBody(BaseModel):
 USERNAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{2,39}$")
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 CCCD_RE = re.compile(r"^\d{12}$")
+
+
+def wallet_link_message(username: str, address: str) -> str:
+    """Text the investor signs (personal_sign) to prove they control the wallet they register."""
+    return f"TTCS RWA: liên kết ví {Web3.to_checksum_address(address)} với tài khoản {username}"
+
+
+def _own_wallet(body: "RegisterBody", username: str) -> str:
+    try:
+        address = Web3.to_checksum_address(body.wallet_address or "")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Địa chỉ ví không hợp lệ") from exc
+    try:
+        signer = Account.recover_message(
+            encode_defunct(text=wallet_link_message(username, address)), signature=body.wallet_signature or ""
+        )
+    except Exception as exc:  # noqa: BLE001 - malformed signature
+        raise HTTPException(status_code=400, detail="Chữ ký liên kết ví không hợp lệ") from exc
+    if signer != address:
+        raise HTTPException(status_code=400, detail="Chữ ký liên kết ví không phải của ví này")
+    return address
 
 
 def _public(user: User) -> dict:
@@ -109,11 +138,17 @@ def register(body: RegisterBody, response: Response, db: Session = Depends(get_d
     if db.query(User).filter(func.lower(User.email) == email).first():
         raise HTTPException(status_code=409, detail="Email này đã được đăng ký")
     used = {u.address.lower() for u in db.query(User).all()}
-    free = [a for a in extra_lab_addresses() if a.lower() not in used]
+    if body.wallet_address:
+        own = _own_wallet(body, username)
+        if own.lower() in used:
+            raise HTTPException(status_code=409, detail="Ví này đã gắn với tài khoản khác")
+        free = [own]
+    else:
+        free = [a for a in extra_lab_addresses() if a.lower() not in used]
     if not free:
         raise HTTPException(
             status_code=409,
-            detail="Đã hết ví lab để cấp (#5–#9). Lab chỉ có 5 ví tự đăng ký; hãy reset DB lab để dùng lại.",
+            detail="Đã hết ví lab để cấp (#5–#9): hãy đăng ký bằng ví MetaMask của bạn, hoặc reset DB lab.",
         )
     user = User(
         username=username,
@@ -142,7 +177,7 @@ def register(body: RegisterBody, response: Response, db: Session = Depends(get_d
     db.commit()
     db.refresh(user)
     notify(db, user.id, "system", "Chào mừng bạn đến với RWA Bất động sản",
-           f"Tài khoản đã được cấp ví lab {user.address}. Hồ sơ KYC đang chờ bộ phận tuân thủ duyệt.")
+           f"Tài khoản dùng ví {user.address}. Hồ sơ KYC đang chờ bộ phận tuân thủ duyệt.")
     notify_role(db, "compliance", "kyc", "Hồ sơ KYC mới chờ duyệt",
                 f"{display} ({username}) vừa tự đăng ký và nộp hồ sơ KYC.", link="/dashboard")
     token = create_access_token(user, db)

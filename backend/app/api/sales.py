@@ -6,11 +6,12 @@ from sqlalchemy.orm import Session
 from web3 import Web3
 
 from app.api.units import fmt_tokens, fmt_usdc, parse_positive_int
-from app.models.db import PrimarySaleRow, RealEstate, User, get_db
+from app.models.db import DocumentSignature, PrimarySaleRow, RealEstate, User, get_db
 from app.services.auth import get_current_user, require_role
 from app.services.chain import asset_token, contract, ensure_allowance, revert_detail, send_address_tx
 from app.services.notify import notify, notify_address
 from app.services.otp import check_otp, send_receipt
+from app.services.wallet import finalizer
 from app.api.signatures import consume_purchase_ack, require_signed_deed_for_sale
 
 router = APIRouter(prefix="/sales", tags=["sales"])
@@ -245,9 +246,8 @@ def buy_sale(
         )
     # EIP-712 PurchaseAck (read the signed deed, this amount, this price) before OTP and payment.
     ack = consume_purchase_ack(asset, user, amount, int(price), db)
-    check_otp(
-        db, user, tx_type="PRIMARY_BUY", target_id=asset.id, amount=amount, otp_id=body.otp_id, otp_code=body.otp_code
-    )
+    # Approval first: from a browser wallet it is its own transaction and the request is retried,
+    # so the one-time OTP must not be spent before it.
     ensure_allowance(
         token=usdc,
         owner=user.address,
@@ -259,6 +259,11 @@ def buy_sale(
         contract_name="MockUSDC",
         db=db,
     )
+    check_otp(
+        db, user, tx_type="PRIMARY_BUY", target_id=asset.id, amount=amount, otp_id=body.otp_id, otp_code=body.otp_code
+    )
+    ctx = {"asset_id": asset.id, "amount": str(amount), "cost": str(cost), "seller": seller,
+           "ack_id": ack.id if ack is not None else None}
     tx_hash = send_address_tx(
         address=user.address,
         role_label=user.role_label,
@@ -267,7 +272,21 @@ def buy_sale(
         contract_name="PrimarySale",
         fn=sale.functions.buy(token_addr, amount),
         db=db,
+        wallet_action=("sales.buy", ctx),
     )
+    return finish_primary_buy(db, user, tx_hash, ctx)
+
+
+@finalizer("sales.buy")
+def finish_primary_buy(db: Session, user: User, tx_hash: str, ctx: dict) -> dict:
+    """After PrimarySale.buy is mined (sent by the server or by the investor's wallet)."""
+    asset = _require_asset(int(ctx["asset_id"]), db)
+    amount, cost, seller = int(ctx["amount"]), int(ctx["cost"]), ctx["seller"]
+    sale = contract("PrimarySale")
+    token_addr = Web3.to_checksum_address(asset.token_address)
+    token = asset_token(asset.token_address)
+    usdc = contract("MockUSDC")
+    ack = db.get(DocumentSignature, ctx["ack_id"]) if ctx.get("ack_id") else None
     if ack is not None:
         ack.status = "used"  # one PurchaseAck pays for one buy
         db.commit()

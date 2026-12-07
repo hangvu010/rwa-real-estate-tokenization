@@ -53,6 +53,10 @@ class Settings(BaseSettings):
     # demo runs out of the box (scripts/demo-up.sh sets it). Without it the backend refuses to start
     # unless JWT_SECRET, PII_ENC_KEY and the operator keys come from .env and none is a public key.
     lab_mode: bool = False
+    # Investors sign in their own browser wallet (MetaMask-style); the backend holds only the admin,
+    # issuer and compliance keys. LAB_CUSTODIAL_SIGNING=true (lab mode only) lets the backend still
+    # sign for the public lab investor wallets, for the scripted demos and live API tests.
+    lab_custodial_signing: bool = False
     jwt_secret: str = ""
     jwt_algorithm: str = "HS256"
     jwt_expire_minutes: int = 60 * 12
@@ -157,6 +161,8 @@ class Settings(BaseSettings):
             return self
         if self.lab_show_otp is None:
             self.lab_show_otp = False
+        if self.lab_custodial_signing:
+            raise ValueError("LAB_CUSTODIAL_SIGNING=true is only allowed together with LAB_MODE=true")
         problems = [f"{a.upper()} is not set" for a in REQUIRED_OUTSIDE_LAB if not getattr(self, a).strip()]
         if self.jwt_secret and (self.jwt_secret == LAB_JWT_SECRET or len(self.jwt_secret) < 32):
             problems.append("JWT_SECRET must be a random value of at least 32 characters")

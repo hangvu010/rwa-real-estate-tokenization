@@ -1,6 +1,6 @@
 import logging
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
@@ -24,15 +24,17 @@ from app.api import (
     system,
     usdc,
     valuation,
+    wallet,
 )
 from app.core.config import get_settings
 from app.services.chain import ChainError, get_web3, load_deployments
+from app.services.wallet import WalletActionRequired, wallet_headers
 from app.services.mailer import smtp_configured
 from app.services.ipfs import IpfsError, IpfsUnavailable, is_up
 
 settings = get_settings()
 
-app = FastAPI(title=settings.app_name, version="0.2.0")
+app = FastAPI(title=settings.app_name, version="0.2.0", dependencies=[Depends(wallet_headers)])
 log = logging.getLogger("rwa.api")
 
 
@@ -78,6 +80,13 @@ app.include_router(export.router)
 app.include_router(signatures.router)
 app.include_router(governance.router)
 app.include_router(valuation.router)
+app.include_router(wallet.router)
+
+
+@app.exception_handler(WalletActionRequired)
+def wallet_action_required(_request, exc: WalletActionRequired):
+    """The investor signs in the browser wallet: 409 + the unsigned tx / typed data."""
+    return JSONResponse(status_code=409, content={"detail": exc.payload})
 
 
 @app.exception_handler(ChainError)

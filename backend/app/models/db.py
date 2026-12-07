@@ -176,6 +176,28 @@ class MarketListing(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
+class WalletAction(Base):
+    """A transaction an investor must send from their own wallet. The backend prepared it (target +
+    calldata); POST /wallet/actions/{public_id}/confirm checks the mined tx matches, then runs the
+    finalizer `kind` (indexing, notifications, receipts) with `context_json`."""
+
+    __tablename__ = "wallet_actions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    public_id: Mapped[str] = mapped_column(String(32), unique=True, index=True)
+    user_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    kind: Mapped[str] = mapped_column(String(64))
+    action: Mapped[str] = mapped_column(String(64))
+    contract: Mapped[str] = mapped_column(String(64))
+    from_address: Mapped[str] = mapped_column(String(42))
+    to_address: Mapped[str] = mapped_column(String(42))
+    data: Mapped[str] = mapped_column(Text)
+    context_json: Mapped[str] = mapped_column(Text, default="{}")
+    status: Mapped[str] = mapped_column(String(16), default="pending")  # pending|done
+    tx_hash: Mapped[str | None] = mapped_column(String(66), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
 class AuditSign(Base):
     __tablename__ = "audit_signs"
 

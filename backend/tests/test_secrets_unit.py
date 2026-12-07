@@ -146,11 +146,16 @@ class AccountListTest(unittest.TestCase):
     def test_account_list_hidden_outside_lab_mode(self):
         get_settings.cache_clear()
         old = os.environ.get("LAB_MODE")
+        # A developer's local .env may hold the public lab keys; env vars outrank it, so blank them.
+        lab_only = ("INVESTOR_A_PRIVATE_KEY", "INVESTOR_B_PRIVATE_KEY", "EXTRA_LAB_KEYS",
+                    "BOARD_PRIVATE_KEYS", "APPRAISER_PRIVATE_KEYS")
         env = {k: os.environ.get(k) for k in ("JWT_SECRET", "PII_ENC_KEY", "ADMIN_PRIVATE_KEY",
-                                              "ISSUER_PRIVATE_KEY", "COMPLIANCE_PRIVATE_KEY")}
+                                              "ISSUER_PRIVATE_KEY", "COMPLIANCE_PRIVATE_KEY", *lab_only)}
         os.environ["LAB_MODE"] = "false"
         for k, v in STRONG.items():
             os.environ[k.upper()] = v
+        for k in lab_only:
+            os.environ[k] = ""
         try:
             r = TestClient(app).get("/auth/accounts")
             self.assertEqual(r.status_code, 404)

@@ -25,7 +25,8 @@ from app.core.config import get_settings
 from app.models.db import DocumentSignature, PropertyDocument, RealEstate, User, get_db
 from app.services import eip712
 from app.services.auth import get_current_user
-from app.services.chain import ChainError, contract, key_for_address, send_address_tx
+from app.services import wallet
+from app.services.chain import ChainError, contract, key_for_address, relay_tx, send_address_tx
 from app.services.ipfs import IpfsError, IpfsUnavailable, cat
 from app.services.notify import notify
 
@@ -201,15 +202,24 @@ def _attestation_typed(row: RealEstate, doc: PropertyDocument, purpose: str, sig
     )
 
 
+def _wallet_signature(body_signature: str | None, body_deadline: int | None) -> tuple[str | None, int | None]:
+    """Signature + deadline from the body, else from the X-Wallet-Signature / X-Wallet-Deadline retry."""
+    if body_signature:
+        return body_signature, body_deadline
+    return wallet.submitted_signature()
+
+
 def _sign_or_verify(typed: dict, user: User, signature: str | None) -> tuple[str, str]:
     if signature:
         via = "wallet"
     else:
+        # Only operator keys (issuer / compliance) are on the server, plus the lab investor wallets
+        # with LAB_CUSTODIAL_SIGNING. Everyone else signs in the browser wallet (HTTP 409).
         key = key_for_address(user.address)
         if not key:
-            raise HTTPException(status_code=400, detail="Ví này không có khóa lab trên máy chủ: hãy ký bằng ví trình duyệt")
+            wallet.require_typed_signature(typed, user.address)
         signature = eip712.sign(typed, key)
-        via = "lab"
+        via = "server" if user.role_label in ("issuer", "compliance", "admin") else "lab"
     try:
         eip712.verify(typed, signature, user.address)
     except eip712.SignatureError as exc:
@@ -253,10 +263,11 @@ def sign_document(
         raise HTTPException(status_code=400, detail="Issuer cần ký xác nhận hồ sơ trước khi Compliance thẩm định")
     _ipfs_integrity(doc)
 
-    if body.signature and not body.deadline:
+    w_sig, w_deadline = _wallet_signature(body.signature, body.deadline)
+    if w_sig and not w_deadline:
         raise HTTPException(status_code=400, detail="Chữ ký từ ví cần kèm deadline của typed data")
-    typed = _attestation_typed(row, doc, body.purpose, user.address, body.deadline or eip712.default_deadline())
-    signature, via = _sign_or_verify(typed, user, body.signature)
+    typed = _attestation_typed(row, doc, body.purpose, user.address, w_deadline or eip712.default_deadline())
+    signature, via = _sign_or_verify(typed, user, w_sig)
     digest = eip712.digest_of(typed)
 
     ocr_hash = None
@@ -458,11 +469,12 @@ def acknowledge_purchase(
     registry = contract("IdentityRegistry")
     if not registry.functions.isVerified(Web3.to_checksum_address(user.address)).call():
         raise HTTPException(status_code=400, detail="Ví chưa được KYC / whitelist nên chưa thể xác nhận mua")
-    if body.signature and not body.deadline:
+    w_sig, w_deadline = _wallet_signature(body.signature, body.deadline)
+    if w_sig and not w_deadline:
         raise HTTPException(status_code=400, detail="Chữ ký từ ví cần kèm deadline của typed data")
 
-    typed = _ack_typed(row, deed, amount, price, user.address, body.deadline or eip712.default_deadline())
-    signature, via = _sign_or_verify(typed, user, body.signature)
+    typed = _ack_typed(row, deed, amount, price, user.address, w_deadline or eip712.default_deadline())
+    signature, via = _sign_or_verify(typed, user, w_sig)
     digest = eip712.digest_of(typed)
     sig = DocumentSignature(
         real_estate_id=row.id,
@@ -485,8 +497,9 @@ def acknowledge_purchase(
     db.add(sig)
     db.commit()
     reg = eip712.registry_contract()
-    tx_hash = send_address_tx(
-        address=user.address,
+    # DocumentRegistry checks the buyer's EIP-712 signature itself, so the admin wallet only relays
+    # (pays gas); it cannot acknowledge for anyone.
+    tx_hash = relay_tx(
         role_label=user.role_label,
         user_id=user.id,
         action="acknowledgePurchase",

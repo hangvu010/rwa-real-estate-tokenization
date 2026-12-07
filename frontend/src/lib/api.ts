@@ -1,3 +1,5 @@
+import { sendWalletTx, signTypedData, type WalletTx } from "@/lib/wallet";
+
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 
 export type LabUser = {
@@ -98,7 +100,23 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+/** 409 body when an investor must sign in their own wallet (backend app/services/wallet.py). */
+type WalletActionRequired = {
+  code: "wallet_action_required";
+  kind: "tx" | "typed_data";
+  tx?: WalletTx;
+  action_id?: string | null;
+  signer?: string;
+  typed_data?: { domain?: { chainId?: number | string } };
+  deadline?: number;
+};
+
+function walletAction(body: unknown): WalletActionRequired | null {
+  const d = (body as { detail?: unknown } | null)?.detail as WalletActionRequired | undefined;
+  return d && typeof d === "object" && d.code === "wallet_action_required" ? d : null;
+}
+
+async function send(path: string, init: RequestInit | undefined, extra: Record<string, string>): Promise<Response> {
   const headers = new Headers(init?.headers);
   const isForm = typeof FormData !== "undefined" && init?.body instanceof FormData;
   if (!isForm && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
@@ -106,13 +124,61 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if ("Authorization" in auth && auth.Authorization && !headers.has("Authorization")) {
     headers.set("Authorization", String(auth.Authorization));
   }
-  const res = await fetch(`${API_BASE}${path}`, {
-    ...init,
-    headers,
-    credentials: "include",
-  });
-  if (!res.ok) throw new ApiError(await errorText(res), res.status);
-  return res.json() as Promise<T>;
+  for (const [k, v] of Object.entries(extra)) headers.set(k, v);
+  return fetch(`${API_BASE}${path}`, { ...init, headers, credentials: "include" });
+}
+
+/**
+ * API call. When the backend answers 409 wallet_action_required, the investor's browser wallet
+ * signs: a transaction with an action_id is confirmed at /wallet/actions/{id}/confirm (that reply
+ * replaces the original one); other transactions and EIP-712 signatures are retried on the same
+ * endpoint with X-Wallet-Tx / X-Wallet-Signature. At most 4 wallet steps per call.
+ */
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const txHashes: string[] = [];
+  const extra: Record<string, string> = {};
+  for (let step = 0; step < 5; step++) {
+    const res = await send(path, init, extra);
+    if (res.ok) return res.json() as Promise<T>;
+    if (res.status !== 409) throw new ApiError(await errorText(res), res.status);
+    const text = await res.text();
+    let parsed: unknown = null;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      /* not JSON */
+    }
+    const action = walletAction(parsed);
+    if (!action) {
+      const detail = (parsed as { detail?: unknown } | null)?.detail;
+      throw new ApiError(typeof detail === "string" && detail ? detail : text || res.statusText, res.status);
+    }
+    if (action.kind === "typed_data" && action.signer && action.typed_data) {
+      extra["X-Wallet-Signature"] = await signTypedData(action.signer, action.typed_data);
+      extra["X-Wallet-Deadline"] = String(action.deadline ?? "");
+      continue;
+    }
+    if (action.kind === "tx" && action.tx) {
+      const hash = await sendWalletTx(action.tx, walletRpcUrl());
+      if (action.action_id) {
+        return request<T>(`/wallet/actions/${action.action_id}/confirm`, {
+          method: "POST",
+          body: JSON.stringify({ tx_hash: hash }),
+        });
+      }
+      txHashes.push(hash);
+      extra["X-Wallet-Tx"] = txHashes.join(",");
+      continue;
+    }
+    throw new ApiError("Yêu cầu ký từ ví không hợp lệ", 409);
+  }
+  throw new ApiError("Quá nhiều bước ký ví cho một thao tác", 409);
+}
+
+/** RPC the wallet should add for the lab chain: whatever the backend /config reported last. */
+let lastRpcUrl: string | undefined;
+function walletRpcUrl(): string | undefined {
+  return lastRpcUrl;
 }
 
 /** Download a file from an authenticated GET endpoint (CSV export, documents). */
@@ -188,7 +254,11 @@ export type NetworkStatus = {
 
 export const api = {
   accounts: () => request<LabUser[]>("/auth/accounts"),
-  config: () => request<PublicConfig>("/config"),
+  config: () =>
+    request<PublicConfig>("/config").then((c) => {
+      lastRpcUrl = c.rpc_url || lastRpcUrl;
+      return c;
+    }),
   register: (body: RegisterBody) =>
     request<{ access_token: string; user: LabUser }>("/auth/register", { method: "POST", body: JSON.stringify(body) }),
   registerSlots: () => request<{ total: number; free: number }>("/auth/register/slots"),
@@ -752,6 +822,9 @@ export type RegisterBody = {
   full_name: string;
   cccd: string;
   note?: string;
+  /** Own wallet: address + personal_sign of walletLinkMessage(username, address). */
+  wallet_address?: string;
+  wallet_signature?: string;
 };
 
 export type PublicConfig = {

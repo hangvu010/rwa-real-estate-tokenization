@@ -8,9 +8,10 @@ from web3 import Web3
 from app.api.units import fmt_tokens, fmt_usdc, parse_positive_int
 from app.models.db import MarketListing, RealEstate, User, get_db
 from app.services.auth import get_current_user, require_role
-from app.services.chain import asset_token, contract, ensure_allowance, revert_detail, send_address_tx
+from app.services.chain import asset_token, contract, ensure_allowance, get_web3, revert_detail, send_address_tx
 from app.services.notify import notify, notify_address
 from app.services.otp import check_otp, send_receipt
+from app.services.wallet import finalizer
 
 router = APIRouter(prefix="/market", tags=["market"])
 
@@ -153,7 +154,7 @@ def create_listing(
         contract_name="AssetToken",
         db=db,
     )
-    before = int(market.functions.nextListingId().call())
+    ctx = {"asset_id": asset.id, "amount": str(amount), "price": str(price)}
     tx_hash = send_address_tx(
         address=user.address,
         role_label=user.role_label,
@@ -162,10 +163,22 @@ def create_listing(
         contract_name="Marketplace",
         fn=market.functions.list(Web3.to_checksum_address(asset.token_address), amount, price),
         db=db,
+        wallet_action=("market.list", ctx),
     )
-    chain_id = int(market.functions.nextListingId().call())
-    if chain_id <= before:
+    return finish_listing(db, user, tx_hash, ctx)
+
+
+@finalizer("market.list")
+def finish_listing(db: Session, user: User, tx_hash: str, ctx: dict) -> dict:
+    """After Marketplace.list is mined: the listing id comes from this receipt's Listed event."""
+    asset = db.get(RealEstate, int(ctx["asset_id"]))
+    amount, price = int(ctx["amount"]), int(ctx["price"])
+    market = contract("Marketplace")
+    receipt = get_web3().eth.get_transaction_receipt(tx_hash)
+    listed = [e for e in market.events.Listed().process_receipt(receipt)]
+    if not listed:
         raise HTTPException(status_code=500, detail="Không tạo được lệnh bán")
+    chain_id = int(listed[0]["args"]["listingId"])
     now = datetime.utcnow()
     row = MarketListing(
         chain_id=chain_id,
@@ -232,7 +245,7 @@ def buy_listing(
             status_code=400,
             detail=f"Người bán hiện chỉ còn {fmt_tokens(seller_free, row_symbol)} có thể chuyển, không đủ cho lệnh này",
         )
-    check_otp(db, user, tx_type="MARKET_BUY", target_id=chain_id, amount=amount, otp_id=body.otp_id, otp_code=body.otp_code)
+    # Approval first (a wallet sends it as its own transaction and retries); then the one-time OTP.
     ensure_allowance(
         token=usdc,
         owner=user.address,
@@ -244,6 +257,9 @@ def buy_listing(
         contract_name="MockUSDC",
         db=db,
     )
+    check_otp(db, user, tx_type="MARKET_BUY", target_id=chain_id, amount=amount, otp_id=body.otp_id, otp_code=body.otp_code)
+    ctx = {"chain_id": chain_id, "amount": str(amount), "cost": str(cost), "seller": str(seller),
+           "token": str(token_addr)}
     tx_hash = send_address_tx(
         address=user.address,
         role_label=user.role_label,
@@ -252,7 +268,21 @@ def buy_listing(
         contract_name="Marketplace",
         fn=market.functions.buy(chain_id, amount),
         db=db,
+        wallet_action=("market.buy", ctx),
     )
+    return finish_market_buy(db, user, tx_hash, ctx)
+
+
+@finalizer("market.buy")
+def finish_market_buy(db: Session, user: User, tx_hash: str, ctx: dict) -> dict:
+    """After Marketplace.buy is mined (server or the investor's wallet)."""
+    chain_id, amount, cost, seller, token_addr = (
+        int(ctx["chain_id"]), int(ctx["amount"]), int(ctx["cost"]), ctx["seller"], ctx["token"])
+    row = db.query(MarketListing).filter(MarketListing.chain_id == chain_id).one()
+    market = contract("Marketplace")
+    usdc = contract("MockUSDC")
+    row_asset = _asset_for_token(db, str(token_addr))
+    row_symbol = row_asset.symbol if row_asset else ""
     _refresh(row, market)
     db.commit()
     asset = _asset_for_token(db, str(token_addr))

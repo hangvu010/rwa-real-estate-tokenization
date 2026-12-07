@@ -52,6 +52,10 @@ set +a
 # The demo runs on public Anvil keys and the lab JWT secret, which the backend only accepts in lab
 # mode (README, "Giới hạn và mô hình lưu ký"). An explicit LAB_MODE=false in .env is kept.
 export LAB_MODE="${LAB_MODE:-true}"
+# Investors sign in their browser wallet; the backend keeps only admin/issuer/compliance keys.
+# LAB_CUSTODIAL_SIGNING=true brings back server-side signing for the lab investor wallets (old
+# shell demos that call the API with curl, live API tests). Default off.
+export LAB_CUSTODIAL_SIGNING="${LAB_CUSTODIAL_SIGNING:-false}"
 
 CHAIN="${CHAIN:-anvil}"
 case "$CHAIN" in
