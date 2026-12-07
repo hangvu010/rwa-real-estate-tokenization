@@ -69,3 +69,40 @@ export async function merkleDividend(assetId: number, totalUsdc: number, label: 
     claim_days: 30,
   });
 }
+
+export async function accounts() {
+  return api<{ username: string; id: number; address: string }[]>("GET", "/auth/accounts");
+}
+
+/** Compliance KYC through the API (tier 1 or 2), for staff-side setup that is not under test. */
+export async function whitelist(username: string, foreign = false, tier = 1) {
+  const compliance = await login("compliance");
+  const a = (await accounts()).find((x) => x.username === username)!;
+  await api("POST", `/kyc/whitelist/${a.id}?foreign=${foreign}&tier=${tier}`, compliance);
+}
+
+const CHECKLIST = ["original_certificate", "owner_matches", "land_use_plan", "no_dispute", "no_mortgage", "tax_obligations"];
+
+/** Compliance + Admin review of a submitted dossier (the issuer wizard itself is tested through the UI). */
+export async function approveDossier(dossierId: number, valuationUsdc: number) {
+  const compliance = await login("compliance");
+  const admin = await login("admin");
+  const path = `/workflow/dossiers/${dossierId}`;
+  await api("POST", `${path}/transitions`, compliance, { to: "legal_review" });
+  await api("PUT", `${path}/legal-review`, compliance, {
+    legal_checklist: Object.fromEntries(CHECKLIST.map((k) => [k, { passed: true }])),
+    valuation_raw: (BigInt(valuationUsdc) * USDC).toString(),
+    valuation_valid_until: new Date(Date.now() + 90 * 86400_000).toISOString().slice(0, 19),
+    spv_status: "registered",
+  });
+  await api("POST", `${path}/transitions`, compliance, { to: "listing_review" });
+  await api("POST", `${path}/transitions`, admin, { to: "approved" });
+}
+
+/** Move the lab chain clock forward (Anvil only) so a scheduled offering opens without waiting. */
+export async function advanceChain(seconds: number) {
+  const health = await api<{ rpc?: string }>("GET", "/health");
+  const provider = new JsonRpcProvider(process.env.E2E_RPC_URL ?? health.rpc ?? "http://127.0.0.1:8545");
+  await provider.send("evm_increaseTime", [seconds]);
+  await provider.send("evm_mine", []);
+}

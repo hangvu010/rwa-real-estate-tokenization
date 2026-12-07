@@ -1,15 +1,17 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { Wallet } from "ethers";
-import { TOKEN, api, login, merkleDividend, openSaleAsset } from "./lab";
+import { TOKEN, advanceChain, api, approveDossier, login, merkleDividend, whitelist } from "./lab";
 import { injectWallet } from "./wallet";
 
 /**
- * Investor journeys through the real UI, signed by an injected test wallet (no custodial keys):
+ * Journeys through the real UI. Investors sign with an injected test wallet (no custodial keys):
  * 1. register with an own wallet + Compliance approves the KYC,
- * 2. primary purchase (EIP-712 PurchaseAck + OTP + approve/buy transactions),
- * 3. secondary trade (escrow listing, another investor buys),
- * 4. Merkle dividend claim.
- * Staff steps that are not under test (asset setup, dividend funding) go through the API.
+ * 2. issuer wizard: dossier (asset, certificate hash, SPV) and submit; staff review goes through the API;
+ *    then tokenize, offering terms and scheduling on chain in the wizard,
+ * 3. primary purchase in sales v2: subscribe into OfferingEscrow (OTP + approve/subscribe transactions),
+ *    issuer closes the offering and allocates in the UI,
+ * 4. secondary trade (escrow listing, another investor buys),
+ * 5. Merkle dividend claim.
  */
 
 const INVESTOR_B_KEY = "0x47e179ec197488593b187f80a00eb0da91f1b9d0b13f8733639f19c30a34926a"; // Anvil #4 (lab investorB)
@@ -20,17 +22,16 @@ const username = `pw${stamp}`;
 const password = "e2e-password-123";
 const fullName = `Nguyen Playwright ${stamp}`;
 const investorKey = Wallet.createRandom().privateKey;
+const SUPPLY = 20; // the whole supply is offered; the investor buys all of it, so the hard cap closes the offering
 let assetId = 0;
+let offeringPath = "";
 let investorAddress = "";
 
 test.describe.configure({ mode: "serial" });
 
 test.beforeAll(async () => {
-  assetId = await openSaleAsset(title, symbol);
-  const compliance = await login("compliance");
-  const accounts = await api<{ username: string; id: number }[]>("GET", "/auth/accounts");
-  const b = accounts.find((a) => a.username === "investorB")!;
-  await api("POST", `/kyc/whitelist/${b.id}?foreign=true`, compliance);
+  await whitelist("issuer", false, 2);
+  await whitelist("investorB", false, 1);
 });
 
 async function investorPage(browser: Browser, key: string): Promise<Page> {
@@ -93,21 +94,95 @@ test("register with my own wallet, then Compliance approves the KYC", async ({ b
   await expect(page.getByText("Đã xác minh").first()).toBeVisible();
 });
 
-test("primary purchase: EIP-712 acknowledgement, OTP, wallet-signed payment", async ({ browser }) => {
+/** "YYYY-MM-DDTHH:mm" in the browser's zone, for <input type="datetime-local">. */
+function localInput(d: Date) {
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+test("issuer wizard: dossier, review, tokenize, terms, schedule on chain", async ({ browser }) => {
+  const page = await (await browser.newContext()).newPage();
+  await loginLab(page, "Issuer Lab");
+  await page.goto("/dashboard/dossiers");
+  await page.getByRole("link", { name: "Tạo hồ sơ mới" }).first().click();
+
+  // 1. asset
+  await page.getByLabel("Tên tài sản").fill(title);
+  await page.getByLabel("Diện tích sử dụng").fill("74");
+  await page.getByLabel("Địa chỉ").fill("12 Lam Sơn, phường Bến Nghé, TP.HCM");
+  await page.getByRole("button", { name: "Tạo hồ sơ nháp" }).click();
+  await page.waitForURL(/\/dashboard\/dossiers\/\d+/);
+  const dossierId = Number(page.url().match(/dossiers\/(\d+)/)![1]);
+
+  // 2. certificate: the hash is computed in the browser from the chosen file
+  await page.getByLabel("Số vào sổ cấp GCN").fill(`CS ${stamp.toUpperCase()}`);
+  await page.locator('input[type="file"]').setInputFiles({ name: "gcn.pdf", mimeType: "application/pdf", buffer: Buffer.from(`GCN ${stamp}`) });
+  await expect(page.getByLabel("Mã băm SHA-256")).toHaveValue(/^[0-9a-f]{64}$/);
+  await page.getByRole("button", { name: "Lưu và tiếp tục" }).click();
+
+  // 3. supply + SPV (the SPV wallet defaults to the issuer's)
+  await page.getByLabel("Tổng cung tối đa").fill(String(SUPPLY));
+  await page.getByLabel("Tên pháp nhân SPV").fill(`SPV ${title}`);
+  await page.getByRole("button", { name: "Lưu và tiếp tục" }).click();
+
+  // 4. submit
+  await page.getByRole("button", { name: "Nộp hồ sơ" }).click();
+  await expect(page.getByText("Đã nộp hồ sơ")).toBeVisible();
+
+  await approveDossier(dossierId, SUPPLY * 50);
+  await page.reload();
+
+  // 5. tokenize
+  await page.getByLabel("Mã token").fill(symbol);
+  await page.getByRole("button", { name: "Tạo token" }).click();
+  await expect(page.getByText(new RegExp(`Đã tạo token ${symbol}`))).toBeVisible({ timeout: 90_000 });
+
+  // 6. terms: everything is offered, opening in two minutes (the test then moves the lab chain clock)
+  await page.getByLabel("Giá mỗi token").fill("50");
+  await page.getByLabel("Soft cap").fill(String(SUPPLY));
+  await page.getByLabel("Hard cap").fill(String(SUPPLY));
+  await page.getByLabel("Hạn mức KYC cấp 1").fill(String(SUPPLY));
+  await page.getByLabel("Hạn mức KYC cấp 2").fill(String(SUPPLY));
+  await page.getByLabel("Mở nhận đăng ký").fill(localInput(new Date(Date.now() + 3 * 60_000)));
+  await page.getByRole("button", { name: "Lưu điều khoản" }).click();
+
+  // 7. schedule on OfferingEscrow
+  await page.getByRole("button", { name: "Lên lịch trên chain" }).click();
+  await expect(page.getByText("Đợt chào bán đã ghi lên chain").first()).toBeVisible({ timeout: 90_000 });
+  await page.getByRole("link", { name: "Mở trang đợt chào bán" }).click();
+  await page.waitForURL(/\/dashboard\/offerings\/\d+/);
+  offeringPath = new URL(page.url()).pathname;
+  const dossier = await api<{ real_estate_id: number }>("GET", `/workflow/dossiers/${dossierId}`, await login("issuer"));
+  assetId = dossier.real_estate_id;
+  await advanceChain(5 * 60);
+});
+
+test("primary purchase: subscribe into escrow with OTP and wallet, issuer closes and allocates", async ({ browser }) => {
   const page = await investorPage(browser, investorKey);
   await loginWithPassword(page);
   await page.getByRole("button", { name: /Nhận 10\.000 mUSDC/ }).click();
   await expect(page.getByText("Đã nhận 10.000 mUSDC")).toBeVisible();
 
-  await page.goto("/dashboard/sale");
-  const row = page.locator("tr").filter({ hasText: title });
-  await row.getByLabel("Số lượng mua").fill("20");
-  await row.getByRole("button", { name: "Mua" }).click();
-  await page.getByRole("checkbox").check();
-  await page.getByRole("button", { name: "Ký EIP-712 & tiếp tục" }).click();
+  await page.goto("/dashboard/offerings");
+  await page.locator("tr").filter({ hasText: title }).getByRole("link", { name: "Xem và đăng ký" }).click();
+  await page.getByLabel("Số token").fill(String(SUPPLY));
+  await expect(page.getByText("1.000 mUSDC").first()).toBeVisible();
+  await page.getByRole("button", { name: "Đăng ký và ký quỹ" }).click();
   await confirmOtp(page);
-  await expect(page.getByText(new RegExp(`Đã mua 20 ${symbol}`))).toBeVisible({ timeout: 90_000 });
-  expect(await balance(investorAddress)).toBe(BigInt(20) * TOKEN);
+  await expect(page.getByText(new RegExp(`Đã ký quỹ đăng ký ${SUPPLY} token`))).toBeVisible({ timeout: 90_000 });
+  await expect(page.getByText("Đang ký quỹ").first()).toBeVisible();
+
+  const issuer = await (await browser.newContext()).newPage();
+  await loginLab(issuer, "Issuer Lab");
+  await issuer.goto(offeringPath);
+  await issuer.getByRole("button", { name: "Chốt đợt, đạt soft cap" }).click();
+  await expect(issuer.getByText("Đã chốt đợt chào bán")).toBeVisible({ timeout: 90_000 });
+  await issuer.getByRole("button", { name: "Phân bổ token, chuyển tiền cho SPV" }).click();
+  await expect(issuer.getByText("Đã phân bổ token và chuyển tiền")).toBeVisible({ timeout: 90_000 });
+
+  await page.reload();
+  await expect(page.getByText("Đã nhận token").first()).toBeVisible();
+  expect(await balance(investorAddress)).toBe(BigInt(SUPPLY) * TOKEN);
 });
 
 test("secondary trade: escrow listing, another investor buys", async ({ browser }) => {
@@ -120,7 +195,7 @@ test("secondary trade: escrow listing, another investor buys", async ({ browser 
   await seller.locator('input[name="price"]').fill("70");
   await seller.getByRole("button", { name: "Niêm yết" }).click();
   await expect(seller.getByText("Đã niêm yết")).toBeVisible({ timeout: 90_000 });
-  expect(await balance(investorAddress)).toBe(BigInt(15) * TOKEN); // 5 escrowed by the Marketplace
+  expect(await balance(investorAddress)).toBe(BigInt(SUPPLY - 5) * TOKEN); // 5 escrowed by the Marketplace
 
   const buyerB = new Wallet(INVESTOR_B_KEY).address;
   const before = await balance(buyerB);
