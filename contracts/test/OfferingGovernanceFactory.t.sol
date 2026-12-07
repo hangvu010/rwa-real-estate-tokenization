@@ -2,28 +2,39 @@
 pragma solidity ^0.8.24;
 
 import {Test} from "forge-std/Test.sol";
+import {IGovernor} from "@openzeppelin/contracts/governance/IGovernor.sol";
 import {IdentityRegistry} from "../src/IdentityRegistry.sol";
 import {AssetFactory} from "../src/AssetFactory.sol";
 import {AssetToken} from "../src/AssetToken.sol";
+import {AssetGovernor} from "../src/AssetGovernor.sol";
 import {AssetGovernanceFactory} from "../src/AssetGovernanceFactory.sol";
 import {GovernorDeployer, TimelockDeployer} from "../src/GovernanceDeployers.sol";
 import {AdminMultisig} from "../src/AdminMultisig.sol";
+import {PropertyRecord} from "../src/PropertyRecord.sol";
 
 /// @notice OfferingAssetFactory tokens revert NotAnAsset on the legacy governance factory and
 /// succeed on a second AssetGovernanceFactory bound to the offering factory (P1-02).
+/// Also proves propose + vote work on the offering governor after mint.
 contract OfferingGovernanceFactoryTest is Test {
     address admin = address(0xA11);
     address issuer = address(0x155);
     address compliance = address(0xC0);
+    address minter = address(0xE5C);
+    address holder = address(0xA1);
 
+    IdentityRegistry registry;
     AssetFactory legacyFactory;
     AssetFactory offeringFactory;
     AssetGovernanceFactory legacyGov;
     AssetGovernanceFactory offeringGov;
     AssetToken offeringToken;
 
+    uint48 constant VOTING_DELAY = 1;
+    uint32 constant VOTING_PERIOD = 20;
+
     function setUp() public {
-        IdentityRegistry registry = new IdentityRegistry(admin, compliance);
+        vm.roll(1_000);
+        registry = new IdentityRegistry(admin, compliance);
         legacyFactory = new AssetFactory(admin, issuer, address(registry));
         offeringFactory = new AssetFactory(admin, issuer, address(registry));
 
@@ -35,15 +46,21 @@ contract OfferingGovernanceFactoryTest is Test {
         GovernorDeployer govDeployer = new GovernorDeployer();
         TimelockDeployer tlDeployer = new TimelockDeployer();
         AssetGovernanceFactory.Config memory cfg =
-            AssetGovernanceFactory.Config(1, 20, 1e18, 20, 60);
+            AssetGovernanceFactory.Config(VOTING_DELAY, VOTING_PERIOD, 1e18, 20, 60);
 
         legacyGov = new AssetGovernanceFactory(admin, legacyFactory, govDeployer, tlDeployer, cfg, address(multisig));
         offeringGov =
             new AssetGovernanceFactory(admin, offeringFactory, govDeployer, tlDeployer, cfg, address(multisig));
 
-        // createOfferingAsset requires an offering minter (OfferingEscrow in lab); any non-zero works here.
+        vm.startPrank(compliance);
+        registry.addToWhitelist(issuer);
+        registry.addToWhitelist(holder);
+        registry.addToWhitelist(minter);
+        vm.stopPrank();
+
+        // createOfferingAsset requires an offering minter (OfferingEscrow in lab).
         vm.prank(admin);
-        offeringFactory.setOfferingMinter(address(0xE5C));
+        offeringFactory.setOfferingMinter(minter);
         vm.prank(issuer);
         offeringToken = AssetToken(
             offeringFactory.createOfferingAsset("Lam Son", "LSR02", "ipfs://lsr02", bytes32(uint256(1)), 1000e18)
@@ -75,5 +92,39 @@ contract OfferingGovernanceFactoryTest is Test {
         vm.prank(issuer);
         vm.expectRevert(abi.encodeWithSelector(AssetGovernanceFactory.NotAnAsset.selector, address(legacy)));
         offeringGov.createGovernance(address(legacy));
+    }
+
+    function test_offering_holder_can_propose_and_vote() public {
+        vm.prank(minter);
+        offeringToken.mint(holder, 600e18);
+        vm.roll(block.number + 1);
+
+        vm.prank(issuer);
+        (address g, address tl, address r) = offeringGov.createGovernance(address(offeringToken));
+        AssetGovernor governor = AssetGovernor(payable(g));
+        PropertyRecord record = PropertyRecord(r);
+        assertTrue(tl != address(0));
+
+        address[] memory targets = new address[](1);
+        uint256[] memory values = new uint256[](1);
+        bytes[] memory calldatas = new bytes[](1);
+        targets[0] = address(record);
+        calldatas[0] = abi.encodeCall(record.setStatus, (PropertyRecord.Status.UnderRenovation, "bao tri"));
+        string memory desc = "Bao tri thang may LSR02";
+
+        vm.prank(holder);
+        uint256 id = governor.propose(targets, values, calldatas, desc);
+        assertEq(uint8(governor.state(id)), uint8(IGovernor.ProposalState.Pending));
+
+        vm.roll(block.number + VOTING_DELAY + 1);
+        assertEq(uint8(governor.state(id)), uint8(IGovernor.ProposalState.Active));
+
+        vm.prank(holder);
+        governor.castVote(id, 1); // For
+        (, uint256 forVotes,) = governor.proposalVotes(id);
+        assertEq(forVotes, 600e18);
+
+        vm.roll(block.number + VOTING_PERIOD + 1);
+        assertEq(uint8(governor.state(id)), uint8(IGovernor.ProposalState.Succeeded));
     }
 }

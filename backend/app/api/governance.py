@@ -169,10 +169,10 @@ def enable_governance(asset_id: int, user: User = Depends(require_role("issuer",
     token = Web3.to_checksum_address(row.token_address)
 
     def _pick_and_create():
-        _key, f = gov.gov_factory_for_token(token)
+        factory_key, f = gov.gov_factory_for_token(token)
         tx = send_address_tx(
             address=user.address, role_label=user.role_label, user_id=user.id, action="governance:enable",
-            contract_name="AssetGovernanceFactory", fn=f.functions.createGovernance(token), db=db,
+            contract_name=factory_key, fn=f.functions.createGovernance(token), db=db,
         )
         return f, tx
 
