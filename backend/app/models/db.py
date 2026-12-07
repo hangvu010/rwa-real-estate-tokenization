@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint, create_engine
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint, create_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
 
 from app.core.config import get_settings
@@ -570,6 +570,131 @@ class Appraisal(Base):
     relayed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+# ---------------------------------------------------------------- P0 domain workflow (spec F2/F4/F1)
+# State machines live in app/services/workflow.py; every state change writes a StateTransition row.
+
+
+class AssetDossier(Base):
+    """Asset onboarding dossier (hồ sơ tài sản). `state` follows the asset lifecycle machine:
+    draft -> submitted -> legal_review (-> needs_info -> submitted) -> listing_review -> approved
+    -> offering -> operating | offering_failed; operating -> liquidating -> closed; rejected."""
+
+    __tablename__ = "asset_dossiers"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    issuer_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    state: Mapped[str] = mapped_column(String(32), default="draft", index=True)
+    title: Mapped[str] = mapped_column(String(256))
+    subtype: Mapped[str] = mapped_column(String(64), default="")  # apartment|land|building
+    address: Mapped[str] = mapped_column(String(512), default="")
+    area_m2: Mapped[float | None] = mapped_column(Float, nullable=True)
+    description: Mapped[str] = mapped_column(Text, default="")
+    # Giấy chứng nhận quyền sử dụng đất (GCN): number + SHA-256 of the scanned original.
+    certificate_no: Mapped[str] = mapped_column(String(64), default="")
+    certificate_sha256: Mapped[str] = mapped_column(String(64), default="")
+    # Compliance legal checklist: {item: {"passed": bool, "note": str}} (items in workflow.LEGAL_CHECKLIST).
+    legal_checklist: Mapped[dict] = mapped_column(JSON, default=dict)
+    # Independent valuation (raw mUSDC, 6 decimals) and its validity; "" = not valued yet.
+    valuation_raw: Mapped[str] = mapped_column(String(80), default="")
+    valuation_valid_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    max_supply_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    # Set when the approved dossier is tokenized (legacy real_estates row / AssetToken).
+    real_estate_id: Mapped[int | None] = mapped_column(ForeignKey("real_estates.id"), nullable=True)
+    token_address: Mapped[str | None] = mapped_column(String(42), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    spv: Mapped["Spv | None"] = relationship(back_populates="dossier", uselist=False)
+    offerings: Mapped[list["Offering"]] = relationship(back_populates="dossier", order_by="Offering.id")
+
+
+class Spv(Base):
+    """Special purpose vehicle that holds the title for one asset (GCN đứng tên SPV)."""
+
+    __tablename__ = "spvs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    dossier_id: Mapped[int] = mapped_column(ForeignKey("asset_dossiers.id"), unique=True)
+    name: Mapped[str] = mapped_column(String(256))
+    enterprise_code: Mapped[str] = mapped_column(String(32), default="")  # mã số doanh nghiệp
+    registered_address: Mapped[str] = mapped_column(String(512), default="")
+    charter_sha256: Mapped[str] = mapped_column(String(64), default="")
+    wallet_address: Mapped[str | None] = mapped_column(String(42), nullable=True)  # proceeds receiver
+    status: Mapped[str] = mapped_column(String(16), default="pending")  # pending|registered
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+    dossier: Mapped[AssetDossier] = relationship(back_populates="spv")
+
+
+class Offering(Base):
+    """Primary offering terms (mirror of OfferingEscrow.Terms) and its lifecycle:
+    draft -> scheduled -> open (<-> paused) -> succeeded -> settled | failed; cancelled."""
+
+    __tablename__ = "offerings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    dossier_id: Mapped[int] = mapped_column(ForeignKey("asset_dossiers.id"), index=True)
+    state: Mapped[str] = mapped_column(String(16), default="draft", index=True)
+    chain_offering_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    price_raw: Mapped[str] = mapped_column(String(80), default="50000000")  # mUSDC per token, 6 decimals
+    soft_cap_tokens: Mapped[int] = mapped_column(Integer)
+    hard_cap_tokens: Mapped[int] = mapped_column(Integer)
+    min_purchase_tokens: Mapped[int] = mapped_column(Integer, default=1)
+    tier1_max_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    tier2_max_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    opens_at: Mapped[datetime] = mapped_column(DateTime)
+    closes_at: Mapped[datetime] = mapped_column(DateTime)
+    announced_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    foreign_only: Mapped[bool] = mapped_column(Boolean, default=False)  # NQ05 toggle, off by default
+    fee_bps: Mapped[int] = mapped_column(Integer, default=0)
+    retained_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    retained_lockup_days: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+    dossier: Mapped[AssetDossier] = relationship(back_populates="offerings")
+
+
+class InvestorProfile(Base):
+    """Investor KYC tier and status (off-chain source for the ONCHAINID claims).
+    kyc_status: none -> pending -> approved | rejected; approved -> expired | revoked; re-KYC -> pending.
+    tier: 0 none, 1 phổ thông, 2 chuyên nghiệp. residency_country: ISO 3166 numeric (704 = VN)."""
+
+    __tablename__ = "investor_profiles"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), unique=True)
+    kyc_status: Mapped[str] = mapped_column(String(16), default="none")
+    tier: Mapped[int] = mapped_column(Integer, default=0)
+    residency_country: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    kyc_expires_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    rejection_count: Mapped[int] = mapped_column(Integer, default=0)
+    locked_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    onchain_identity: Mapped[str | None] = mapped_column(String(42), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class StateTransition(Base):
+    """Append-only audit log of state changes, hash-chained: entry_hash = sha256 over the row's
+    fields and prev_hash (the previous row's entry_hash, "0"*64 for the first row)."""
+
+    __tablename__ = "state_transitions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    entity_type: Mapped[str] = mapped_column(String(16), index=True)  # asset|offering|kyc|kyc_tier
+    entity_id: Mapped[int] = mapped_column(Integer, index=True)
+    from_state: Mapped[str] = mapped_column(String(32))
+    to_state: Mapped[str] = mapped_column(String(32))
+    actor_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    actor_role: Mapped[str] = mapped_column(String(16))  # user role, or "system" for chain outcomes
+    reason: Mapped[str] = mapped_column(Text, default="")
+    reason_code: Mapped[str] = mapped_column(String(64), default="")
+    attachment_sha256: Mapped[str] = mapped_column(String(64), default="")
+    tx_hash: Mapped[str] = mapped_column(String(66), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    prev_hash: Mapped[str] = mapped_column(String(64))
+    entry_hash: Mapped[str] = mapped_column(String(64), unique=True)
 
 
 def make_engine():

@@ -25,6 +25,7 @@ from app.api import (
     usdc,
     valuation,
     wallet,
+    workflow,
 )
 from app.core.config import get_settings
 from app.services.chain import ChainError, get_web3, load_deployments
@@ -81,6 +82,7 @@ app.include_router(signatures.router)
 app.include_router(governance.router)
 app.include_router(valuation.router)
 app.include_router(wallet.router)
+app.include_router(workflow.router)
 
 
 @app.exception_handler(WalletActionRequired)

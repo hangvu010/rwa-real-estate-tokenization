@@ -99,6 +99,11 @@ class Settings(BaseSettings):
     # not a live exchange rate: change it in .env (VALUATION_VND_PER_USDC).
     valuation_vnd_per_usdc: int = 26_000
 
+    # P0 workflow: an offering must be announced at least this many days before it opens (NQ05,
+    # mirrors OfferingEscrow.noticePeriod). A lab chain deployed with OFFERING_NOTICE_SECONDS=0 can
+    # set OFFERING_NOTICE_DAYS=0 here too.
+    offering_notice_days: int = 15
+
     # Besu network panel (GET /system/network): RPC of each lab node, validator1..validator5 in order.
     # scripts/besu-up.sh opens these on localhost (Docker and native). Only read when LAB_CHAIN=besu.
     besu_node_rpc_urls: str = (

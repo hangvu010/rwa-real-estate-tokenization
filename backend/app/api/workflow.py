@@ -1,0 +1,374 @@
+"""P0 workflow API: asset dossiers, offerings, investor KYC tier/status and the audit log.
+
+State changes only go through POST .../transitions, which applies the state machines in
+app/services/workflow.py (allowed edge, role, ownership, reason, guard) and writes the
+hash-chained audit log. Chain outcomes (offering opened / succeeded / failed / settled, KYC
+expiry) are "system" moves and cannot be requested here."""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from app.models.db import AssetDossier, InvestorProfile, Offering, Spv, StateTransition, User, get_db
+from app.services import workflow as wf
+from app.services.auth import require_role
+
+router = APIRouter(prefix="/workflow", tags=["workflow"])
+
+EDITABLE = ("draft", "needs_info")
+STAFF = ("compliance", "admin")
+
+
+def _err(e: wf.TransitionError) -> HTTPException:
+    status = 403 if e.code in ("forbidden_role", "not_owner") else 422 if e.code == "invalid_terms" else 409
+    return HTTPException(status_code=status, detail=e.as_detail())
+
+
+def _iso(v: datetime | None) -> str | None:
+    return v.isoformat() + "Z" if v else None
+
+
+def _row(t: StateTransition) -> dict:
+    return {
+        "id": t.id, "from_state": t.from_state, "to_state": t.to_state, "actor_id": t.actor_id,
+        "actor_role": t.actor_role, "reason": t.reason, "reason_code": t.reason_code,
+        "attachment_sha256": t.attachment_sha256, "tx_hash": t.tx_hash, "created_at": _iso(t.created_at),
+        "entry_hash": t.entry_hash,
+    }
+
+
+def _offering(o: Offering, user: User | None = None) -> dict:
+    return {
+        "id": o.id, "dossier_id": o.dossier_id, "state": o.state, "price_raw": o.price_raw,
+        "soft_cap_tokens": o.soft_cap_tokens, "hard_cap_tokens": o.hard_cap_tokens,
+        "min_purchase_tokens": o.min_purchase_tokens, "tier1_max_tokens": o.tier1_max_tokens,
+        "tier2_max_tokens": o.tier2_max_tokens, "opens_at": _iso(o.opens_at), "closes_at": _iso(o.closes_at),
+        "announced_at": _iso(o.announced_at), "foreign_only": o.foreign_only, "fee_bps": o.fee_bps,
+        "retained_tokens": o.retained_tokens, "retained_lockup_days": o.retained_lockup_days,
+        "chain_offering_id": o.chain_offering_id,
+        "allowed_transitions": wf.allowed(o, user) if user is not None else [],
+    }
+
+
+def _dossier(db: Session, d: AssetDossier, user: User, full: bool = False) -> dict:
+    out = {
+        "id": d.id, "issuer_id": d.issuer_id, "state": d.state, "title": d.title, "subtype": d.subtype,
+        "address": d.address, "area_m2": d.area_m2, "description": d.description,
+        "certificate_no": d.certificate_no, "certificate_sha256": d.certificate_sha256,
+        "max_supply_tokens": d.max_supply_tokens, "valuation_raw": d.valuation_raw,
+        "valuation_valid_until": _iso(d.valuation_valid_until), "legal_checklist": d.legal_checklist or {},
+        "spv": None if d.spv is None else {
+            "name": d.spv.name, "enterprise_code": d.spv.enterprise_code, "status": d.spv.status,
+            "registered_address": d.spv.registered_address, "charter_sha256": d.spv.charter_sha256,
+            "wallet_address": d.spv.wallet_address},
+        "allowed_transitions": wf.allowed(d, user),
+        "updated_at": _iso(d.updated_at),
+    }
+    if full:
+        out["timeline"] = [_row(t) for t in wf.timeline(db, "asset", d.id)]
+        out["offerings"] = [_offering(o, user) for o in d.offerings]
+    return out
+
+
+def _get_dossier(db: Session, did: int, user: User) -> AssetDossier:
+    d = db.get(AssetDossier, did)
+    if d is None or (user.role_label == "issuer" and d.issuer_id != user.id):
+        raise HTTPException(status_code=404, detail="Không tìm thấy hồ sơ")
+    return d
+
+
+# ---------------------------------------------------------------- dossiers
+
+
+class DossierIn(BaseModel):
+    title: str = Field(min_length=1, max_length=256)
+    subtype: str = Field(default="", max_length=64)
+    address: str = Field(default="", max_length=512)
+    area_m2: float | None = Field(default=None, gt=0)
+    description: str = ""
+    certificate_no: str = Field(default="", max_length=64)
+    certificate_sha256: str = Field(default="", pattern=r"^([0-9a-f]{64})?$")
+    max_supply_tokens: int = Field(default=0, ge=0)
+
+
+class DossierPatch(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=256)
+    subtype: str | None = Field(default=None, max_length=64)
+    address: str | None = Field(default=None, max_length=512)
+    area_m2: float | None = Field(default=None, gt=0)
+    description: str | None = None
+    certificate_no: str | None = Field(default=None, max_length=64)
+    certificate_sha256: str | None = Field(default=None, pattern=r"^([0-9a-f]{64})?$")
+    max_supply_tokens: int | None = Field(default=None, ge=0)
+
+
+class SpvIn(BaseModel):
+    name: str = Field(min_length=1, max_length=256)
+    enterprise_code: str = Field(default="", max_length=32)
+    registered_address: str = Field(default="", max_length=512)
+    charter_sha256: str = Field(default="", pattern=r"^([0-9a-f]{64})?$")
+    wallet_address: str | None = Field(default=None, pattern=r"^0x[0-9a-fA-F]{40}$")
+
+
+class ChecklistItem(BaseModel):
+    passed: bool
+    note: str = ""
+
+
+class LegalReviewIn(BaseModel):
+    legal_checklist: dict[str, ChecklistItem] | None = None
+    valuation_raw: str | None = Field(default=None, pattern=r"^[0-9]+$")
+    valuation_valid_until: datetime | None = None
+    spv_status: str | None = Field(default=None, pattern=r"^(pending|registered)$")
+
+
+class TransitionIn(BaseModel):
+    to: str = Field(min_length=1, max_length=32)
+    reason: str = Field(default="", max_length=2000)
+    reason_code: str = Field(default="", max_length=64)
+    attachment_sha256: str = Field(default="", pattern=r"^([0-9a-f]{64})?$")
+    tx_hash: str = Field(default="", pattern=r"^(0x[0-9a-fA-F]{64})?$")
+
+
+@router.post("/dossiers", status_code=201)
+def create_dossier(body: DossierIn, user: User = Depends(require_role("issuer")), db: Session = Depends(get_db)):
+    d = AssetDossier(issuer_id=user.id, state="draft", legal_checklist={}, **body.model_dump())
+    db.add(d)
+    db.commit()
+    db.refresh(d)
+    return _dossier(db, d, user)
+
+
+@router.get("/dossiers")
+def list_dossiers(state: str | None = None, user: User = Depends(require_role("issuer", *STAFF)),
+                  db: Session = Depends(get_db)):
+    q = db.query(AssetDossier)
+    if user.role_label == "issuer":
+        q = q.filter(AssetDossier.issuer_id == user.id)
+    if state:
+        q = q.filter(AssetDossier.state == state)
+    return [_dossier(db, d, user) for d in q.order_by(AssetDossier.id.desc()).all()]
+
+
+@router.get("/dossiers/{did}")
+def get_dossier(did: int, user: User = Depends(require_role("issuer", *STAFF)), db: Session = Depends(get_db)):
+    return _dossier(db, _get_dossier(db, did, user), user, full=True)
+
+
+@router.patch("/dossiers/{did}")
+def patch_dossier(did: int, body: DossierPatch, user: User = Depends(require_role("issuer")),
+                  db: Session = Depends(get_db)):
+    d = _get_dossier(db, did, user)
+    if d.state not in EDITABLE:
+        raise HTTPException(status_code=409, detail="Hồ sơ đang được xét duyệt, không sửa được")
+    for k, v in body.model_dump(exclude_unset=True).items():
+        setattr(d, k, v)
+    db.commit()
+    return _dossier(db, d, user)
+
+
+@router.put("/dossiers/{did}/spv")
+def put_spv(did: int, body: SpvIn, user: User = Depends(require_role("issuer")), db: Session = Depends(get_db)):
+    d = _get_dossier(db, did, user)
+    if d.state not in EDITABLE:
+        raise HTTPException(status_code=409, detail="Hồ sơ đang được xét duyệt, không sửa được")
+    if d.spv is None:
+        d.spv = Spv(dossier_id=d.id, status="pending", **body.model_dump())
+    else:
+        for k, v in body.model_dump().items():
+            setattr(d.spv, k, v)
+        d.spv.status = "pending"  # changed SPV data must be re-verified by compliance
+    db.commit()
+    db.refresh(d)
+    return _dossier(db, d, user)
+
+
+@router.put("/dossiers/{did}/legal-review")
+def put_legal_review(did: int, body: LegalReviewIn, user: User = Depends(require_role("compliance")),
+                     db: Session = Depends(get_db)):
+    d = _get_dossier(db, did, user)
+    if d.state != "legal_review":
+        raise HTTPException(status_code=409, detail="Hồ sơ không ở bước thẩm định pháp lý")
+    if body.legal_checklist is not None:
+        unknown = set(body.legal_checklist) - set(wf.LEGAL_CHECKLIST)
+        if unknown:
+            raise HTTPException(status_code=422, detail=f"Mục kiểm tra không hợp lệ: {sorted(unknown)}")
+        d.legal_checklist = {**(d.legal_checklist or {}), **{k: v.model_dump() for k, v in body.legal_checklist.items()}}
+    if body.valuation_raw is not None:
+        d.valuation_raw = body.valuation_raw
+    if body.valuation_valid_until is not None:
+        d.valuation_valid_until = body.valuation_valid_until.replace(tzinfo=None)
+    if body.spv_status is not None:
+        if d.spv is None:
+            raise HTTPException(status_code=409, detail="Hồ sơ chưa có SPV")
+        d.spv.status = body.spv_status
+    db.commit()
+    return _dossier(db, d, user)
+
+
+@router.post("/dossiers/{did}/transitions")
+def move_dossier(did: int, body: TransitionIn, user: User = Depends(require_role("issuer", *STAFF)),
+                 db: Session = Depends(get_db)):
+    d = _get_dossier(db, did, user)
+    try:
+        wf.transition(db, d, body.to, user, **body.model_dump(exclude={"to"}))
+    except wf.TransitionError as e:
+        raise _err(e) from e
+    db.refresh(d)
+    return _dossier(db, d, user, full=True)
+
+
+# ---------------------------------------------------------------- offerings
+
+
+class OfferingIn(BaseModel):
+    price_raw: str | None = Field(default=None, pattern=r"^[0-9]+$")  # default 50 mUSDC
+    soft_cap_tokens: int
+    hard_cap_tokens: int
+    min_purchase_tokens: int = 1
+    tier1_max_tokens: int = 0
+    tier2_max_tokens: int = 0
+    opens_at: datetime
+    closes_at: datetime
+    foreign_only: bool = False
+    fee_bps: int = 0
+    retained_tokens: int = 0
+    retained_lockup_days: int = 0
+
+
+@router.post("/dossiers/{did}/offerings", status_code=201)
+def create_offering(did: int, body: OfferingIn, user: User = Depends(require_role("issuer")),
+                    db: Session = Depends(get_db)):
+    d = _get_dossier(db, did, user)
+    data = body.model_dump()
+    for k in ("opens_at", "closes_at"):
+        data[k] = data[k].replace(tzinfo=None)
+    try:
+        o = wf.create_offering(db, d, user, **data)
+    except wf.TransitionError as e:
+        raise _err(e) from e
+    return _offering(o, user)
+
+
+def _get_offering(db: Session, oid: int, user: User) -> Offering:
+    o = db.get(Offering, oid)
+    if o is None or (user.role_label == "issuer" and o.dossier.issuer_id != user.id):
+        raise HTTPException(status_code=404, detail="Không tìm thấy đợt chào bán")
+    return o
+
+
+@router.get("/offerings/{oid}")
+def get_offering(oid: int, user: User = Depends(require_role("issuer", *STAFF)), db: Session = Depends(get_db)):
+    o = _get_offering(db, oid, user)
+    return {**_offering(o, user), "timeline": [_row(t) for t in wf.timeline(db, "offering", o.id)]}
+
+
+@router.post("/offerings/{oid}/transitions")
+def move_offering(oid: int, body: TransitionIn, user: User = Depends(require_role("issuer", *STAFF)),
+                  db: Session = Depends(get_db)):
+    o = _get_offering(db, oid, user)
+    try:
+        wf.transition(db, o, body.to, user, **body.model_dump(exclude={"to"}))
+    except wf.TransitionError as e:
+        raise _err(e) from e
+    db.refresh(o)
+    return _offering(o, user)
+
+
+# ---------------------------------------------------------------- investor KYC tier / status
+
+
+class KycTransitionIn(TransitionIn):
+    tier: int | None = Field(default=None, ge=1, le=2)
+    residency_country: int | None = Field(default=None, ge=0, le=999)
+
+
+class TierIn(BaseModel):
+    tier: int = Field(ge=1, le=2)
+    reason: str = Field(min_length=1, max_length=2000)
+    attachment_sha256: str = Field(default="", pattern=r"^([0-9a-f]{64})?$")
+
+
+def _profile(p: InvestorProfile, user: User | None) -> dict:
+    return {
+        "user_id": p.user_id, "kyc_status": p.kyc_status, "tier": p.tier,
+        "residency_country": p.residency_country, "kyc_expires_at": _iso(p.kyc_expires_at),
+        "rejection_count": p.rejection_count, "locked_until": _iso(p.locked_until),
+        "onchain_identity": p.onchain_identity,
+        "allowed_transitions": wf.allowed(p, user) if user is not None else [],
+    }
+
+
+@router.get("/kyc/me")
+def my_kyc(user: User = Depends(require_role("investor")), db: Session = Depends(get_db)):
+    return _profile(wf.investor_profile(db, user.id), user)
+
+
+@router.post("/kyc/me/transitions")
+def move_my_kyc(body: TransitionIn, user: User = Depends(require_role("investor")), db: Session = Depends(get_db)):
+    p = wf.investor_profile(db, user.id)
+    try:
+        wf.transition(db, p, body.to, user, **body.model_dump(exclude={"to"}))
+    except wf.TransitionError as e:
+        raise _err(e) from e
+    return _profile(p, user)
+
+
+def _investor(db: Session, uid: int) -> InvestorProfile:
+    u = db.get(User, uid)
+    if u is None or u.role_label != "investor":
+        raise HTTPException(status_code=404, detail="Không tìm thấy nhà đầu tư")
+    return wf.investor_profile(db, uid)
+
+
+@router.get("/kyc/{uid}")
+def get_kyc(uid: int, user: User = Depends(require_role(*STAFF)), db: Session = Depends(get_db)):
+    p = _investor(db, uid)
+    return {**_profile(p, user), "timeline": [_row(t) for t in wf.timeline(db, "kyc", p.id)]
+            + [_row(t) for t in wf.timeline(db, "kyc_tier", p.id)]}
+
+
+@router.post("/kyc/{uid}/transitions")
+def move_kyc(uid: int, body: KycTransitionIn, user: User = Depends(require_role("compliance")),
+             db: Session = Depends(get_db)):
+    p = _investor(db, uid)
+    try:
+        wf.transition(db, p, body.to, user, **body.model_dump(exclude={"to"}))
+    except wf.TransitionError as e:
+        raise _err(e) from e
+    return _profile(p, user)
+
+
+@router.post("/kyc/{uid}/tier")
+def set_tier(uid: int, body: TierIn, user: User = Depends(require_role("compliance")), db: Session = Depends(get_db)):
+    p = _investor(db, uid)
+    try:
+        wf.change_tier(db, p, body.tier, user, reason=body.reason, attachment_sha256=body.attachment_sha256)
+    except wf.TransitionError as e:
+        raise _err(e) from e
+    return _profile(p, user)
+
+
+# ---------------------------------------------------------------- audit log
+
+
+@router.get("/audit")
+def audit(entity_type: str | None = None, entity_id: int | None = None, limit: int = 200,
+          _: User = Depends(require_role(*STAFF)), db: Session = Depends(get_db)):
+    q = db.query(StateTransition)
+    if entity_type:
+        q = q.filter(StateTransition.entity_type == entity_type)
+    if entity_id is not None:
+        q = q.filter(StateTransition.entity_id == entity_id)
+    rows = q.order_by(StateTransition.id.desc()).limit(max(1, min(limit, 1000))).all()
+    return [{**_row(t), "entity_type": t.entity_type, "entity_id": t.entity_id, "prev_hash": t.prev_hash} for t in rows]
+
+
+@router.get("/audit/verify")
+def audit_verify(_: User = Depends(require_role(*STAFF)), db: Session = Depends(get_db)):
+    ok, bad = wf.verify_chain(db)
+    return {"ok": ok, "first_bad_id": bad, "entries": db.query(StateTransition).count()}
