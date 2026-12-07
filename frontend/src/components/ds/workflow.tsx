@@ -145,6 +145,116 @@ export function utcToLocalInput(iso: string | null | undefined): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+/**
+ * The nine steps an asset goes through, as the issuer sees them (approved preview 02). The backend
+ * machine has one "legal_review" state; inside it Compliance clears three gates in order (legal
+ * checklist, independent valuation, SPV registered), which are shown here as their own steps.
+ */
+export const DOSSIER_STEPS = [
+  "Hồ sơ nháp",
+  "Đã nộp",
+  "Thẩm định pháp lý",
+  "Định giá độc lập",
+  "SPV và sang tên",
+  "Duyệt niêm yết",
+  "Đã duyệt, token hóa",
+  "Chào bán",
+  "Vận hành",
+] as const;
+
+const legalDone = (d: Dossier) => LEGAL_ITEMS.every((i) => d.legal_checklist?.[i.key]?.passed);
+const valuationDone = (d: Dossier) => !!d.valuation_raw && d.valuation_raw !== "0";
+
+/** Index into DOSSIER_STEPS where the dossier is now, and how that step looks. */
+export function dossierStep(d: Dossier): { at: number; mark: "now" | "stuck" | "fail" | "done" } {
+  const inReview = () => (!legalDone(d) ? 2 : !valuationDone(d) ? 3 : 4);
+  switch (d.state) {
+    case "draft":
+      return { at: 0, mark: "now" };
+    case "submitted":
+      return { at: 1, mark: "now" };
+    case "legal_review":
+      return { at: inReview(), mark: "now" };
+    case "needs_info":
+      return { at: inReview(), mark: "stuck" };
+    case "rejected":
+      return { at: Math.max(1, inReview()), mark: "fail" };
+    case "listing_review":
+      return { at: 5, mark: "now" };
+    case "approved":
+      return { at: 6, mark: "now" };
+    case "offering":
+      return { at: 7, mark: "now" };
+    case "offering_failed":
+      return { at: 7, mark: "fail" };
+    case "operating":
+    case "liquidating":
+    case "closed":
+      return { at: 8, mark: d.state === "operating" ? "done" : "now" };
+    default:
+      return { at: 0, mark: "now" };
+  }
+}
+
+export function DossierTrack({ d }: { d: Dossier }) {
+  const { at, mark } = dossierStep(d);
+  return (
+    <div>
+      <div className="ds-track ds-track-9" role="img" aria-label={`Bước ${at + 1} trên ${DOSSIER_STEPS.length}: ${DOSSIER_STEPS[at]}`}>
+        {DOSSIER_STEPS.map((s, i) => (
+          <i key={s} className={i < at ? "done" : i === at ? mark : ""} />
+        ))}
+      </div>
+      <div className="ds-track-label">
+        Bước {at + 1}/{DOSSIER_STEPS.length}
+      </div>
+    </div>
+  );
+}
+
+/** The issuer's next action on one asset row: what, who has the ball, and where to do it. */
+export function issuerNext(d: Dossier): { label: string; who: string; href: string; mine: boolean } {
+  const dossier = `/dashboard/dossiers/${d.id}`;
+  const offering = d.offering ? `/dashboard/offerings/${d.offering.id}` : dossier;
+  const asset = d.real_estate_id ? `/dashboard/assets/${d.real_estate_id}` : dossier;
+  switch (d.state) {
+    case "draft":
+      return { label: "Hoàn thiện và nộp", who: "Bạn", href: dossier, mine: true };
+    case "needs_info":
+      return { label: "Bổ sung theo yêu cầu", who: "Bạn", href: dossier, mine: true };
+    case "submitted":
+      return { label: "Chờ Compliance nhận hồ sơ", who: "Compliance", href: dossier, mine: false };
+    case "legal_review":
+      return {
+        label: !legalDone(d) ? "Chờ thẩm định pháp lý" : !valuationDone(d) ? "Chờ định giá độc lập" : "Chờ xác nhận SPV",
+        who: "Compliance",
+        href: dossier,
+        mine: false,
+      };
+    case "listing_review":
+      return { label: "Chờ Admin duyệt niêm yết", who: "Admin", href: dossier, mine: false };
+    case "approved":
+      if (!d.token_address) return { label: "Token hóa", who: "Bạn", href: dossier, mine: true };
+      if (!d.offering || ["cancelled", "failed"].includes(d.offering.state))
+        return { label: "Lập đợt chào bán", who: "Bạn", href: dossier, mine: true };
+      if (d.offering.state === "draft") return { label: "Lên lịch đợt chào bán", who: "Bạn", href: dossier, mine: true };
+      return { label: "Theo dõi đợt chào bán", who: "Hệ thống", href: offering, mine: false };
+    case "offering":
+      if (d.offering?.state === "succeeded") return { label: "Phân bổ token", who: "Bạn", href: offering, mine: true };
+      return { label: "Theo dõi đợt chào bán", who: "Nhà đầu tư", href: offering, mine: false };
+    case "offering_failed":
+      return { label: "Xem hoàn tiền", who: "Hệ thống", href: offering, mine: false };
+    case "operating":
+      return { label: "Vận hành tài sản", who: "Bạn", href: asset, mine: false };
+    case "liquidating":
+      return { label: "Theo dõi thanh lý", who: "Admin", href: asset, mine: false };
+    case "rejected":
+      return { label: "Xem lý do từ chối", who: "Compliance", href: dossier, mine: false };
+    default:
+      return { label: "Mở hồ sơ", who: "", href: dossier, mine: false };
+  }
+}
+
 /** What the signed-in role should do next with a dossier (list column). */
 export function nextStep(d: Dossier, role: string): string {
   if (role === "issuer") {

@@ -9,10 +9,10 @@ import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { FormEvent, Suspense, useEffect, useMemo, useState } from "react";
 import { AppShell, useShell } from "@/components/AppShell";
-import { Button, Field, ProcessTrack, Tag } from "@/components/ds/primitives";
-import type { AssetState } from "@/components/ds/states";
+import { Button, Field, Tag } from "@/components/ds/primitives";
 import {
   AssetStateTag,
+  DossierTrack,
   LEGAL_ITEMS,
   MOVE_LABEL,
   NEEDS_REASON,
@@ -142,7 +142,7 @@ function DossierPage() {
             ? `${d.address || "Chưa có địa chỉ"}${d.area_m2 ? `, ${n0(d.area_m2)} m²` : ""}. Cập nhật ${isoTime(d.updated_at)}.`
             : "Điền thông tin tài sản. Hồ sơ được lưu ở trạng thái nháp tới khi bạn nộp."
         }
-        actions={d && <ProcessTrack state={d.state as AssetState} />}
+        actions={d && <DossierTrack d={d} />}
       />
 
       {staff && d ? (

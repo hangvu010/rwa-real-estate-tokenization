@@ -46,9 +46,10 @@ export const ROLE_LABEL: Record<string, string> = {
 
 export const SUBTYPE_LABEL: Record<string, string> = {
   apartment: "Căn hộ",
-  land: "Đất",
+  land: "Đất nền",
   house: "Nhà",
   building: "Tòa nhà",
+  shophouse: "Nhà phố thương mại",
 };
 
 export function verifyLabel(status: string): string {

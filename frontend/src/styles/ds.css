@@ -162,6 +162,8 @@
 .ds-track i.now { background: var(--ds-blue); }
 .ds-track i.stuck { background: var(--ds-amber); }
 .ds-track i.fail { background: var(--ds-red); }
+.ds-track-9 { width: 162px; }
+.ds-search { width: 300px; max-width: 100%; height: 32px; }
 .ds-track-label { font-size: var(--ds-t-xs); color: var(--ds-ink-3); margin-top: 4px; }
 
 /* ---------- thanh gọi vốn với mốc soft cap / hard cap ---------- */

@@ -7,9 +7,8 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { AppShell, useShell } from "@/components/AppShell";
-import { ProcessTrack, Tag } from "@/components/ds/primitives";
-import type { AssetState } from "@/components/ds/states";
-import { AssetStateTag, PageHead, n0, nextStep } from "@/components/ds/workflow";
+import { Tag } from "@/components/ds/primitives";
+import { AssetStateTag, DossierTrack, PageHead, n0, nextStep } from "@/components/ds/workflow";
 import { api, type Dossier } from "@/lib/api";
 import { isoTime } from "@/lib/format";
 import { useData } from "@/lib/useData";
@@ -109,7 +108,7 @@ function ReviewPage() {
                       <AssetStateTag state={d.state} />
                     </td>
                     <td>
-                      <ProcessTrack state={d.state as AssetState} />
+                      <DossierTrack d={d} />
                     </td>
                     <td className="r num">{n0(d.max_supply_tokens)}</td>
                     <td className="nowrap">
