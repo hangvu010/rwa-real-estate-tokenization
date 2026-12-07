@@ -43,3 +43,13 @@ Mỗi lần chuyển trạng thái ghi một dòng: loại + id đối tượng,
 - Đồng bộ sự kiện `OfferingEscrow` → các bước `system` (sales v2).
 - Bỏ API `/mint`, `sales.py` v2, `kyc.py` phát/thu hồi claim ONCHAINID.
 - Giao diện (PR frontend).
+
+## Neo đầu nhật ký lên chain (RiskAnchor.anchorAudit)
+
+Chuỗi băm trong `state_transitions` phát hiện việc sửa một bản ghi, nhưng người có quyền ghi DB vẫn có thể sửa rồi tính lại toàn bộ chuỗi. Vì vậy compliance định kỳ neo **đầu chuỗi** lên `RiskAnchor`:
+
+- `POST /workflow/audit/anchor` (compliance): kiểm tra chuỗi cục bộ còn nguyên, rồi gửi `anchorAudit(entry_hash của bản ghi mới nhất, số bản ghi)` bằng khóa compliance. Lưu vào bảng `audit_anchors` (migration 0014). Từ chối khi nhật ký rỗng, khi không có bản ghi mới, hoặc khi chuỗi đã hỏng.
+- Hợp đồng chỉ nhận số bản ghi tăng dần (`StaleAudit`), lưu `latestAudit = (head, entries, anchoredAt)` và phát `AuditHeadAnchored(head, entries, officer, index)`.
+- `GET /workflow/audit/anchor` (compliance/admin): `chain_ok` (chuỗi cục bộ), `matches` (bản ghi thứ `entries` vẫn có đúng `entry_hash` đã neo), `entries_since_anchor`, lịch sử neo. Sửa lịch sử rồi tính lại băm vẫn làm `matches = false`.
+
+Lab đã chạy từ trước bản này có RiskAnchor cũ (không có `anchorAudit`): API trả 409 `contract_outdated`, cần `make demo-reset` để triển khai lại.

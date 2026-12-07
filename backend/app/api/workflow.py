@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.models.db import AssetDossier, InvestorProfile, Offering, Spv, StateTransition, User, get_db
+from app.services import audit_anchor
 from app.services import offerings as offering_svc
 from app.services import workflow as wf
 from app.services.auth import require_role
@@ -395,3 +396,23 @@ def audit(entity_type: str | None = None, entity_id: int | None = None, limit: i
 def audit_verify(_: User = Depends(require_role(*STAFF)), db: Session = Depends(get_db)):
     ok, bad = wf.verify_chain(db)
     return {"ok": ok, "first_bad_id": bad, "entries": db.query(StateTransition).count()}
+
+
+@router.post("/audit/anchor")
+def anchor_audit(user: User = Depends(require_role("compliance")), db: Session = Depends(get_db)):
+    """Anchor the newest audit-log head on RiskAnchor (compliance key)."""
+    try:
+        return audit_anchor.anchor(db, user)
+    except audit_anchor.AnchorError as e:
+        status = 400 if e.code == "chain_error" else 409
+        raise HTTPException(status_code=status, detail=e.as_detail()) from e
+
+
+@router.get("/audit/anchor")
+def audit_anchor_status(_: User = Depends(require_role(*STAFF)), db: Session = Depends(get_db)):
+    """Local hash chain + match against the head anchored on chain."""
+    try:
+        return audit_anchor.verify(db)
+    except audit_anchor.AnchorError as e:
+        raise HTTPException(status_code=409, detail=e.as_detail()) from e
+

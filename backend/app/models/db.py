@@ -713,3 +713,18 @@ def get_db():
         yield db
     finally:
         db.close()
+
+
+class AuditAnchor(Base):
+    """Head of the state-transition log anchored on RiskAnchor.anchorAudit (covers rows 1..entries)."""
+
+    __tablename__ = "audit_anchors"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    head: Mapped[str] = mapped_column(String(64))  # entry_hash of row #entries
+    entries: Mapped[int] = mapped_column(Integer)
+    last_transition_id: Mapped[int] = mapped_column(Integer)
+    tx_hash: Mapped[str] = mapped_column(String(66), default="")
+    contract_address: Mapped[str] = mapped_column(String(42), default="")
+    anchored_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
