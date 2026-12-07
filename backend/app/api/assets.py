@@ -213,7 +213,7 @@ def _tokenize(row: RealEstate, issuer: User, db: Session) -> dict:
 @router.post("")
 def create_asset(
     body: CreateAsset,
-    issuer: User = Depends(require_legacy_asset_create),
+    actor: User = Depends(require_legacy_asset_create),
     db: Session = Depends(get_db),
 ):
     """Create and tokenize in one step (metadata pinned before createAssetWithHash)."""
@@ -227,11 +227,11 @@ def create_asset(
         area_m2=body.area_m2,
         legal_status=body.legal_status,
         symbol=body.symbol,
-        issuer_id=issuer.id,
+        issuer_id=actor.id,
         status="draft",
         valuation=str(valuation) if valuation else "",
     )
-    result = _tokenize(row, issuer, db)
+    result = _tokenize(row, actor, db)
     db.add(row)
     db.commit()
     db.refresh(row)
@@ -249,7 +249,7 @@ def create_asset(
 @router.post("/drafts")
 def create_draft(
     body: CreateAsset,
-    issuer: User = Depends(require_legacy_asset_create),
+    actor: User = Depends(require_legacy_asset_create),
     db: Session = Depends(get_db),
 ):
     """Off-chain draft: nothing is pinned or signed until the issuer tokenizes it."""
@@ -263,7 +263,7 @@ def create_draft(
         area_m2=body.area_m2,
         legal_status=body.legal_status,
         symbol=body.symbol,
-        issuer_id=issuer.id,
+        issuer_id=actor.id,
         status="draft",
         valuation=str(valuation) if valuation else "",
     )
@@ -308,11 +308,11 @@ def update_draft(
 @router.post("/{asset_id}/tokenize")
 def tokenize_draft(
     asset_id: int,
-    issuer: User = Depends(require_legacy_asset_create),
+    actor: User = Depends(require_legacy_asset_create),
     db: Session = Depends(get_db),
 ):
-    row = _own_draft(asset_id, issuer, db)
-    result = _tokenize(row, issuer, db)
+    row = _own_draft(asset_id, actor, db)
+    result = _tokenize(row, actor, db)
     db.commit()
     return {**_asset_dict(row), **result}
 
