@@ -137,6 +137,10 @@ class LiveOfferingFlow(unittest.TestCase):
         t = self.call("issuer", "POST", f"/workflow/dossiers/{d['id']}/tokenize", {"symbol": symbol})
         self.assertTrue(t["token_address"])
         self.assertTrue(t["real_estate_id"])
+        # The appraised value goes on chain with the token, so Chain-DB sync sees no valuation drift.
+        from app.services.chain import asset_token
+
+        self.assertEqual(int(asset_token(t["token_address"]).functions.valuation().call()), 200_000 * USDC)
         return t
 
     def offering(self, dossier_id: int, **kw) -> dict:

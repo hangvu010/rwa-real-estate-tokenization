@@ -168,6 +168,13 @@ def tokenize(db: Session, d: AssetDossier, issuer, symbol: str) -> RealEstate:
     row.metadata_uri, row.metadata_cid, row.metadata_sha256 = uri, cid, "0x" + digest.hex()
     row.create_tx_hash = tx_hash
     row.status = "tokenized"
+    if d.valuation_raw and int(d.valuation_raw) > 0:
+        # Record the independent appraisal on the token too (same as legacy assets), so the
+        # Chain-DB sync check and the valuation screens read the same figure.
+        from app.services.chain import asset_token
+
+        send_role_tx("issuer", issuer.id, "updateValuation", "AssetToken",
+                     asset_token(row.token_address).functions.updateValuation(int(d.valuation_raw)), db)
     d.token_address = row.token_address
     d.real_estate_id = row.id
     db.commit()
