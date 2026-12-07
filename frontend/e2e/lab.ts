@@ -99,6 +99,14 @@ export async function approveDossier(dossierId: number, valuationUsdc: number) {
   await api("POST", `${path}/transitions`, admin, { to: "approved" });
 }
 
+/** Current lab chain time in ms. After advanceChain it runs ahead of the wall clock, so on-chain dates are set from this. */
+export async function chainNowMs(): Promise<number> {
+  const health = await api<{ rpc?: string }>("GET", "/health");
+  const provider = new JsonRpcProvider(process.env.E2E_RPC_URL ?? health.rpc ?? "http://127.0.0.1:8545");
+  const block = await provider.getBlock("latest");
+  return Math.max(Date.now(), Number(block!.timestamp) * 1000);
+}
+
 /** Move the lab chain clock forward (Anvil only) so a scheduled offering opens without waiting. */
 export async function advanceChain(seconds: number) {
   const health = await api<{ rpc?: string }>("GET", "/health");

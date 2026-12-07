@@ -1,6 +1,6 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { Wallet } from "ethers";
-import { TOKEN, advanceChain, api, approveDossier, login, merkleDividend, whitelist } from "./lab";
+import { TOKEN, advanceChain, api, chainNowMs, approveDossier, login, merkleDividend, whitelist } from "./lab";
 import { injectWallet } from "./wallet";
 
 /**
@@ -143,7 +143,7 @@ test("issuer wizard: dossier, review, tokenize, terms, schedule on chain", async
   await page.getByLabel("Hard cap").fill(String(SUPPLY));
   await page.getByLabel("Hạn mức KYC cấp 1").fill(String(SUPPLY));
   await page.getByLabel("Hạn mức KYC cấp 2").fill(String(SUPPLY));
-  await page.getByLabel("Mở nhận đăng ký").fill(localInput(new Date(Date.now() + 3 * 60_000)));
+  await page.getByLabel("Mở nhận đăng ký").fill(localInput(new Date((await chainNowMs()) + 3 * 60_000)));
   await page.getByRole("button", { name: "Lưu điều khoản", exact: true }).click();
 
   // 7. schedule on OfferingEscrow
