@@ -13,6 +13,10 @@ Lần quét đầu (Slither 0.11, solc 0.8.24, 16 hợp đồng trong `contracts
 | `incorrect-equality` | Medium | `ValuationOracle._accept` (`lastSignedIndex == index - 1`), `deviationBps` (`v == 0`) | So sánh bằng là cố ý: số thứ tự lần định giá phải liên tiếp; `0` nghĩa là chưa có định giá. Không phụ thuộc số dư có thể bị đẩy lệch. |
 | `reentrancy-no-eth`, `reentrancy-benign`, `reentrancy-events` | Medium / Low | `AssetGovernanceFactory.createGovernance` | Các lời gọi ra ngoài chỉ tới `GovernorDeployer`/`TimelockDeployer` (immutable, gán lúc deploy) và token do `AssetFactory` tạo (`isAsset`). Kiểm tra `GovernanceExists` đứng trước; không có ETH. |
 | `missing-zero-check` | Low | `AssetFactory.setAssetRoles(pauser)`, `AssetGovernanceFactory` (`guardian_`) | `address(0)` là giá trị hợp lệ có chủ đích: tắt quyền dừng khẩn cấp / không thêm canceller. |
+| `missing-zero-check` | Low | `AssetFactory.setOfferingMinter` | `address(0)` có chủ đích: tạm ngừng tạo tài sản chào bán mới. |
+| `divide-before-multiply` | Medium | `OfferingEscrow.subscribe` (`(accepted / UNIT) * price`) | `accepted` luôn là số token nguyên (đã kiểm tra `% UNIT == 0`), phép chia chính xác. |
+| `reentrancy-no-eth` | Medium | `OfferingEscrow.settle` / `_allocate` | Lời gọi ra ngoài duy nhất là `mint` của chính `AssetToken` do factory tạo; `settle` có `nonReentrant`, con trỏ lô được tăng trước lời gọi. |
+| `reentrancy-events` | Low | `Identity._approve` | Sự kiện `Executed`/`ExecutionFailed` báo kết quả lời gọi nên chỉ phát được sau lời gọi; trạng thái `executed` đã được ghi trước. |
 
 ## Loại trừ trong `contracts/slither.config.json` (thông tin, phong cách)
 
@@ -27,4 +31,4 @@ Lần quét đầu (Slither 0.11, solc 0.8.24, 16 hợp đồng trong `contracts
 | `naming-convention`, `cyclomatic-complexity` | `CLOCK_MODE()` là tên chuẩn ERC-6372; `_update` gom mọi luật ERC-3643 vào một chỗ có chủ đích. |
 | `solc-version`, `pragma`, `assembly` | Phong cách, phiên bản trình biên dịch cố định `0.8.24` trong `foundry.toml`. |
 
-Sau khi đánh dấu: `slither . --config-file slither.config.json` → **0 kết quả**.
+Sau khi đánh dấu: `slither . --config-file slither.config.json` → **0 kết quả** (quét lại ở P0 với OfferingEscrow và ONCHAINID: 82 hợp đồng, 0 kết quả).

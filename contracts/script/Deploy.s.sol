@@ -10,6 +10,12 @@ import {PrimarySale} from "../src/PrimarySale.sol";
 import {DocumentRegistry} from "../src/DocumentRegistry.sol";
 import {RiskAnchor} from "../src/RiskAnchor.sol";
 import {DividendDistributor} from "../src/DividendDistributor.sol";
+import {OfferingEscrow} from "../src/OfferingEscrow.sol";
+import {ClaimIssuer} from "../src/onchainid/ClaimIssuer.sol";
+import {ClaimTopicsRegistry} from "../src/onchainid/ClaimTopicsRegistry.sol";
+import {TrustedIssuersRegistry} from "../src/onchainid/TrustedIssuersRegistry.sol";
+import {ClaimIdentityRegistry} from "../src/onchainid/ClaimIdentityRegistry.sol";
+import {ClaimTopics} from "../src/onchainid/ClaimTopics.sol";
 
 /// @notice Deploys the lab stack and writes the addresses to a deployments JSON.
 /// Anvil (default) -> ../deployments/local.json; Besu QBFT -> DEPLOY_OUT=../deployments/besu.json.
@@ -40,6 +46,9 @@ contract Deploy is Script {
         RiskAnchor risk = new RiskAnchor(address(registry));
         // Cổ tức kiểu pull: issuer nạp mUSDC + Merkle root, nhà đầu tư tự claim bằng proof.
         DividendDistributor dividends = new DividendDistributor(address(usdc), address(registry));
+
+        // P0: ONCHAINID (ERC-734/735) + OfferingEscrow, triển khai song song với registry cũ.
+        string memory p0Json = _deployOnchainId(address(usdc));
 
         vm.stopBroadcast();
 
@@ -83,6 +92,7 @@ contract Deploy is Script {
             '  "DividendDistributor": "',
             vm.toString(address(dividends)),
             '",\n',
+            p0Json,
             '  "accounts": {\n',
             '    "admin": "',
             vm.toString(ADMIN),
@@ -107,6 +117,45 @@ contract Deploy is Script {
         console2.log("DocumentRegistry", address(documents));
         console2.log("RiskAnchor", address(risk));
         console2.log("DividendDistributor", address(dividends));
+    }
+
+    /// ONCHAINID suite (ClaimTopicsRegistry, TrustedIssuersRegistry, ClaimIssuer, ClaimIdentityRegistry),
+    /// an AssetFactory bound to the claim registry whose only minter is OfferingEscrow, and the escrow.
+    /// The ClaimIssuer's management key is COMPLIANCE, so the compliance wallet signs claims.
+    /// OFFERING_NOTICE_SECONDS: NQ05 notice period (contract default 15 days); the lab uses 0 so
+    /// demos can open an offering right away.
+    function _deployOnchainId(address usdc) internal returns (string memory json) {
+        ClaimTopicsRegistry topics = new ClaimTopicsRegistry(ADMIN);
+        TrustedIssuersRegistry trusted = new TrustedIssuersRegistry(ADMIN);
+        ClaimIssuer issuer = new ClaimIssuer(COMPLIANCE);
+        uint256[] memory all = new uint256[](3);
+        all[0] = ClaimTopics.KYC;
+        all[1] = ClaimTopics.TIER;
+        all[2] = ClaimTopics.RESIDENCY;
+        topics.addClaimTopic(ClaimTopics.KYC);
+        trusted.addTrustedIssuer(address(issuer), all);
+        ClaimIdentityRegistry claimRegistry =
+            new ClaimIdentityRegistry(ADMIN, COMPLIANCE, address(topics), address(trusted));
+        AssetFactory offeringFactory = new AssetFactory(ADMIN, ISSUER, address(claimRegistry));
+        address feeRecipient = vm.envOr("OFFERING_FEE_RECIPIENT", ADMIN);
+        OfferingEscrow escrow = new OfferingEscrow(ADMIN, ISSUER, usdc, address(claimRegistry), feeRecipient);
+        offeringFactory.setOfferingMinter(address(escrow));
+        escrow.setNoticePeriod(uint64(vm.envOr("OFFERING_NOTICE_SECONDS", uint256(0))));
+
+        json = string.concat(
+            _kv("ClaimTopicsRegistry", address(topics)),
+            _kv("TrustedIssuersRegistry", address(trusted)),
+            _kv("ClaimIssuer", address(issuer)),
+            _kv("ClaimIdentityRegistry", address(claimRegistry)),
+            _kv("OfferingAssetFactory", address(offeringFactory)),
+            _kv("OfferingEscrow", address(escrow))
+        );
+        console2.log("ClaimIdentityRegistry", address(claimRegistry));
+        console2.log("OfferingEscrow", address(escrow));
+    }
+
+    function _kv(string memory k, address v) internal pure returns (string memory) {
+        return string.concat('  "', k, '": "', vm.toString(v), '",\n');
     }
 
     /// Secondary market with escrow; fee (bps, capped at 5 %) goes to the admin wallet by default.

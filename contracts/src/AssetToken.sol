@@ -4,7 +4,7 @@ pragma solidity ^0.8.24;
 import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import {SeparatedAccessControl} from "./SeparatedAccessControl.sol";
 import {Pausable} from "@openzeppelin/contracts/utils/Pausable.sol";
-import {IdentityRegistry} from "./IdentityRegistry.sol";
+import {IIdentityRegistry} from "./IIdentityRegistry.sol";
 import {IERC5805} from "@openzeppelin/contracts/interfaces/IERC5805.sol";
 import {Checkpoints} from "@openzeppelin/contracts/utils/structs/Checkpoints.sol";
 import {SafeCast} from "@openzeppelin/contracts/utils/math/SafeCast.sol";
@@ -47,8 +47,10 @@ contract AssetToken is ERC20, SeparatedAccessControl, Pausable, IERC5805 {
 
     bytes32 public constant ISSUER_ROLE = keccak256("ISSUER_ROLE");
     bytes32 public constant PAUSER_ROLE = keccak256("PAUSER_ROLE");
+    /// @notice Offering assets only: held by the OfferingEscrow, the one contract allowed to mint.
+    bytes32 public constant MINTER_ROLE = keccak256("MINTER_ROLE");
 
-    IdentityRegistry public immutable identityRegistry;
+    IIdentityRegistry public immutable identityRegistry;
     string public metadataURI;
     /// @notice sha256 of the exact metadata bytes addressed by `metadataURI`.
     bytes32 public metadataHash;
@@ -66,6 +68,13 @@ contract AssetToken is ERC20, SeparatedAccessControl, Pausable, IERC5805 {
     uint256 public valuation;
     uint64 public valuationUpdatedAt;
 
+    /// @notice Mint rules (spec F3). 0 = legacy asset: the issuer mints freely (old flow, removed when
+    /// sales v2 lands). Set once, by the factory that deployed the token, before anything is minted;
+    /// from then on only MINTER_ROLE (the OfferingEscrow) mints and totalSupply never exceeds it.
+    uint256 public maxSupply;
+    /// @dev The AssetFactory that created this token; the only caller of initSupplyRules.
+    address public immutable deployer;
+
     uint256 public holderCount;
     uint256 public foreignHeld;
     /// @dev Nationality last used to count this holder's balance in `foreignHeld`.
@@ -82,6 +91,7 @@ contract AssetToken is ERC20, SeparatedAccessControl, Pausable, IERC5805 {
     event MetadataUpdated(string uri, bytes32 contentHash);
     event ForcedTransfer(address indexed from, address indexed to, uint256 amount);
     event ComplianceRulesUpdated(uint16 foreignCapBps, uint32 maxHolders, uint64 lockupPeriod);
+    event SupplyRulesSet(uint256 maxSupply, address minter);
     event TokensLockedUntil(address indexed holder, uint256 lockedAmount, uint64 until);
     event ForeignStatusSynced(address indexed holder, bool foreign);
     event ValuationUpdated(uint256 oldValuation, uint256 newValuation, address indexed issuer);
@@ -95,6 +105,10 @@ contract AssetToken is ERC20, SeparatedAccessControl, Pausable, IERC5805 {
     error InvalidRule();
     error InvalidValuation();
     error SelfDelegationOnly();
+    error MaxSupplyExceeded(uint256 supplyAfter, uint256 maxSupply);
+    error NotDeployer();
+    error SupplyRulesAlreadySet();
+    error NotOfferingAsset();
     error ERC5805FutureLookup(uint256 timepoint, uint48 clock);
 
     constructor(
@@ -110,7 +124,8 @@ contract AssetToken is ERC20, SeparatedAccessControl, Pausable, IERC5805 {
         require(admin != address(0) && issuer != address(0), "role=0");
         require(identityRegistry_ != address(0), "registry=0");
 
-        identityRegistry = IdentityRegistry(identityRegistry_);
+        identityRegistry = IIdentityRegistry(identityRegistry_);
+        deployer = msg.sender;
         metadataURI = metadataURI_;
         metadataHash = metadataHash_;
 
@@ -130,8 +145,9 @@ contract AssetToken is ERC20, SeparatedAccessControl, Pausable, IERC5805 {
     }
 
     function _operationalRoles() internal pure override returns (bytes32[] memory roles) {
-        roles = new bytes32[](1);
+        roles = new bytes32[](2);
         roles[0] = ISSUER_ROLE;
+        roles[1] = MINTER_ROLE;
     }
 
     function setMetadataURI(string calldata uri) external onlyRole(ISSUER_ROLE) {
@@ -163,7 +179,46 @@ contract AssetToken is ERC20, SeparatedAccessControl, Pausable, IERC5805 {
         return supply == 0 ? 0 : (valuation * 1e18) / supply;
     }
 
-    function mint(address to, uint256 amount) external onlyRole(ISSUER_ROLE) {
+    /// @notice Turn this token into an offering asset: fixed maxSupply, minting only by `minter`.
+    function initSupplyRules(uint256 maxSupply_, address minter) external {
+        if (msg.sender != deployer) revert NotDeployer();
+        if (maxSupply != 0) revert SupplyRulesAlreadySet();
+        require(maxSupply_ > 0 && minter != address(0) && totalSupply() == 0, "bad supply rules");
+        maxSupply = maxSupply_;
+        _grantRole(MINTER_ROLE, minter);
+        emit SupplyRulesSet(maxSupply_, minter);
+    }
+
+    function isOfferingAsset() public view returns (bool) {
+        return maxSupply != 0;
+    }
+
+    /// @notice Legacy assets: ISSUER_ROLE mints. Offering assets: only MINTER_ROLE, up to maxSupply.
+    function mint(address to, uint256 amount) external {
+        if (isOfferingAsset()) {
+            _mintCapped(to, amount);
+        } else {
+            _checkRole(ISSUER_ROLE);
+            _mint(to, amount);
+        }
+    }
+
+    /// @notice Offering escrow mints the owner's retained tokens locked until `until` (owner lock-up).
+    function mintWithLock(address to, uint256 amount, uint64 until) external {
+        if (!isOfferingAsset()) revert NotOfferingAsset();
+        _mintCapped(to, amount);
+        if (lockupPeriod == 0) {
+            if (block.timestamp >= _lockedUntil[to]) _lockedAmount[to] = amount;
+            else _lockedAmount[to] += amount;
+        }
+        if (until > _lockedUntil[to]) _lockedUntil[to] = until;
+        emit TokensLockedUntil(to, _lockedAmount[to], _lockedUntil[to]);
+    }
+
+    function _mintCapped(address to, uint256 amount) internal {
+        _checkRole(MINTER_ROLE);
+        uint256 after_ = totalSupply() + amount;
+        if (after_ > maxSupply) revert MaxSupplyExceeded(after_, maxSupply);
         _mint(to, amount);
     }
 

@@ -125,6 +125,19 @@
   },
   {
     "type": "function",
+    "name": "MINTER_ROLE",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "PAUSER_ROLE",
     "inputs": [],
     "outputs": [
@@ -290,6 +303,19 @@
         "internalType": "address"
       }
     ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "deployer",
+    "inputs": [],
     "outputs": [
       {
         "name": "",
@@ -555,10 +581,28 @@
       {
         "name": "",
         "type": "address",
-        "internalType": "contract IdentityRegistry"
+        "internalType": "contract IIdentityRegistry"
       }
     ],
     "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "initSupplyRules",
+    "inputs": [
+      {
+        "name": "maxSupply_",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "minter",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
   },
   {
     "type": "function",
@@ -570,6 +614,19 @@
         "internalType": "address"
       }
     ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "bool",
+        "internalType": "bool"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "isOfferingAsset",
+    "inputs": [],
     "outputs": [
       {
         "name": "",
@@ -645,6 +702,19 @@
   },
   {
     "type": "function",
+    "name": "maxSupply",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "metadataHash",
     "inputs": [],
     "outputs": [
@@ -682,6 +752,29 @@
         "name": "amount",
         "type": "uint256",
         "internalType": "uint256"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "mintWithLock",
+    "inputs": [
+      {
+        "name": "to",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "amount",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "until",
+        "type": "uint64",
+        "internalType": "uint64"
       }
     ],
     "outputs": [],
@@ -1340,6 +1433,25 @@
   },
   {
     "type": "event",
+    "name": "SupplyRulesSet",
+    "inputs": [
+      {
+        "name": "maxSupply",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      },
+      {
+        "name": "minter",
+        "type": "address",
+        "indexed": false,
+        "internalType": "address"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
     "name": "TokensLockedUntil",
     "inputs": [
       {
@@ -1614,6 +1726,22 @@
   },
   {
     "type": "error",
+    "name": "MaxSupplyExceeded",
+    "inputs": [
+      {
+        "name": "supplyAfter",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "maxSupply",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ]
+  },
+  {
+    "type": "error",
     "name": "NotCompliance",
     "inputs": [
       {
@@ -1622,6 +1750,16 @@
         "internalType": "address"
       }
     ]
+  },
+  {
+    "type": "error",
+    "name": "NotDeployer",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "NotOfferingAsset",
+    "inputs": []
   },
   {
     "type": "error",
@@ -1680,6 +1818,11 @@
   {
     "type": "error",
     "name": "SelfDelegationOnly",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "SupplyRulesAlreadySet",
     "inputs": []
   },
   {

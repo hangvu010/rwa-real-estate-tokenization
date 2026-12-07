@@ -12,7 +12,7 @@ import {GovernorTimelockControl} from "@openzeppelin/contracts/governance/extens
 import {TimelockController} from "@openzeppelin/contracts/governance/TimelockController.sol";
 import {IVotes} from "@openzeppelin/contracts/governance/utils/IVotes.sol";
 import {AssetToken} from "./AssetToken.sol";
-import {IdentityRegistry} from "./IdentityRegistry.sol";
+import {IIdentityRegistry} from "./IIdentityRegistry.sol";
 
 /// @title AssetGovernor — biểu quyết của người giữ token cho MỘT bất động sản
 /// @notice OpenZeppelin Governor, mỗi tài sản một bộ (governor + timelock + PropertyRecord):
@@ -35,7 +35,7 @@ contract AssetGovernor is
     bytes32 public constant ISSUER_ROLE = keccak256("ISSUER_ROLE");
 
     AssetToken public immutable asset;
-    IdentityRegistry public immutable identityRegistry;
+    IIdentityRegistry public immutable identityRegistry;
 
     error VoterNotVerified(address account);
     error VoterFrozen(address account);

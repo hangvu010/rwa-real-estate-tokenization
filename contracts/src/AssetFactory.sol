@@ -3,17 +3,20 @@ pragma solidity ^0.8.24;
 
 import {SeparatedAccessControl} from "./SeparatedAccessControl.sol";
 import {AssetToken} from "./AssetToken.sol";
-import {IdentityRegistry} from "./IdentityRegistry.sol";
+import {IIdentityRegistry} from "./IIdentityRegistry.sol";
 
 /// @title AssetFactory — deploys one AssetToken per real-estate listing
 contract AssetFactory is SeparatedAccessControl {
     bytes32 public constant ISSUER_ROLE = keccak256("ISSUER_ROLE");
 
-    IdentityRegistry public immutable identityRegistry;
+    IIdentityRegistry public immutable identityRegistry;
     /// @notice DEFAULT_ADMIN_ROLE given to every new AssetToken (admin EOA, then the admin timelock).
     address public admin;
     /// @notice PAUSER_ROLE given to every new AssetToken (0 = none; the admin multisig after handover).
     address public assetPauser;
+
+    /// @notice The OfferingEscrow: sole minter of assets created with createOfferingAsset (0 = not set).
+    address public offeringMinter;
 
     address[] public allAssets;
     /// @notice true for every AssetToken this factory created (AssetGovernanceFactory checks it).
@@ -21,13 +24,17 @@ contract AssetFactory is SeparatedAccessControl {
 
     event AssetCreated(address indexed token, address indexed issuer, string name, string symbol, string metadataURI);
     event AssetRolesUpdated(address admin, address pauser);
+    event OfferingMinterUpdated(address minter);
+    event OfferingAssetCreated(address indexed token, uint256 maxSupply, address minter);
+
+    error OfferingMinterNotSet();
 
     constructor(address admin_, address issuer, address identityRegistry_) {
         require(admin_ != address(0) && issuer != address(0), "role=0");
         require(identityRegistry_ != address(0), "registry=0");
 
         admin = admin_;
-        identityRegistry = IdentityRegistry(identityRegistry_);
+        identityRegistry = IIdentityRegistry(identityRegistry_);
 
         _grantRole(DEFAULT_ADMIN_ROLE, admin_);
         _grantRole(ISSUER_ROLE, issuer);
@@ -79,6 +86,29 @@ contract AssetFactory is SeparatedAccessControl {
         allAssets.push(token);
         isAsset[token] = true;
         emit AssetCreated(token, msg.sender, name, symbol, metadataURI);
+    }
+
+    function setOfferingMinter(address minter) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        // address(0) is allowed on purpose: it stops new offering assets until a minter is set.
+        // slither-disable-next-line missing-zero-check
+        offeringMinter = minter;
+        emit OfferingMinterUpdated(minter);
+    }
+
+    /// @notice New-flow asset (spec F3): supply fixed at `maxSupply`, minted only by the offering escrow
+    /// when an offering succeeds. No issuer minting.
+    function createOfferingAsset(
+        string calldata name,
+        string calldata symbol,
+        string calldata metadataURI,
+        bytes32 metadataHash,
+        uint256 maxSupply
+    ) external onlyRole(ISSUER_ROLE) returns (address token) {
+        address minter = offeringMinter;
+        if (minter == address(0)) revert OfferingMinterNotSet();
+        token = _createAsset(name, symbol, metadataURI, metadataHash);
+        emit OfferingAssetCreated(token, maxSupply, minter);
+        AssetToken(token).initSupplyRules(maxSupply, minter);
     }
 
     function assetCount() external view returns (uint256) {

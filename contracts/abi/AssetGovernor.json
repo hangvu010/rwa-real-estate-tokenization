@@ -564,7 +564,7 @@
       {
         "name": "",
         "type": "address",
-        "internalType": "contract IdentityRegistry"
+        "internalType": "contract IIdentityRegistry"
       }
     ],
     "stateMutability": "view"
