@@ -232,6 +232,8 @@ make test-contracts                           # tương đương: cd contracts &
 cd backend && pytest -q                       # unit (một số test live tự bỏ qua nếu lab tắt)
 ```
 
+Một lệnh cho tất cả (giống CI `.github/workflows/check.yml`): `make check` = `forge test` + pytest unit (bỏ test live) + `tsc` + `eslint` của frontend. Phân tích tĩnh: `make slither` (cần `pip install slither-analyzer`), kết quả đã phân loại ở `docs/slither.md`.
+
 Test live (EIP-712, chuyển cưỡng chế, luật tuân thủ, tính năng cổ tức / đăng ký, …) cần `make demo-up`. Phần tự đăng ký dùng lần lượt ví #5–#9; hết ví thì test đó bỏ qua — `make demo-reset` để cấp lại. Test đơn vị OCR không cần Tesseract; một test tùy chọn bỏ qua khi thiếu `tesseract-ocr-vie`.
 
 ## Giới hạn và mô hình lưu ký

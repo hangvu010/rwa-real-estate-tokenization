@@ -40,6 +40,7 @@ contract AssetFactory is SeparatedAccessControl {
 
     /// @notice Factory config: who administers / may emergency-pause assets created from now on.
     /// Assets created earlier keep their roles (move them with grantRole on each asset).
+    // slither-disable-next-line missing-zero-check (pauser = 0 disables emergency pause on new assets)
     function setAssetRoles(address admin_, address pauser) external onlyRole(DEFAULT_ADMIN_ROLE) {
         require(admin_ != address(0), "admin=0");
         admin = admin_;

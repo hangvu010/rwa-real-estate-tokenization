@@ -133,6 +133,7 @@ contract PrimarySale is SeparatedAccessControl, ReentrancyGuard {
         uint256 left = sale.inventory;
 
         paymentToken.safeTransferFrom(msg.sender, sale.proceedsReceiver, cost);
+        // slither-disable-next-line arbitrary-send-erc20 (seller = the ISSUER_ROLE caller of openSale; docs/slither.md)
         IERC20(asset).safeTransferFrom(seller, msg.sender, amount);
 
         emit Purchased(asset, msg.sender, amount, cost, left);

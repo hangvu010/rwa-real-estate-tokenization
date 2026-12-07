@@ -216,4 +216,92 @@ contract PrimarySaleTest is Test {
         assertEq(minted.metadataURI(), "ipfs://cid2");
         assertEq(minted.metadataHash(), bytes32(uint256(2)));
     }
+
+    function test_constructorRejectsZero() public {
+        vm.expectRevert(bytes("addr=0"));
+        new PrimarySale(address(0), issuer, address(usdc));
+        vm.expectRevert(bytes("addr=0"));
+        new PrimarySale(admin, address(0), address(usdc));
+        vm.expectRevert(bytes("addr=0"));
+        new PrimarySale(admin, issuer, address(0));
+    }
+
+    function test_openSaleRejectsBadParams() public {
+        vm.prank(issuer);
+        sale.closeSale(address(token));
+        vm.startPrank(issuer);
+        vm.expectRevert(PrimarySale.BadAmount.selector);
+        sale.openSale(address(0), 1 ether, PRICE, issuer);
+        vm.expectRevert(PrimarySale.BadAmount.selector);
+        sale.openSale(address(token), 0, PRICE, issuer);
+        vm.expectRevert(PrimarySale.BadAmount.selector);
+        sale.openSale(address(token), 1 ether, 0, issuer);
+        vm.expectRevert(PrimarySale.BadAmount.selector);
+        sale.openSale(address(token), 1 ether, PRICE, address(0));
+        vm.stopPrank();
+    }
+
+    function test_nonIssuerCannotOpenSale() public {
+        vm.prank(stranger);
+        vm.expectRevert();
+        sale.openSale(address(token), 1 ether, PRICE, stranger);
+    }
+
+    function test_closeSaleRules() public {
+        vm.prank(stranger);
+        vm.expectRevert(PrimarySale.NotSeller.selector);
+        sale.closeSale(address(token));
+
+        vm.prank(admin);
+        sale.closeSale(address(token));
+        (,,,, bool open) = sale.sales(address(token));
+        assertFalse(open);
+
+        vm.prank(issuer);
+        vm.expectRevert(PrimarySale.SaleClosedErr.selector);
+        sale.closeSale(address(token));
+    }
+
+    function test_buyZeroReverts() public {
+        vm.prank(investorA);
+        vm.expectRevert(PrimarySale.BadAmount.selector);
+        sale.buy(address(token), 0);
+    }
+
+    function test_sellerMovedTokensAway() public {
+        // The issuer keeps only 10 tokens; the sale still advertises 200.
+        vm.prank(issuer);
+        token.transfer(investorA, 490 ether);
+        vm.startPrank(investorA);
+        usdc.faucet(10_000e6);
+        usdc.approve(address(sale), type(uint256).max);
+        vm.expectRevert(abi.encodeWithSelector(PrimarySale.InsufficientAssetBalance.selector, 10 ether, 20 ether));
+        sale.buy(address(token), 20 ether);
+        vm.stopPrank();
+    }
+
+    function test_sellerRevokedApproval() public {
+        vm.prank(issuer);
+        token.approve(address(sale), 0);
+        vm.startPrank(investorA);
+        usdc.faucet(10_000e6);
+        usdc.approve(address(sale), type(uint256).max);
+        vm.expectRevert(abi.encodeWithSelector(PrimarySale.InsufficientAssetAllowance.selector, 0, 1 ether));
+        sale.buy(address(token), 1 ether);
+        vm.stopPrank();
+    }
+
+    function test_buyingOutClosesSale() public {
+        vm.startPrank(investorA);
+        usdc.faucet(100_000e6);
+        usdc.approve(address(sale), type(uint256).max);
+        sale.buy(address(token), 200 ether);
+        vm.stopPrank();
+        (,,, uint256 inventory, bool open) = sale.sales(address(token));
+        assertEq(inventory, 0);
+        assertFalse(open);
+        vm.prank(investorA);
+        vm.expectRevert(PrimarySale.SaleClosedErr.selector);
+        sale.buy(address(token), 1 ether);
+    }
 }

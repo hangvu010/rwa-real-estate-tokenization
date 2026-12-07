@@ -129,6 +129,7 @@ contract Marketplace is ReentrancyGuard {
         uint256 remaining = listing.amountRemaining;
 
         paymentToken.safeTransferFrom(msg.sender, seller, cost);
+        // slither-disable-next-line arbitrary-send-erc20 (seller = listing.seller, who listed and approved; docs/slither.md)
         IERC20(asset).safeTransferFrom(seller, msg.sender, amount);
 
         emit Purchased(id, msg.sender, amount, cost, remaining);

@@ -261,4 +261,58 @@ contract MarketplaceTest is Test {
         assertEq(market.quote(1, 1), 1);
         assertEq(market.quote(10 ether, PRICE), 10 * PRICE);
     }
+
+    function test_constructorRejectsZero() public {
+        vm.expectRevert(bytes("addr=0"));
+        new Marketplace(address(0), address(registry));
+        vm.expectRevert(bytes("addr=0"));
+        new Marketplace(address(usdc), address(0));
+    }
+
+    function test_listRejectsBadParams() public {
+        vm.startPrank(investorA);
+        vm.expectRevert(Marketplace.BadAmount.selector);
+        market.list(address(0), 1 ether, PRICE);
+        vm.expectRevert(Marketplace.BadAmount.selector);
+        market.list(address(token), 0, PRICE);
+        vm.expectRevert(Marketplace.BadAmount.selector);
+        market.list(address(token), 1 ether, 0);
+        vm.stopPrank();
+    }
+
+    function test_frozenSellerCannotList() public {
+        vm.prank(compliance);
+        token.setFrozen(investorA, true);
+        vm.prank(investorA);
+        vm.expectRevert(abi.encodeWithSelector(Marketplace.AccountFrozen.selector, investorA));
+        market.list(address(token), 1 ether, PRICE);
+    }
+
+    function test_listMoreThanBalanceReverts() public {
+        vm.prank(investorA);
+        vm.expectRevert(
+            abi.encodeWithSelector(Marketplace.InsufficientAssetBalance.selector, 1_000 ether, 1_001 ether)
+        );
+        market.list(address(token), 1_001 ether, PRICE);
+    }
+
+    function test_buyZeroOrInactiveReverts() public {
+        uint256 id = _list(10 ether);
+        _fundBuyer(investorB, 10_000e6);
+        vm.startPrank(investorB);
+        vm.expectRevert(Marketplace.BadAmount.selector);
+        market.buy(id, 0);
+        vm.expectRevert(Marketplace.ListingInactive.selector);
+        market.buy(id + 1, 1 ether);
+        vm.stopPrank();
+    }
+
+    function test_cancelInactiveReverts() public {
+        uint256 id = _list(10 ether);
+        vm.startPrank(investorA);
+        market.cancel(id);
+        vm.expectRevert(Marketplace.ListingInactive.selector);
+        market.cancel(id);
+        vm.stopPrank();
+    }
 }

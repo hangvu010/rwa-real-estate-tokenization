@@ -276,6 +276,7 @@ contract ValuationOracle is EIP712, SeparatedAccessControl {
         // Cùng thời điểm ký thì được (hai thẩm định viên ký cùng giây, nộp ở hai giao dịch).
         if (a.issuedAt < b.latestIssued) revert StaleAppraisal(i, a.issuedAt, b.latestIssued);
         // Người đã ký bản đang bị gắn cờ thì không tự làm "ý kiến thứ hai" cho chính mình.
+        // slither-disable-next-line incorrect-equality (exact sequence check is intended)
         if (lastSignedIndex[b.asset][signer] == b.index - 1) b.secondOpinion = false;
         lastSignedIndex[b.asset][signer] = b.index;
         b.values[i] = a.valueUSDC;
@@ -328,6 +329,7 @@ contract ValuationOracle is EIP712, SeparatedAccessControl {
 
     function _median(uint256[] memory sorted) internal pure returns (uint256) {
         uint256 n = sorted.length;
+        // slither-disable-next-line weak-prng,incorrect-equality (parity of a length, not randomness)
         return n % 2 == 1 ? sorted[n / 2] : (sorted[n / 2 - 1] + sorted[n / 2]) / 2;
     }
 
@@ -374,6 +376,7 @@ contract ValuationOracle is EIP712, SeparatedAccessControl {
     /// @notice Giá toàn bộ tài sản `totalPriceUSDC` lệch giá thẩm định bao nhiêu (bps).
     function deviationBps(address asset, uint256 totalPriceUSDC) public view returns (uint256) {
         uint256 v = _latest[asset].valueUSDC;
+        // slither-disable-next-line incorrect-equality (0 = no valuation recorded)
         if (v == 0) revert NoFreshAppraisal(asset);
         uint256 diff = totalPriceUSDC > v ? totalPriceUSDC - v : v - totalPriceUSDC;
         return diff * BPS / v;

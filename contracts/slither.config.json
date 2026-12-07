@@ -1,0 +1,5 @@
+{
+  "filter_paths": "lib/|test/|script/",
+  "exclude_dependencies": true,
+  "detectors_to_exclude": "timestamp,naming-convention,cyclomatic-complexity,low-level-calls,calls-loop,costly-loop,cache-array-length,unindexed-event-address,missing-inheritance,dead-code,unimplemented-functions,unused-return,solc-version,pragma,assembly"
+}

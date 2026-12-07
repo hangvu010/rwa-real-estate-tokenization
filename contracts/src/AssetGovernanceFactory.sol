@@ -64,6 +64,7 @@ contract AssetGovernanceFactory is SeparatedAccessControl {
         GovernorDeployer governorDeployer_,
         TimelockDeployer timelockDeployer_,
         Config memory config_,
+        // slither-disable-next-line missing-zero-check (guardian = 0: no extra canceller)
         address guardian_
     ) {
         require(admin != address(0), "admin=0");
@@ -89,6 +90,7 @@ contract AssetGovernanceFactory is SeparatedAccessControl {
         _setConfig(config_);
     }
 
+    // slither-disable-next-line missing-zero-check (guardian = 0 removes the extra canceller)
     function setGuardian(address guardian_) external onlyRole(DEFAULT_ADMIN_ROLE) {
         guardian = guardian_;
         emit GuardianUpdated(guardian_);
@@ -109,6 +111,7 @@ contract AssetGovernanceFactory is SeparatedAccessControl {
         return governedAssets.length;
     }
 
+    // slither-disable-next-line reentrancy-benign,reentrancy-events,reentrancy-no-eth (callees are the immutable deployers and a factory-made asset; docs/slither.md)
     function createGovernance(address asset) external returns (address governor, address timelock, address record) {
         if (!assetFactory.isAsset(asset)) revert NotAnAsset(asset);
         if (!IAccessControl(asset).hasRole(ISSUER_ROLE, msg.sender) && !hasRole(DEFAULT_ADMIN_ROLE, msg.sender)) {

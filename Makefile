@@ -1,10 +1,29 @@
-.PHONY: demo-up demo-down demo-reset smoke test-contracts migrate seed besu-up besu-down besu-reset besu-logs \
+.PHONY: check check-contracts check-backend check-frontend slither demo-up demo-down demo-reset smoke test-contracts migrate seed besu-up besu-down besu-reset besu-logs \
 	besu-status besu-fault-demo besu-validator-vote blockscout-up blockscout-down blockscout-verify
 
 # CHAIN=anvil (default) | besu, e.g. make demo-up CHAIN=besu. Command-line variables
 # reach the scripts' environment; demo-down detects the running chain by itself.
 
 export PATH := $(HOME)/.foundry/bin:$(HOME)/.local/bin:$(PATH)
+
+# Everything CI runs (.github/workflows/check.yml): contracts, backend unit tests (live tests are
+# skipped by pointing LAB_API_URL at a closed port), frontend type check and lint. No chain needed.
+PYTHON ?= $(shell [ -x .venv/bin/python ] && echo $(CURDIR)/.venv/bin/python || echo python3)
+
+check: check-contracts check-backend check-frontend
+
+check-contracts:
+	cd contracts && forge test
+
+check-backend:
+	cd backend && LAB_MODE=true LAB_API_URL=http://127.0.0.1:1 $(PYTHON) -m pytest -q -k "not Live and not live"
+
+check-frontend:
+	cd frontend && npx tsc --noEmit && npx eslint .
+
+# Static analysis (pip install slither-analyzer). Triaged findings: docs/slither.md.
+slither:
+	cd contracts && slither . --config-file slither.config.json
 
 demo-up:
 	bash scripts/demo-up.sh
