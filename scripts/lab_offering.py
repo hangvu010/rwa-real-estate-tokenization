@@ -94,12 +94,13 @@ def _iso(dt: datetime) -> str:
 
 
 def approved_dossier(api: Api, *, title: str, max_supply: int, address: str = "12 Lam Sơn, Q.1, TP.HCM",
-                     subtype: str = "apartment", area_m2: float = 84, valuation_raw: int | None = None) -> dict:
+                     subtype: str = "apartment", area_m2: float = 84, valuation_raw: int | None = None,
+                     description: str = "Tài sản tạo bởi lab_offering.py") -> dict:
     accounts = {a["username"]: a for a in api.call("GET", "/auth/accounts")}
     issuer = accounts["issuer"]
     d = api.as_("issuer", "POST", "/workflow/dossiers", {
         "title": title, "subtype": subtype, "address": address, "area_m2": area_m2,
-        "description": "Tài sản tạo bởi lab_offering.py", "certificate_no": "CS " + secrets.token_hex(3).upper(),
+        "description": description, "certificate_no": "CS " + secrets.token_hex(3).upper(),
         "certificate_sha256": secrets.token_hex(32), "max_supply_tokens": max_supply})
     api.as_("issuer", "PUT", f"/workflow/dossiers/{d['id']}/spv", {
         "name": f"SPV {title}"[:120], "enterprise_code": "03" + secrets.token_hex(4), "wallet_address": issuer["address"]})
@@ -114,7 +115,8 @@ def approved_dossier(api: Api, *, title: str, max_supply: int, address: str = "1
 
 
 def issue(api: Api | str, *, holders: dict[str, int], retained: int = 0, title: str | None = None,
-          symbol: str | None = None, price_raw: int = 50 * 10**6, extra_supply: int = 0, settle: bool = True) -> dict:
+          symbol: str | None = None, price_raw: int = 50 * 10**6, extra_supply: int = 0, settle: bool = True,
+          **dossier_fields) -> dict:
     """Run a whole offering that sells exactly sum(holders) tokens. `holders` are investor usernames."""
     api = Api(api) if isinstance(api, str) else api
     if not holders:
@@ -125,7 +127,7 @@ def issue(api: Api | str, *, holders: dict[str, int], retained: int = 0, title: 
     accounts = {a["username"]: a for a in api.call("GET", "/auth/accounts")}
     for name in ("issuer", *holders):
         api.as_("compliance", "POST", f"/kyc/whitelist/{accounts[name]['id']}?foreign=false&tier=2")
-    d = approved_dossier(api, title=title, max_supply=sold + retained + extra_supply)
+    d = approved_dossier(api, title=title, max_supply=sold + retained + extra_supply, **dossier_fields)
     t = api.as_("issuer", "POST", f"/workflow/dossiers/{d['id']}/tokenize", {"symbol": symbol})
     now = api.chain_time()
     o = api.as_("issuer", "POST", f"/workflow/dossiers/{d['id']}/offerings", {
