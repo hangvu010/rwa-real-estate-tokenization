@@ -402,6 +402,15 @@ select.ds-input { padding-right: 28px; }
     .ds-land-cta, .ds-land-foot { flex-direction: column; align-items: flex-start; }
     .ds-land-table thead { display: none; }
   }
+  @media (max-width: 600px) {
+    .ds-auth-brand strong { white-space: nowrap; }
+    /* The hero already carries the sign-up CTA; keep the bar to brand, language and sign-in. */
+    .ds-land-top .ds-btn-primary { display: none; }
+    /* Stack each step into one block so the guarantee text is not squeezed into a 60px column. */
+    .ds-land-table, .ds-land-table tbody, .ds-land-table tr, .ds-land-table td { display: block; width: auto !important; }
+    .ds-land-table tr { padding: 12px 16px; border-top: 1px solid var(--ds-line); }
+    .ds-land-table td { padding: 2px 0; border: 0; }
+  }
 }
 
 @layer components {
