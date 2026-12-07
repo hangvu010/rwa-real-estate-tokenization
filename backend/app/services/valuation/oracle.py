@@ -105,7 +105,7 @@ def message(row) -> dict:
 
 def typed_data(msg: dict, oracle_address: str | None = None, chain_id: int | None = None) -> dict:
     # Offline-safe when both are passed (unit tests encode without an RPC).
-    cid = int(chain_id) if chain_id is not None else expected_chain_id(get_web3())
+    cid = int(chain_id if chain_id is not None else expected_chain_id(get_web3()))
     verifying = cs(oracle_address) if oracle_address else cs(oracle().address)
     return {
         "types": {"EIP712Domain": DOMAIN_FIELDS, "Appraisal": APPRAISAL_FIELDS},
