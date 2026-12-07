@@ -135,6 +135,30 @@ def _parse_valuation(raw: str | None) -> int | None:
     return parse_positive_int(str(raw), "valuation")
 
 
+def require_legacy_asset_create(user: User = Depends(get_current_user)) -> User:
+    """Gate for POST /assets, /assets/drafts and /assets/{id}/tokenize.
+
+    Lab keeps issuer-only (fixtures + role-separation tests). Outside lab only admin
+    may use these shortcuts; issuers get use_dossier_flow and must go through dossiers.
+    update_draft / delete_draft stay issuer-only — out of this gate's scope.
+    """
+    if get_settings().lab_mode:
+        if user.role_label != "issuer":
+            raise HTTPException(status_code=403, detail="Vai trò của bạn không được phép thao tác này")
+        return user
+    if user.role_label == "admin":
+        return user
+    if user.role_label == "issuer":
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "use_dossier_flow",
+                "message": "Tạo tài sản qua hồ sơ phát hành (/workflow/dossiers)",
+            },
+        )
+    raise HTTPException(status_code=403, detail="Vai trò của bạn không được phép thao tác này")
+
+
 def _set_valuation_onchain(row: RealEstate, value: int, issuer: User, db: Session) -> str:
     token = asset_token(row.token_address)
     tx_hash = send_role_tx(
@@ -189,7 +213,7 @@ def _tokenize(row: RealEstate, issuer: User, db: Session) -> dict:
 @router.post("")
 def create_asset(
     body: CreateAsset,
-    issuer: User = Depends(require_role("issuer")),
+    actor: User = Depends(require_legacy_asset_create),
     db: Session = Depends(get_db),
 ):
     """Create and tokenize in one step (metadata pinned before createAssetWithHash)."""
@@ -203,11 +227,11 @@ def create_asset(
         area_m2=body.area_m2,
         legal_status=body.legal_status,
         symbol=body.symbol,
-        issuer_id=issuer.id,
+        issuer_id=actor.id,
         status="draft",
         valuation=str(valuation) if valuation else "",
     )
-    result = _tokenize(row, issuer, db)
+    result = _tokenize(row, actor, db)
     db.add(row)
     db.commit()
     db.refresh(row)
@@ -225,7 +249,7 @@ def create_asset(
 @router.post("/drafts")
 def create_draft(
     body: CreateAsset,
-    issuer: User = Depends(require_role("issuer")),
+    actor: User = Depends(require_legacy_asset_create),
     db: Session = Depends(get_db),
 ):
     """Off-chain draft: nothing is pinned or signed until the issuer tokenizes it."""
@@ -239,7 +263,7 @@ def create_draft(
         area_m2=body.area_m2,
         legal_status=body.legal_status,
         symbol=body.symbol,
-        issuer_id=issuer.id,
+        issuer_id=actor.id,
         status="draft",
         valuation=str(valuation) if valuation else "",
     )
@@ -284,11 +308,11 @@ def update_draft(
 @router.post("/{asset_id}/tokenize")
 def tokenize_draft(
     asset_id: int,
-    issuer: User = Depends(require_role("issuer")),
+    actor: User = Depends(require_legacy_asset_create),
     db: Session = Depends(get_db),
 ):
-    row = _own_draft(asset_id, issuer, db)
-    result = _tokenize(row, issuer, db)
+    row = _own_draft(asset_id, actor, db)
+    result = _tokenize(row, actor, db)
     db.commit()
     return {**_asset_dict(row), **result}
 
