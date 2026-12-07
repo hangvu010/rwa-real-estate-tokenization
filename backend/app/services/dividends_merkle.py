@@ -3,7 +3,8 @@
 Flow (contracts/src/DividendDistributor.sol):
 1. plan(): balances of the AssetToken at `snapshot_block`, rebuilt from Transfer logs and
    cross-checked with eth_call when the node still has that state (services/holders.py).
-2. Eligible holders = everyone except ISSUER_ROLE wallets (unsold treasury) and contracts.
+2. Tokens escrowed by the Marketplace are credited to their sellers (holders.with_escrow_owners).
+   Eligible holders = everyone except ISSUER_ROLE wallets (unsold treasury) and contracts.
    Frozen / no-longer-KYC holders stay in the tree: the contract refuses their claim until
    Compliance clears them, and after the deadline the issuer reclaims what is left.
 3. allocate(): pro rata with the largest-remainder rule, so the leaves add up to exactly `total`.
@@ -23,7 +24,7 @@ from web3 import Web3
 
 from app.models.db import ChainEvent, DividendDistribution, DividendPayout, RealEstate
 from app.services.chain import asset_token, contract, get_web3
-from app.services.holders import snapshot_balances, token_start_block
+from app.services.holders import snapshot_balances, token_start_block, with_escrow_owners
 from app.services.merkle import allocate, build_tree
 from app.services.notify import user_by_address
 
@@ -42,6 +43,8 @@ def merkle_plan(row: RealEstate, total: int, db: Session, snapshot_block: int | 
         raise ValueError(f"Khối snapshot phải nằm trong [0, {head}]")
     start = min(token_start_block(w3, row.create_tx_hash), block)
     balances, check = snapshot_balances(token, block, start)
+    # Tokens listed on the Marketplace sit in its escrow but still belong to the seller.
+    balances = with_escrow_owners(balances, row.token_address, block)
 
     eligible: dict[str, int] = {}
     info: dict[str, dict] = {}

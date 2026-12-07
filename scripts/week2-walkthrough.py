@@ -271,7 +271,13 @@ def main() -> None:
         {"asset_id": asset_id, "amount": str(40 * TOKEN), "price_per_token": str(60 * USDC)},
     )
     chain_id = listing["chain_id"]
-    print("listing", chain_id)
+    print("listing", chain_id, "fee_bps", listing.get("fee_bps"))
+    # Escrow: the 40 listed tokens left A's wallet and sit in the Marketplace until filled or cancelled.
+    assert listing["escrow"] is True, listing
+    fee_bps = int(listing["fee_bps"])
+    escrow_a = call("GET", f"/assets/{asset_id}/balance/{addr_a}")
+    assert escrow_a["balance"] == str(60 * TOKEN), escrow_a
+    usdc_a_before_fill = int(call("GET", "/usdc/me", investor_a)["balance"])
 
     print("==> investor B buys 25 (partial), then the remaining 15")
     call("POST", "/usdc/faucet", investor_b, {"amount": str(10_000 * USDC)})
@@ -289,6 +295,12 @@ def main() -> None:
     assert bal_a["balance"] == str(60 * TOKEN), bal_a
     usdc_b = call("GET", "/usdc/me", investor_b)
     assert int(usdc_b["balance"]) == usdc_b_0 - 40 * 60 * USDC, usdc_b
+    # Seller receives the price minus the Marketplace fee (fixed at listing time, rounded down per fill).
+    fee = int(partial["fee"]) + int(rest["fee"])
+    assert fee == (25 * 60 * USDC) * fee_bps // 10_000 + (15 * 60 * USDC) * fee_bps // 10_000, (fee, fee_bps)
+    usdc_a_after_fill = int(call("GET", "/usdc/me", investor_a)["balance"])
+    assert usdc_a_after_fill == usdc_a_before_fill + 40 * 60 * USDC - fee, (usdc_a_after_fill, fee)
+    print("seller proceeds", usdc_a_after_fill - usdc_a_before_fill, "fee", fee)
 
     print("==> investor A lists 5 and cancels; investor B cannot cancel")
     second = call(
@@ -305,6 +317,8 @@ def main() -> None:
         print("non-owner cancel rejected")
     else:
         raise SystemExit("investor B was able to cancel investor A's listing")
+    listed5 = call("GET", f"/assets/{asset_id}/balance/{addr_a}")
+    assert listed5["balance"] == str(55 * TOKEN), listed5  # 5 in escrow
     cancelled = call("POST", f"/market/listings/{second['chain_id']}/cancel", investor_a)
     assert cancelled["active"] is False
     bal_a_after = call("GET", f"/assets/{asset_id}/balance/{addr_a}")

@@ -44,7 +44,7 @@ contract ComplianceRulesTest is Test {
         factory = new AssetFactory(admin, issuer, address(registry));
         usdc = new MockUSDC();
         sale = new PrimarySale(admin, issuer, address(usdc));
-        market = new Marketplace(address(usdc), address(registry));
+        market = new Marketplace(address(usdc), address(registry), admin, admin, 0);
 
         vm.prank(issuer);
         token = AssetToken(factory.createAsset("Can Ho Rules", "CHR", "ipfs://r"));
@@ -55,6 +55,8 @@ contract ComplianceRulesTest is Test {
         registry.registerInvestor(vn2, false);
         registry.registerInvestor(foreignA, true);
         registry.registerInvestor(foreignB, true);
+        // Escrow marketplace: whitelisted, domestic (it never owns tokens for itself).
+        registry.registerInvestor(address(market), false);
         vm.stopPrank();
 
         vm.startPrank(issuer);
@@ -310,14 +312,44 @@ contract ComplianceRulesTest is Test {
     }
 
     function test_maxHoldersAppliesToMarket() public {
-        _setRules(3000, 2, 0);
+        // The escrow contract is a holder too while it keeps listed tokens: issuer, vn1, escrow.
+        _setRules(3000, 3, 0);
         vm.prank(issuer);
         token.transfer(vn1, 10 ether);
         vm.prank(vn1);
         uint256 id = market.list(address(token), 5 ether, PRICE);
+        assertEq(token.holderCount(), 3);
         vm.prank(vn2);
-        vm.expectRevert(abi.encodeWithSelector(AssetToken.MaxHoldersReached.selector, 2));
+        vm.expectRevert(abi.encodeWithSelector(AssetToken.MaxHoldersReached.selector, 3));
         market.buy(id, 1 ether);
+    }
+
+    function test_maxHoldersCountsEscrowAtListing() public {
+        _setRules(3000, 2, 0);
+        vm.prank(issuer);
+        token.transfer(vn1, 10 ether);
+        vm.prank(vn1);
+        vm.expectRevert(abi.encodeWithSelector(AssetToken.MaxHoldersReached.selector, 2));
+        market.list(address(token), 5 ether, PRICE);
+    }
+
+    function test_foreignSellerEscrowFreesCapUntilCancel() public {
+        // Documented limit: escrow is a domestic holder, so a foreign seller's listed tokens leave
+        // foreignHeld; if other foreigners fill the cap meanwhile, the cancel (return leg) waits.
+        vm.prank(foreignA);
+        sale.buy(address(token), 300 ether); // cap 300 reached
+        vm.prank(foreignA);
+        uint256 id = market.list(address(token), 100 ether, PRICE);
+        assertEq(token.foreignHeld(), 200 ether);
+        vm.prank(foreignB);
+        sale.buy(address(token), 100 ether);
+        vm.prank(foreignA);
+        vm.expectRevert(abi.encodeWithSelector(AssetToken.ForeignCapExceeded.selector, 400 ether, 300 ether));
+        market.cancel(id);
+        // A domestic buyer can still take the listing.
+        vm.prank(vn1);
+        market.buy(id, 100 ether);
+        assertEq(token.foreignHeld(), 300 ether);
     }
 
     // ------------------------------------------------------------ lock-up
@@ -347,20 +379,21 @@ contract ComplianceRulesTest is Test {
         assertEq(token.balanceOf(vn2), 100 ether);
     }
 
-    function test_lockupBlocksMarketFill() public {
+    function test_lockupBlocksListingUntilExpiry() public {
         _setRules(3000, 50, 1 days);
         vm.prank(vn1);
         sale.buy(address(token), 50 ether);
-        // Listing only checks balance/allowance; the fill is what moves tokens.
+        // Escrow moves the tokens at listing time, so locked tokens cannot even be listed.
+        vm.prank(vn1);
+        vm.expectRevert(abi.encodeWithSelector(AssetToken.TokensLocked.selector, vn1, block.timestamp + 1 days));
+        market.list(address(token), 50 ether, PRICE);
+        vm.warp(block.timestamp + 1 days);
         vm.prank(vn1);
         uint256 id = market.list(address(token), 50 ether, PRICE);
         vm.prank(vn2);
-        vm.expectRevert(abi.encodeWithSelector(AssetToken.TokensLocked.selector, vn1, block.timestamp + 1 days));
-        market.buy(id, 10 ether);
-        vm.warp(block.timestamp + 1 days);
-        vm.prank(vn2);
         market.buy(id, 10 ether);
         assertEq(token.balanceOf(vn2), 10 ether);
+        assertEq(token.lockedBalanceOf(vn2), 0, "secondary purchase is not locked");
     }
 
     function test_lockupOnlyCoversPrimaryTokens() public {

@@ -559,12 +559,18 @@ export const api = {
       body: JSON.stringify(body),
     }),
   buyListing: (chainId: number, amount: string, otp?: OtpAnswer) =>
-    request<{ tx_hash: string; cost: string; remaining: string; active: boolean }>(
+    request<{ tx_hash: string; cost: string; fee: string; seller_proceeds: string; remaining: string; active: boolean }>(
       `/market/listings/${chainId}/buy`,
       { method: "POST", body: JSON.stringify({ amount, ...(otp ?? {}) }) }
     ),
   cancelListing: (chainId: number) =>
     request<Listing>(`/market/listings/${chainId}/cancel`, { method: "POST" }),
+  marketFee: () => request<MarketFee>("/market/fee"),
+  setMarketFee: (fee_bps: number, recipient?: string) =>
+    request<MarketFee & { tx_hash: string }>("/market/fee", {
+      method: "PUT",
+      body: JSON.stringify({ fee_bps, ...(recipient ? { recipient } : {}) }),
+    }),
   kycStatus: () =>
     request<{
       address: string;
@@ -799,7 +805,19 @@ export type Listing = {
   remaining: string;
   price_per_token: string;
   active: boolean;
+  /** Marketplace fee for this listing (bps of the payment, from the seller's proceeds), fixed at listing time. */
+  fee_bps: number;
+  /** Listed tokens sit in the Marketplace contract until filled or cancelled. */
+  escrow?: boolean;
   tx_hash?: string;
+};
+
+export type MarketFee = {
+  fee_bps: number;
+  max_fee_bps: number;
+  fee_recipient: string;
+  marketplace: string;
+  escrowed_by_marketplace: boolean;
 };
 
 export type AssetInput = {

@@ -73,6 +73,11 @@ def events_to_trades(rows: list) -> list[Trade]:
                 "price": _i(ev.price_per_token),
                 "real_estate_id": ev.real_estate_id,
             }
+            # Escrow leg (seller -> Marketplace): not a trade; the fill is scored as market_buy.
+            mark(tx, ev.token_address or "")
+        elif name == "Cancelled" and ev.listing_id is not None:
+            # Escrow returned to the seller: not a trade either.
+            mark(tx, (listed.get(int(ev.listing_id)) or {}).get("token") or ev.token_address or "")
         elif name == "SaleOpened" and ev.token_address:
             sale_state[ev.token_address.lower()] = {
                 "seller": ev.from_addr,

@@ -38,7 +38,7 @@ from app.services.chain import (
     send_address_tx,
 )
 from app.services.dividends_merkle import mark_claimed, merkle_plan, sync_dividends
-from app.services.holders import SnapshotError, holders_at
+from app.services.holders import SnapshotError, holders_at, with_escrow_owners
 from app.services.notify import notify, user_by_address
 
 router = APIRouter(prefix="/dividends", tags=["dividends"])
@@ -84,7 +84,7 @@ def plan(row: RealEstate, total: int, db: Session) -> dict:
     registry = contract("IdentityRegistry")
     issuer_role = token.functions.ISSUER_ROLE().call()
     block = int(w3.eth.block_number)
-    balances = holders_at(token, block)
+    balances = with_escrow_owners(holders_at(token, block), row.token_address, block)
     eligible: list[dict] = []
     excluded: list[dict] = []
     for addr, bal in balances.items():

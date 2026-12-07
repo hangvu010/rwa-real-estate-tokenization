@@ -26,7 +26,7 @@ from app.models.db import (
 from app.services.auth import get_current_user, require_role
 from app.services.chain import asset_token, get_web3
 from app.services.documents import content_disposition
-from app.services.holders import holders_at
+from app.services.holders import holders_at, with_escrow_owners
 from app.services.notify import user_by_address
 
 router = APIRouter(prefix="/export", tags=["export"])
@@ -126,7 +126,7 @@ def export_holders(
         raise HTTPException(status_code=404, detail="Không tìm thấy tài sản hoặc token")
     token = asset_token(row.token_address)
     block = int(get_web3().eth.block_number)
-    balances = holders_at(token, block)
+    balances = with_escrow_owners(holders_at(token, block), row.token_address, block)
     supply = sum(balances.values())
     out = []
     for addr, bal in sorted(balances.items(), key=lambda kv: -kv[1]):

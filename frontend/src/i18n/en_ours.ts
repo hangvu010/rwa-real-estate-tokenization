@@ -191,7 +191,7 @@ export const EN_OURS_MAP: Array<[string, string]> = [
   ["Nhận 10.000 mUSDC", "Get 10,000 mUSDC"],
   ["Nhận", "Receives"],
   ["Nhật ký chuyển cưỡng chế", "Forced transfer log"],
-  ["Niêm yết P2P: token vẫn ở ví người bán tới khi khớp lệnh (allowance, không escrow).", "P2P listings: tokens stay in the seller's wallet until filled (allowance, no escrow)."],
+  ["Token niêm yết được ký gửi trong hợp đồng sàn tới khi khớp hoặc hủy lệnh; người mua trả tiền và nhận token trong cùng một giao dịch.", "Listed tokens are held in escrow by the marketplace contract until filled or cancelled; the buyer pays and receives tokens in one transaction."],
   ["Niêm yết bán", "List for sale"],
   ["Niêm yết", "List"],
   ["Nước ngoài", "Foreign"],

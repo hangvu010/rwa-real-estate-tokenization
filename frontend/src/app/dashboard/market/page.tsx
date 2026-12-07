@@ -6,7 +6,7 @@ import { AppShell, useShell } from "@/components/AppShell";
 import { Card, Empty, Field, PageHeader } from "@/components/ui";
 import { api, type Listing } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { TOKEN_DECIMALS, USDC_DECIMALS, toRaw, tokens, usdc } from "@/lib/format";
+import { TOKEN_DECIMALS, USDC_DECIMALS, pct, toRaw, tokens, usdc } from "@/lib/format";
 import { useBusy, useData } from "@/lib/useData";
 import { useHoldings } from "@/lib/useHoldings";
 import { usePaymentOtp } from "@/components/ui/PaymentOtpModal";
@@ -22,14 +22,12 @@ function MarketPage() {
   const me = user?.address.toLowerCase();
   const active = (listings.data ?? []).filter((l) => l.active);
   const owned = (holdings.data ?? []).filter((h) => BigInt(h.balance) > BigInt(0));
-  // What can still be listed: unlocked balance minus what my other active listings already promise.
-  const listable = (assetId: number, transferable: string) => {
-    const promised = active
-      .filter((l) => l.asset_id === assetId && l.seller.toLowerCase() === me)
-      .reduce((sum, l) => sum + BigInt(l.remaining), BigInt(0));
-    const left = BigInt(transferable) - promised;
-    return left > BigInt(0) ? left.toString() : "0";
-  };
+  const fee = useData(api.marketFee, fail);
+  // Listed tokens are escrowed by the Marketplace, so the wallet's unlocked balance is what is left to list.
+  const myEscrow = active
+    .filter((l) => l.seller.toLowerCase() === me)
+    .reduce((sum, l) => sum + BigInt(l.remaining), BigInt(0));
+  const myListings = active.filter((l) => l.seller.toLowerCase() === me).length;
 
   const reloadAll = () => Promise.all([listings.reload(), holdings.reload(), refreshUsdc()]);
 
@@ -76,7 +74,7 @@ function MarketPage() {
     run(`cancel-${l.chain_id}`, async () => {
       try {
         await api.cancelListing(l.chain_id);
-        notify(`Đã hủy lệnh #${l.chain_id}`);
+        notify(`Đã hủy lệnh #${l.chain_id}; token chưa bán đã về ví`);
         await reloadAll();
       } catch (err) {
         fail(err);
@@ -87,7 +85,7 @@ function MarketPage() {
     <>
       <PageHeader
         title="Thị trường thứ cấp"
-        subtitle="Niêm yết P2P: token vẫn ở ví người bán tới khi khớp lệnh (allowance, không escrow)."
+        subtitle="Token niêm yết được ký gửi trong hợp đồng sàn tới khi khớp hoặc hủy lệnh; người mua trả tiền và nhận token trong cùng một giao dịch."
         actions={<ExportCsvButton path="/export/listings.csv" filename="listings.csv" onError={(m) => notify(m, "err")} />}
       />
       {otp.modal}
@@ -122,7 +120,10 @@ function MarketPage() {
                         </div>
                       </td>
                       <td>{mine ? "Bạn" : l.seller_display_name || l.seller_username || l.seller.slice(0, 8)}</td>
-                      <td className="text-right tabular-nums">{usdc(l.price_per_token)}</td>
+                      <td className="text-right tabular-nums">
+                        {usdc(l.price_per_token)}
+                        {l.fee_bps > 0 && <div className="text-[11px] text-[var(--muted)]">phí sàn {pct(l.fee_bps)}</div>}
+                      </td>
                       <td className="text-right tabular-nums">{tokens(l.remaining)}</td>
                       <td className="text-right">
                         {mine ? (
@@ -166,7 +167,7 @@ function MarketPage() {
                 </option>
                 {owned.map((a) => (
                   <option key={a.id} value={a.id}>
-                    {a.title} · bán được {tokens(listable(a.id, a.transferable))}
+                    {a.title} · bán được {tokens(a.transferable)}
                     {a.transferable !== a.balance ? ` (đang khóa ${tokens((BigInt(a.balance) - BigInt(a.transferable)).toString())})` : ""}
                   </option>
                 ))}
@@ -180,6 +181,17 @@ function MarketPage() {
                 <input className="input" name="price" required inputMode="decimal" placeholder="60" />
               </Field>
             </div>
+            <p className="text-[12px] leading-relaxed text-[var(--muted)]">
+              {fee.data ? (
+                fee.data.fee_bps > 0 ? (
+                  <>Phí sàn {pct(fee.data.fee_bps)} trừ vào tiền bạn nhận, giữ nguyên cho lệnh này kể cả khi sàn đổi phí. </>
+                ) : (
+                  <>Sàn hiện không thu phí. </>
+                )
+              ) : null}
+              Hủy lệnh trả phần chưa bán về ví.
+              {myEscrow > BigInt(0) && <> Đang ký gửi {tokens(myEscrow.toString())} trên {myListings} lệnh.</>}
+            </p>
             <button className="btn" type="submit" disabled={busy === "list" || owned.length === 0}>
               {busy === "list" ? "Đang niêm yết…" : "Niêm yết"}
             </button>

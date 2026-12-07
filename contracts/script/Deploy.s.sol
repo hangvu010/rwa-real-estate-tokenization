@@ -31,7 +31,7 @@ contract Deploy is Script {
         IdentityRegistry registry = new IdentityRegistry(ADMIN, COMPLIANCE);
         AssetFactory factory = new AssetFactory(ADMIN, ISSUER, address(registry));
         MockUSDC usdc = new MockUSDC();
-        Marketplace market = new Marketplace(address(usdc), address(registry));
+        Marketplace market = _deployMarket(address(usdc), address(registry));
         // One PrimarySale for every property. Issuer opens a sale per asset later.
         PrimarySale sale = new PrimarySale(ADMIN, ISSUER, address(usdc));
         // EIP-712 signatures on legal documents (issuer attest, compliance review, purchase ack).
@@ -42,6 +42,8 @@ contract Deploy is Script {
         DividendDistributor dividends = new DividendDistributor(address(usdc), address(registry));
 
         vm.stopBroadcast();
+
+        _whitelistMarket(registry, address(market));
 
         string memory out = vm.envOr("DEPLOY_OUT", string("../deployments/local.json"));
         string memory rpcUrl = vm.envOr("DEPLOY_RPC_URL", string("http://127.0.0.1:8545"));
@@ -105,5 +107,23 @@ contract Deploy is Script {
         console2.log("DocumentRegistry", address(documents));
         console2.log("RiskAnchor", address(risk));
         console2.log("DividendDistributor", address(dividends));
+    }
+
+    /// Secondary market with escrow; fee (bps, capped at 5 %) goes to the admin wallet by default.
+    function _deployMarket(address usdc, address registry) internal returns (Marketplace) {
+        uint256 feeBps = vm.envOr("MARKET_FEE_BPS", uint256(50));
+        address feeRecipient = vm.envOr("MARKET_FEE_RECIPIENT", ADMIN);
+        return new Marketplace(usdc, registry, ADMIN, feeRecipient, uint16(feeBps));
+    }
+
+    /// The marketplace holds listed tokens in escrow, so AssetToken's KYC check must accept it:
+    /// Compliance whitelists it (domestic, never frozen).
+    function _whitelistMarket(IdentityRegistry registry, address market) internal {
+        uint256 complianceKey = vm.envOr(
+            "COMPLIANCE_PRIVATE_KEY", uint256(0x5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a)
+        );
+        vm.startBroadcast(complianceKey);
+        registry.registerInvestor(market, false);
+        vm.stopBroadcast();
     }
 }

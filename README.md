@@ -11,7 +11,7 @@
 - **SeparatedAccessControl**: một ví không được đồng thời giữ `DEFAULT_ADMIN_ROLE` và vai trò nghiệp vụ (`ISSUER_ROLE`, `COMPLIANCE_ROLE`). Admin cấp/thu hồi vai trò và tạm dừng token; Tuân thủ duyệt KYC, đóng băng và chuyển cưỡng chế; Issuer phát hành và mở bán.
 - **AssetFactory**: tạo `AssetToken` (`createAsset` / `createAssetWithHash`).
 - **PrimarySale**: bán sơ cấp delivery-versus-payment (DvP) — token và MockUSDC chuyển trong cùng một giao dịch (`nonReentrant`), theo mô hình allowance (issuer `approve`, không escrow vào hợp đồng).
-- **Marketplace**: sổ lệnh giá cố định; mua một phần hoặc toàn bộ, hủy lệnh; thanh toán atomic token ↔ mUSDC, cùng mô hình allowance.
+- **Marketplace**: sổ lệnh giá cố định có **ký quỹ (escrow)**: `list` chuyển token vào hợp đồng sàn (đã được Compliance whitelist), `buy` trả mUSDC cho người bán (trừ phí sàn) và giao token từ ký quỹ trong cùng một giao dịch (DvP), `cancel` trả phần chưa bán về ví. Phí sàn tính theo bps (tối đa 500 = 5 %), Admin đặt, trả cho ví nhận phí; mức phí cố định theo từng lệnh lúc niêm yết.
 - **DocumentRegistry** (EIP-712): neo chữ ký có cấu trúc trên chuỗi. Issuer ký `DocumentAttestation` (`ISSUER_ATTEST`), Tuân thủ ký `COMPLIANCE_REVIEW`; nhà đầu tư đã KYC ký `PurchaseAck` trước khi mua sơ cấp. Backend mặc định bật cổng `DOC_SIGNING_GATE`: mở bán sơ cấp cần đủ hai chữ ký trên hồ sơ pháp lý mới nhất; mua sơ cấp cần `PurchaseAck` hợp lệ, đúng số lượng / giá / hash hồ sơ, còn hạn và dùng một lần.
 - **RiskAnchor**: Tuân thủ neo hash báo cáo rủi ro AML lên chuỗi cùng quyết định (0 = bỏ qua, 1 = nâng cấp, 2 = đóng băng). Hợp đồng không chạy mô hình và không tự đóng băng ví.
 - **DividendDistributor**: chia cổ tức kiểu *pull* bằng Merkle proof. Issuer nạp đủ mUSDC một lần kèm Merkle root của bảng phân bổ (snapshot số dư tại một khối); mỗi nhà đầu tư tự `claim` với proof, chống nhận hai lần; chỉ ví đã KYC và không bị đóng băng mới nhận được; quá hạn thì issuer thu hồi phần chưa nhận (`reclaim`). Xem [docs/co-tuc-merkle.md](docs/co-tuc-merkle.md).
@@ -43,7 +43,7 @@ Bản nháp tài sản (token hóa sau), sinh hồ sơ pháp lý `.docx` rồi p
 
 ## Kiến trúc
 
-Thanh toán sơ cấp và thứ cấp dùng **allowance, không escrow**. Nếu chuyển token vào Marketplace thì chính địa chỉ hợp đồng phải được whitelist (và không bao giờ bị freeze), nếu không mọi lệnh revert `NotVerified`. Người bán/issuer `approve`, hàm `buy` gọi `transferFrom` token và mUSDC trong một giao dịch; ví bị đóng băng hoặc mất KYC làm lệnh revert, hợp đồng không cần nằm trên whitelist.
+Bán sơ cấp dùng **allowance** (issuer `approve`, `buy` gọi `transferFrom` token và mUSDC trong một giao dịch). Sàn thứ cấp dùng **escrow**: hợp đồng Marketplace giữ token đang niêm yết nên phải nằm trên whitelist của IdentityRegistry (script deploy để Compliance gọi `registerInvestor(marketplace, false)`) và không bao giờ bị đóng băng. Mỗi lần khớp lệnh vẫn kiểm tra KYC + đóng băng của người mua và người bán; AssetToken vẫn áp dụng tạm dừng, lock-up (token đang khóa không niêm yết được), giới hạn số người nắm giữ và trần sở hữu nước ngoài ở chặng ký quỹ → người mua. Chi tiết và giới hạn đã biết: [docs/marketplace-escrow.md](docs/marketplace-escrow.md).
 
 ```mermaid
 flowchart LR

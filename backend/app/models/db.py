@@ -171,6 +171,8 @@ class MarketListing(Base):
     remaining: Mapped[str] = mapped_column(String(80))
     price_per_token: Mapped[str] = mapped_column(String(80))
     active: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Marketplace fee (bps) fixed for this listing when it was created; taken from the seller's proceeds.
+    fee_bps: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     list_tx_hash: Mapped[str | None] = mapped_column(String(66), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)

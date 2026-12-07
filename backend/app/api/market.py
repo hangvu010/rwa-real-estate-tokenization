@@ -41,20 +41,6 @@ def _names(db: Session, address: str) -> tuple[str | None, str | None]:
     return (user.username, user.display_name) if user else (None, None)
 
 
-def _committed(db: Session, seller: str, asset_id: int, exclude_chain_id: int | None = None) -> int:
-    """Tokens the seller already promised in other active listings of this asset."""
-    rows = (
-        db.query(MarketListing)
-        .filter(MarketListing.real_estate_id == asset_id, MarketListing.active.is_(True))
-        .all()
-    )
-    return sum(
-        int(r.remaining)
-        for r in rows
-        if r.seller_address.lower() == seller.lower() and r.chain_id != exclude_chain_id
-    )
-
-
 def _asset_for_token(db: Session, token_address: str) -> RealEstate | None:
     target = token_address.lower()
     for row in db.query(RealEstate).all():
@@ -81,16 +67,19 @@ def _payload(
         "remaining": row.remaining,
         "price_per_token": row.price_per_token,
         "active": row.active,
+        "fee_bps": int(getattr(row, "fee_bps", 0) or 0),
+        "escrow": True,
         "list_tx_hash": row.list_tx_hash,
     }
 
 
 def _refresh(row: MarketListing, market) -> None:
-    seller, _asset, remaining, price, active = market.functions.listings(row.chain_id).call()
+    seller, _asset, remaining, price, active, fee_bps = market.functions.listings(row.chain_id).call()
     row.seller_address = seller
     row.remaining = str(remaining)
     row.price_per_token = str(price)
     row.active = bool(active)
+    row.fee_bps = int(fee_bps)
     row.updated_at = datetime.utcnow()
 
 
@@ -132,17 +121,14 @@ def create_listing(
     free = int(token.functions.transferableBalanceOf(Web3.to_checksum_address(user.address)).call())
     if free < amount:
         raise HTTPException(status_code=400, detail=revert_detail("TokensLocked(address,uint256)"))
-    # Listings are allowance based (no escrow): do not promise the same tokens twice.
-    committed = _committed(db, user.address, asset.id)
-    if committed + amount > free:
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                f"Bạn đã niêm yết {fmt_tokens(committed, asset.symbol)} ở lệnh khác; chỉ còn "
-                f"{fmt_tokens(max(free - committed, 0), asset.symbol)} có thể niêm yết thêm"
-            ),
-        )
     market = contract("Marketplace")
+    # Escrow: list() moves the tokens into the Marketplace, which AssetToken only allows for a
+    # whitelisted address. Say so plainly instead of a NotVerified revert.
+    if not contract("IdentityRegistry").functions.isVerified(market.address).call():
+        raise HTTPException(
+            status_code=503,
+            detail="Sàn chưa được Compliance đưa vào whitelist nên chưa nhận ký quỹ token; liên hệ Compliance",
+        )
     ensure_allowance(
         token=token,
         owner=user.address,
@@ -189,6 +175,7 @@ def finish_listing(db: Session, user: User, tx_hash: str, ctx: dict) -> dict:
         remaining=str(amount),
         price_per_token=str(price),
         active=True,
+        fee_bps=int(market.functions.listings(chain_id).call()[5]),
         list_tx_hash=tx_hash,
         created_at=now,
         updated_at=now,
@@ -220,7 +207,7 @@ def buy_listing(
         raise HTTPException(status_code=404, detail="Không tìm thấy lệnh bán")
     amount = parse_positive_int(body.amount, "amount")
     market = contract("Marketplace")
-    seller, token_addr, remaining, price, active = market.functions.listings(chain_id).call()
+    seller, token_addr, remaining, price, active, _fee_bps = market.functions.listings(chain_id).call()
     row_asset = _asset_for_token(db, str(token_addr))
     row_symbol = row_asset.symbol if row_asset else ""
     if not active:
@@ -236,14 +223,6 @@ def buy_listing(
         raise HTTPException(
             status_code=400,
             detail=f"Cần {fmt_usdc(cost)}, ví chỉ có {fmt_usdc(usdc_bal)}. Hãy nhận thêm mUSDC trước.",
-        )
-    # The seller may have moved tokens away since listing: say so before any payment.
-    seller_token = asset_token(str(token_addr))
-    seller_free = int(seller_token.functions.transferableBalanceOf(Web3.to_checksum_address(str(seller))).call())
-    if seller_free < amount:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Người bán hiện chỉ còn {fmt_tokens(seller_free, row_symbol)} có thể chuyển, không đủ cho lệnh này",
         )
     # Approval first (a wallet sends it as its own transaction and retries); then the one-time OTP.
     ensure_allowance(
@@ -287,11 +266,13 @@ def finish_market_buy(db: Session, user: User, tx_hash: str, ctx: dict) -> dict:
     db.commit()
     asset = _asset_for_token(db, str(token_addr))
     token = asset_token(str(token_addr))
+    fee = int(market.functions.feeOf(cost, int(row.fee_bps or 0)).call())
     bought = f"{fmt_tokens(amount, row_symbol)} (lệnh #{chain_id}) với giá {fmt_usdc(cost)}"
     notify(db, user.id, "trade", f"Mua thứ cấp {row_symbol} thành công", f"Bạn đã mua {bought}.", tx_hash=tx_hash,
            link="/dashboard/market")
+    fee_note = f"; phí sàn {fmt_usdc(fee)}, bạn nhận {fmt_usdc(cost - fee)}" if fee else ""
     notify_address(db, str(seller), "trade", f"Lệnh bán {row_symbol} đã được khớp",
-                   f"{user.display_name} đã mua {bought}.", tx_hash=tx_hash, link="/dashboard/market")
+                   f"{user.display_name} đã mua {bought}{fee_note}.", tx_hash=tx_hash, link="/dashboard/market")
     send_receipt(
         db,
         user,
@@ -303,6 +284,8 @@ def finish_market_buy(db: Session, user: User, tx_hash: str, ctx: dict) -> dict:
         "chain_id": chain_id,
         "amount": str(amount),
         "cost": str(cost),
+        "fee": str(fee),
+        "seller_proceeds": str(cost - fee),
         "remaining": row.remaining,
         "active": row.active,
         "tx_hash": tx_hash,
@@ -336,4 +319,47 @@ def cancel_listing(
     _refresh(row, market)
     db.commit()
     asset = db.get(RealEstate, row.real_estate_id)
+    # The unsold remainder came back from escrow to the seller's wallet.
     return _payload(row, asset, user.username, user.display_name) | {"tx_hash": tx_hash}
+
+
+class FeeBody(BaseModel):
+    fee_bps: int
+    recipient: str | None = None
+
+
+def _fee_info(market) -> dict:
+    return {
+        "fee_bps": int(market.functions.feeBps().call()),
+        "max_fee_bps": int(market.functions.MAX_FEE_BPS().call()),
+        "fee_recipient": market.functions.feeRecipient().call(),
+        "marketplace": market.address,
+        "escrowed_by_marketplace": True,
+    }
+
+
+@router.get("/fee")
+def market_fee(_: User = Depends(get_current_user)):
+    """Current Marketplace fee (new listings get this rate; open ones keep theirs)."""
+    return _fee_info(contract("Marketplace"))
+
+
+@router.put("/fee")
+def set_market_fee(body: FeeBody, user: User = Depends(require_role("admin")), db: Session = Depends(get_db)):
+    market = contract("Marketplace")
+    cap = int(market.functions.MAX_FEE_BPS().call())
+    if body.fee_bps < 0 or body.fee_bps > cap:
+        raise HTTPException(status_code=400, detail=f"Phí phải trong khoảng 0–{cap} bps")
+    recipient = body.recipient or market.functions.feeRecipient().call()
+    if not Web3.is_address(recipient) or int(recipient, 16) == 0:
+        raise HTTPException(status_code=400, detail="Ví nhận phí không hợp lệ")
+    tx_hash = send_address_tx(
+        address=user.address,
+        role_label=user.role_label,
+        user_id=user.id,
+        action="setMarketFee",
+        contract_name="Marketplace",
+        fn=market.functions.setFee(body.fee_bps, Web3.to_checksum_address(recipient)),
+        db=db,
+    )
+    return _fee_info(market) | {"tx_hash": tx_hash}

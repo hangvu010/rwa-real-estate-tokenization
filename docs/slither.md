@@ -8,7 +8,7 @@ Lần quét đầu (Slither 0.11, solc 0.8.24, 16 hợp đồng trong `contracts
 
 | Detector | Mức | Vị trí | Vì sao không phải lỗi |
 |---|---|---|---|
-| `arbitrary-send-erc20` | High | `Marketplace.buy`, `PrimarySale.buy` | `from` không do người gọi chọn: là `listing.seller` (người đã tự `list` và tự `approve`) hoặc `sale.seller` (ví có `ISSUER_ROLE` đã gọi `openSale`). Mỗi lần chỉ chuyển đúng số token người mua trả tiền, trong cùng giao dịch (DvP). |
+| `arbitrary-send-erc20` | High | `PrimarySale.buy` | `from` không do người gọi chọn: là `sale.seller` (ví có `ISSUER_ROLE` đã gọi `openSale`). Mỗi lần chỉ chuyển đúng số token người mua trả tiền, trong cùng giao dịch (DvP). Marketplace không còn phát hiện này: từ khi có escrow, token đi từ chính hợp đồng (`safeTransfer`), `transferFrom` chỉ lấy từ `msg.sender`. |
 | `weak-prng`, `incorrect-equality` | High / Medium | `ValuationOracle._median` (`n % 2 == 1`) | Đây là kiểm tra chẵn lẻ của độ dài mảng để lấy trung vị, không phải sinh số ngẫu nhiên. |
 | `incorrect-equality` | Medium | `ValuationOracle._accept` (`lastSignedIndex == index - 1`), `deviationBps` (`v == 0`) | So sánh bằng là cố ý: số thứ tự lần định giá phải liên tiếp; `0` nghĩa là chưa có định giá. Không phụ thuộc số dư có thể bị đẩy lệch. |
 | `reentrancy-no-eth`, `reentrancy-benign`, `reentrancy-events` | Medium / Low | `AssetGovernanceFactory.createGovernance` | Các lời gọi ra ngoài chỉ tới `GovernorDeployer`/`TimelockDeployer` (immutable, gán lúc deploy) và token do `AssetFactory` tạo (`isAsset`). Kiểm tra `GovernanceExists` đứng trước; không có ETH. |

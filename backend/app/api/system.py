@@ -231,7 +231,7 @@ def inspect(db: Session, *, fix: bool = False, deadline: float | None = None) ->
                 mark_incomplete()
                 break
             try:
-                seller, _asset, remaining, price, active = market.functions.listings(row["chain_id"]).call()
+                seller, _asset, remaining, price, active, _fee = market.functions.listings(row["chain_id"]).call()
             except Exception:
                 continue
             db_v = {"active": row["active"], "remaining": row["remaining"], "price": row["price_per_token"]}

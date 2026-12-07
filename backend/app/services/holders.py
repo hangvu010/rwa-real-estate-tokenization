@@ -96,3 +96,91 @@ def snapshot_balances(token, block: int, start: int = 0) -> tuple[dict[str, int]
             f"Snapshot không khớp tại khối #{block}: số dư dựng lại từ sự kiện Transfer khác balanceOf on-chain"
         )
     return balances, "events+eth_call"
+
+
+# ------------------------------------------------------------------ Marketplace escrow
+
+def replay_escrow(events, token: str) -> dict[str, int]:
+    """Seller -> tokens still escrowed in the Marketplace for `token`, from its events in chain order.
+
+    `events` are (kind, listing_id, seller, asset_token, amount): kind "Listed" carries the seller
+    and the asset; "Purchased" (amount bought) and "Cancelled" (remaining returned) only the id.
+    """
+    target = token.lower()
+    owner: dict[int, str] = {}
+    out: dict[str, int] = {}
+    for kind, listing_id, seller, asset, amount in events:
+        lid, amount = int(listing_id), int(amount)
+        if kind == "Listed":
+            if (asset or "").lower() != target:
+                continue
+            s = Web3.to_checksum_address(seller)
+            owner[lid] = s
+            out[s] = out.get(s, 0) + amount
+        elif lid in owner:
+            s = owner[lid]
+            out[s] = out.get(s, 0) - amount
+            if out[s] < 0:
+                raise SnapshotError(f"negative escrow for {s}: Marketplace log is incomplete")
+    return {a: b for a, b in sorted(out.items()) if b > 0}
+
+
+def attribute_escrow(balances: dict[str, int], escrow: dict[str, int], market_address: str) -> dict[str, int]:
+    """Replace the Marketplace's balance with the sellers it holds tokens for (they still own them)."""
+    market = Web3.to_checksum_address(market_address)
+    held = int(balances.get(market, 0))
+    if sum(escrow.values()) != held:
+        raise SnapshotError(
+            f"Ký quỹ sàn không khớp: hợp đồng Marketplace giữ {held}, các lệnh đang mở cộng lại {sum(escrow.values())}"
+        )
+    if held == 0:
+        return dict(balances)
+    out = {a: b for a, b in balances.items() if a != market}
+    for seller, amount in escrow.items():
+        out[seller] = out.get(seller, 0) + amount
+    return dict(sorted(out.items()))
+
+
+def _marketplace():
+    from app.services.chain import contract, load_deployments
+
+    if not load_deployments().get("Marketplace"):
+        return None
+    return contract("Marketplace")
+
+
+def marketplace_escrow(market, token_address: str, block: int, start: int = 0) -> dict[str, int]:
+    """Escrow per seller for one asset at `block`, rebuilt from Marketplace logs."""
+    records = []
+    for lo in range(start, block + 1, LOG_CHUNK):
+        hi = min(lo + LOG_CHUNK - 1, block)
+        for ev in market.events.Listed().get_logs(from_block=lo, to_block=hi):
+            a = ev["args"]
+            records.append((int(ev["blockNumber"]), int(ev["logIndex"]),
+                            ("Listed", a["listingId"], a["seller"], a["assetToken"], a["amount"])))
+        for ev in market.events.Purchased().get_logs(from_block=lo, to_block=hi):
+            a = ev["args"]
+            records.append((int(ev["blockNumber"]), int(ev["logIndex"]),
+                            ("Purchased", a["listingId"], None, None, a["amount"])))
+        for ev in market.events.Cancelled().get_logs(from_block=lo, to_block=hi):
+            a = ev["args"]
+            records.append((int(ev["blockNumber"]), int(ev["logIndex"]),
+                            ("Cancelled", a["listingId"], None, None, a["remaining"])))
+    records.sort(key=lambda r: (r[0], r[1]))
+    return replay_escrow((r[2] for r in records), token_address)
+
+
+def with_escrow_owners(balances: dict[str, int], token_address: str, block: int) -> dict[str, int]:
+    """Balances where tokens listed on the Marketplace count for their seller.
+
+    Escrowed tokens are still the seller's (cancel returns them), so dividends and holder lists
+    credit the seller, not the contract. Listings start after the token exists, so replaying the
+    Marketplace logs from block 0 is complete.
+    """
+    market = _marketplace()
+    if market is None:
+        return balances
+    addr = Web3.to_checksum_address(market.address)
+    if not balances.get(addr):
+        return balances
+    return attribute_escrow(balances, marketplace_escrow(market, token_address, block), addr)

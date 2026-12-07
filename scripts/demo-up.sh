@@ -222,15 +222,16 @@ if [[ -f "$DEPLOY_JSON" ]]; then
       market="$(json_addr "$DEPLOY_JSON" Marketplace || true)"
       sale="$(json_addr "$DEPLOY_JSON" PrimarySale || true)"
       week2_ok=1
-      if [[ -z "${market:-}" ]] || ! cast_retry call "$market" "nextListingId()(uint256)" --rpc-url "$ANVIL_RPC"; then
+      # MAX_FEE_BPS only exists on the escrow Marketplace (fee + escrow); older chains need a redeploy.
+      if [[ -z "${market:-}" ]] || ! cast_retry call "$market" "MAX_FEE_BPS()(uint16)" --rpc-url "$ANVIL_RPC"; then
         week2_ok=0
       fi
       if [[ -z "${sale:-}" ]] || ! cast_retry call "$sale" "sales(address)(address,uint256,address,uint256,bool)" 0x0000000000000000000000000000000000000000 --rpc-url "$ANVIL_RPC"; then
         week2_ok=0
       fi
       if [[ "$week2_ok" != 1 ]]; then
-        echo "error: chain state is still the week-1 Marketplace stub (or PrimarySale has the old shape)." >&2
-        echo "Week 2 replaced those contracts. Wipe and redeploy:" >&2
+        echo "error: chain state has an older Marketplace (no escrow/fee) or an old PrimarySale." >&2
+        echo "The escrow Marketplace changed its ABI. Wipe and redeploy:" >&2
         echo "  make demo-reset && make demo-up" >&2
         exit 1
       fi

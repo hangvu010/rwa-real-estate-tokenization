@@ -184,27 +184,26 @@ class LiveSweepFixes(unittest.TestCase):
         status, res = _call("POST", f"/sales/{self.asset_id}/close", token=iss)
         self.assertEqual(status, 200, res)
 
-    def test_listing_cannot_promise_tokens_twice(self):
+    def test_listing_escrows_tokens_so_they_cannot_be_promised_twice(self):
         inv = self.t["investorA"]
         mk = lambda n: {"asset_id": self.asset_id, "amount": str(n * TOKEN), "price_per_token": str(USDC)}  # noqa: E731
+        status, before = _call("GET", f"/assets/{self.asset_id}/balance/{self.acc['investorA']['address']}")
+        self.assertEqual(status, 200, before)
         status, first = _call("POST", "/market/listings", mk(6), inv)
         self.assertEqual(status, 200, first)
         self.assertEqual(first["seller_display_name"], "Investor A")
-        status, body = _call("POST", "/market/listings", mk(5), inv)
+        self.assertTrue(first["escrow"])
+        # The 6 tokens left the wallet: they cannot be listed or transferred again.
+        status, after = _call("GET", f"/assets/{self.asset_id}/balance/{self.acc['investorA']['address']}")
+        self.assertEqual(int(after["balance"]), int(before["balance"]) - 6 * TOKEN)
+        status, body = _call("POST", "/market/listings", mk(int(after["balance"]) // TOKEN + 1), inv)
         self.assertEqual(status, 400, body)
         self.assertIn("niêm yết", body["detail"])
-        # Seller moves tokens away: the buyer is told before paying.
-        status, body = _call(
-            "POST",
-            f"/assets/{self.asset_id}/transfer",
-            {"to": self.acc["issuer"]["address"], "amount": str(8 * TOKEN)},
-            inv,
-        )
+        # Cancel returns the escrow.
+        status, body = _call("POST", f"/market/listings/{first['chain_id']}/cancel", token=inv)
         self.assertEqual(status, 200, body)
-        status, body = _call("POST", f"/market/listings/{first['chain_id']}/buy", {"amount": str(3 * TOKEN)}, self.t["investorB"])
-        self.assertEqual(status, 400, body)
-        self.assertIn("Người bán", body["detail"])
-        _call("POST", f"/market/listings/{first['chain_id']}/cancel", token=inv)
+        status, back = _call("GET", f"/assets/{self.asset_id}/balance/{self.acc['investorA']['address']}")
+        self.assertEqual(back["balance"], before["balance"])
 
     def test_my_flags_paused_and_frozen(self):
         admin, comp, inv = self.t["admin"], self.t["compliance"], self.t["investorA"]
