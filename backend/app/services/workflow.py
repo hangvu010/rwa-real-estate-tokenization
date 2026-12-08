@@ -50,8 +50,11 @@ OWNER_LEGAL_KEYS = (
     "mortgage_cleared",
     "planning_ok",
     "building_permit",
-    "lease_contract",
+    "lease_contract",  # optional ("nếu có"); kept for storage / UI, not required to submit
 )
+
+# Keys that must be true for wizard completeness (lease_contract is optional).
+OWNER_LEGAL_REQUIRED = tuple(k for k in OWNER_LEGAL_KEYS if k != "lease_contract")
 
 WIZARD_STEPS = (
     ("info", "Thông tin cơ bản"),
@@ -134,7 +137,7 @@ def wizard_missing(d: AssetDossier) -> list[str]:
     if not all((d.parcel_no, d.map_sheet, d.land_purpose, d.land_term, d.ownership_form)):
         missing.append("certificate.parcel")
     legal = d.owner_legal or {}
-    for key in OWNER_LEGAL_KEYS:
+    for key in OWNER_LEGAL_REQUIRED:
         if not legal.get(key):
             missing.append(f"owner_legal.{key}")
     kinds = _doc_kinds(d)

@@ -195,6 +195,21 @@ class DocumentsAndPhotos(WizardDb):
         self.assertFalse(step4["ok"])
         self.assertIn("photos.min_6", c["missing"])
 
+    def test_multipart_upload_falls_back_to_local_cid_when_ipfs_fails(self):
+        did = self._create()
+        from unittest.mock import patch
+        with patch("app.services.ipfs.add_bytes", side_effect=RuntimeError("ipfs down")):
+            r = self.client.post(
+                f"/workflow/dossiers/{did}/documents/upload",
+                data={"kind": "photo"},
+                files={"file": ("out.jpg", b"fake-image-bytes", "image/jpeg")},
+            )
+        self.assertEqual(r.status_code, 201, r.text)
+        body = r.json()
+        self.assertEqual(body["kind"], "photo")
+        self.assertTrue(body["cid"].startswith("local-"), body["cid"])
+        self.assertEqual(len(body["sha256"]), 64)
+
 
 class Appraisals(WizardDb):
     def test_needs_two_appraisals(self):
@@ -235,7 +250,7 @@ class CompletenessAndSubmitGate(WizardDb):
             "owner_legal": {
                 "id_card": True, "co_owner_consent": True, "no_dispute": True,
                 "no_seizure": True, "mortgage_cleared": True, "planning_ok": True,
-                "building_permit": True, "lease_contract": True,
+                "building_permit": True, "lease_contract": False,  # optional
             },
             "expected_yield_bps": 800,
             "terms_draft": {
@@ -345,6 +360,35 @@ class WizardHelpers(unittest.TestCase):
         self.assertIn("inspection", missing)
         self.assertIn("appraisals.min_2", missing)
         self.assertIn("terms_draft", missing)
+
+    def test_lease_contract_is_optional_for_completeness(self):
+        d = SimpleNamespace(
+            title="X", subtype="apartment", address="a", area_m2=10,
+            province="HCM", commune="1", condition="tốt", year_built=2018, floors=10,
+            certificate_no="1", certificate_sha256=SHA, certificate_issue_no="CT",
+            parcel_no="1", map_sheet="1", land_purpose="ở", land_term="lâu dài",
+            ownership_form="riêng", owner_name="A", max_supply_tokens=100,
+            owner_legal={
+                "id_card": True, "co_owner_consent": True, "no_dispute": True,
+                "no_seizure": True, "mortgage_cleared": True, "planning_ok": True,
+                "building_permit": True, "lease_contract": False,
+            },
+            appraisals_json=[
+                {"appraiser": "A", "value_raw": "1", "report_sha256": "a1" * 32, "signature": "s"},
+                {"appraiser": "B", "value_raw": "1", "report_sha256": "a2" * 32, "signature": "s"},
+            ],
+            terms_draft={"price_raw": "50000000", "soft_cap_tokens": 1, "hard_cap_tokens": 2},
+            spv=SimpleNamespace(
+                name="SPV", enterprise_code="1", charter_capital_raw="1",
+                representative_name="A", transfer_contract_sha256="bb" * 32,
+                spv_certificate_sha256="cc" * 32,
+            ),
+            documents=[SimpleNamespace(kind="photo") for _ in range(6)]
+            + [SimpleNamespace(kind="inspection")],
+        )
+        missing = wf.wizard_missing(d)
+        self.assertNotIn("owner_legal.lease_contract", missing)
+        self.assertEqual(missing, [])
 
 
 if __name__ == "__main__":

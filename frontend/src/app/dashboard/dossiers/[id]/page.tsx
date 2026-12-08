@@ -147,7 +147,6 @@ function DossierPage() {
               act={act}
               notify={notify}
               reload={reload}
-              onGoTerms={() => setStep(7)}
             />
           )}
           <div className="ds-wizard-layout">
@@ -228,6 +227,7 @@ function DossierPage() {
                     d={d}
                     editable={editable}
                     busy={busy === "photos"}
+                    act={act}
                     onChanged={() => void reload()}
                     onNext={() => setStep(5)}
                   />
@@ -354,7 +354,6 @@ function ActionBar({
   act: (key: string, fn: () => Promise<void>) => void;
   notify: (t: string) => void;
   reload: () => Promise<Dossier>;
-  onGoTerms: () => void;
 }) {
   const { t } = useLanguage();
   const draft = draftOffering(d);
@@ -709,10 +708,11 @@ function StepLegal({ d, editable, busy, onSave }: {
   );
 }
 
-function StepPhotos({ d, editable, busy, onChanged, onNext }: {
+function StepPhotos({ d, editable, busy, act, onChanged, onNext }: {
   d: Dossier;
   editable: boolean;
   busy: boolean;
+  act: (key: string, fn: () => Promise<void>) => void;
   onChanged: () => void;
   onNext: () => void;
 }) {
@@ -721,16 +721,18 @@ function StepPhotos({ d, editable, busy, onChanged, onNext }: {
   const inspections = (d.documents ?? []).filter((x) => x.kind === "inspection");
   const ok = photos.length >= 6 && inspections.length >= 1;
 
-  async function add(kind: "photo" | "inspection", file: File) {
-    const sha256 = await sha256File(file);
-    await api.registerDossierDocument(d.id, {
-      kind,
-      filename: file.name,
-      sha256,
-      content_type: file.type || "application/octet-stream",
-      size_bytes: file.size,
+  function add(kind: "photo" | "inspection", file: File) {
+    act("photos", async () => {
+      const sha256 = await sha256File(file);
+      await api.registerDossierDocument(d.id, {
+        kind,
+        filename: file.name,
+        sha256,
+        content_type: file.type || "application/octet-stream",
+        size_bytes: file.size,
+      });
+      onChanged();
     });
-    onChanged();
   }
 
   return (
@@ -750,9 +752,11 @@ function StepPhotos({ d, editable, busy, onChanged, onNext }: {
                 type="file"
                 className="sr-only"
                 accept="image/*"
+                disabled={busy}
                 onChange={(e) => {
                   const f = e.target.files?.[0];
-                  if (f) void add("photo", f);
+                  if (f) add("photo", f);
+                  e.target.value = "";
                 }}
               />
             </label>
@@ -770,9 +774,11 @@ function StepPhotos({ d, editable, busy, onChanged, onNext }: {
                 type="file"
                 className="sr-only"
                 accept=".pdf,image/*"
+                disabled={busy}
                 onChange={(e) => {
                   const f = e.target.files?.[0];
-                  if (f) void add("inspection", f);
+                  if (f) add("inspection", f);
+                  e.target.value = "";
                 }}
               />
             </label>
@@ -797,6 +803,32 @@ function StepPhotos({ d, editable, busy, onChanged, onNext }: {
   );
 }
 
+type AppraisalFormRow = {
+  appraiser: string;
+  /** Human-entered value in mUSDC (not raw 6-decimal units). */
+  valueMusdc: string;
+  report_sha256: string;
+  valid_until: string;
+  signature: string;
+};
+
+function toMusdcInput(valueRaw: string | undefined): string {
+  if (!valueRaw) return "";
+  const n = Number(valueRaw);
+  if (!Number.isFinite(n) || n <= 0) return "";
+  return String(n / 1e6);
+}
+
+function emptyAppraisalRow(src?: AppraisalInput): AppraisalFormRow {
+  return {
+    appraiser: src?.appraiser ?? "",
+    valueMusdc: toMusdcInput(src?.value_raw),
+    report_sha256: src?.report_sha256 ?? "",
+    valid_until: src?.valid_until ?? "",
+    signature: src?.signature ?? "",
+  };
+}
+
 function StepValuation({ d, editable, busy, onSave }: {
   d: Dossier;
   editable: boolean;
@@ -805,25 +837,23 @@ function StepValuation({ d, editable, busy, onSave }: {
 }) {
   const { t } = useLanguage();
   const existing = d.appraisals ?? [];
-  const [rows, setRows] = useState(
-    existing.length >= 2
-      ? existing
-      : [
-          { appraiser: existing[0]?.appraiser ?? "", value_raw: existing[0]?.value_raw ?? "", report_sha256: existing[0]?.report_sha256 ?? "", valid_until: existing[0]?.valid_until ?? "", signature: existing[0]?.signature ?? "" },
-          { appraiser: existing[1]?.appraiser ?? "", value_raw: existing[1]?.value_raw ?? "", report_sha256: existing[1]?.report_sha256 ?? "", valid_until: existing[1]?.valid_until ?? "", signature: existing[1]?.signature ?? "" },
-        ]
-  );
+  const [rows, setRows] = useState<AppraisalFormRow[]>([
+    emptyAppraisalRow(existing[0]),
+    emptyAppraisalRow(existing[1]),
+  ]);
+  const reportsReady = rows.every((r) => /^[0-9a-f]{64}$/.test(r.report_sha256));
   return (
     <form
       className="ds-stack"
       onSubmit={(e) => {
         e.preventDefault();
+        if (!reportsReady) return;
         const fd = new FormData(e.currentTarget);
         const ai = String(fd.get("ai_valuation") || "");
         onSave(
           rows.map((r) => ({
             appraiser: r.appraiser.trim(),
-            value_raw: String(Math.round(Number(r.value_raw) * (String(r.value_raw).includes(".") || Number(r.value_raw) < 1e6 ? 1e6 : 1))),
+            value_raw: String(Math.round(Number(r.valueMusdc) * 1e6)),
             report_sha256: r.report_sha256,
             valid_until: r.valid_until || null,
             signature: r.signature,
@@ -848,7 +878,7 @@ function StepValuation({ d, editable, busy, onSave }: {
             </Field>
             <Field id={`ap-val-${i}`} label={t("wizard.field.appraisedValue")}>
               <div className="ds-affix">
-                <input id={`ap-val-${i}`} className="ds-input num" type="number" min="1" required value={r.value_raw && Number(r.value_raw) > 1e6 ? Number(r.value_raw) / 1e6 : r.value_raw} disabled={!editable} onChange={(e) => setRows(rows.map((x, j) => j === i ? { ...x, value_raw: e.target.value } : x))} />
+                <input id={`ap-val-${i}`} className="ds-input num" type="number" min="1" step="any" required value={r.valueMusdc} disabled={!editable} onChange={(e) => setRows(rows.map((x, j) => j === i ? { ...x, valueMusdc: e.target.value } : x))} />
                 <span>mUSDC</span>
               </div>
             </Field>
@@ -880,8 +910,8 @@ function StepValuation({ d, editable, busy, onSave }: {
       ))}
       {editable && (
         <div className="ds-wizard-foot">
-          <span className="ds-faint">5 / 7</span>
-          <Button type="submit" variant="primary" disabled={busy}>{busy ? t("wizard.saving") : t("wizard.saveNext")}</Button>
+          <span className="ds-faint">{reportsReady ? "5 / 7" : t("wizard.valuation.needReports")}</span>
+          <Button type="submit" variant="primary" disabled={busy || !reportsReady}>{busy ? t("wizard.saving") : t("wizard.saveNext")}</Button>
         </div>
       )}
     </form>

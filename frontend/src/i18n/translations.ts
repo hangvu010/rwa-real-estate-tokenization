@@ -224,6 +224,10 @@ export const UI_STRINGS: Record<string, { vi: string; en: string }> = {
     vi: "Chỉ dành cho nhà đầu tư nước ngoài (NQ05, mặc định tắt)",
     en: "Foreign investors only (NQ05, default off)",
   },
+  "wizard.valuation.needReports": {
+    vi: "Cần chọn đủ 2 báo cáo thẩm định trước khi lưu",
+    en: "Choose both appraisal reports before saving",
+  },
 };
 
 /**

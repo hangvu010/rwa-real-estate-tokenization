@@ -139,6 +139,7 @@ test("issuer wizard: dossier, review, tokenize, terms, schedule on chain", async
   await page.getByRole("button", { name: "Lưu và tiếp tục", exact: true }).click();
 
   // 3. owner legal papers
+  // lease_contract is optional ("nếu có") and must not block submit when unticked.
   for (const label of [
     "CCCD / ĐKKD chủ sở hữu",
     "Đồng ý của đồng sở hữu",
@@ -147,7 +148,6 @@ test("issuer wizard: dossier, review, tokenize, terms, schedule on chain", async
     "Thế chấp đã giải chấp / không thế chấp",
     "Không vướng quy hoạch",
     "Giấy phép xây dựng",
-    "Hợp đồng thuê hiện hữu (nếu có)",
   ]) {
     await page.getByLabel(label).check();
   }

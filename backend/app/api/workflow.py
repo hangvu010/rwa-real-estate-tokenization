@@ -8,6 +8,7 @@ expiry) are "system" moves and cannot be requested here."""
 from __future__ import annotations
 
 import hashlib
+import logging
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
@@ -20,6 +21,8 @@ from app.services import offerings as offering_svc
 from app.services import workflow as wf
 from app.services.auth import require_role
 from app.services.documents import MAX_UPLOAD_BYTES, safe_filename
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/workflow", tags=["workflow"])
 
@@ -427,7 +430,8 @@ async def upload_dossier_document(
     try:
         from app.services.ipfs import add_bytes
         cid = add_bytes(data, safe_filename(file.filename))
-    except Exception:
+    except Exception as exc:
+        logger.warning("dossier document IPFS pin failed, storing local cid: %s", exc)
         cid = f"local-{digest[:24]}"
     return _doc(_add_doc(
         db, d, kind=kind, filename=file.filename or "upload.bin", sha256=digest,
