@@ -10,7 +10,8 @@ import { useBusy, useData } from "@/lib/useData";
 import { useHoldings } from "@/lib/useHoldings";
 
 export function InvestorHome() {
-  const { notify, fail, usdcRaw, refreshUsdc } = useShell();
+  const { notify, fail, usdcRaw, refreshUsdc, config } = useShell();
+  const labMode = config?.lab_mode === true;
   const holdings = useHoldings(fail);
   const kyc = useData(api.kycStatus, fail);
   const flags = useData(api.myFlags, fail);
@@ -22,8 +23,9 @@ export function InvestorHome() {
 
   const owned = (holdings.data ?? []).filter((h) => BigInt(h.balance) > BigInt(0));
 
-  const faucet = () =>
-    run("faucet", async () => {
+  const faucet = () => {
+    if (!labMode) return;
+    return run("faucet", async () => {
       try {
         await api.faucet(toRaw("10000", USDC_DECIMALS));
         await refreshUsdc();
@@ -32,6 +34,7 @@ export function InvestorHome() {
         fail(e);
       }
     });
+  };
 
   function onKyc(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -74,9 +77,11 @@ export function InvestorHome() {
       <PageHeader
         title="Danh mục đầu tư"
         actions={
-          <button className="btn" disabled={busy === "faucet"} onClick={() => void faucet()}>
-            {busy === "faucet" ? "…" : "Nhận 10.000 mUSDC"}
-          </button>
+          labMode ? (
+            <button className="btn" disabled={busy === "faucet"} onClick={() => void faucet()}>
+              {busy === "faucet" ? "…" : "Nhận 10.000 mUSDC"}
+            </button>
+          ) : undefined
         }
       />
       {k?.removed && (
