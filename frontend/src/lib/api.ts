@@ -52,6 +52,66 @@ export type OcrExtraction = {
   };
 };
 
+export type KycQuestionnaireAnswers = {
+  experience: string;
+  risk_tolerance: string;
+  source_of_funds: string;
+  annual_income: string;
+  professional: boolean;
+  understands_rwa_risks: boolean;
+};
+
+export type KycOnboarding = {
+  status: string;
+  draft_id: number | null;
+  application_id: number | null;
+  can_submit: boolean;
+  steps: {
+    profile: { done: boolean; full_name: string; id_masked: string };
+    documents: { done: boolean; ocr_extraction_id: number | null };
+    selfie: { done: boolean; sha256: string | null };
+    questionnaire: { done: boolean; answers: KycQuestionnaireAnswers | Record<string, unknown> | null };
+    wallet: { done: boolean; address: string; multi_wallet_soon: boolean };
+  };
+  claims: {
+    kyc: boolean;
+    kyc_status: string | null;
+    tier: number;
+    residency: number | null;
+    expires_at: string | null;
+    verified: boolean;
+    identity: string | null;
+    foreign: boolean | null;
+  };
+};
+
+export type PendingKycRow = {
+  id: number;
+  full_name: string;
+  /** Masked (••••1234); the full CCCD is AES-256-GCM encrypted, see revealIdentity. */
+  id_number: string;
+  id_encrypted?: boolean;
+  note: string;
+  user: { id: number; username: string; address: string } | null;
+  /** Wallet already whitelisted: re-approval prefills this stored nationality. */
+  verified: boolean;
+  foreign: boolean | null;
+  ocr?: {
+    id: number;
+    confidence: number;
+    warnings: OcrWarning[];
+    fields: Record<string, unknown>;
+    fields_hash: string | null;
+    status: string;
+    engine: string;
+    qr_ok?: boolean;
+    mrz_ok?: boolean;
+  } | null;
+  has_selfie?: boolean;
+  selfie_sha256?: string | null;
+  questionnaire?: KycQuestionnaireAnswers | Record<string, unknown> | null;
+};
+
 export const API_URL = API_BASE;
 
 /** RFC 6266: prefer filename*=UTF-8''<percent-encoded>, then the ASCII filename=. */
@@ -450,6 +510,38 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  kycOnboarding: () => request<KycOnboarding>("/kyc/me/onboarding"),
+  saveKycProfile: (body: { full_name: string; id_number: string; note?: string }) =>
+    request<KycOnboarding>("/kyc/me/onboarding/profile", {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  saveKycDocuments: (body: { ocr_extraction_id: number }) =>
+    request<KycOnboarding>("/kyc/me/onboarding/documents", {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  uploadKycSelfie: (file: File) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    return request<KycOnboarding & { selfie_sha256: string; size_bytes: number }>("/kyc/me/onboarding/selfie", {
+      method: "POST",
+      body: fd,
+    });
+  },
+  saveKycQuestionnaire: (answers: KycQuestionnaireAnswers) =>
+    request<KycOnboarding>("/kyc/me/onboarding/questionnaire", {
+      method: "PUT",
+      body: JSON.stringify({ answers }),
+    }),
+  submitKycOnboarding: () =>
+    request<{ id: number; status: string }>("/kyc/me/onboarding/submit", { method: "POST" }),
+  kycSelfieUrl: (kycId: number) => `${API_BASE}/kyc/${kycId}/selfie`,
+  fetchKycSelfieBlob: async (kycId: number) => {
+    const res = await send(`/kyc/${kycId}/selfie`, { method: "GET" }, {});
+    if (!res.ok) throw new ApiError(await errorText(res), res.status);
+    return res.blob();
+  },
   ocrStatus: () => request<{ available: boolean; engine: string }>("/kyc/ocr/status"),
   ocrKyc: (front: File, back?: File | null, keepImage = false) => {
     const fd = new FormData();
@@ -464,31 +556,7 @@ export const api = {
   myKyc: () =>
     request<{ id: number; full_name: string; status: string; tx_hash?: string }[]>("/kyc/mine"),
   pendingKyc: () =>
-    request<
-      {
-        id: number;
-        full_name: string;
-        /** Masked (••••1234); the full CCCD is AES-256-GCM encrypted, see revealIdentity. */
-        id_number: string;
-        id_encrypted?: boolean;
-        note: string;
-        user: { id: number; username: string; address: string } | null;
-        /** Wallet already whitelisted: re-approval prefills this stored nationality. */
-        verified: boolean;
-        foreign: boolean | null;
-        ocr?: {
-          id: number;
-          confidence: number;
-          warnings: OcrWarning[];
-          fields: Record<string, unknown>;
-          fields_hash: string | null;
-          status: string;
-          engine: string;
-          qr_ok?: boolean;
-          mrz_ok?: boolean;
-        } | null;
-      }[]
-    >("/kyc/pending"),
+    request<PendingKycRow[]>("/kyc/pending"),
   labWallets: () =>
     request<
       {
@@ -512,11 +580,21 @@ export const api = {
       tx_hash: string | null;
       already_whitelisted: boolean;
     }>(`/kyc/whitelist/${userId}${foreign == null ? "" : `?foreign=${foreign}`}`, { method: "POST" }),
-  approveKyc: (id: number, foreign?: boolean) =>
-    request<{ id: number; status: string; tx_hash: string | null; address: string }>(
-      `/kyc/${id}/approve${foreign == null ? "" : `?foreign=${foreign}`}`,
-      { method: "POST" }
-    ),
+  approveKyc: (id: number, foreign?: boolean, tier: 1 | 2 = 1, country?: number) => {
+    const q = new URLSearchParams();
+    if (foreign != null) q.set("foreign", String(foreign));
+    q.set("tier", String(tier));
+    if (country != null) q.set("country", String(country));
+    const qs = q.toString();
+    return request<{
+      id: number;
+      status: string;
+      tx_hash: string | null;
+      address: string;
+      tier?: number;
+      residency_country?: number;
+    }>(`/kyc/${id}/approve${qs ? `?${qs}` : ""}`, { method: "POST" });
+  },
   setNationality: (userId: number, foreign: boolean) =>
     request<{ user_id: number; foreign: boolean }>("/kyc/nationality", {
       method: "POST",
