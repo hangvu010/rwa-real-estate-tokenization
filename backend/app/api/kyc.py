@@ -18,7 +18,7 @@ from app.services import workflow as wf
 
 router = APIRouter(prefix="/kyc", tags=["kyc"])
 
-# P1-04 investor questionnaire keys (all required for wizard submit).
+# P1-04 investor questionnaire (values must match the wizard <select> options).
 _QUESTIONNAIRE_KEYS = (
     "experience",
     "risk_tolerance",
@@ -27,8 +27,14 @@ _QUESTIONNAIRE_KEYS = (
     "professional",
     "understands_rwa_risks",
 )
+_QUESTIONNAIRE_ENUMS = {
+    "experience": {"none", "beginner", "intermediate", "advanced"},
+    "risk_tolerance": {"low", "medium", "high"},
+    "source_of_funds": {"salary", "savings", "business", "other"},
+    "annual_income": {"<100m", "100-500m", "500m-1b", ">1b"},
+}
 _SELFIE_MAX_BYTES = 8 * 1024 * 1024
-_SELFIE_TYPES = {"image/jpeg", "image/jpg", "image/png", "image/webp"}
+_SELFIE_TYPES = {"image/jpeg", "image/png", "image/webp"}
 
 # Separation of duties: KYC, whitelist and freeze belong to compliance only.
 # Admin manages roles (see app.api.admin) and is refused here, on-chain too.
@@ -114,15 +120,63 @@ def _parse_questionnaire(raw: str | None) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
-def _questionnaire_complete(answers: dict | None) -> bool:
-    if not answers:
-        return False
-    for key in _QUESTIONNAIRE_KEYS:
-        if key not in answers:
-            return False
+def _normalize_selfie_ctype(ctype: str | None) -> str:
+    c = (ctype or "").lower().strip()
+    return "image/jpeg" if c == "image/jpg" else c
+
+
+def _sniff_selfie(data: bytes) -> str | None:
+    """Return a safe image/* type from magic bytes, or None if not JPEG/PNG/WebP."""
+    if len(data) >= 3 and data[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    if len(data) >= 8 and data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
+def _validate_questionnaire(answers: dict | None) -> dict:
+    """Return a cleaned answers dict or raise HTTPException."""
+    if not isinstance(answers, dict):
+        raise HTTPException(status_code=400, detail="Bảng hỏi không hợp lệ")
+    missing = [k for k in _QUESTIONNAIRE_KEYS if k not in answers]
+    if missing:
+        raise HTTPException(status_code=400, detail=f"Thiếu câu trả lời: {', '.join(missing)}")
+    cleaned: dict = {}
+    for key, allowed in _QUESTIONNAIRE_ENUMS.items():
+        raw = answers.get(key)
+        if not isinstance(raw, str) or not raw.strip() or raw.strip() not in allowed:
+            raise HTTPException(status_code=400, detail=f"Giá trị bảng hỏi không hợp lệ: {key}")
+        cleaned[key] = raw.strip()
+    if not isinstance(answers.get("professional"), bool):
+        raise HTTPException(status_code=400, detail="Giá trị bảng hỏi không hợp lệ: professional")
     if answers.get("understands_rwa_risks") is not True:
+        raise HTTPException(status_code=400, detail="Bạn phải xác nhận đã hiểu rủi ro RWA")
+    cleaned["professional"] = answers["professional"]
+    cleaned["understands_rwa_risks"] = True
+    return cleaned
+
+
+def _questionnaire_complete(answers: dict | None) -> bool:
+    try:
+        _validate_questionnaire(answers)
+    except HTTPException:
         return False
     return True
+
+
+def _assert_can_edit_onboarding(db: Session, user: User) -> None:
+    """Block mid-wizard writes once a pending app exists or the wallet is already verified."""
+    if _on_chain_verified(user.address):
+        raise HTTPException(status_code=409, detail="Ví của bạn đã được xác minh, không cần gửi lại hồ sơ")
+    pending = (
+        db.query(KycApplication)
+        .filter(KycApplication.user_id == user.id, KycApplication.status == "pending")
+        .first()
+    )
+    if pending:
+        raise HTTPException(status_code=409, detail="Bạn đã có hồ sơ KYC đang chờ duyệt")
 
 
 def _get_draft(db: Session, user: User) -> KycApplication | None:
@@ -272,15 +326,7 @@ def save_onboarding_profile(
 ):
     if not body.full_name.strip() or not body.id_number.strip():
         raise HTTPException(status_code=400, detail="Hãy nhập họ tên và số giấy tờ")
-    if _on_chain_verified(user.address):
-        raise HTTPException(status_code=409, detail="Ví của bạn đã được xác minh, không cần gửi lại hồ sơ")
-    pending = (
-        db.query(KycApplication)
-        .filter(KycApplication.user_id == user.id, KycApplication.status == "pending")
-        .first()
-    )
-    if pending:
-        raise HTTPException(status_code=409, detail="Bạn đã có hồ sơ KYC đang chờ duyệt")
+    _assert_can_edit_onboarding(db, user)
     draft = _ensure_draft(db, user)
     draft.full_name = body.full_name.strip()
     draft.id_number = mask_tail(body.id_number)
@@ -298,6 +344,7 @@ def save_onboarding_documents(
 ):
     from app.models.db import OcrExtraction
 
+    _assert_can_edit_onboarding(db, user)
     draft = _ensure_draft(db, user)
     extraction = db.get(OcrExtraction, body.ocr_extraction_id)
     if not extraction or extraction.kind != "cccd" or extraction.user_id not in {user.id, None}:
@@ -314,19 +361,24 @@ def save_onboarding_selfie(
     user: User = Depends(require_role("investor")),
     db: Session = Depends(get_db),
 ):
-    data = file.file.read()
+    _assert_can_edit_onboarding(db, user)
+    # Cap the read so a huge upload cannot exhaust RAM before the size check.
+    data = file.file.read(_SELFIE_MAX_BYTES + 1)
     if not data:
         raise HTTPException(status_code=400, detail="Hãy chọn ảnh selfie")
     if len(data) > _SELFIE_MAX_BYTES:
         raise HTTPException(status_code=400, detail="Ảnh selfie tối đa 8 MB")
-    ctype = (file.content_type or "").lower() or "image/jpeg"
-    if ctype not in _SELFIE_TYPES and not ctype.startswith("image/"):
-        raise HTTPException(status_code=400, detail="Selfie phải là ảnh (JPEG/PNG/WebP)")
+    declared = _normalize_selfie_ctype(file.content_type)
+    if declared not in _SELFIE_TYPES:
+        raise HTTPException(status_code=400, detail="Selfie phải là ảnh JPEG/PNG/WebP")
+    sniffed = _sniff_selfie(data)
+    if sniffed is None:
+        raise HTTPException(status_code=400, detail="Selfie không phải JPEG/PNG/WebP hợp lệ")
     draft = _ensure_draft(db, user)
     digest = hashlib.sha256(data).hexdigest()
     draft.selfie_sha256 = digest
     draft.selfie_enc = encrypt_bytes(data)
-    draft.selfie_content_type = ctype if ctype in _SELFIE_TYPES or ctype.startswith("image/") else "image/jpeg"
+    draft.selfie_content_type = sniffed  # never trust client MIME for serving
     db.commit()
     return {"selfie_sha256": digest, "size_bytes": len(data), **_onboarding_payload(db, user)}
 
@@ -337,14 +389,10 @@ def save_onboarding_questionnaire(
     user: User = Depends(require_role("investor")),
     db: Session = Depends(get_db),
 ):
-    answers = body.answers or {}
-    missing = [k for k in _QUESTIONNAIRE_KEYS if k not in answers]
-    if missing:
-        raise HTTPException(status_code=400, detail=f"Thiếu câu trả lời: {', '.join(missing)}")
-    if answers.get("understands_rwa_risks") is not True:
-        raise HTTPException(status_code=400, detail="Bạn phải xác nhận đã hiểu rủi ro RWA")
+    _assert_can_edit_onboarding(db, user)
+    cleaned = _validate_questionnaire(body.answers or {})
     draft = _ensure_draft(db, user)
-    draft.questionnaire_json = json.dumps(answers, ensure_ascii=False, sort_keys=True)
+    draft.questionnaire_json = json.dumps(cleaned, ensure_ascii=False, sort_keys=True)
     db.commit()
     return _onboarding_payload(db, user)
 
@@ -355,15 +403,7 @@ def submit_onboarding(
     db: Session = Depends(get_db),
 ):
     """Finalize the 5-step wizard → pending. Does not change the KYC state machine rules."""
-    if _on_chain_verified(user.address):
-        raise HTTPException(status_code=409, detail="Ví của bạn đã được xác minh, không cần gửi lại hồ sơ")
-    pending = (
-        db.query(KycApplication)
-        .filter(KycApplication.user_id == user.id, KycApplication.status == "pending")
-        .first()
-    )
-    if pending:
-        raise HTTPException(status_code=409, detail="Bạn đã có hồ sơ KYC đang chờ duyệt")
+    _assert_can_edit_onboarding(db, user)
     draft = _get_draft(db, user)
     if not draft:
         raise HTTPException(status_code=400, detail="Chưa có bản nháp onboarding")
@@ -484,8 +524,21 @@ def get_kyc_selfie(
         data = decrypt_bytes(app.selfie_enc)
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=500, detail="Không giải mã được selfie") from exc
-    ctype = app.selfie_content_type or "image/jpeg"
-    return Response(content=data, media_type=ctype)
+    # Prefer sniffed bytes over any stored/client type (blocks SVG/XSS even if legacy rows exist).
+    ctype = _sniff_selfie(data) or (
+        app.selfie_content_type if app.selfie_content_type in _SELFIE_TYPES else None
+    )
+    if ctype is None:
+        raise HTTPException(status_code=400, detail="Selfie lưu trữ không hợp lệ")
+    return Response(
+        content=data,
+        media_type=ctype,
+        headers={
+            "Content-Disposition": 'inline; filename="selfie"',
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'; sandbox",
+        },
+    )
 
 
 @router.get("/{kyc_id}/identity")

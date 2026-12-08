@@ -194,6 +194,10 @@ function KycWizardPage() {
     void run("selfie", async () => {
       try {
         const file = selfieRef.current?.files?.[0];
+        if (!file && data?.steps.selfie.done) {
+          setStep(4);
+          return;
+        }
         if (!file) throw new Error(t("kyc.err.selfie", "Hãy chọn ảnh selfie"));
         const row = await api.uploadKycSelfie(file);
         setData(row);

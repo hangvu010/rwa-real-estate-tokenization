@@ -209,7 +209,46 @@ class KycOnboardingApi(unittest.TestCase):
         r = self.client.get(f"/kyc/{kid}/selfie")
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(r.content, SELFIE_BYTES)
-        self.assertIn("image/", r.headers.get("content-type", ""))
+        self.assertEqual(r.headers.get("content-type"), "image/jpeg")
+        self.assertEqual(r.headers.get("x-content-type-options"), "nosniff")
+
+    def test_rejects_svg_selfie_even_if_image_mime(self):
+        self.client.put(
+            "/kyc/me/onboarding/profile",
+            json={"full_name": "Nguyễn Văn A", "id_number": "079200001234"},
+        )
+        svg = b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'
+        r = self.client.post(
+            "/kyc/me/onboarding/selfie",
+            files={"file": ("x.svg", svg, "image/svg+xml")},
+        )
+        self.assertEqual(r.status_code, 400, r.text)
+
+    def test_rejects_empty_questionnaire_strings(self):
+        self.client.put(
+            "/kyc/me/onboarding/profile",
+            json={"full_name": "Nguyễn Văn A", "id_number": "079200001234"},
+        )
+        bad = {**QUESTIONNAIRE, "experience": "   "}
+        r = self.client.put("/kyc/me/onboarding/questionnaire", json={"answers": bad})
+        self.assertEqual(r.status_code, 400, r.text)
+
+    def test_cannot_edit_onboarding_while_pending(self):
+        self.fill_wizard()
+        self.client.post("/kyc/me/onboarding/submit")
+        r = self.client.put(
+            "/kyc/me/onboarding/documents",
+            json={"ocr_extraction_id": self.add_ocr()},
+        )
+        self.assertEqual(r.status_code, 409, r.text)
+        r2 = self.client.post(
+            "/kyc/me/onboarding/selfie",
+            files={"file": ("selfie.jpg", SELFIE_BYTES, "image/jpeg")},
+        )
+        self.assertEqual(r2.status_code, 409, r2.text)
+        prog = self.client.get("/kyc/me/onboarding").json()
+        self.assertEqual(prog["status"], "pending")
+        self.assertIsNone(prog["draft_id"])
 
     def test_approve_with_tier_still_works_after_onboarding(self):
         self.fill_wizard()
