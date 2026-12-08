@@ -1,6 +1,7 @@
 import hashlib
 import json
-from datetime import datetime
+import secrets
+from datetime import datetime, timedelta
 
 from eth_account import Account
 from eth_account.messages import encode_defunct
@@ -8,10 +9,12 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from web3 import Web3
 
-from app.models.db import KycApplication, LinkedWallet, RealEstate, User, get_db
+from app.core.config import get_settings
+from app.models.db import KycApplication, LinkedWallet, LinkedWalletChallenge, RealEstate, User, get_db
 from app.services.auth import get_current_user, require_role
 from app.services.chain import asset_token, contract, send_role_tx
 from app.services.crypto import decrypt_bytes, decrypt_pii, encrypt_bytes, encrypt_pii, mask_tail
@@ -519,10 +522,15 @@ def list_pending(
 
 # ---------------------------------------------------------------- linked wallets (P1-06)
 
+MAX_LINKED_WALLETS_PER_USER = 5
+LINKED_WALLET_CHALLENGE_TTL_MINUTES = 15
+LINKED_WALLET_STATUSES = {"pending", "approved", "rejected", "unlinked"}
+
 
 class LinkedWalletRequestBody(BaseModel):
     address: str
     signature: str
+    nonce: str | None = Field(default=None, max_length=64)
     label: str = Field(default="", max_length=128)
 
 
@@ -531,21 +539,45 @@ class LinkedWalletActionBody(BaseModel):
     reason_code: str = Field(default="", max_length=64)
 
 
-def linked_wallet_message(user: User, wallet_address: str, identity: str | None = None) -> str:
-    """Deterministic EIP-191 challenge message binding the new wallet to this investor account."""
+def linked_wallet_message(
+    user: User,
+    wallet_address: str,
+    identity: str,
+    *,
+    nonce: str,
+    chain_id: int,
+    expires_at: datetime,
+) -> str:
+    """Pure-ASCII, single-use EIP-191 challenge message binding wallet, identity, chain and nonce."""
     addr_cs = Web3.to_checksum_address(wallet_address)
-    ident_str = Web3.to_checksum_address(identity) if identity else "pending"
-    return f"TTCS RWA: xác nhận sở hữu ví phụ {addr_cs} cho tài khoản {user.username} (user_id={user.id}, identity={ident_str})"
+    ident_cs = Web3.to_checksum_address(identity)
+    exp_iso = expires_at.replace(microsecond=0).isoformat() + "Z"
+    return (
+        "DiaSo Linked Wallet Ownership Proof\n"
+        f"account: {user.username} (user_id={user.id})\n"
+        f"wallet: {addr_cs}\n"
+        f"identity: {ident_cs}\n"
+        f"chain_id: {int(chain_id)}\n"
+        f"nonce: {nonce}\n"
+        f"expires_at: {exp_iso}"
+    )
 
 
-def _validate_new_wallet_address(raw: str, primary_address: str) -> str:
+def _require_onchainid_available() -> None:
+    if not onchainid.available():
+        raise HTTPException(status_code=503, detail="ONCHAINID / ClaimIdentityRegistry chưa sẵn sàng trên blockchain")
+
+
+def _validate_new_wallet_address(raw: str, primary_address: str | None) -> str:
+    if not primary_address or not Web3.is_address(primary_address):
+        raise HTTPException(status_code=400, detail="Tài khoản chưa có địa chỉ ví chính hợp lệ")
     cleaned = (raw or "").strip()
     if not cleaned or not Web3.is_address(cleaned):
         raise HTTPException(status_code=400, detail="Địa chỉ ví không hợp lệ")
     addr = Web3.to_checksum_address(cleaned)
     if int(addr, 16) == 0:
         raise HTTPException(status_code=400, detail="Không thể liên kết địa chỉ 0")
-    if addr.lower() == (primary_address or "").lower():
+    if addr.lower() == primary_address.lower():
         raise HTTPException(status_code=400, detail="Ví này đã là ví chính của bạn")
     return addr
 
@@ -581,8 +613,11 @@ def _resolve_user_identity(db: Session, user: User) -> str | None:
         prof = wf.investor_profile(db, user.id)
         if prof.onchain_identity:
             return Web3.to_checksum_address(prof.onchain_identity)
-    if onchainid.available():
-        return onchainid.identity_of(user.address)
+    if user.address and Web3.is_address(user.address) and onchainid.available():
+        try:
+            return onchainid.identity_of(user.address)
+        except Exception:  # noqa: BLE001
+            return None
     return None
 
 
@@ -594,26 +629,39 @@ def _assert_wallet_unclaimed(
     expected_identity: str | None,
     exclude_link_id: int | None = None,
 ) -> None:
+    _require_onchainid_available()
     existing_user = db.query(User).filter(func.lower(User.address) == addr.lower()).first()
     if existing_user is not None:
         if existing_user.id == owner_user_id:
             raise HTTPException(status_code=400, detail="Ví này đã là ví chính của bạn")
         raise HTTPException(status_code=409, detail="Ví này đã gắn với tài khoản khác")
     q = db.query(LinkedWallet).filter(
-        func.lower(LinkedWallet.address) == addr.lower(),
+        LinkedWallet.address_lower == addr.lower(),
         LinkedWallet.status.in_(("pending", "approved")),
     )
     if exclude_link_id is not None:
         q = q.filter(LinkedWallet.id != exclude_link_id)
     if q.first() is not None:
         raise HTTPException(status_code=409, detail="Ví này đã có yêu cầu đang chờ hoặc đã được liên kết")
-    if onchainid.available():
+    try:
         chain_ident = onchainid.identity_of(addr)
-        if chain_ident is not None and (not expected_identity or chain_ident.lower() != expected_identity.lower()):
-            raise HTTPException(status_code=409, detail="Ví này đã thuộc ONCHAINID khác trên blockchain")
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=503, detail=f"Không kiểm tra được ONCHAINID trên blockchain: {exc}") from exc
+    if chain_ident is not None and (not expected_identity or chain_ident.lower() != expected_identity.lower()):
+        raise HTTPException(status_code=409, detail="Ví này đã thuộc ONCHAINID khác trên blockchain")
+
+
+def _active_linked_count(db: Session, user_id: int) -> int:
+    return (
+        db.query(LinkedWallet)
+        .filter(LinkedWallet.user_id == user_id, LinkedWallet.status.in_(("pending", "approved")))
+        .count()
+    )
 
 
 def _linked_wallet_dict(row: LinkedWallet, owner: User | None = None) -> dict:
+    sig = row.signature or ""
+    preview = f"{sig[:14]}…{sig[-6:]}" if len(sig) > 20 else sig
     out = {
         "id": row.id,
         "user_id": row.user_id,
@@ -621,7 +669,7 @@ def _linked_wallet_dict(row: LinkedWallet, owner: User | None = None) -> dict:
         "identity": row.identity,
         "status": row.status,
         "label": row.label or "",
-        "signature": row.signature,
+        "signature_preview": preview,
         "message": row.message,
         "tx_hash": row.tx_hash,
         "unlink_tx_hash": row.unlink_tx_hash,
@@ -641,19 +689,71 @@ def _linked_wallet_dict(row: LinkedWallet, owner: User | None = None) -> dict:
     return out
 
 
+def _require_approved_investor_identity(db: Session, user: User, *, now: datetime) -> tuple[wf.InvestorProfile, str]:
+    prof = wf.investor_profile(db, user.id)
+    if prof.kyc_status != "approved":
+        raise HTTPException(
+            status_code=409,
+            detail="Cần hoàn tất duyệt KYC và có ONCHAINID trước khi liên kết ví phụ",
+        )
+    if prof.kyc_expires_at is not None and prof.kyc_expires_at <= now:
+        raise HTTPException(status_code=409, detail="Hồ sơ KYC đã hết hạn; hãy gia hạn KYC trước")
+    identity = _resolve_user_identity(db, user)
+    if not identity:
+        raise HTTPException(
+            status_code=409,
+            detail="Tài khoản chưa có ONCHAINID hợp lệ; không thể liên kết ví phụ",
+        )
+    return prof, Web3.to_checksum_address(identity)
+
+
 @router.get("/me/linked-wallets/challenge")
 def linked_wallet_challenge(
     address: str,
     user: User = Depends(require_role("investor")),
     db: Session = Depends(get_db),
 ):
-    """Return the exact EIP-191 message the investor must sign with the new wallet."""
+    """Create a single-use, time-bounded ASCII EIP-191 challenge for proving ownership of `address`."""
+    _require_onchainid_available()
+    now = datetime.utcnow()
+    _prof, identity = _require_approved_investor_identity(db, user, now=now)
     addr = _validate_new_wallet_address(address, user.address)
-    identity = _resolve_user_identity(db, user)
+    if _active_linked_count(db, user.id) >= MAX_LINKED_WALLETS_PER_USER:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Đã đạt giới hạn tối đa {MAX_LINKED_WALLETS_PER_USER} ví phụ đang chờ hoặc đã liên kết",
+        )
+    _assert_wallet_unclaimed(db, addr, owner_user_id=user.id, expected_identity=identity)
+    chain_id = int(get_settings().chain_id or 31337)
+    nonce = secrets.token_hex(16)
+    expires_at = (now + timedelta(minutes=LINKED_WALLET_CHALLENGE_TTL_MINUTES)).replace(microsecond=0)
+    message = linked_wallet_message(
+        user,
+        addr,
+        identity,
+        nonce=nonce,
+        chain_id=chain_id,
+        expires_at=expires_at,
+    )
+    ch = LinkedWalletChallenge(
+        user_id=user.id,
+        address=addr,
+        identity=identity,
+        nonce=nonce,
+        chain_id=chain_id,
+        message=message,
+        expires_at=expires_at,
+        created_at=now,
+    )
+    db.add(ch)
+    db.commit()
     return {
         "address": addr,
         "identity": identity,
-        "message": linked_wallet_message(user, addr, identity),
+        "nonce": nonce,
+        "chain_id": chain_id,
+        "expires_at": expires_at.isoformat() + "Z",
+        "message": message,
     }
 
 
@@ -668,8 +768,9 @@ def my_linked_wallets(
         .order_by(LinkedWallet.id.desc())
         .all()
     )
+    primary = Web3.to_checksum_address(user.address) if user.address and Web3.is_address(user.address) else None
     return {
-        "primary_address": Web3.to_checksum_address(user.address),
+        "primary_address": primary,
         "identity": _resolve_user_identity(db, user),
         "wallets": [_linked_wallet_dict(r) for r in rows],
     }
@@ -681,35 +782,73 @@ def request_linked_wallet(
     user: User = Depends(require_role("investor")),
     db: Session = Depends(get_db),
 ):
+    _require_onchainid_available()
+    now = datetime.utcnow()
+    _prof, identity = _require_approved_investor_identity(db, user, now=now)
     addr = _validate_new_wallet_address(body.address, user.address)
-    identity = _resolve_user_identity(db, user)
-    msg = linked_wallet_message(user, addr, identity)
-    _verify_wallet_ownership_sig(msg, body.signature, addr)
+    if _active_linked_count(db, user.id) >= MAX_LINKED_WALLETS_PER_USER:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Đã đạt giới hạn tối đa {MAX_LINKED_WALLETS_PER_USER} ví phụ đang chờ hoặc đã liên kết",
+        )
+
+    q_ch = db.query(LinkedWalletChallenge).filter(
+        LinkedWalletChallenge.user_id == user.id,
+        func.lower(LinkedWalletChallenge.address) == addr.lower(),
+    )
+    if body.nonce:
+        q_ch = q_ch.filter(LinkedWalletChallenge.nonce == body.nonce.strip())
+    else:
+        q_ch = q_ch.filter(LinkedWalletChallenge.used_at.is_(None)).order_by(LinkedWalletChallenge.id.desc())
+    ch = q_ch.first()
+    if ch is None:
+        raise HTTPException(status_code=400, detail="Không tìm thấy thử thách ký cho ví này; hãy tạo thông điệp mới")
+    if ch.used_at is not None:
+        raise HTTPException(status_code=400, detail="Thử thách ký đã được sử dụng; hãy tạo thông điệp mới")
+    if ch.expires_at < now:
+        raise HTTPException(status_code=400, detail="Thử thách ký đã hết hạn; hãy tạo thông điệp mới")
+    if ch.identity.lower() != identity.lower():
+        raise HTTPException(status_code=409, detail="ONCHAINID của tài khoản đã thay đổi; hãy ký lại thông điệp mới")
+
+    _verify_wallet_ownership_sig(ch.message, body.signature, addr)
     _assert_wallet_unclaimed(db, addr, owner_user_id=user.id, expected_identity=identity)
 
-    now = datetime.utcnow()
+    consumed = (
+        db.query(LinkedWalletChallenge)
+        .filter(LinkedWalletChallenge.id == ch.id, LinkedWalletChallenge.used_at.is_(None))
+        .update({"used_at": now}, synchronize_session=False)
+    )
+    if consumed != 1:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Thử thách ký đã được sử dụng")
+
     row = LinkedWallet(
         user_id=user.id,
         address=addr,
+        address_lower=addr.lower(),
         identity=identity,
         status="pending",
-        message=msg,
+        message=ch.message,
         signature=body.signature.strip(),
         label=(body.label or "").strip(),
         created_at=now,
     )
     db.add(row)
-    db.flush()
-    wf.append_audit(
-        db,
-        "linked_wallet",
-        row.id,
-        "none",
-        "pending",
-        user,
-        {"now": now, "reason": f"Yêu cầu liên kết ví phụ {addr}"},
-    )
-    db.commit()
+    try:
+        db.flush()
+        wf.append_audit(
+            db,
+            "linked_wallet",
+            row.id,
+            "none",
+            "pending",
+            user,
+            {"now": now, "reason": f"Yêu cầu liên kết ví phụ {addr} vào {identity}"},
+        )
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Ví này đã có yêu cầu đang chờ hoặc đã được liên kết") from exc
     db.refresh(row)
     notify_role(
         db,
@@ -729,10 +868,18 @@ def list_linked_wallets_queue(
     db: Session = Depends(get_db),
 ):
     q = db.query(LinkedWallet)
-    if status:
+    if status is not None and status != "":
+        if status not in LINKED_WALLET_STATUSES:
+            raise HTTPException(status_code=400, detail="Trạng thái lọc không hợp lệ")
         q = q.filter(LinkedWallet.status == status)
     rows = q.order_by(LinkedWallet.id.desc()).all()
-    return [_linked_wallet_dict(r, db.get(User, r.user_id)) for r in rows]
+    user_ids = {r.user_id for r in rows}
+    users_by_id = (
+        {u.id: u for u in db.query(User).filter(User.id.in_(user_ids)).all()}
+        if user_ids
+        else {}
+    )
+    return [_linked_wallet_dict(r, users_by_id.get(r.user_id)) for r in rows]
 
 
 @router.post("/linked-wallets/{link_id}/approve")
@@ -741,24 +888,35 @@ def approve_linked_wallet(
     reviewer: User = Depends(require_role("compliance")),
     db: Session = Depends(get_db),
 ):
-    row = db.get(LinkedWallet, link_id)
+    _require_onchainid_available()
+    row = db.query(LinkedWallet).filter(LinkedWallet.id == link_id).with_for_update().one_or_none()
     if not row:
         raise HTTPException(status_code=404, detail="Không tìm thấy yêu cầu liên kết ví")
     if row.status != "pending":
         raise HTTPException(status_code=400, detail="Yêu cầu liên kết ví này đã được xử lý")
     owner = db.get(User, row.user_id)
-    if not owner:
-        raise HTTPException(status_code=400, detail="Không tìm thấy tài khoản nhà đầu tư")
+    if not owner or not owner.address or not Web3.is_address(owner.address):
+        raise HTTPException(status_code=400, detail="Không tìm thấy tài khoản hoặc ví chính hợp lệ")
 
     _verify_wallet_ownership_sig(row.message, row.signature, row.address)
-    prof = wf.investor_profile(db, owner.id)
-    identity = prof.onchain_identity or (onchainid.identity_of(owner.address) if onchainid.available() else None)
-    if prof.kyc_status != "approved" or not identity:
+    now = datetime.utcnow()
+    prof, identity = _require_approved_investor_identity(db, owner, now=now)
+    if not row.identity or row.identity.lower() != identity.lower():
+        raise HTTPException(status_code=409, detail="Chữ ký không khớp ONCHAINID hiện tại; nhà đầu tư cần ký lại")
+
+    chain_st = onchainid.status(owner.address)
+    if not chain_st.get("verified"):
         raise HTTPException(
             status_code=409,
-            detail="Nhà đầu tư phải được duyệt KYC và có ONCHAINID trước khi liên kết ví phụ",
+            detail="Ví chính của nhà đầu tư chưa được xác minh ONCHAINID hợp lệ trên blockchain",
         )
-    identity = Web3.to_checksum_address(identity)
+    if prof.residency_country is not None:
+        country = int(prof.residency_country)
+    elif chain_st.get("country") is not None:
+        country = int(chain_st["country"])
+    else:
+        raise HTTPException(status_code=409, detail="Thiếu thông tin quốc gia cư trú; hãy cập nhật hồ sơ KYC trước")
+
     _assert_wallet_unclaimed(
         db,
         row.address,
@@ -767,12 +925,6 @@ def approve_linked_wallet(
         exclude_link_id=row.id,
     )
 
-    if prof.residency_country is not None:
-        country = int(prof.residency_country)
-    else:
-        chain_country = onchainid.status(owner.address).get("country")
-        country = int(chain_country) if chain_country is not None else onchainid.VIETNAM
-
     tx_hash = onchainid.register_linked_wallet(
         db,
         wallet=row.address,
@@ -780,7 +932,6 @@ def approve_linked_wallet(
         country=country,
         actor_id=reviewer.id,
     )
-    now = datetime.utcnow()
     row.status = "approved"
     row.identity = identity
     row.tx_hash = tx_hash
@@ -816,7 +967,7 @@ def reject_linked_wallet(
     reviewer: User = Depends(require_role("compliance")),
     db: Session = Depends(get_db),
 ):
-    row = db.get(LinkedWallet, link_id)
+    row = db.query(LinkedWallet).filter(LinkedWallet.id == link_id).with_for_update().one_or_none()
     if not row:
         raise HTTPException(status_code=404, detail="Không tìm thấy yêu cầu liên kết ví")
     if row.status != "pending":
@@ -837,7 +988,7 @@ def reject_linked_wallet(
         "pending",
         "rejected",
         reviewer,
-        {"now": now, "reason": reason, "reason_code": reason_code},
+        {"now": now, "reason": f"[{row.address}] {reason}", "reason_code": reason_code},
     )
     db.commit()
     db.refresh(row)
@@ -859,7 +1010,8 @@ def unlink_linked_wallet(
     reviewer: User = Depends(require_role("compliance")),
     db: Session = Depends(get_db),
 ):
-    row = db.get(LinkedWallet, link_id)
+    _require_onchainid_available()
+    row = db.query(LinkedWallet).filter(LinkedWallet.id == link_id).with_for_update().one_or_none()
     if not row:
         raise HTTPException(status_code=404, detail="Không tìm thấy ví liên kết")
     if row.status != "approved":
@@ -883,7 +1035,7 @@ def unlink_linked_wallet(
         "approved",
         "unlinked",
         reviewer,
-        {"now": now, "reason": reason, "reason_code": reason_code, "tx_hash": tx_hash or ""},
+        {"now": now, "reason": f"[{row.address} / {row.identity or '-'}] {reason}", "reason_code": reason_code, "tx_hash": tx_hash or ""},
     )
     db.commit()
     db.refresh(row)

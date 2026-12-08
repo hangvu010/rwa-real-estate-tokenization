@@ -177,6 +177,14 @@ export const UI_STRINGS: Record<string, { vi: string; en: string }> = {
   "linkedWallets.queue.approved": { vi: "Đã duyệt và đăng ký ví phụ lên ONCHAINID", en: "Linked wallet approved and registered on ONCHAINID" },
   "linkedWallets.queue.rejected": { vi: "Đã từ chối yêu cầu liên kết ví", en: "Linked wallet request rejected" },
   "linkedWallets.queue.unlinked": { vi: "Đã gỡ liên kết ví khỏi ONCHAINID", en: "Wallet unlinked from ONCHAINID" },
+  "linkedWallets.needKyc": {
+    vi: "Cần hoàn tất duyệt KYC và được cấp ONCHAINID trước khi yêu cầu liên kết ví phụ.",
+    en: "Complete KYC approval and receive an ONCHAINID before requesting secondary wallet links.",
+  },
+  "linkedWallets.queue.note": { vi: "Ghi chú", en: "Note" },
+  "offering.wallet.select": { vi: "Ví thực hiện đăng ký", en: "Subscribing wallet" },
+  "offering.identitySubscribed": { vi: "Danh tính đã đăng ký", en: "Subscribed across identity" },
+  "offering.positionsByWallet": { vi: "Vị thế theo từng ví", en: "Positions by wallet" },
 
   // Roles: giữ nguyên hằng số role Smart Contract chuyên ngành, Việt hóa tên gọi ngắn gọn
   "role.admin.label": { vi: "DEFAULT_ADMIN_ROLE", en: "DEFAULT_ADMIN_ROLE" },

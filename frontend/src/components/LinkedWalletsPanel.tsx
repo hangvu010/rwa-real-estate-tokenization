@@ -25,7 +25,9 @@ export function LinkedWalletsPanel({ compact = false }: { compact?: boolean }) {
   const [address, setAddress] = useState("");
   const [label, setLabel] = useState("");
   const [challengeMsg, setChallengeMsg] = useState("");
+  const [challengeNonce, setChallengeNonce] = useState("");
   const [signature, setSignature] = useState("");
+  const canLink = Boolean(data?.identity);
 
   function statusLabel(status: LinkedWallet["status"]) {
     if (status === "approved") return t("linkedWallets.status.approved", "Đã liên kết");
@@ -45,6 +47,7 @@ export function LinkedWalletsPanel({ compact = false }: { compact?: boolean }) {
         const res = await api.linkedWalletChallenge(trimmed);
         setAddress(res.address);
         setChallengeMsg(res.message);
+        setChallengeNonce(res.nonce);
       } catch (err) {
         fail(err);
       }
@@ -62,6 +65,7 @@ export function LinkedWalletsPanel({ compact = false }: { compact?: boolean }) {
         const res = await api.linkedWalletChallenge(trimmed);
         setAddress(res.address);
         setChallengeMsg(res.message);
+        setChallengeNonce(res.nonce);
         await connectWallet(res.address);
         const sig = await personalSign(res.address, res.message);
         setSignature(sig);
@@ -89,12 +93,14 @@ export function LinkedWalletsPanel({ compact = false }: { compact?: boolean }) {
         await api.requestLinkedWallet({
           address: trimmedAddr,
           signature: trimmedSig,
+          nonce: challengeNonce || undefined,
           label: label.trim(),
         });
         notify(t("linkedWallets.notify.requested", "Đã gửi yêu cầu liên kết ví — chờ Compliance duyệt"));
         setAddress("");
         setLabel("");
         setChallengeMsg("");
+        setChallengeNonce("");
         setSignature("");
         await reload();
       } catch (err) {
@@ -187,13 +193,27 @@ export function LinkedWalletsPanel({ compact = false }: { compact?: boolean }) {
         <div style={{ fontWeight: 600, fontSize: 14 }}>
           {t("linkedWallets.addHeading", "Thêm ví phụ mới")}
         </div>
+        {data && !canLink && (
+          <p className="ds-empty" style={{ fontSize: 13 }}>
+            {t(
+              "linkedWallets.needKyc",
+              "Cần hoàn tất duyệt KYC và được cấp ONCHAINID trước khi yêu cầu liên kết ví phụ."
+            )}
+          </p>
+        )}
         <Field id={`lw-addr-${compact ? "c" : "p"}`} label={t("linkedWallets.field.address", "Địa chỉ ví mới")}>
           <input
             id={`lw-addr-${compact ? "c" : "p"}`}
             className="ds-input mono"
             placeholder="0x..."
             value={address}
-            onChange={(e) => setAddress(e.target.value)}
+            disabled={!canLink}
+            onChange={(e) => {
+              setAddress(e.target.value);
+              setChallengeMsg("");
+              setChallengeNonce("");
+              setSignature("");
+            }}
           />
         </Field>
         <Field id={`lw-label-${compact ? "c" : "p"}`} label={t("linkedWallets.field.label", "Nhãn gợi nhớ (tuỳ chọn)")}>
@@ -202,15 +222,16 @@ export function LinkedWalletsPanel({ compact = false }: { compact?: boolean }) {
             className="ds-input"
             placeholder={t("linkedWallets.field.labelPlaceholder", "Ví dụ: Ví cứng Ledger")}
             value={label}
+            disabled={!canLink}
             onChange={(e) => setLabel(e.target.value)}
           />
         </Field>
 
         <div className="flex flex-wrap gap-2">
-          <Button type="button" disabled={busy === "sign" || !address.trim()} onClick={onSignWithWallet}>
+          <Button type="button" disabled={!canLink || busy === "sign" || !address.trim()} onClick={onSignWithWallet}>
             {t("linkedWallets.signWallet", "Ký bằng ví mới (MetaMask)")}
           </Button>
-          <Button type="button" variant="quiet" disabled={busy === "challenge" || !address.trim()} onClick={onGetChallenge}>
+          <Button type="button" variant="quiet" disabled={!canLink || busy === "challenge" || !address.trim()} onClick={onGetChallenge}>
             {t("linkedWallets.getChallenge", "Lấy thông điệp ký")}
           </Button>
         </div>
@@ -218,9 +239,9 @@ export function LinkedWalletsPanel({ compact = false }: { compact?: boolean }) {
         {challengeMsg && (
           <div className="ds-muted" style={{ fontSize: 12 }}>
             <div style={{ fontWeight: 600 }}>{t("linkedWallets.challenge", "Thông điệp cần ký")}:</div>
-            <div className="mono" style={{ wordBreak: "break-all", marginTop: 2 }}>
+            <pre className="mono" style={{ whiteSpace: "pre-wrap", wordBreak: "break-all", marginTop: 2 }}>
               {challengeMsg}
-            </div>
+            </pre>
           </div>
         )}
 
@@ -233,12 +254,17 @@ export function LinkedWalletsPanel({ compact = false }: { compact?: boolean }) {
             className="ds-input mono"
             placeholder="0x..."
             value={signature}
+            disabled={!canLink}
             onChange={(e) => setSignature(e.target.value)}
           />
         </Field>
 
         <div>
-          <Button variant="secondary" type="submit" disabled={busy === "submit" || !address.trim() || !signature.trim()}>
+          <Button
+            variant="secondary"
+            type="submit"
+            disabled={!canLink || busy === "submit" || !address.trim() || !signature.trim()}
+          >
             {busy === "submit"
               ? t("linkedWallets.submitting", "Đang gửi…")
               : t("linkedWallets.submit", "Gửi yêu cầu liên kết ví")}

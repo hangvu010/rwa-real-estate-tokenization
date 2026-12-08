@@ -26,38 +26,69 @@ def _iso(v):
     return v.isoformat() + "Z" if v else None
 
 
-def _user_identity_and_wallets(db: Session, user: User) -> tuple[str | None, list[str]]:
+def _user_identity_and_wallets(
+    db: Session, user: User
+) -> tuple[str | None, list[str], list[str], dict[str, dict]]:
+    """Return (identity, approved_wallets, all_user_wallets, wallet_meta).
+
+    `approved_wallets` (primary + approved secondary) may subscribe. `all_user_wallets` also
+    includes unlinked secondary wallets so identity limits, position views, and cancel/refund
+    still work for positions created before unlinking.
+    """
     prof = db.query(InvestorProfile).filter(InvestorProfile.user_id == user.id).one_or_none()
     ident = prof.onchain_identity if prof and prof.onchain_identity else None
-    linked = [
-        r.address
-        for r in db.query(LinkedWallet)
-        .filter(LinkedWallet.user_id == user.id, LinkedWallet.status == "approved")
+    rows = (
+        db.query(LinkedWallet)
+        .filter(LinkedWallet.user_id == user.id, LinkedWallet.status.in_(("approved", "unlinked")))
+        .order_by(LinkedWallet.id.asc())
         .all()
-    ]
-    seen: set[str] = set()
-    wallets: list[str] = []
-    for addr in [user.address, *linked]:
-        if not addr:
+    )
+    approved_wallets: list[str] = []
+    all_wallets: list[str] = []
+    meta: dict[str, dict] = {}
+
+    if user.address and Web3.is_address(user.address):
+        primary_cs = Web3.to_checksum_address(user.address)
+        approved_wallets.append(primary_cs)
+        all_wallets.append(primary_cs)
+        meta[primary_cs.lower()] = {"address": primary_cs, "label": "Ví chính", "status": "primary"}
+
+    for r in rows:
+        if not r.address or not Web3.is_address(r.address):
             continue
-        cs = Web3.to_checksum_address(addr)
-        if cs.lower() not in seen:
-            seen.add(cs.lower())
-            wallets.append(cs)
-    return ident, wallets
+        cs = Web3.to_checksum_address(r.address)
+        key = cs.lower()
+        if key not in meta:
+            all_wallets.append(cs)
+            meta[key] = {"address": cs, "label": r.label or "", "status": r.status}
+        elif meta[key]["status"] != "primary" and r.status == "approved":
+            meta[key] = {"address": cs, "label": r.label or meta[key]["label"], "status": "approved"}
+        if r.status == "approved" and cs.lower() not in {w.lower() for w in approved_wallets}:
+            approved_wallets.append(cs)
+
+    return ident, approved_wallets, all_wallets, meta
 
 
-def _resolve_acting_wallet(db: Session, user: User, requested: str | None) -> tuple[str, str | None, list[str]]:
-    ident, wallets = _user_identity_and_wallets(db, user)
+def _resolve_acting_wallet(
+    db: Session,
+    user: User,
+    requested: str | None,
+    *,
+    allow_unlinked: bool = False,
+) -> tuple[str, str | None, list[str]]:
+    ident, approved_wallets, all_wallets, _meta = _user_identity_and_wallets(db, user)
+    allowed = all_wallets if allow_unlinked else approved_wallets
     if not requested:
-        return Web3.to_checksum_address(user.address), ident, wallets
+        if not user.address or not Web3.is_address(user.address):
+            raise HTTPException(status_code=400, detail="Tài khoản chưa có địa chỉ ví hợp lệ")
+        return Web3.to_checksum_address(user.address), ident, all_wallets
     cleaned = requested.strip()
     if not Web3.is_address(cleaned):
         raise HTTPException(status_code=400, detail="Địa chỉ ví không hợp lệ")
     addr = Web3.to_checksum_address(cleaned)
-    if addr.lower() not in {w.lower() for w in wallets}:
+    if addr.lower() not in {w.lower() for w in allowed}:
         raise HTTPException(status_code=403, detail="Ví này chưa được liên kết và duyệt cho tài khoản của bạn")
-    return addr, ident, wallets
+    return addr, ident, all_wallets
 
 
 def _view(db: Session, o: Offering, user: User | None) -> dict:
@@ -83,13 +114,22 @@ def _view(db: Session, o: Offering, user: User | None) -> dict:
         "spv_name": d.spv.name if d.spv else None,
     }
     if user is not None and user.role_label == "investor":
-        ident, wallets = _user_identity_and_wallets(db, user)
-        elig = svc.eligibility(o, user.address)
-        pos = svc.position(o, user.address)
-        held = svc.identity_subscribed(o, user.address, identity=ident, wallets=wallets)
+        ident, approved_wallets, all_wallets, meta = _user_identity_and_wallets(db, user)
+        primary = user.address if user.address and Web3.is_address(user.address) else None
+        elig = svc.eligibility(o, primary)
+        pos = svc.position(o, primary)
+        held = svc.identity_subscribed(o, primary, identity=ident, wallets=all_wallets)
         elig["identity_subscribed_tokens"] = held
         elig["remaining_tokens"] = max(0, elig["limit_tokens"] - held)
-        out["eligibility"], out["position"] = elig, pos
+        positions_by_wallet = []
+        for w in all_wallets:
+            wp = svc.position(o, w)
+            if wp and wp["state"] != "None":
+                positions_by_wallet.append({**meta[w.lower()], **wp})
+        out["eligibility"] = elig
+        out["position"] = pos
+        out["positions_by_wallet"] = positions_by_wallet
+        out["linked_wallets"] = [meta[w.lower()] for w in approved_wallets]
     return out
 
 
@@ -191,9 +231,13 @@ def finish_subscribe(db: Session, user: User, tx_hash: str, ctx: dict) -> dict:
     return {"tx_hash": tx_hash, "requested_tokens": int(ctx["amount"]), "offering": _view(db, o, user)}
 
 
+class WalletBody(BaseModel):
+    wallet: str | None = None
+
+
 def _investor_tx(db: Session, user: User, o: Offering, action: str, fn, kind: str,
-                 wallet: str | None = None) -> dict:
-    acting_wallet, _, _ = _resolve_acting_wallet(db, user, wallet)
+                 wallet: str | None = None, *, allow_unlinked: bool = False) -> dict:
+    acting_wallet, _, _ = _resolve_acting_wallet(db, user, wallet, allow_unlinked=allow_unlinked)
     ctx = {"offering_id": o.id, "wallet": acting_wallet}
     tx_hash = send_address_tx(address=acting_wallet, role_label=user.role_label, user_id=user.id, action=action,
                               contract_name="OfferingEscrow", fn=fn, db=db, wallet_action=(kind, ctx))
@@ -201,20 +245,37 @@ def _investor_tx(db: Session, user: User, o: Offering, action: str, fn, kind: st
 
 
 @router.post("/{oid}/cancel-subscription")
-def cancel_subscription(oid: int, wallet: str | None = None, user: User = Depends(require_role("investor")),
-                        db: Session = Depends(get_db)):
+def cancel_subscription(
+    oid: int,
+    body: WalletBody | None = None,
+    wallet: str | None = None,
+    user: User = Depends(require_role("investor")),
+    db: Session = Depends(get_db),
+):
     o = _get(db, oid, user)
-    return _investor_tx(db, user, o, "cancelSubscription",
-                        svc.escrow().functions.cancelSubscription(o.chain_offering_id), "offerings.cancel",
-                        wallet=wallet)
+    selected = (body.wallet if body else None) or wallet
+    return _investor_tx(
+        db, user, o, "cancelSubscription",
+        svc.escrow().functions.cancelSubscription(o.chain_offering_id), "offerings.cancel",
+        wallet=selected, allow_unlinked=True,
+    )
 
 
 @router.post("/{oid}/claim-refund")
-def claim_refund(oid: int, wallet: str | None = None, user: User = Depends(require_role("investor")),
-                 db: Session = Depends(get_db)):
+def claim_refund(
+    oid: int,
+    body: WalletBody | None = None,
+    wallet: str | None = None,
+    user: User = Depends(require_role("investor")),
+    db: Session = Depends(get_db),
+):
     o = _get(db, oid, user)
-    return _investor_tx(db, user, o, "claimRefund", svc.escrow().functions.claimRefund(o.chain_offering_id),
-                        "offerings.refund", wallet=wallet)
+    selected = (body.wallet if body else None) or wallet
+    return _investor_tx(
+        db, user, o, "claimRefund",
+        svc.escrow().functions.claimRefund(o.chain_offering_id), "offerings.refund",
+        wallet=selected, allow_unlinked=True,
+    )
 
 
 @finalizer("offerings.cancel")

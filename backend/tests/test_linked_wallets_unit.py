@@ -1,13 +1,14 @@
 """P1-06: Link multiple wallets to one ONCHAINID.
 
 TDD suite covering:
-1. EIP-191 ownership challenge & signature validation (including high-s malleability, wrong signer, zero/primary addr).
-2. Conflict & identity-hijack checks (already bound to another ONCHAINID, another user's primary, or active link).
-3. Compliance RBAC for listing/approving/rejecting/unlinking + KYC-approved & ONCHAINID requirements.
-4. ONCHAINID service helpers (register_linked_wallet, unlink_wallet, identity_of).
-5. Hash-chained audit log entries (entity_type='linked_wallet') & chain verification.
-6. Per-identity tier limits across primary and linked wallets in offerings.
-7. Alembic migration 0017 upgrade & downgrade on a scratch SQLite DB.
+1. Replay-safe ASCII EIP-191 ownership challenge (nonce, chain_id, expires_at, real identity) & signature validation.
+2. Conflict & identity-hijack prevention + DB partial unique index enforcement.
+3. Fail-closed behavior when ONCHAINID / ClaimIdentityRegistry is unavailable.
+4. Compliance RBAC, KYC expiry/verified checks, strict residency country requirement, and status validation.
+5. ONCHAINID service helpers (register_linked_wallet, unlink_wallet) fail-closed & conflict guards.
+6. Hash-chained audit log entries (entity_type='linked_wallet') including wallet/identity context & verify_chain.
+7. Per-identity tier limits across primary + linked + unlinked wallets, fail-closed RPC reads, and unlinked cancel/refund.
+8. Alembic migration 0017 upgrade & downgrade (linked_wallets partial unique index + linked_wallet_challenges).
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ from eth_account import Account
 from eth_account.messages import encode_defunct
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, inspect as sa_inspect
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 from web3 import Web3
 
@@ -33,6 +35,8 @@ from app.models.db import (
     AssetDossier,
     Base,
     InvestorProfile,
+    LinkedWallet,
+    LinkedWalletChallenge,
     Offering,
     StateTransition,
     User,
@@ -47,6 +51,7 @@ INV1_PK = "0x" + "44" * 32
 INV2_PK = "0x" + "55" * 32
 WALLET2_PK = "0x" + "66" * 32
 WALLET3_PK = "0x" + "77" * 32
+WALLET4_PK = "0x" + "88" * 32
 
 ADMIN = SimpleNamespace(
     id=1, role_label="admin", address=Account.from_key(ADMIN_PK).address,
@@ -70,6 +75,7 @@ INVESTOR2 = SimpleNamespace(
 )
 WALLET2 = Account.from_key(WALLET2_PK).address
 WALLET3 = Account.from_key(WALLET3_PK).address
+WALLET4 = Account.from_key(WALLET4_PK).address
 
 IDENTITY_A = Web3.to_checksum_address("0x" + "1d" * 20)
 IDENTITY_B = Web3.to_checksum_address("0x" + "2d" * 20)
@@ -143,17 +149,26 @@ class LinkedWalletsApiTest(unittest.TestCase):
         app.dependency_overrides[get_current_user] = lambda: self.as_user
         self.client = TestClient(app)
 
+        self.onchain_available = True
         self.chain_identities: dict[str, str] = {
             INVESTOR.address.lower(): IDENTITY_A,
+        }
+        self.owner_chain_status: dict = {
+            "identity": IDENTITY_A,
+            "verified": True,
+            "tier": 1,
+            "foreign": False,
+            "country": 704,
         }
         self.register_mock = mock.Mock(return_value="0x" + "ab" * 32)
         self.unlink_mock = mock.Mock(return_value="0x" + "cd" * 32)
         patches = [
-            mock.patch("app.api.kyc.onchainid.available", return_value=True),
+            mock.patch("app.api.kyc.onchainid.available", side_effect=lambda: self.onchain_available),
             mock.patch(
                 "app.api.kyc.onchainid.identity_of",
                 side_effect=lambda w: self.chain_identities.get(Web3.to_checksum_address(w).lower()),
             ),
+            mock.patch("app.api.kyc.onchainid.status", side_effect=lambda _w: dict(self.owner_chain_status)),
             mock.patch("app.api.kyc.onchainid.register_linked_wallet", self.register_mock),
             mock.patch("app.api.kyc.onchainid.unlink_wallet", self.unlink_mock),
         ]
@@ -174,63 +189,149 @@ class LinkedWalletsApiTest(unittest.TestCase):
     def _request_link(self, addr: str = WALLET2, pk: str = WALLET2_PK, label: str = "Ledger") -> dict:
         ch = self._challenge(addr)
         sig = _sign_personal(ch["message"], pk)
-        r = self.client.post("/kyc/me/linked-wallets", json={"address": addr, "signature": sig, "label": label})
+        r = self.client.post(
+            "/kyc/me/linked-wallets",
+            json={"address": addr, "signature": sig, "nonce": ch["nonce"], "label": label},
+        )
         self.assertEqual(r.status_code, 201, r.text)
         return r.json()
 
-    def test_challenge_and_signature_validation(self):
-        # Zero address or own primary address rejected
+    def test_challenge_requires_approved_kyc_and_is_ascii_with_nonce(self):
+        # Unapproved investor cannot request a linked-wallet challenge
+        self.as_user = INVESTOR2
+        r_no_kyc = self.client.get(f"/kyc/me/linked-wallets/challenge?address={WALLET3}")
+        self.assertEqual(r_no_kyc.status_code, 409, r_no_kyc.text)
+
+        self.as_user = INVESTOR
         self.assertEqual(self.client.get(f"/kyc/me/linked-wallets/challenge?address={ZERO_ADDR}").status_code, 400)
         self.assertEqual(self.client.get(f"/kyc/me/linked-wallets/challenge?address={INVESTOR.address}").status_code, 400)
 
         ch = self._challenge(WALLET2)
+        self.assertTrue(ch["message"].isascii(), "Challenge message must be pure ASCII for wallet UTF-8 consistency")
         self.assertIn(WALLET2, ch["message"])
+        self.assertIn(IDENTITY_A, ch["message"])
+        self.assertIn(ch["nonce"], ch["message"])
+        self.assertIn(str(ch["chain_id"]), ch["message"])
         self.assertEqual(ch["identity"], IDENTITY_A)
+
+    def test_signature_validation_and_replay_protection(self):
+        ch = self._challenge(WALLET2)
 
         # Missing / malformed signature -> 400
         self.assertEqual(
-            self.client.post("/kyc/me/linked-wallets", json={"address": WALLET2, "signature": "0x1234"}).status_code,
+            self.client.post("/kyc/me/linked-wallets", json={"address": WALLET2, "signature": "0x1234", "nonce": ch["nonce"]}).status_code,
             400,
         )
 
         # Signature signed by wrong wallet (primary key instead of WALLET2_PK) -> 400
         wrong_sig = _sign_personal(ch["message"], INV1_PK)
-        r_wrong = self.client.post("/kyc/me/linked-wallets", json={"address": WALLET2, "signature": wrong_sig})
+        r_wrong = self.client.post("/kyc/me/linked-wallets", json={"address": WALLET2, "signature": wrong_sig, "nonce": ch["nonce"]})
         self.assertEqual(r_wrong.status_code, 400, r_wrong.text)
 
         # Malleable high-s twin signature -> 400
         good_sig = _sign_personal(ch["message"], WALLET2_PK)
         high_s_sig = _malleable_twin(good_sig)
-        r_mal = self.client.post("/kyc/me/linked-wallets", json={"address": WALLET2, "signature": high_s_sig})
+        r_mal = self.client.post("/kyc/me/linked-wallets", json={"address": WALLET2, "signature": high_s_sig, "nonce": ch["nonce"]})
         self.assertEqual(r_mal.status_code, 400, r_mal.text)
 
-        # Valid signature from new wallet -> 201 pending
-        r_ok = self.client.post("/kyc/me/linked-wallets", json={"address": WALLET2, "signature": good_sig, "label": "Hardware"})
+        # Valid signature from new wallet -> 201 pending; raw signature NOT returned
+        r_ok = self.client.post(
+            "/kyc/me/linked-wallets",
+            json={"address": WALLET2, "signature": good_sig, "nonce": ch["nonce"], "label": "Hardware"},
+        )
         self.assertEqual(r_ok.status_code, 201, r_ok.text)
         data = r_ok.json()
         self.assertEqual(data["status"], "pending")
-        self.assertEqual(data["address"], WALLET2)
-        self.assertEqual(data["label"], "Hardware")
+        self.assertNotIn("signature", data)
+        self.assertIn("signature_preview", data)
 
-    def test_rejects_wallet_bound_to_another_identity_or_user(self):
-        # Already another user's primary address -> 409
-        ch_other_user = self._challenge(INVESTOR2.address)
-        sig_other = _sign_personal(ch_other_user["message"], INV2_PK)
-        r_user = self.client.post("/kyc/me/linked-wallets", json={"address": INVESTOR2.address, "signature": sig_other})
+        # Compliance rejects so wallet becomes free again; replaying the OLD signature/nonce MUST fail (400)
+        self.as_user = COMPLIANCE
+        self.assertEqual(self.client.post(f"/kyc/linked-wallets/{data['id']}/reject").status_code, 200)
+        self.as_user = INVESTOR
+        r_replay = self.client.post(
+            "/kyc/me/linked-wallets",
+            json={"address": WALLET2, "signature": good_sig, "nonce": ch["nonce"]},
+        )
+        self.assertEqual(r_replay.status_code, 400, r_replay.text)
+
+        # Expired challenge is rejected (400)
+        ch2 = self._challenge(WALLET2)
+        db = self.Session()
+        c_row = db.query(LinkedWalletChallenge).filter(LinkedWalletChallenge.nonce == ch2["nonce"]).one()
+        c_row.expires_at = datetime.utcnow() - timedelta(minutes=1)
+        db.commit()
+        db.close()
+        expired_sig = _sign_personal(ch2["message"], WALLET2_PK)
+        r_exp = self.client.post(
+            "/kyc/me/linked-wallets",
+            json={"address": WALLET2, "signature": expired_sig, "nonce": ch2["nonce"]},
+        )
+        self.assertEqual(r_exp.status_code, 400, r_exp.text)
+
+    def test_fail_closed_when_onchainid_unavailable(self):
+        row = self._request_link(WALLET2, WALLET2_PK)
+        link_id = row["id"]
+
+        # Turn off ONCHAINID availability
+        self.onchain_available = False
+
+        # Investor challenge & request fail closed (503)
+        self.assertEqual(self.client.get(f"/kyc/me/linked-wallets/challenge?address={WALLET3}").status_code, 503)
+
+        # Compliance approve fails closed (503) and keeps row pending + no audit written
+        self.as_user = COMPLIANCE
+        r_app = self.client.post(f"/kyc/linked-wallets/{link_id}/approve")
+        self.assertEqual(r_app.status_code, 503, r_app.text)
+        self.register_mock.assert_not_called()
+
+        # Approve with chain available, then turn off chain and verify unlink fails closed (503)
+        self.onchain_available = True
+        self.assertEqual(self.client.post(f"/kyc/linked-wallets/{link_id}/approve").status_code, 200)
+        self.onchain_available = False
+        r_un = self.client.post(f"/kyc/linked-wallets/{link_id}/unlink")
+        self.assertEqual(r_un.status_code, 503, r_un.text)
+        self.unlink_mock.assert_not_called()
+
+        db = self.Session()
+        self.assertEqual(db.get(LinkedWallet, link_id).status, "approved")
+        db.close()
+
+    def test_rejects_wallet_bound_to_another_identity_or_user_and_db_partial_unique_index(self):
+        # Already another user's primary address -> 409 at challenge
+        r_user = self.client.get(f"/kyc/me/linked-wallets/challenge?address={INVESTOR2.address}")
         self.assertEqual(r_user.status_code, 409, r_user.text)
 
-        # Already bound on-chain to another ONCHAINID -> 409
+        # Already bound on-chain to another ONCHAINID -> 409 at challenge
         self.chain_identities[WALLET2.lower()] = IDENTITY_B
-        ch = self._challenge(WALLET2)
-        sig = _sign_personal(ch["message"], WALLET2_PK)
-        r_chain = self.client.post("/kyc/me/linked-wallets", json={"address": WALLET2, "signature": sig})
+        r_chain = self.client.get(f"/kyc/me/linked-wallets/challenge?address={WALLET2}")
         self.assertEqual(r_chain.status_code, 409, r_chain.text)
 
         # Clear chain conflict, create pending link, duplicate request must be rejected -> 409
         self.chain_identities.pop(WALLET2.lower())
-        self._request_link(WALLET2, WALLET2_PK)
-        r_dup = self.client.post("/kyc/me/linked-wallets", json={"address": WALLET2, "signature": sig})
-        self.assertEqual(r_dup.status_code, 409, r_dup.text)
+        ch = self._challenge(WALLET2)
+        sig = _sign_personal(ch["message"], WALLET2_PK)
+        self.assertEqual(
+            self.client.post("/kyc/me/linked-wallets", json={"address": WALLET2, "signature": sig, "nonce": ch["nonce"]}).status_code,
+            201,
+        )
+        # DB partial unique index prevents concurrent active rows at DB level too
+        db = self.Session()
+        try:
+            db.add(LinkedWallet(
+                user_id=INVESTOR2.id,
+                address=WALLET2,
+                address_lower=WALLET2.lower(),
+                identity=IDENTITY_B,
+                status="pending",
+                message="m",
+                signature="0x" + "11" * 65,
+            ))
+            with self.assertRaises(IntegrityError):
+                db.commit()
+            db.rollback()
+        finally:
+            db.close()
 
         # If wallet gets bound on chain to another identity before approval, compliance approve rejects -> 409
         link_id = self.client.get("/kyc/me/linked-wallets").json()["wallets"][0]["id"]
@@ -240,7 +341,7 @@ class LinkedWalletsApiTest(unittest.TestCase):
         self.assertEqual(r_app.status_code, 409, r_app.text)
         self.register_mock.assert_not_called()
 
-    def test_only_compliance_can_manage_queue_and_approve_requires_kyc(self):
+    def test_compliance_approval_checks_expiry_onchain_verified_residency_and_rbac(self):
         row = self._request_link(WALLET2, WALLET2_PK)
         link_id = row["id"]
 
@@ -251,57 +352,63 @@ class LinkedWalletsApiTest(unittest.TestCase):
             self.assertEqual(self.client.post(f"/kyc/linked-wallets/{link_id}/reject").status_code, 403)
             self.assertEqual(self.client.post(f"/kyc/linked-wallets/{link_id}/unlink").status_code, 403)
 
-        # Unapproved investor (INVESTOR2 has kyc_status="none") cannot have linked wallet approved -> 409
-        self.as_user = INVESTOR2
-        row2 = self._request_link(WALLET3, WALLET3_PK, label="Unapproved")
         self.as_user = COMPLIANCE
-        r_no_kyc = self.client.post(f"/kyc/linked-wallets/{row2['id']}/approve")
-        self.assertEqual(r_no_kyc.status_code, 409, r_no_kyc.text)
+        self.assertEqual(self.client.get("/kyc/linked-wallets?status=invalid_state").status_code, 400)
+
+        # Expired KYC blocks approval -> 409
+        db = self.Session()
+        prof = db.query(InvestorProfile).filter(InvestorProfile.user_id == INVESTOR.id).one()
+        prof.kyc_expires_at = datetime.utcnow() - timedelta(hours=1)
+        db.commit()
+        db.close()
+        self.assertEqual(self.client.post(f"/kyc/linked-wallets/{link_id}/approve").status_code, 409)
+
+        # Restore expiry, mark chain unverified -> 409
+        db = self.Session()
+        prof = db.query(InvestorProfile).filter(InvestorProfile.user_id == INVESTOR.id).one()
+        prof.kyc_expires_at = datetime.utcnow() + timedelta(days=365)
+        prof.residency_country = None
+        db.commit()
+        db.close()
+        self.owner_chain_status["verified"] = False
+        self.assertEqual(self.client.post(f"/kyc/linked-wallets/{link_id}/approve").status_code, 409)
+
+        # Restore verified, set residency country missing on BOTH DB & chain -> 409 (no silent 704 fallback)
+        self.owner_chain_status["verified"] = True
+        self.owner_chain_status["country"] = None
+        self.assertEqual(self.client.post(f"/kyc/linked-wallets/{link_id}/approve").status_code, 409)
         self.register_mock.assert_not_called()
 
-        # Compliance approves INVESTOR's wallet -> calls register_linked_wallet with existing IDENTITY_A
+        # Provide country on chain -> approve succeeds
+        self.owner_chain_status["country"] = 410
         r_ok = self.client.post(f"/kyc/linked-wallets/{link_id}/approve")
         self.assertEqual(r_ok.status_code, 200, r_ok.text)
-        body = r_ok.json()
-        self.assertEqual(body["status"], "approved")
-        self.assertEqual(body["identity"], IDENTITY_A)
-        self.assertEqual(body["tx_hash"], "0x" + "ab" * 32)
-        self.register_mock.assert_called_once()
-        kw = self.register_mock.call_args.kwargs
-        self.assertEqual(kw["wallet"], WALLET2)
-        self.assertEqual(kw["identity"], IDENTITY_A)
-        self.assertEqual(kw["country"], 704)
-        self.assertEqual(kw["actor_id"], COMPLIANCE.id)
+        self.assertEqual(self.register_mock.call_args.kwargs["country"], 410)
+        self.assertNotIn("signature", r_ok.json())
 
-        # Cannot unlink a pending/rejected row; can unlink approved row
-        self.assertEqual(self.client.post(f"/kyc/linked-wallets/{row2['id']}/unlink").status_code, 400)
+        # Unlink works and cannot be repeated
         r_un = self.client.post(f"/kyc/linked-wallets/{link_id}/unlink", json={"reason": "Compromised key"})
         self.assertEqual(r_un.status_code, 200, r_un.text)
         self.assertEqual(r_un.json()["status"], "unlinked")
-        self.assertEqual(r_un.json()["unlink_tx_hash"], "0x" + "cd" * 32)
-        self.unlink_mock.assert_called_once()
-
-        # Cannot unlink twice
         self.assertEqual(self.client.post(f"/kyc/linked-wallets/{link_id}/unlink").status_code, 400)
 
-    def test_reject_allows_resubmit_and_audit_log_is_hash_chained(self):
+    def test_reject_allows_fresh_challenge_and_audit_log_is_hash_chained(self):
         row = self._request_link(WALLET2, WALLET2_PK)
         link_id = row["id"]
 
         self.as_user = COMPLIANCE
         r_rej = self.client.post(
             f"/kyc/linked-wallets/{link_id}/reject",
-            json={"reason": "Chữ ký không rõ mục đích", "reason_code": "BAD_WALLET"},
+            json={"reason": "Invalid label", "reason_code": "BAD_WALLET"},
         )
         self.assertEqual(r_rej.status_code, 200, r_rej.text)
-        self.assertEqual(r_rej.json()["status"], "rejected")
 
-        # Investor can re-request the same wallet after rejection
+        # Investor requests again with a fresh challenge
         self.as_user = INVESTOR
         row2 = self._request_link(WALLET2, WALLET2_PK, label="Retry")
         self.as_user = COMPLIANCE
         self.assertEqual(self.client.post(f"/kyc/linked-wallets/{row2['id']}/approve").status_code, 200)
-        self.assertEqual(self.client.post(f"/kyc/linked-wallets/{row2['id']}/unlink").status_code, 200)
+        self.assertEqual(self.client.post(f"/kyc/linked-wallets/{row2['id']}/unlink", json={"reason": "Lost key"}).status_code, 200)
 
         db = self.Session()
         try:
@@ -323,11 +430,22 @@ class LinkedWalletsApiTest(unittest.TestCase):
                     ("approved", "unlinked"),
                 ],
             )
-            self.assertEqual(rows[1].reason_code, "BAD_WALLET")
+            self.assertIn(WALLET2, rows[1].reason)
+            self.assertIn(WALLET2, rows[4].reason)
             self.assertEqual(rows[3].tx_hash, "0x" + "ab" * 32)
             self.assertEqual(rows[4].tx_hash, "0x" + "cd" * 32)
         finally:
             db.close()
+
+    def test_max_linked_wallets_limit_enforced(self):
+        for i in range(5):
+            pk = "0x" + f"{0x90 + i:02x}" * 32
+            addr = Account.from_key(pk).address
+            self._request_link(addr, pk, label=f"W{i}")
+        pk6 = "0x" + "9a" * 32
+        addr6 = Account.from_key(pk6).address
+        r6 = self.client.get(f"/kyc/me/linked-wallets/challenge?address={addr6}")
+        self.assertEqual(r6.status_code, 409, r6.text)
 
     def test_onboarding_step5_marks_multi_wallet_ready(self):
         self.as_user = INVESTOR2
@@ -361,6 +479,13 @@ class OnchainidLinkedWalletServiceTest(unittest.TestCase):
             reg.functions.deleteIdentity.assert_called_once_with(WALLET2)
             self.assertEqual(send.call_args_list[1].args[:4], ("compliance", 3, "deleteIdentity", "ClaimIdentityRegistry"))
 
+    def test_register_and_unlink_fail_closed_when_unavailable(self):
+        with mock.patch.object(onchainid, "available", return_value=False):
+            with self.assertRaises(onchainid.ChainError):
+                onchainid.register_linked_wallet(None, wallet=WALLET2, identity=IDENTITY_A, country=704, actor_id=3)
+            with self.assertRaises(onchainid.ChainError):
+                onchainid.unlink_wallet(None, wallet=WALLET2, actor_id=3)
+
     def test_register_linked_wallet_rejects_wallet_bound_to_other_identity(self):
         reg = mock.Mock()
         reg.functions.identity.return_value.call.return_value = IDENTITY_B
@@ -391,6 +516,7 @@ class IdentityWideTierLimitsTest(unittest.TestCase):
             kyc_status="approved",
             tier=1,
             residency_country=704,
+            kyc_expires_at=datetime.utcnow() + timedelta(days=365),
             onchain_identity=IDENTITY_A,
         ))
         d = AssetDossier(id=1, issuer_id=ISSUER.id, title="Căn hộ Lam Sơn", state="offering", max_supply_tokens=1000)
@@ -429,12 +555,30 @@ class IdentityWideTierLimitsTest(unittest.TestCase):
         app.dependency_overrides[get_current_user] = lambda: self.as_user
         self.client = TestClient(app)
 
-        # Simulate W1 having already subscribed 150 tokens on-chain under IDENTITY_A;
-        # W2 is a freshly linked wallet with 0 position of its own.
         self.identity_subscribed = 150 * E18
+        self.identity_call_raises: Exception | None = None
         self.positions: dict[str, tuple[int, int, int]] = {
             INVESTOR.address.lower(): (150 * E18, 150 * 50_000_000, 1),  # Escrowed
         }
+
+        def _identity_subscribed(_cid, _ident):
+            def _call():
+                if self.identity_call_raises is not None:
+                    raise self.identity_call_raises
+                return self.identity_subscribed
+
+            return SimpleNamespace(call=_call)
+
+        def _send_addr_tx(**kwargs):
+            # When subscribe tx runs from a wallet, dynamically update mock positions & identitySubscribed
+            if kwargs.get("action") == "subscribeOffering":
+                addr = Web3.to_checksum_address(kwargs["address"]).lower()
+                old_amt, old_paid, _ = self.positions.get(addr, (0, 0, 0))
+                # Test subscribes 50 tokens when succeeding
+                added = 50 * E18
+                self.positions[addr] = (old_amt + added, old_paid + 50 * 50_000_000, 1)
+                self.identity_subscribed += added
+            return "0x" + "99" * 32
 
         escrow = mock.Mock()
         escrow.address = "0x" + "ec" * 20
@@ -442,18 +586,18 @@ class IdentityWideTierLimitsTest(unittest.TestCase):
         escrow.functions.sold.return_value.call.return_value = 150 * E18
         escrow.functions.investorCount.return_value.call.return_value = 1
         escrow.functions.isSettled.return_value.call.return_value = False
-        escrow.functions.identitySubscribed.side_effect = lambda _cid, _ident: SimpleNamespace(
-            call=lambda: self.identity_subscribed
-        )
+        escrow.functions.identitySubscribed.side_effect = _identity_subscribed
         escrow.functions.positionOf.side_effect = lambda _cid, w: SimpleNamespace(
             call=lambda: self.positions.get(Web3.to_checksum_address(w).lower(), (0, 0, 0))
         )
         escrow.functions.subscribe.return_value = "SUB_FN"
+        escrow.functions.cancelSubscription.return_value = "CANCEL_FN"
+        escrow.functions.claimRefund.return_value = "REFUND_FN"
 
         usdc = mock.Mock()
         usdc.functions.balanceOf.return_value.call.return_value = 1_000_000 * 10**6
 
-        self.send_addr_tx = mock.Mock(return_value="0x" + "99" * 32)
+        self.send_addr_tx = mock.Mock(side_effect=_send_addr_tx)
         patches = [
             mock.patch("app.services.offerings.available", return_value=True),
             mock.patch("app.services.offerings.escrow", return_value=escrow),
@@ -468,6 +612,7 @@ class IdentityWideTierLimitsTest(unittest.TestCase):
             mock.patch("app.api.offerings.send_address_tx", self.send_addr_tx),
             mock.patch("app.api.kyc.onchainid.available", return_value=True),
             mock.patch("app.api.kyc.onchainid.identity_of", return_value=None),
+            mock.patch("app.api.kyc.onchainid.status", return_value={"identity": IDENTITY_A, "verified": True, "tier": 1, "foreign": False, "country": 704}),
             mock.patch("app.api.kyc.onchainid.register_linked_wallet", return_value="0x" + "ab" * 32),
             mock.patch("app.api.kyc.onchainid.unlink_wallet", return_value="0x" + "cd" * 32),
         ]
@@ -484,14 +629,17 @@ class IdentityWideTierLimitsTest(unittest.TestCase):
         self.as_user = INVESTOR
         ch = self.client.get(f"/kyc/me/linked-wallets/challenge?address={WALLET2}").json()
         sig = _sign_personal(ch["message"], WALLET2_PK)
-        link_id = self.client.post("/kyc/me/linked-wallets", json={"address": WALLET2, "signature": sig}).json()["id"]
+        link_id = self.client.post(
+            "/kyc/me/linked-wallets",
+            json={"address": WALLET2, "signature": sig, "nonce": ch["nonce"]},
+        ).json()["id"]
         self.as_user = COMPLIANCE
         r = self.client.post(f"/kyc/linked-wallets/{link_id}/approve")
         self.assertEqual(r.status_code, 200, r.text)
         self.as_user = INVESTOR
         return link_id
 
-    def test_tier_limit_aggregates_across_linked_wallets(self):
+    def test_tier_limit_aggregates_dynamically_and_unlinked_wallet_can_cancel_or_refund(self):
         link_id = self._link_and_approve_wallet2()
 
         # Eligibility reflects 150 already subscribed across identity (50 remaining out of 200)
@@ -500,6 +648,7 @@ class IdentityWideTierLimitsTest(unittest.TestCase):
         elig = view.json()["eligibility"]
         self.assertEqual(elig["identity_subscribed_tokens"], 150)
         self.assertEqual(elig["remaining_tokens"], 50)
+        self.assertEqual(len(view.json()["linked_wallets"]), 2)
 
         # Unlinked wallet W3 is rejected (403)
         r_unlinked = self.client.post("/offerings/10/subscribe", json={"amount": "10", "wallet": WALLET3})
@@ -510,17 +659,41 @@ class IdentityWideTierLimitsTest(unittest.TestCase):
         self.assertEqual(r_over.status_code, 400, r_over.text)
         self.send_addr_tx.assert_not_called()
 
-        # Secondary wallet W2 can subscribe the remaining 50 tokens -> 200, tx sent from W2
+        # Secondary wallet W2 subscribes remaining 50 tokens -> 200, mock updates positions[W2] & identity_subscribed=200
         r_ok = self.client.post("/offerings/10/subscribe", json={"amount": "50", "wallet": WALLET2})
         self.assertEqual(r_ok.status_code, 200, r_ok.text)
         self.assertEqual(self.send_addr_tx.call_args.kwargs["address"], WALLET2)
 
-        # After W2 is unlinked, identitySubscribed (150) still caps W1 at 50 remaining tokens
+        # W1 now has 0 remaining (150 + 50 == 200)
+        view_after = self.client.get("/offerings/10").json()
+        self.assertEqual(view_after["eligibility"]["identity_subscribed_tokens"], 200)
+        self.assertEqual(view_after["eligibility"]["remaining_tokens"], 0)
+        self.assertEqual(len(view_after["positions_by_wallet"]), 2)
+
+        # Unlink W2 -> W2 position MUST STILL count toward identity limit even if on-chain counter were 0
         self.as_user = COMPLIANCE
         self.client.post(f"/kyc/linked-wallets/{link_id}/unlink")
         self.as_user = INVESTOR
-        r_over_w1 = self.client.post("/offerings/10/subscribe", json={"amount": "60"})
+        self.identity_subscribed = 0
+        r_over_w1 = self.client.post("/offerings/10/subscribe", json={"amount": "1"})
         self.assertEqual(r_over_w1.status_code, 400, r_over_w1.text)
+
+        # Unlinked W2 CANNOT subscribe anymore (403)
+        self.assertEqual(self.client.post("/offerings/10/subscribe", json={"amount": "1", "wallet": WALLET2}).status_code, 403)
+
+        # Unlinked W2 CAN still cancel subscription & claim refund for its existing position
+        r_cancel = self.client.post("/offerings/10/cancel-subscription", json={"wallet": WALLET2})
+        self.assertEqual(r_cancel.status_code, 200, r_cancel.text)
+        self.assertEqual(self.send_addr_tx.call_args.kwargs["address"], WALLET2)
+        r_refund = self.client.post("/offerings/10/claim-refund", json={"wallet": WALLET2})
+        self.assertEqual(r_refund.status_code, 200, r_refund.text)
+        self.assertEqual(self.send_addr_tx.call_args.kwargs["address"], WALLET2)
+
+    def test_identity_subscribed_rpc_error_fails_closed(self):
+        self.identity_call_raises = RuntimeError("RPC timeout")
+        r = self.client.post("/offerings/10/subscribe", json={"amount": "10"})
+        self.assertIn(r.status_code, (400, 503), r.text)
+        self.send_addr_tx.assert_not_called()
 
 
 class Migration0017(unittest.TestCase):
@@ -536,11 +709,17 @@ class Migration0017(unittest.TestCase):
                 cwd=backend, env=env, check=True, capture_output=True,
             )
             run("upgrade", "head")
-            tables_up = set(sa_inspect(sa.create_engine(url)).get_table_names())
+            insp = sa_inspect(sa.create_engine(url))
+            tables_up = set(insp.get_table_names())
             self.assertIn("linked_wallets", tables_up)
+            self.assertIn("linked_wallet_challenges", tables_up)
+            idx_names = {i["name"] for i in insp.get_indexes("linked_wallets")}
+            self.assertIn("uq_linked_wallets_active_address", idx_names)
+
             run("downgrade", "0016")
             tables_down = set(sa_inspect(sa.create_engine(url)).get_table_names())
             self.assertNotIn("linked_wallets", tables_down)
+            self.assertNotIn("linked_wallet_challenges", tables_down)
 
 
 if __name__ == "__main__":

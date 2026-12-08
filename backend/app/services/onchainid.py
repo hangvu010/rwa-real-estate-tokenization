@@ -60,10 +60,10 @@ def identity_of(wallet: str) -> str | None:
     return _identity_of(wallet)
 
 
-def register_linked_wallet(db, *, wallet: str, identity: str, country: int, actor_id: int | None) -> str | None:
+def register_linked_wallet(db, *, wallet: str, identity: str, country: int, actor_id: int | None) -> str:
     """Bind a secondary wallet to an existing ONCHAINID on ClaimIdentityRegistry (compliance key)."""
     if not available():
-        return None
+        raise ChainError("ONCHAINID / ClaimIdentityRegistry chưa sẵn sàng trên blockchain")
     wallet_cs = Web3.to_checksum_address(wallet)
     identity_cs = Web3.to_checksum_address(identity)
     if int(wallet_cs, 16) == 0 or int(identity_cs, 16) == 0:
@@ -88,7 +88,7 @@ def register_linked_wallet(db, *, wallet: str, identity: str, country: int, acto
 def unlink_wallet(db, *, wallet: str, actor_id: int | None) -> str | None:
     """Remove a linked wallet from ClaimIdentityRegistry (compliance key)."""
     if not available():
-        return None
+        raise ChainError("ONCHAINID / ClaimIdentityRegistry chưa sẵn sàng trên blockchain")
     wallet_cs = Web3.to_checksum_address(wallet)
     reg = contract("ClaimIdentityRegistry")
     if not reg.functions.contains(wallet_cs).call():

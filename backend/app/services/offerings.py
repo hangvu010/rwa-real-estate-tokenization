@@ -129,8 +129,8 @@ def identity_subscribed(
             onchain_total = int(
                 escrow().functions.identitySubscribed(o.chain_offering_id, Web3.to_checksum_address(ident)).call()
             ) // E18
-        except Exception:  # noqa: BLE001
-            onchain_total = 0
+        except Exception as exc:  # noqa: BLE001
+            raise ChainError(f"Không đọc được hạn mức đã đăng ký theo ONCHAINID: {exc}") from exc
     seen: set[str] = set()
     wallet_total = 0
     for w in [*(wallets or []), wallet]:

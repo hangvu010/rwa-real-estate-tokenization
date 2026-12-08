@@ -92,7 +92,7 @@ export type LinkedWallet = {
   identity: string | null;
   status: "pending" | "approved" | "rejected" | "unlinked";
   label: string;
-  signature: string;
+  signature_preview: string;
   message: string;
   tx_hash: string | null;
   unlink_tx_hash: string | null;
@@ -107,6 +107,9 @@ export type LinkedWallet = {
 export type LinkedWalletChallenge = {
   address: string;
   identity: string | null;
+  nonce: string;
+  chain_id: number;
+  expires_at: string;
   message: string;
 };
 
@@ -408,15 +411,21 @@ export const api = {
     }),
   offerings: (state?: string) => request<OfferingView[]>(`/offerings${state ? `?state=${encodeURIComponent(state)}` : ""}`),
   offering: (id: number) => request<OfferingView>(`/offerings/${id}`),
-  subscribeOffering: (id: number, amount: string, otp?: OtpAnswer) =>
+  subscribeOffering: (id: number, amount: string, otp?: OtpAnswer, wallet?: string) =>
     request<{ tx_hash: string; requested_tokens: number; offering: OfferingView }>(`/offerings/${id}/subscribe`, {
       method: "POST",
-      body: JSON.stringify({ amount, ...(otp ?? {}) }),
+      body: JSON.stringify({ amount, ...(wallet ? { wallet } : {}), ...(otp ?? {}) }),
     }),
-  cancelSubscription: (id: number) =>
-    request<{ tx_hash: string; offering: OfferingView }>(`/offerings/${id}/cancel-subscription`, { method: "POST" }),
-  claimRefund: (id: number) =>
-    request<{ tx_hash: string; offering: OfferingView }>(`/offerings/${id}/claim-refund`, { method: "POST" }),
+  cancelSubscription: (id: number, wallet?: string) =>
+    request<{ tx_hash: string; offering: OfferingView }>(`/offerings/${id}/cancel-subscription`, {
+      method: "POST",
+      body: JSON.stringify(wallet ? { wallet } : {}),
+    }),
+  claimRefund: (id: number, wallet?: string) =>
+    request<{ tx_hash: string; offering: OfferingView }>(`/offerings/${id}/claim-refund`, {
+      method: "POST",
+      body: JSON.stringify(wallet ? { wallet } : {}),
+    }),
   finalizeOffering: (id: number) =>
     request<{ tx_hash: string; offering: OfferingView }>(`/offerings/${id}/finalize`, { method: "POST" }),
   resolveHeld: (id: number, investor: string, refund: boolean) =>
@@ -570,7 +579,7 @@ export const api = {
   linkedWalletChallenge: (address: string) =>
     request<LinkedWalletChallenge>(`/kyc/me/linked-wallets/challenge?address=${encodeURIComponent(address)}`),
   myLinkedWallets: () => request<MyLinkedWalletsResponse>("/kyc/me/linked-wallets"),
-  requestLinkedWallet: (body: { address: string; signature: string; label?: string }) =>
+  requestLinkedWallet: (body: { address: string; signature: string; nonce?: string; label?: string }) =>
     request<LinkedWallet>("/kyc/me/linked-wallets", {
       method: "POST",
       body: JSON.stringify(body),
@@ -2069,6 +2078,15 @@ export type OfferingView = {
     remaining_tokens: number;
   };
   position?: { amount_tokens: number; paid_raw: string; state: string } | null;
+  positions_by_wallet?: {
+    address: string;
+    label: string;
+    status: string;
+    amount_tokens: number;
+    paid_raw: string;
+    state: string;
+  }[];
+  linked_wallets?: { address: string; label: string; status: string }[];
 };
 
 export type AuditAnchorStatus = {

@@ -5,7 +5,7 @@
  * selfie, bảng hỏi, chọn bậc 1/2 và cư trú khi duyệt.
  */
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AppShell, useShell } from "@/components/AppShell";
 import { Tag } from "@/components/ds/primitives";
 import type { Tone } from "@/components/ds/states";
@@ -273,8 +273,13 @@ function LinkedWalletsQueue({
   );
   const { busy, run } = useBusy();
   const [notes, setNotes] = useState<Record<number, string>>({});
+  const mountedRef = useRef(false);
 
   useEffect(() => {
+    if (!mountedRef.current) {
+      mountedRef.current = true;
+      return;
+    }
     void rows.reload();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filter]);
@@ -336,8 +341,13 @@ function LinkedWalletsQueue({
                     {w.unlink_tx_hash ? ` · unlink ${shortAddr(w.unlink_tx_hash)}` : ""}
                   </div>
                   <div className="mono ds-muted" style={{ fontSize: 11, marginTop: 4 }}>
-                    sig: {w.signature.slice(0, 22)}…{w.signature.slice(-8)}
+                    sig: {w.signature_preview}
                   </div>
+                  {w.review_note && (
+                    <div className="ds-muted" style={{ fontSize: 12, marginTop: 2 }}>
+                      {t("linkedWallets.queue.note", "Ghi chú")}: {w.review_note}
+                    </div>
+                  )}
                 </div>
                 <Tag tone={WALLET_TONE[w.status]}>{statusText(w.status)}</Tag>
               </div>
@@ -356,9 +366,9 @@ function LinkedWalletsQueue({
                       <button
                         type="button"
                         className="ds-btn ds-btn-primary ds-btn-sm"
-                        disabled={busy === `lw-ok-${w.id}`}
+                        disabled={busy === `lw-row-${w.id}`}
                         onClick={() =>
-                          void run(`lw-ok-${w.id}`, async () => {
+                          void run(`lw-row-${w.id}`, async () => {
                             try {
                               await api.approveLinkedWallet(w.id);
                               notify(t("linkedWallets.queue.approved", "Đã duyệt và đăng ký ví phụ lên ONCHAINID"));
@@ -375,9 +385,9 @@ function LinkedWalletsQueue({
                       <button
                         type="button"
                         className="ds-btn ds-btn-danger ds-btn-sm"
-                        disabled={busy === `lw-no-${w.id}`}
+                        disabled={busy === `lw-row-${w.id}`}
                         onClick={() =>
-                          void run(`lw-no-${w.id}`, async () => {
+                          void run(`lw-row-${w.id}`, async () => {
                             try {
                               await api.rejectLinkedWallet(w.id, (notes[w.id] || "").trim() || undefined);
                               notify(t("linkedWallets.queue.rejected", "Đã từ chối yêu cầu liên kết ví"));
@@ -397,9 +407,9 @@ function LinkedWalletsQueue({
                     <button
                       type="button"
                       className="ds-btn ds-btn-danger ds-btn-sm"
-                      disabled={busy === `lw-un-${w.id}`}
+                      disabled={busy === `lw-row-${w.id}`}
                       onClick={() =>
-                        void run(`lw-un-${w.id}`, async () => {
+                        void run(`lw-row-${w.id}`, async () => {
                           try {
                             await api.unlinkLinkedWallet(w.id, (notes[w.id] || "").trim() || undefined);
                             notify(t("linkedWallets.queue.unlinked", "Đã gỡ liên kết ví khỏi ONCHAINID"));
