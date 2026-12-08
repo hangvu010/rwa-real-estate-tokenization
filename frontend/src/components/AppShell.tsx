@@ -238,6 +238,7 @@ export function AppShell({ allow, children }: { allow?: Role[]; children: ReactN
   const [fauceting, setFauceting] = useState(false);
   const role = (user?.role_label ?? "investor") as Role;
   const holdsFunds = HOLDS_FUNDS.includes(role);
+  const labMode = config?.lab_mode === true;
   const allowed = !allow || allow.includes(role);
 
   const refreshUsdc = useCallback(async () => {
@@ -281,6 +282,7 @@ export function AppShell({ allow, children }: { allow?: Role[]; children: ReactN
   };
 
   const faucet = async () => {
+    if (!labMode) return;
     setFauceting(true);
     try {
       await api.faucet(toRaw("10000", USDC_DECIMALS));
@@ -412,15 +414,17 @@ export function AppShell({ allow, children }: { allow?: Role[]; children: ReactN
                 <div className="ds-chip">
                   <span className="ds-faint">mUSDC</span>
                   <span className="num font-semibold">{usdcRaw == null ? "…" : usdc(usdcRaw, false)}</span>
-                  <button
-                    type="button"
-                    onClick={faucet}
-                    disabled={fauceting}
-                    title="Nhận 10.000 MockUSDC thử nghiệm"
-                    className="ds-chip-btn"
-                  >
-                    Nạp thử
-                  </button>
+                  {labMode && (
+                    <button
+                      type="button"
+                      onClick={faucet}
+                      disabled={fauceting}
+                      title="Nhận 10.000 MockUSDC thử nghiệm"
+                      className="ds-chip-btn"
+                    >
+                      Nạp thử
+                    </button>
+                  )}
                 </div>
               )}
               {role === "investor" && (

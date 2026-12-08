@@ -124,7 +124,8 @@ def health():
 @app.get("/config")
 def public_config():
     """What the UI needs to show the network: never hardcode chain id / RPC in the frontend."""
-    chain_id = settings.chain_id
+    current = get_settings()
+    chain_id = current.chain_id
     if chain_id is None:
         try:
             chain_id = int(get_web3().eth.chain_id)
@@ -132,12 +133,13 @@ def public_config():
             chain_id = None
     deps = load_deployments()
     return {
-        "chain": settings.chain,
+        "chain": current.chain,
         "chain_id": chain_id,
-        "rpc_url": settings.anvil_rpc_url,
-        "network_name": "Hyperledger Besu QBFT (4 validator)" if settings.chain == "besu" else "Anvil (local EVM)",
+        "rpc_url": current.anvil_rpc_url,
+        "network_name": "Hyperledger Besu QBFT (4 validator)" if current.chain == "besu" else "Anvil (local EVM)",
         "contracts": {k: v for k, v in deps.items() if isinstance(v, str) and v.startswith("0x")},
-        "payment_otp": settings.payment_otp,
+        "payment_otp": current.payment_otp,
         "smtp": smtp_configured(),
         "ipfs": is_up(),
+        "lab_mode": bool(current.lab_mode),
     }

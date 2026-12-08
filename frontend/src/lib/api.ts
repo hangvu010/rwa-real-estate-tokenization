@@ -1084,6 +1084,7 @@ export type PublicConfig = {
   payment_otp: string;
   smtp: boolean;
   ipfs: boolean;
+  lab_mode: boolean;
 };
 
 export type NotificationItem = {
