@@ -2,15 +2,19 @@
 
 import { AppShell, useShell } from "@/components/AppShell";
 import { Badge, Card, Empty, PageHeader, Who } from "@/components/ui";
-import { api, type RoleRow } from "@/lib/api";
+import { useLanguage } from "@/context/LanguageContext";
+import { api, type ManagedRole, type RoleRow } from "@/lib/api";
 import { ROLE_LABEL, pct } from "@/lib/format";
 import { FormEvent } from "react";
 import { useBusy, useData } from "@/lib/useData";
 
-type Managed = "issuer" | "compliance";
+type OnchainManaged = "issuer" | "compliance";
+type AppManaged = "appraiser" | "property_manager" | "auditor";
+const APP_ROLES: AppManaged[] = ["appraiser", "property_manager", "auditor"];
 
 function RolesPage() {
   const { notify, fail } = useShell();
+  const { t } = useLanguage();
   const { data, reload } = useData(api.adminRoles, fail);
   const fee = useData(api.marketFee, fail);
   const { busy, run } = useBusy();
@@ -29,9 +33,8 @@ function RolesPage() {
     });
   };
 
-  const toggle = (row: RoleRow, role: Managed) =>
+  const toggle = (row: RoleRow, role: ManagedRole, has: boolean) =>
     run(`${row.id}-${role}`, async () => {
-      const has = row.roles[role];
       try {
         if (has) await api.revokeRole(row.id, role);
         else await api.grantRole(row.id, role);
@@ -42,19 +45,56 @@ function RolesPage() {
       }
     });
 
-  const cell = (row: RoleRow, role: Managed) => {
+  const cell = (row: RoleRow, role: OnchainManaged) => {
     if (row.roles.admin) return <span className="text-[var(--muted)]">—</span>;
     const has = row.roles[role];
+    if (!has && APP_ROLES.includes(row.role_label as AppManaged)) {
+      return (
+        <span className="text-xs text-[var(--muted)]" title={t("roles.admin.revokeAppFirst", "Thu hồi vai trò ứng dụng trước")}>
+          {t("roles.admin.appRoleLocked", "Đang giữ vai trò ứng dụng")}
+        </span>
+      );
+    }
     const key = `${row.id}-${role}`;
     return (
       <div className="flex items-center gap-2">
-        {has ? <Badge tone="ok">Có</Badge> : <Badge>Không</Badge>}
+        {has ? <Badge tone="ok">{t("roles.admin.yes", "Có")}</Badge> : <Badge>{t("roles.admin.no", "Không")}</Badge>}
         <button
           className={has ? "btn btn-danger btn-sm" : "btn btn-ghost btn-sm"}
           disabled={busy === key}
-          onClick={() => void toggle(row, role)}
+          onClick={() => void toggle(row, role, has)}
         >
-          {busy === key ? "…" : has ? "Thu hồi" : "Cấp"}
+          {busy === key ? "…" : has ? t("roles.admin.revoke", "Thu hồi") : t("roles.admin.grant", "Cấp")}
+        </button>
+      </div>
+    );
+  };
+
+  const appCell = (row: RoleRow, role: AppManaged) => {
+    if (row.roles.admin || row.role_label === "admin") return <span className="text-[var(--muted)]">—</span>;
+    const holdsOnchain =
+      row.roles.issuer ||
+      row.roles.compliance ||
+      row.role_label === "issuer" ||
+      row.role_label === "compliance";
+    if (holdsOnchain) {
+      return (
+        <span className="text-xs text-[var(--muted)]" title={t("roles.admin.revokeOnchainFirst", "Thu hồi vai trò on-chain trước")}>
+          {t("roles.admin.onchainLocked", "Đang giữ quyền on-chain")}
+        </span>
+      );
+    }
+    const has = row.role_label === role;
+    const key = `${row.id}-${role}`;
+    return (
+      <div className="flex items-center gap-2">
+        {has ? <Badge tone="ok">{t("roles.admin.yes", "Có")}</Badge> : <Badge>{t("roles.admin.no", "Không")}</Badge>}
+        <button
+          className={has ? "btn btn-danger btn-sm" : "btn btn-ghost btn-sm"}
+          disabled={busy === key}
+          onClick={() => void toggle(row, role, has)}
+        >
+          {busy === key ? "…" : has ? t("roles.admin.revoke", "Thu hồi") : t("roles.admin.grant", "Cấp")}
         </button>
       </div>
     );
@@ -87,6 +127,40 @@ function RolesPage() {
                   <td>{row.roles.admin ? <Badge tone="ok">Có</Badge> : <Badge>Không</Badge>}</td>
                   <td>{cell(row, "issuer")}</td>
                   <td>{cell(row, "compliance")}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </Card>
+      <Card title={t("roles.admin.appRolesTitle", "Vai trò ứng dụng (nghiệp vụ)")} className="mt-5" flush>
+        {!data ? (
+          <Empty>Đang tải…</Empty>
+        ) : (
+          <table className="table">
+            <thead>
+              <tr>
+                <th>{t("roles.admin.col.wallet", "Ví")}</th>
+                <th>{t("roles.admin.currentRole", "Vai trò hiện tại")}</th>
+                <th>{t("roles.role.appraiser", ROLE_LABEL.appraiser)}</th>
+                <th>{t("roles.role.property_manager", ROLE_LABEL.property_manager)}</th>
+                <th>{t("roles.role.auditor", ROLE_LABEL.auditor)}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.map((row) => (
+                <tr key={`app-${row.id}`}>
+                  <td>
+                    <Who name={row.display_name} address={row.address} />
+                  </td>
+                  <td>
+                    <Badge tone={APP_ROLES.includes(row.role_label as AppManaged) ? "info" : "plain"}>
+                      {ROLE_LABEL[row.role_label] ?? row.role_label}
+                    </Badge>
+                  </td>
+                  <td>{appCell(row, "appraiser")}</td>
+                  <td>{appCell(row, "property_manager")}</td>
+                  <td>{appCell(row, "auditor")}</td>
                 </tr>
               ))}
             </tbody>

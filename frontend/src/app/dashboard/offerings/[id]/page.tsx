@@ -42,9 +42,10 @@ function OfferingPage() {
   const { busy, run } = useBusy();
   const otp = usePaymentOtp();
   const view = useData(() => api.offering(oid), fail);
-  const staff = role !== "investor";
+  const canSeeTimeline = ["issuer", "compliance", "admin", "auditor"].includes(role);
+  const canOperate = ["issuer", "compliance", "admin"].includes(role);
   const timeline = useData<(TransitionRow[]) | null>(
-    () => (staff ? api.wfOffering(oid).then((w) => w.timeline) : Promise.resolve(null)),
+    () => (canSeeTimeline ? api.wfOffering(oid).then((w) => w.timeline) : Promise.resolve(null)),
     () => undefined
   );
   const [qty, setQty] = useState("");
@@ -249,7 +250,7 @@ function OfferingPage() {
             </div>
           </section>
 
-          {staff && timeline.data && (
+          {canSeeTimeline && timeline.data && (
             <section aria-labelledby="tl" className="ds-panel">
               <div className="ds-panel-head">
                 <h2 id="tl">Nhật ký đợt chào bán</h2>
@@ -446,8 +447,35 @@ function OfferingPage() {
                 )}
               </div>
             </>
-          ) : (
+          ) : canOperate ? (
             <OperatePanel o={o} busy={busy} act={act} />
+          ) : (
+            <>
+              <div className="ds-panel-head">
+                <h2 id="box">{t("offering.readOnlyTitle", "Thông tin đợt chào bán")}</h2>
+                <OfferingStateTag state={o.state} />
+              </div>
+              <div className="ds-panel-body ds-stack">
+                <dl className="ds-dl">
+                  <dt>Soft cap</dt>
+                  <dd>
+                    {o.soft_cap_reached
+                      ? t("offering.softCapReached", "Đã đạt")
+                      : `${t("offering.softCapRemaining", "Còn thiếu")} ${n0(Math.max(0, o.soft_cap_tokens - o.sold_tokens))} token`}
+                  </dd>
+                  <dt>Chain</dt>
+                  <dd>{o.chain_status ?? "—"}</dd>
+                </dl>
+                <p className="text-xs ds-muted">
+                  {t("offering.readOnlyNote", "Chế độ chỉ đọc — vai trò của bạn không có quyền điều hành hoặc đăng ký đợt chào bán.")}
+                </p>
+                {canSeeTimeline && (
+                  <Link className="ds-btn ds-btn-quiet" href={`/dashboard/dossiers/${o.dossier_id}`}>
+                    {t("offering.openDossier", "Mở hồ sơ phát hành")}
+                  </Link>
+                )}
+              </div>
+            </>
           )}
         </aside>
       </div>
@@ -542,7 +570,7 @@ function OperatePanel({ o, busy, act }: {
 
 export default function Page() {
   return (
-    <AppShell>
+    <AppShell allow={["admin", "compliance", "issuer", "investor", "property_manager", "auditor"]}>
       <OfferingPage />
     </AppShell>
   );

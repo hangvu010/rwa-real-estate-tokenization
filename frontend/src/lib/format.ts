@@ -42,6 +42,9 @@ export const ROLE_LABEL: Record<string, string> = {
   compliance: "Tuân thủ",
   issuer: "Phát hành",
   investor: "Nhà đầu tư",
+  appraiser: "Thẩm định viên",
+  property_manager: "Quản lý vận hành",
+  auditor: "Kiểm toán",
 };
 
 export const SUBTYPE_LABEL: Record<string, string> = {

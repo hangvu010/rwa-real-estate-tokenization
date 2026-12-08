@@ -515,7 +515,7 @@ function DividendsPage() {
 
 export default function Page() {
   return (
-    <AppShell>
+    <AppShell allow={["admin", "compliance", "issuer", "investor", "auditor"]}>
       <DividendsPage />
     </AppShell>
   );

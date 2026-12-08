@@ -392,7 +392,7 @@ def attach_signature(appraisal_id: int, body: SignatureBody, db: Session = Depen
 
 
 @router.post("/appraisals/sign")
-def lab_sign(body: PrepareBody, db: Session = Depends(get_db), _: User = Depends(require_role("admin", "issuer", "compliance"))):
+def lab_sign(body: PrepareBody, db: Session = Depends(get_db), _: User = Depends(require_role("admin", "issuer", "compliance", "appraiser"))):
     """Lab flow: the server signs with the appraiser's lab key, as the appraiser's own wallet would."""
     labs = O.lab_appraisers()
     if body.appraiser_index is None or not (0 <= body.appraiser_index < len(labs)):

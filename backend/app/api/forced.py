@@ -116,7 +116,7 @@ def forced_transfer(
 @router.get("/forced-transfers")
 def list_forced_transfers(
     asset_id: int | None = None,
-    _: User = Depends(require_role("compliance")),
+    _: User = Depends(require_role("compliance", "auditor")),
     db: Session = Depends(get_db),
 ):
     """Audit trail of forced transfers, newest first (from audit_signs)."""

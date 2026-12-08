@@ -10,8 +10,9 @@ import { shortAddr } from "@/lib/format";
 import { useData } from "@/lib/useData";
 
 function NotificationsPage() {
-  const { fail } = useShell();
+  const { role, fail } = useShell();
   const { lang } = useLanguage();
+  const isReadOnly = role === "auditor";
   const list = useData(() => api.notifications(100), fail);
   const d = list.data;
 
@@ -37,7 +38,7 @@ function NotificationsPage() {
         title="Thông báo"
         subtitle="KYC, đóng băng, giao dịch, cổ tức và định giá liên quan tới tài khoản của bạn."
         actions={
-          d && d.unread_count > 0 ? (
+          !isReadOnly && d && d.unread_count > 0 ? (
             <button className="btn btn-ghost" onClick={() => void markAll()}>
               <CheckCheck className="h-3.5 w-3.5" strokeWidth={1.75} /> Đánh dấu đã đọc ({d.unread_count})
             </button>
@@ -54,10 +55,10 @@ function NotificationsPage() {
             {d.items.map((n) => (
               <li
                 key={n.id}
-                onClick={() => !n.is_read && void markOne(n.id)}
-                onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && !n.is_read && void markOne(n.id)}
-                tabIndex={n.is_read ? -1 : 0}
-                className={`flex cursor-pointer items-start gap-3 px-4 py-3 ${n.is_read ? "" : "bg-[#EAF0F7]"}`}
+                onClick={() => !isReadOnly && !n.is_read && void markOne(n.id)}
+                onKeyDown={(e) => !isReadOnly && (e.key === "Enter" || e.key === " ") && !n.is_read && void markOne(n.id)}
+                tabIndex={isReadOnly || n.is_read ? -1 : 0}
+                className={`flex items-start gap-3 px-4 py-3 ${isReadOnly ? "" : "cursor-pointer"} ${n.is_read ? "" : "bg-[#EAF0F7]"}`}
               >
                 <div className="mt-0.5">{notificationIcon(n.category)}</div>
                 <div className="min-w-0 flex-1">

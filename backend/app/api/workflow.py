@@ -246,7 +246,7 @@ def create_dossier(body: DossierIn, user: User = Depends(require_role("issuer"))
 
 
 @router.get("/dossiers")
-def list_dossiers(state: str | None = None, user: User = Depends(require_role("issuer", *STAFF)),
+def list_dossiers(state: str | None = None, user: User = Depends(require_role("issuer", *STAFF, "auditor", "appraiser")),
                   db: Session = Depends(get_db)):
     q = db.query(AssetDossier)
     if user.role_label == "issuer":
@@ -257,7 +257,7 @@ def list_dossiers(state: str | None = None, user: User = Depends(require_role("i
 
 
 @router.get("/dossiers/{did}")
-def get_dossier(did: int, user: User = Depends(require_role("issuer", *STAFF)), db: Session = Depends(get_db)):
+def get_dossier(did: int, user: User = Depends(require_role("issuer", *STAFF, "auditor", "appraiser")), db: Session = Depends(get_db)):
     return _dossier(db, _get_dossier(db, did, user), user, full=True)
 
 
@@ -344,7 +344,7 @@ def move_dossier(did: int, body: TransitionIn, user: User = Depends(require_role
 
 
 @router.get("/dossiers/{did}/completeness")
-def dossier_completeness(did: int, user: User = Depends(require_role("issuer", *STAFF)),
+def dossier_completeness(did: int, user: User = Depends(require_role("issuer", *STAFF, "auditor", "appraiser")),
                          db: Session = Depends(get_db)):
     return wf.wizard_completeness(_get_dossier(db, did, user))
 
@@ -375,7 +375,7 @@ def put_appraisals(did: int, body: AppraisalsIn, user: User = Depends(require_ro
 
 
 @router.get("/dossiers/{did}/documents")
-def list_dossier_documents(did: int, user: User = Depends(require_role("issuer", *STAFF)),
+def list_dossier_documents(did: int, user: User = Depends(require_role("issuer", *STAFF, "auditor", "appraiser")),
                            db: Session = Depends(get_db)):
     d = _get_dossier(db, did, user)
     return [_doc(x) for x in d.documents]
@@ -496,8 +496,9 @@ def _get_offering(db: Session, oid: int, user: User) -> Offering:
 
 
 @router.get("/offerings/{oid}")
-def get_offering(oid: int, user: User = Depends(require_role("issuer", *STAFF)), db: Session = Depends(get_db)):
-    offering_svc.sync(db)
+def get_offering(oid: int, user: User = Depends(require_role("issuer", *STAFF, "auditor")), db: Session = Depends(get_db)):
+    if user.role_label != "auditor":
+        offering_svc.sync(db)
     o = _get_offering(db, oid, user)
     db.refresh(o)
     return {**_offering(o, user), "timeline": [_row(t) for t in wf.timeline(db, "offering", o.id)]}
@@ -564,7 +565,30 @@ def _investor(db: Session, uid: int) -> InvestorProfile:
 
 
 @router.get("/kyc/{uid}")
-def get_kyc(uid: int, user: User = Depends(require_role(*STAFF)), db: Session = Depends(get_db)):
+def get_kyc(uid: int, user: User = Depends(require_role(*STAFF, "auditor")), db: Session = Depends(get_db)):
+    if user.role_label == "auditor":
+        u = db.get(User, uid)
+        if u is None or u.role_label != "investor":
+            raise HTTPException(status_code=404, detail="Không tìm thấy nhà đầu tư")
+        p = db.query(InvestorProfile).filter(InvestorProfile.user_id == uid).first()
+        if p is None:
+            return {
+                "user_id": uid,
+                "kyc_status": "none",
+                "tier": 0,
+                "residency_country": None,
+                "kyc_expires_at": None,
+                "rejection_count": 0,
+                "locked_until": None,
+                "onchain_identity": None,
+                "allowed_transitions": [],
+                "timeline": [],
+            }
+        return {
+            **_profile(p, user),
+            "timeline": [_row(t) for t in wf.timeline(db, "kyc", p.id)]
+            + [_row(t) for t in wf.timeline(db, "kyc_tier", p.id)],
+        }
     p = _investor(db, uid)
     return {**_profile(p, user), "timeline": [_row(t) for t in wf.timeline(db, "kyc", p.id)]
             + [_row(t) for t in wf.timeline(db, "kyc_tier", p.id)]}
@@ -596,7 +620,7 @@ def set_tier(uid: int, body: TierIn, user: User = Depends(require_role("complian
 
 @router.get("/audit")
 def audit(entity_type: str | None = None, entity_id: int | None = None, limit: int = 200,
-          _: User = Depends(require_role(*STAFF)), db: Session = Depends(get_db)):
+          _: User = Depends(require_role(*STAFF, "auditor")), db: Session = Depends(get_db)):
     q = db.query(StateTransition)
     if entity_type:
         q = q.filter(StateTransition.entity_type == entity_type)
@@ -607,7 +631,7 @@ def audit(entity_type: str | None = None, entity_id: int | None = None, limit: i
 
 
 @router.get("/audit/verify")
-def audit_verify(_: User = Depends(require_role(*STAFF)), db: Session = Depends(get_db)):
+def audit_verify(_: User = Depends(require_role(*STAFF, "auditor")), db: Session = Depends(get_db)):
     ok, bad = wf.verify_chain(db)
     return {"ok": ok, "first_bad_id": bad, "entries": db.query(StateTransition).count()}
 
@@ -623,7 +647,7 @@ def anchor_audit(user: User = Depends(require_role("compliance")), db: Session =
 
 
 @router.get("/audit/anchor")
-def audit_anchor_status(_: User = Depends(require_role(*STAFF)), db: Session = Depends(get_db)):
+def audit_anchor_status(_: User = Depends(require_role(*STAFF, "auditor")), db: Session = Depends(get_db)):
     """Local hash chain + match against the head anchored on chain."""
     try:
         return audit_anchor.verify(db)

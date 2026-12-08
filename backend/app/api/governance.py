@@ -135,7 +135,8 @@ def overview(user: User = Depends(get_current_user), db: Session = Depends(get_d
 @router.get("/assets")
 def list_assets(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     _guard(gov.require_available)
-    _sync(db)
+    if user.role_label != "auditor":
+        _sync(db)
     out = []
     for row in db.query(RealEstate).filter(RealEstate.token_address.isnot(None)).order_by(RealEstate.id).all():
         ga = db.query(GovernanceAsset).filter(GovernanceAsset.real_estate_id == row.id).one_or_none()
@@ -155,7 +156,10 @@ def list_assets(user: User = Depends(get_current_user), db: Session = Depends(ge
                 token = asset_token(row.token_address)
                 item["my_votes"] = str(int(token.functions.getVotes(Web3.to_checksum_address(user.address)).call()))
         out.append(item)
-    db.commit()
+    if user.role_label != "auditor":
+        db.commit()
+    else:
+        db.rollback()
     return out
 
 
@@ -357,25 +361,33 @@ def _proposal_out(db: Session, row: GovernanceProposal, user: User | None, with_
 @router.get("/proposals")
 def list_proposals(asset_id: int | None = None, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     _guard(gov.require_available)
-    _sync(db)
+    if user.role_label != "auditor":
+        _sync(db)
     q = db.query(GovernanceProposal)
     if asset_id is not None:
         q = q.filter(GovernanceProposal.real_estate_id == asset_id)
     rows = q.order_by(GovernanceProposal.id.desc()).limit(100).all()
     out = [_proposal_out(db, r, user) for r in rows]
-    db.commit()
+    if user.role_label != "auditor":
+        db.commit()
+    else:
+        db.rollback()
     return out
 
 
 @router.get("/proposals/{row_id}")
 def get_proposal(row_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     _guard(gov.require_available)
-    _sync(db)
+    if user.role_label != "auditor":
+        _sync(db)
     row = db.get(GovernanceProposal, row_id)
     if not row:
         raise HTTPException(status_code=404, detail="Không tìm thấy đề xuất")
     out = _proposal_out(db, row, user, with_votes=True)
-    db.commit()
+    if user.role_label != "auditor":
+        db.commit()
+    else:
+        db.rollback()
     return out
 
 
@@ -697,9 +709,10 @@ def _multisig_out(db: Session, row: MultisigTransaction) -> dict:
 
 
 @router.get("/multisig/transactions")
-def list_multisig(_: User = Depends(require_role("admin", "compliance", "issuer")), db: Session = Depends(get_db)):
+def list_multisig(user: User = Depends(require_role("admin", "compliance", "issuer", "auditor")), db: Session = Depends(get_db)):
     _guard(gov.require_available)
-    _sync(db)
+    if user.role_label != "auditor":
+        _sync(db)
     ms = gov.multisig()
     rows = (
         db.query(MultisigTransaction)
@@ -709,7 +722,10 @@ def list_multisig(_: User = Depends(require_role("admin", "compliance", "issuer"
         .all()
     )
     out = [_multisig_out(db, r) for r in rows]
-    db.commit()
+    if user.role_label != "auditor":
+        db.commit()
+    else:
+        db.rollback()
     return out
 
 

@@ -6,6 +6,8 @@ cannot be granted COMPLIANCE_ROLE or ISSUER_ROLE, and compliance cannot grant
 roles.
 """
 
+import json
+import logging
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -13,14 +15,18 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from web3 import Web3
 
-from app.models.db import KycApplication, MarketListing, PrimarySaleRow, RealEstate, User, get_db
+from app.models.db import AuditSign, KycApplication, MarketListing, PrimarySaleRow, RealEstate, User, get_db
 from app.services.auth import require_role
 from app.services.chain import asset_token, contract, get_web3, send_role_tx
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
 ADMIN_ROLE = b"\x00" * 32
-ManagedRole = Literal["issuer", "compliance"]
+ONCHAIN_OPERATIONAL_ROLES = ("issuer", "compliance")
+APP_MANAGED_ROLES = ("appraiser", "property_manager", "auditor")
+ManagedRole = Literal["issuer", "compliance", "appraiser", "property_manager", "auditor"]
 
 
 def _role_id(c, name: str) -> bytes:
@@ -50,7 +56,7 @@ def _roles_of(address: str) -> dict:
 
 
 @router.get("/overview")
-def overview(_: User = Depends(require_role("admin")), db: Session = Depends(get_db)):
+def overview(_: User = Depends(require_role("admin", "auditor")), db: Session = Depends(get_db)):
     try:
         w3 = get_web3()
         chain = {"connected": True, "block": w3.eth.block_number, "chain_id": w3.eth.chain_id}
@@ -91,7 +97,7 @@ def overview(_: User = Depends(require_role("admin")), db: Session = Depends(get
 
 
 @router.get("/roles")
-def list_roles(_: User = Depends(require_role("admin")), db: Session = Depends(get_db)):
+def list_roles(_: User = Depends(require_role("admin", "auditor")), db: Session = Depends(get_db)):
     out = []
     for u in db.query(User).order_by(User.id).all():
         try:
@@ -133,11 +139,100 @@ class RoleBody(BaseModel):
     role: ManagedRole
 
 
+def _change_app_role(target: User, addr: str, body: RoleBody, admin: User, db: Session, grant: bool) -> dict:
+    if target.role_label == "admin":
+        msg = "Ví admin không được giữ vai trò nghiệp vụ" if grant else "Không thể thu hồi vai trò của tài khoản quản trị"
+        raise HTTPException(status_code=400, detail=msg)
+    if target.role_label in ONCHAIN_OPERATIONAL_ROLES:
+        raise HTTPException(
+            status_code=400,
+            detail="Tài khoản đang giữ vai trò on-chain (Phát hành / Tuân thủ); hãy thu hồi vai trò on-chain trước",
+        )
+    try:
+        roles = _roles_of(addr)
+    except Exception as exc:
+        logger.warning("Failed to verify on-chain roles for %s: %s", addr, exc)
+        raise HTTPException(
+            status_code=503,
+            detail=f"Không xác minh được vai trò on-chain từ blockchain: {exc}",
+        ) from exc
+
+    if roles["admin"]:
+        msg = "Ví admin không được giữ vai trò nghiệp vụ" if grant else "Không thể thu hồi vai trò của tài khoản quản trị"
+        raise HTTPException(status_code=400, detail=msg)
+    if roles["issuer"] or roles["compliance"]:
+        raise HTTPException(
+            status_code=400,
+            detail="Ví đang giữ vai trò on-chain (ISSUER_ROLE / COMPLIANCE_ROLE); hãy thu hồi vai trò on-chain trước",
+        )
+
+    if grant:
+        if target.role_label != body.role:
+            prev = target.role_label
+            target.role_label = body.role
+            db.add(
+                AuditSign(
+                    user_id=admin.id,
+                    role_label=admin.role_label,
+                    action=f"grant:{body.role}",
+                    contract="off-chain",
+                    tx_hash="",
+                    payload=json.dumps(
+                        {
+                            "target_user_id": target.id,
+                            "username": target.username,
+                            "from_role": prev,
+                            "to_role": body.role,
+                        }
+                    ),
+                )
+            )
+            db.commit()
+    elif target.role_label == body.role:
+        prev = target.role_label
+        target.role_label = "investor"
+        db.add(
+            AuditSign(
+                user_id=admin.id,
+                role_label=admin.role_label,
+                action=f"revoke:{body.role}",
+                contract="off-chain",
+                tx_hash="",
+                payload=json.dumps(
+                    {
+                        "target_user_id": target.id,
+                        "username": target.username,
+                        "from_role": prev,
+                        "to_role": "investor",
+                    }
+                ),
+            )
+        )
+        db.commit()
+
+    return {
+        "user_id": target.id,
+        "address": addr,
+        "role": body.role,
+        "granted": grant,
+        "role_label": target.role_label,
+        "tx_hashes": [],
+        "roles": roles,
+    }
+
+
 def _change_role(body: RoleBody, admin: User, db: Session, grant: bool) -> dict:
     target = db.get(User, body.user_id)
     if not target:
         raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản")
     addr = Web3.to_checksum_address(target.address)
+    if body.role in APP_MANAGED_ROLES:
+        return _change_app_role(target, addr, body, admin, db, grant)
+    if grant and target.role_label in APP_MANAGED_ROLES:
+        raise HTTPException(
+            status_code=400,
+            detail="Tài khoản đang giữ vai trò ứng dụng; hãy thu hồi vai trò ứng dụng trước khi cấp vai trò on-chain",
+        )
     if grant and _roles_of(addr)["admin"]:
         raise HTTPException(status_code=400, detail="Ví admin không được giữ vai trò nghiệp vụ")
 

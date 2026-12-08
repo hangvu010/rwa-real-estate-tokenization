@@ -504,7 +504,7 @@ function AssetPage() {
 
 export default function Page() {
   return (
-    <AppShell allow={["issuer", "investor", "compliance", "admin"]}>
+    <AppShell allow={["issuer", "investor", "compliance", "admin", "appraiser", "property_manager", "auditor"]}>
       <AssetPage />
     </AppShell>
   );

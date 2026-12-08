@@ -825,9 +825,9 @@ export const api = {
     request<ForcedTransferLog[]>(`/compliance/forced-transfers?asset_id=${assetId}`),
   adminOverview: () => request<AdminOverview>("/admin/overview"),
   adminRoles: () => request<RoleRow[]>("/admin/roles"),
-  grantRole: (userId: number, role: "issuer" | "compliance") =>
+  grantRole: (userId: number, role: ManagedRole) =>
     request<RoleChange>("/admin/roles/grant", { method: "POST", body: JSON.stringify({ user_id: userId, role }) }),
-  revokeRole: (userId: number, role: "issuer" | "compliance") =>
+  revokeRole: (userId: number, role: ManagedRole) =>
     request<RoleChange>("/admin/roles/revoke", { method: "POST", body: JSON.stringify({ user_id: userId, role }) }),
 
   amlIndex: () =>
@@ -918,6 +918,8 @@ export type AdminOverview = {
   }[];
 };
 
+export type ManagedRole = "issuer" | "compliance" | "appraiser" | "property_manager" | "auditor";
+
 export type RoleFlags = { admin: boolean; compliance: boolean; issuer: boolean };
 
 export type RoleRow = {
@@ -929,7 +931,7 @@ export type RoleRow = {
   roles: RoleFlags;
 };
 
-export type RoleChange = { user_id: number; role: string; granted: boolean; tx_hashes: string[]; roles: RoleFlags };
+export type RoleChange = { user_id: number; role: string; granted: boolean; role_label?: string; tx_hashes: string[]; roles: RoleFlags };
 
 export type Asset = Awaited<ReturnType<typeof api.listAssets>>[number];
 export type LabWallet = Awaited<ReturnType<typeof api.labWallets>>[number];

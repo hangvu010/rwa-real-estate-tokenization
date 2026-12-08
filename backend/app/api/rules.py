@@ -89,7 +89,7 @@ def _payload(row: RealEstate, address: str | None = None, escrow: str | None = N
 
 
 @router.get("")
-def list_rules(_: User = Depends(require_role("compliance")), db: Session = Depends(get_db)):
+def list_rules(_: User = Depends(require_role("compliance", "auditor")), db: Session = Depends(get_db)):
     rows = db.query(RealEstate).filter(RealEstate.token_address.isnot(None)).order_by(RealEstate.id.desc()).all()
     market = _default_marketplace()
     return [_payload(r, escrow=market) for r in rows]

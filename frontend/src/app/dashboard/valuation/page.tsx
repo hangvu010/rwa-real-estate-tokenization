@@ -57,12 +57,14 @@ function AiPanel({
   asset,
   last,
   appraised,
+  readOnly = false,
   onDone,
 }: {
   card: ModelCard;
   asset: ValuationAsset;
   last: AiValuation | null;
   appraised: string | null;
+  readOnly?: boolean;
   onDone: (v: AiValuation) => void;
 }) {
   const { fail, notify } = useShell();
@@ -84,6 +86,7 @@ function AiPanel({
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
+    if (readOnly) return;
     void run("estimate", async () => {
       try {
         const clean: ValuationInputs = { ...form };
@@ -102,7 +105,7 @@ function AiPanel({
     <Card title="Ước tính của mô hình AI" actions={<span className="mono text-[var(--muted)]">{card.version}</span>}>
       <div className="grid gap-6 xl:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
         <form className="grid content-start gap-3" onSubmit={submit}>
-          <div className="grid grid-cols-2 gap-3">
+          <fieldset disabled={readOnly} className="m-0 grid grid-cols-2 gap-3 border-0 p-0">
             <Field label="Loại hình">
               <select className="input" value={form.property_type} onChange={(e) => set("property_type", e.target.value)}>
                 {Object.entries(card.options.property_types).map(([k, v]) => (
@@ -156,10 +159,14 @@ function AiPanel({
             {numeric("floors", "Số tầng", "bỏ trống nếu không rõ")}
             {numeric("frontage_m", "Mặt tiền (m)", "bỏ trống nếu không rõ")}
             {numeric("road_width_m", "Đường trước nhà (m)", "bỏ trống nếu không rõ")}
-          </div>
-          <button className="btn" type="submit" disabled={!!busy}>
-            {busy === "estimate" ? "Đang tính…" : "Chạy mô hình"}
-          </button>
+          </fieldset>
+          {!readOnly ? (
+            <button className="btn" type="submit" disabled={!!busy}>
+              {busy === "estimate" ? "Đang tính…" : "Chạy mô hình"}
+            </button>
+          ) : (
+            <p className="text-xs text-[var(--muted)]">Chế độ chỉ đọc (Kiểm toán): không thể chạy ước tính mới.</p>
+          )}
           <p className="text-xs text-[var(--muted)]">
             Chạy ngay trên máy chủ, không gọi dịch vụ ngoài. Mỗi lần chạy được lưu kèm mã băm mô hình để thẩm định viên dẫn chiếu khi ký.
           </p>
@@ -358,7 +365,7 @@ function SignPanel({
   );
 }
 
-function PendingPanel({ asset, rows, now, minAppraisers, onDone }: { asset: ValuationAsset; rows: AppraisalRow[]; now: number; minAppraisers: number; onDone: () => void }) {
+function PendingPanel({ asset, rows, now, minAppraisers, readOnly = false, onDone }: { asset: ValuationAsset; rows: AppraisalRow[]; now: number; minAppraisers: number; readOnly?: boolean; onDone: () => void }) {
   const { fail, notify } = useShell();
   const { busy, run } = useBusy();
   const pending = rows.filter((r) => r.status === "pending");
@@ -379,9 +386,11 @@ function PendingPanel({ asset, rows, now, minAppraisers, onDone }: { asset: Valu
     <Card
       title="Bản thẩm định đã ký"
       actions={
-        <button className="btn btn-sm" type="button" disabled={!!busy || pending.length === 0} onClick={() => void relay()}>
-          {busy === "relay" ? "Đang nộp…" : `Nộp ${pending.length || ""} bản lên ValuationOracle`}
-        </button>
+        !readOnly ? (
+          <button className="btn btn-sm" type="button" disabled={!!busy || pending.length === 0} onClick={() => void relay()}>
+            {busy === "relay" ? "Đang nộp…" : `Nộp ${pending.length || ""} bản lên ValuationOracle`}
+          </button>
+        ) : undefined
       }
       flush
     >
@@ -570,18 +579,20 @@ function ValuationPage() {
                 />
               </div>
 
-              <AiPanel card={card.data} asset={asset} last={lastAi} appraised={d?.onchain?.value_usdc ?? null} onDone={() => void refresh()} />
+              <AiPanel card={card.data} asset={asset} last={lastAi} appraised={d?.onchain?.value_usdc ?? null} readOnly={role === "auditor"} onDone={() => void refresh()} />
 
-              <SignPanel
-                asset={asset}
-                ai={lastAi}
-                canLabSign={role === "admin" || role === "issuer" || role === "compliance"}
-                lab={reg.data?.lab ?? []}
-                registry={registry}
-                onDone={() => void refresh()}
-              />
+              {role !== "auditor" && (
+                <SignPanel
+                  asset={asset}
+                  ai={lastAi}
+                  canLabSign={role === "admin" || role === "issuer" || role === "compliance" || role === "appraiser"}
+                  lab={reg.data?.lab ?? []}
+                  registry={registry}
+                  onDone={() => void refresh()}
+                />
+              )}
 
-              {d && <PendingPanel asset={asset} rows={d.appraisals} now={d.now ?? Math.floor(Date.now() / 1000)} minAppraisers={d.oracle?.min_appraisers ?? 1} onDone={() => void refresh()} />}
+              {d && <PendingPanel asset={asset} rows={d.appraisals} now={d.now ?? Math.floor(Date.now() / 1000)} minAppraisers={d.oracle?.min_appraisers ?? 1} readOnly={role === "auditor"} onDone={() => void refresh()} />}
 
               <Card title="Lịch sử trên ValuationOracle" flush>
                 {!d ? (
@@ -700,7 +711,7 @@ function ValuationPage() {
 
 export default function Page() {
   return (
-    <AppShell>
+    <AppShell allow={["admin", "compliance", "issuer", "investor", "appraiser", "auditor"]}>
       <ValuationPage />
     </AppShell>
   );

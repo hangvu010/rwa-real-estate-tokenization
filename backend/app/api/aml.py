@@ -163,7 +163,7 @@ def list_alerts(
     status: str | None = None,
     kind: str | None = None,
     limit: int = 200,
-    _: User = Depends(require_role("compliance")),
+    _: User = Depends(require_role("compliance", "auditor")),
     db: Session = Depends(get_db),
 ):
     q = db.query(AmlAlert)
@@ -179,7 +179,7 @@ def list_alerts(
 @router.get("/alerts/{alert_id}")
 def get_alert(
     alert_id: int,
-    _: User = Depends(require_role("compliance")),
+    _: User = Depends(require_role("compliance", "auditor")),
     db: Session = Depends(get_db),
 ):
     row = db.get(AmlAlert, alert_id)
