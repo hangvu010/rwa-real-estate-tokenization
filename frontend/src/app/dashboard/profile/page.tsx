@@ -1,9 +1,11 @@
 "use client";
 
+import Link from "next/link";
 import { FormEvent } from "react";
 import { AppShell, useShell } from "@/components/AppShell";
 import { Badge, Card, Empty, Field, PageHeader } from "@/components/ui";
 import { ExportCsvButton } from "@/components/ui/ExportCsvButton";
+import { useLanguage } from "@/context/LanguageContext";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { ROLE_LABEL, isoTime, shortAddr } from "@/lib/format";
@@ -12,6 +14,7 @@ import { useBusy, useData } from "@/lib/useData";
 function ProfilePage() {
   const { user, refresh } = useAuth();
   const { role, notify, fail, config } = useShell();
+  const { t } = useLanguage();
   const { busy, run } = useBusy();
   const payment = useData(api.paymentConfig, fail).data;
   const receipts = useData(api.receipts, fail).data;
@@ -45,6 +48,17 @@ function ProfilePage() {
       />
       <div className="grid items-start gap-5 lg:grid-cols-3">
         <Card title="Thông tin">
+          {role === "investor" && (
+            <div className="mb-3 rounded border border-[var(--line)] bg-[var(--ds-surface,transparent)] p-3 text-[13px]">
+              <div className="font-medium">{t("kyc.profile.card", "Onboarding KYC")}</div>
+              <p className="mt-1 text-[var(--muted)]">
+                {t("kyc.profile.hint", "Hoàn tất wizard 5 bước: hồ sơ, giấy tờ, selfie, bảng hỏi, ví.")}
+              </p>
+              <Link className="btn btn-sm mt-2 inline-flex" href="/dashboard/kyc">
+                {t("kyc.profile.open", "Mở wizard KYC")}
+              </Link>
+            </div>
+          )}
           <dl className="grid gap-3 text-[13px]">
             <div>
               <dt className="label">Tên hiển thị</dt>

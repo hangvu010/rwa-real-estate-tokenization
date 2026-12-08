@@ -68,6 +68,11 @@ class KycApplication(Base):
     ocr_attestation_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     ocr_attestation_sig: Mapped[str | None] = mapped_column(String(132), nullable=True)
     ocr_attestation_digest: Mapped[str | None] = mapped_column(String(66), nullable=True)
+    # P1-04 onboarding wizard: draft|pending|… ; selfie encrypted at rest; questionnaire JSON.
+    selfie_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    selfie_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
+    selfie_content_type: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    questionnaire_json: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     user: Mapped[User] = relationship(back_populates="kyc_applications")
 
