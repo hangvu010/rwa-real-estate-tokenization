@@ -621,7 +621,8 @@ def list_distributions(
     user: User = Depends(require_role("issuer", "admin", "compliance", "auditor")),
     db: Session = Depends(get_db),
 ):
-    _try_sync(db)
+    if user.role_label != "auditor":
+        _try_sync(db)
     q = db.query(DividendDistribution)
     if asset_id is not None:
         q = q.filter(DividendDistribution.real_estate_id == asset_id)
@@ -632,7 +633,8 @@ def list_distributions(
 
 @router.get("/mine")
 def my_payouts(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    _try_sync(db)
+    if user.role_label != "auditor":
+        _try_sync(db)
     rows = (
         db.query(DividendPayout)
         .filter(DividendPayout.investor_address == Web3.to_checksum_address(user.address))
@@ -685,7 +687,7 @@ def distribution_detail(
     d = db.get(DividendDistribution, dist_id)
     if d is None or (user.role_label == "issuer" and d.distributed_by != user.id):
         raise HTTPException(status_code=404, detail="Không tìm thấy đợt chia cổ tức")
-    if d.mode == "merkle":
+    if d.mode == "merkle" and user.role_label != "auditor":
         _try_sync(db)
         db.refresh(d)
     return _dist_dict(d, db, with_payouts=True)

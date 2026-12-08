@@ -98,13 +98,14 @@ function DossierPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [params.id]);
 
-  const editable = isNew || (d != null && EDITABLE.includes(d.state) && role === "issuer");
+  const editable = role === "issuer" && (isNew || (d != null && EDITABLE.includes(d.state)));
   const staff = role === "compliance" || role === "admin";
+  const reviewView = staff || role === "auditor" || role === "appraiser";
   const completeness = d?.completeness;
   const ready = !!completeness?.ready_to_submit;
 
   if (!loaded) return <p className="ds-empty">{t("wizard.loading")}</p>;
-  if (!isNew && !d) return <p className="ds-empty">{t("wizard.unavailable")}</p>;
+  if ((isNew && role !== "issuer") || (!isNew && !d)) return <p className="ds-empty">{t("wizard.unavailable")}</p>;
 
   const act = (key: string, fn: () => Promise<void>) =>
     void run(key, async () => {
@@ -136,11 +137,11 @@ function DossierPage() {
         actions={d && <DossierTrack d={d} />}
       />
 
-      {staff && d ? (
+      {reviewView && d ? (
         <ReviewPanel d={d} reload={reload} act={act} busy={busy} notify={notify} />
       ) : (
         <>
-          {d && !EDITABLE.includes(d.state) && (
+          {role === "issuer" && d && !EDITABLE.includes(d.state) && (
             <ActionBar
               d={d}
               busy={busy}

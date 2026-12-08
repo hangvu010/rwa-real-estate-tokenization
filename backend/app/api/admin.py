@@ -7,6 +7,7 @@ roles.
 """
 
 import json
+import logging
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -18,9 +19,12 @@ from app.models.db import AuditSign, KycApplication, MarketListing, PrimarySaleR
 from app.services.auth import require_role
 from app.services.chain import asset_token, contract, get_web3, send_role_tx
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/admin", tags=["admin"])
 
 ADMIN_ROLE = b"\x00" * 32
+ONCHAIN_OPERATIONAL_ROLES = ("issuer", "compliance")
 APP_MANAGED_ROLES = ("appraiser", "property_manager", "auditor")
 ManagedRole = Literal["issuer", "compliance", "appraiser", "property_manager", "auditor"]
 
@@ -49,13 +53,6 @@ def _roles_of(address: str) -> dict:
         "compliance": bool(registry.functions.hasRole(_role_id(registry, "COMPLIANCE_ROLE"), addr).call()),
         "issuer": bool(factory.functions.hasRole(_role_id(factory, "ISSUER_ROLE"), addr).call()),
     }
-
-
-def _roles_of_safe(address: str) -> dict:
-    try:
-        return _roles_of(address)
-    except Exception:
-        return {"admin": False, "compliance": False, "issuer": False}
 
 
 @router.get("/overview")
@@ -146,9 +143,28 @@ def _change_app_role(target: User, addr: str, body: RoleBody, admin: User, db: S
     if target.role_label == "admin":
         msg = "Ví admin không được giữ vai trò nghiệp vụ" if grant else "Không thể thu hồi vai trò của tài khoản quản trị"
         raise HTTPException(status_code=400, detail=msg)
-    roles = _roles_of_safe(addr)
-    if grant and roles["admin"]:
-        raise HTTPException(status_code=400, detail="Ví admin không được giữ vai trò nghiệp vụ")
+    if target.role_label in ONCHAIN_OPERATIONAL_ROLES:
+        raise HTTPException(
+            status_code=400,
+            detail="Tài khoản đang giữ vai trò on-chain (Phát hành / Tuân thủ); hãy thu hồi vai trò on-chain trước",
+        )
+    try:
+        roles = _roles_of(addr)
+    except Exception as exc:
+        logger.warning("Failed to verify on-chain roles for %s: %s", addr, exc)
+        raise HTTPException(
+            status_code=503,
+            detail=f"Không xác minh được vai trò on-chain từ blockchain: {exc}",
+        ) from exc
+
+    if roles["admin"]:
+        msg = "Ví admin không được giữ vai trò nghiệp vụ" if grant else "Không thể thu hồi vai trò của tài khoản quản trị"
+        raise HTTPException(status_code=400, detail=msg)
+    if roles["issuer"] or roles["compliance"]:
+        raise HTTPException(
+            status_code=400,
+            detail="Ví đang giữ vai trò on-chain (ISSUER_ROLE / COMPLIANCE_ROLE); hãy thu hồi vai trò on-chain trước",
+        )
 
     if grant:
         if target.role_label != body.role:
@@ -212,6 +228,11 @@ def _change_role(body: RoleBody, admin: User, db: Session, grant: bool) -> dict:
     addr = Web3.to_checksum_address(target.address)
     if body.role in APP_MANAGED_ROLES:
         return _change_app_role(target, addr, body, admin, db, grant)
+    if grant and target.role_label in APP_MANAGED_ROLES:
+        raise HTTPException(
+            status_code=400,
+            detail="Tài khoản đang giữ vai trò ứng dụng; hãy thu hồi vai trò ứng dụng trước khi cấp vai trò on-chain",
+        )
     if grant and _roles_of(addr)["admin"]:
         raise HTTPException(status_code=400, detail="Ví admin không được giữ vai trò nghiệp vụ")
 

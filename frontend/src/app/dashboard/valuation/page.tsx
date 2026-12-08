@@ -86,6 +86,7 @@ function AiPanel({
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
+    if (readOnly) return;
     void run("estimate", async () => {
       try {
         const clean: ValuationInputs = { ...form };
@@ -104,7 +105,7 @@ function AiPanel({
     <Card title="Ước tính của mô hình AI" actions={<span className="mono text-[var(--muted)]">{card.version}</span>}>
       <div className="grid gap-6 xl:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
         <form className="grid content-start gap-3" onSubmit={submit}>
-          <div className="grid grid-cols-2 gap-3">
+          <fieldset disabled={readOnly} className="m-0 grid grid-cols-2 gap-3 border-0 p-0">
             <Field label="Loại hình">
               <select className="input" value={form.property_type} onChange={(e) => set("property_type", e.target.value)}>
                 {Object.entries(card.options.property_types).map(([k, v]) => (
@@ -158,7 +159,7 @@ function AiPanel({
             {numeric("floors", "Số tầng", "bỏ trống nếu không rõ")}
             {numeric("frontage_m", "Mặt tiền (m)", "bỏ trống nếu không rõ")}
             {numeric("road_width_m", "Đường trước nhà (m)", "bỏ trống nếu không rõ")}
-          </div>
+          </fieldset>
           {!readOnly ? (
             <button className="btn" type="submit" disabled={!!busy}>
               {busy === "estimate" ? "Đang tính…" : "Chạy mô hình"}
@@ -710,7 +711,7 @@ function ValuationPage() {
 
 export default function Page() {
   return (
-    <AppShell>
+    <AppShell allow={["admin", "compliance", "issuer", "investor", "appraiser", "auditor"]}>
       <ValuationPage />
     </AppShell>
   );

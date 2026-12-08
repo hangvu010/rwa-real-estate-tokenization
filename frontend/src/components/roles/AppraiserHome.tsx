@@ -115,12 +115,18 @@ export function AppraiserHome() {
                     </td>
                     <td className="nowrap ds-muted">{isoTime(d.updated_at)}</td>
                     <td className="r">
-                      <Link
-                        href={d.real_estate_id ? "/dashboard/valuation" : `/dashboard/dossiers/${d.id}?step=5`}
-                        className={need ? "ds-btn ds-btn-primary ds-btn-sm" : "ds-btn ds-btn-secondary ds-btn-sm"}
-                      >
-                        {t("roles.appraiser.appraiseAction", "Định giá")}
-                      </Link>
+                      {d.real_estate_id ? (
+                        <Link
+                          href="/dashboard/valuation"
+                          className={need ? "ds-btn ds-btn-primary ds-btn-sm" : "ds-btn ds-btn-secondary ds-btn-sm"}
+                        >
+                          {t("roles.appraiser.appraiseAction", "Định giá")}
+                        </Link>
+                      ) : (
+                        <Link href={`/dashboard/dossiers/${d.id}`} className="ds-btn ds-btn-secondary ds-btn-sm">
+                          {t("roles.appraiser.viewDossier", "Xem hồ sơ")}
+                        </Link>
+                      )}
                     </td>
                   </tr>
                 );

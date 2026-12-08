@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import os
+import re
 import tempfile
 import unittest
 from datetime import datetime, timedelta
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
+from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -19,6 +22,9 @@ from app.models.db import (
     AuditSign,
     Base,
     DividendDistribution,
+    GovernanceAsset,
+    GovernanceProposal,
+    InvestorProfile,
     KycApplication,
     Notification,
     Offering,
@@ -233,7 +239,7 @@ class TestAdminAppRoleGrantRevoke(_RoleTestBase):
 
         with patch("app.api.admin._roles_of", side_effect=fake_roles):
             for role in ("appraiser", "property_manager", "auditor"):
-                with self.subTest(grant_role=role):
+                with self.subTest(grant_revoke_role=role):
                     res = self.client.post(
                         "/admin/roles/grant",
                         json={"user_id": target.id, "role": role},
@@ -259,24 +265,24 @@ class TestAdminAppRoleGrantRevoke(_RoleTestBase):
                     self.assertIsNotNone(audit)
                     self.assertEqual(audit.contract, "off-chain")
 
-            # Revoke auditor -> returns to investor
-            res_rev = self.client.post(
-                "/admin/roles/revoke",
-                json={"user_id": target.id, "role": "auditor"},
-                headers=self.headers("admin"),
-            )
-            self.assertEqual(res_rev.status_code, 200, res_rev.text)
-            self.assertFalse(res_rev.json()["granted"])
-            self.assertEqual(res_rev.json()["role_label"], "investor")
-            self.db.expire_all()
-            self.assertEqual(self.db.get(User, target.id).role_label, "investor")
-            rev_audit = (
-                self.db.query(AuditSign)
-                .filter(AuditSign.action == "revoke:auditor")
-                .order_by(AuditSign.id.desc())
-                .first()
-            )
-            self.assertIsNotNone(rev_audit)
+                    # Revoke each role individually -> returns to investor
+                    res_rev = self.client.post(
+                        "/admin/roles/revoke",
+                        json={"user_id": target.id, "role": role},
+                        headers=self.headers("admin"),
+                    )
+                    self.assertEqual(res_rev.status_code, 200, res_rev.text)
+                    self.assertFalse(res_rev.json()["granted"])
+                    self.assertEqual(res_rev.json()["role_label"], "investor")
+                    self.db.expire_all()
+                    self.assertEqual(self.db.get(User, target.id).role_label, "investor")
+                    rev_audit = (
+                        self.db.query(AuditSign)
+                        .filter(AuditSign.action == f"revoke:{role}")
+                        .order_by(AuditSign.id.desc())
+                        .first()
+                    )
+                    self.assertIsNotNone(rev_audit)
 
             # Idempotent second revoke
             res_rev2 = self.client.post(
@@ -286,6 +292,65 @@ class TestAdminAppRoleGrantRevoke(_RoleTestBase):
             )
             self.assertEqual(res_rev2.status_code, 200, res_rev2.text)
             self.assertEqual(res_rev2.json()["role_label"], "investor")
+
+    def test_sod_conflict_with_onchain_roles_and_fail_closed_on_rpc_error(self):
+        # 1) DB role_label is issuer or compliance -> 400 on both grant and revoke
+        for onchain_user in ("issuer", "compliance"):
+            u = self.users[onchain_user]
+            with patch(
+                "app.api.admin._roles_of",
+                return_value={"admin": False, "compliance": False, "issuer": False},
+            ):
+                for op in ("grant", "revoke"):
+                    r = self.client.post(
+                        f"/admin/roles/{op}",
+                        json={"user_id": u.id, "role": "auditor"},
+                        headers=self.headers("admin"),
+                    )
+                    self.assertEqual(r.status_code, 400, f"{onchain_user} {op}: {r.text}")
+
+        # 2) On-chain role holds admin / issuer / compliance even if DB role_label is investor -> 400
+        inv = self.users["investorA"]
+        for chain_flags in (
+            {"admin": True, "compliance": False, "issuer": False},
+            {"admin": False, "compliance": False, "issuer": True},
+            {"admin": False, "compliance": True, "issuer": False},
+        ):
+            with patch("app.api.admin._roles_of", return_value=chain_flags):
+                for op in ("grant", "revoke"):
+                    r = self.client.post(
+                        f"/admin/roles/{op}",
+                        json={"user_id": inv.id, "role": "appraiser"},
+                        headers=self.headers("admin"),
+                    )
+                    self.assertEqual(r.status_code, 400, f"flags={chain_flags} {op}: {r.text}")
+
+        # 3) Fail-closed: RPC failure returns 503 and does not mutate DB role_label
+        with patch("app.api.admin._roles_of", side_effect=RuntimeError("rpc down")):
+            for op in ("grant", "revoke"):
+                r = self.client.post(
+                    f"/admin/roles/{op}",
+                    json={"user_id": inv.id, "role": "auditor"},
+                    headers=self.headers("admin"),
+                )
+                self.assertEqual(r.status_code, 503, f"rpc down {op}: {r.text}")
+        # 4) Bidirectional SoD: granting on-chain issuer/compliance onto app-role user -> 400
+        for app_user in ("appraiser", "property_manager", "auditor"):
+            u = self.users[app_user]
+            with patch(
+                "app.api.admin._roles_of",
+                return_value={"admin": False, "compliance": False, "issuer": False},
+            ):
+                for onchain_role in ("issuer", "compliance"):
+                    r = self.client.post(
+                        "/admin/roles/grant",
+                        json={"user_id": u.id, "role": onchain_role},
+                        headers=self.headers("admin"),
+                    )
+                    self.assertEqual(r.status_code, 400, f"{app_user} <- {onchain_role}: {r.text}")
+
+        self.db.expire_all()
+        self.assertEqual(self.db.get(User, inv.id).role_label, "investor")
 
     def test_admin_cannot_receive_or_revoke_app_roles_and_non_admin_forbidden(self):
         fake_roles = self._stub_roles_of(self.users["admin"].address)
@@ -336,6 +401,10 @@ class TestAuditorReadOnly(_RoleTestBase):
             "compliance": False,
             "issuer": False,
         }
+        fake_token = SimpleNamespace(
+            functions=SimpleNamespace(isFrozen=lambda addr: SimpleNamespace(call=lambda: False))
+        )
+        fake_ms = SimpleNamespace(address="0x" + "cc" * 20)
         with (
             patch("app.api.admin._roles_of", side_effect=fake_roles),
             patch("app.api.admin.get_web3", side_effect=RuntimeError("offline")),
@@ -350,6 +419,13 @@ class TestAuditorReadOnly(_RoleTestBase):
                 "app.api.rules._payload",
                 side_effect=lambda row, escrow=None: {"asset_id": row.id, "title": row.title},
             ),
+            patch("app.api.export.asset_token", return_value=fake_token),
+            patch("app.api.export.get_web3", return_value=SimpleNamespace(eth=SimpleNamespace(block_number=10))),
+            patch("app.api.export.holders_at", return_value={self.users["investorA"].address: 10**18}),
+            patch("app.api.export.with_escrow_owners", side_effect=lambda b, *_a: b),
+            patch("app.api.governance.gov.require_available", return_value=None),
+            patch("app.api.governance.gov.multisig", return_value=fake_ms),
+            patch("app.api.governance._sync", return_value=None),
         ):
             read_routes = [
                 "/auth/me",
@@ -373,12 +449,14 @@ class TestAuditorReadOnly(_RoleTestBase):
                 "/export/listings.csv",
                 "/export/aml-alerts.csv",
                 f"/export/dividends/{ids['dist_id']}.csv",
+                f"/export/holders/{ids['asset_id']}.csv",
                 "/dividends",
                 f"/dividends/{ids['dist_id']}",
                 "/compliance/aml/alerts",
                 f"/compliance/aml/alerts/{ids['alert_id']}",
                 "/compliance/forced-transfers",
                 "/rules",
+                "/governance/multisig/transactions",
                 "/valuation/model",
                 "/valuation/assets",
             ]
@@ -386,6 +464,170 @@ class TestAuditorReadOnly(_RoleTestBase):
                 with self.subTest(get_path=path):
                     r = self.client.get(path, headers=self.headers("auditor"))
                     self.assertEqual(r.status_code, 200, f"GET {path} -> {r.status_code}: {r.text}")
+
+    def test_auditor_get_endpoints_do_not_trigger_sync_or_db_writes(self):
+        ids = self._seed_domain()
+        # Mark offering as chain-backed so /offerings/{oid} & /offerings resolve it
+        offering = self.db.get(Offering, ids["offering_id"])
+        offering.chain_offering_id = 1
+        offering.state = "open"
+        self.db.commit()
+
+        # Seed a merkle distribution and a governance proposal as well
+        merkle_dist = DividendDistribution(
+            real_estate_id=ids["asset_id"],
+            token_address="0x" + "aa" * 20,
+            period_label="Q1-2027-Merkle",
+            total_amount="100000000",
+            distributed_amount="100000000",
+            snapshot_block=2,
+            eligible_supply="1000000000000000000000",
+            recipients_count=1,
+            status="open",
+            distributed_by=self.users["issuer"].id,
+            mode="merkle",
+        )
+        ga = GovernanceAsset(
+            real_estate_id=ids["asset_id"],
+            token_address="0x" + "aa" * 20,
+            governor_address="0x" + "dd" * 20,
+            timelock_address="0x" + "ee" * 20,
+            record_address="0x" + "ff" * 20,
+            factory_address="0x" + "11" * 20,
+        )
+        self.db.add_all([merkle_dist, ga])
+        self.db.commit()
+        self.db.refresh(merkle_dist)
+
+        prop = GovernanceProposal(
+            real_estate_id=ids["asset_id"],
+            governor_address=ga.governor_address,
+            proposal_id="12345",
+            proposer=self.users["issuer"].address,
+            description="# Test proposal",
+            targets_json="[]",
+            values_json="[]",
+            calldatas_json="[]",
+            actions_json="[]",
+            vote_start=1,
+            vote_end=100,
+        )
+        existing_prof = InvestorProfile(
+            user_id=self.users["investorA"].id,
+            kyc_status="approved",
+            tier=2,
+            residency_country=704,
+            rejection_count=0,
+        )
+        self.db.add_all([prop, existing_prof])
+        self.db.commit()
+        self.db.refresh(prop)
+
+        fake_ms = SimpleNamespace(address="0x" + "cc" * 20)
+        m_div_sync = MagicMock()
+        m_wf_off_sync = MagicMock()
+        m_off_sync = MagicMock()
+        m_gov_sync = MagicMock()
+
+        fake_token = SimpleNamespace(
+            functions=SimpleNamespace(getVotes=lambda _addr: SimpleNamespace(call=lambda: 0))
+        )
+        with (
+            patch("app.api.dividends._try_sync", m_div_sync),
+            patch("app.api.workflow.offering_svc.sync", m_wf_off_sync),
+            patch("app.api.offerings.svc.sync", m_off_sync),
+            patch("app.api.offerings._view", return_value={"id": offering.id, "state": "open"}),
+            patch("app.api.governance._sync", m_gov_sync),
+            patch("app.api.governance.gov.require_available", return_value=None),
+            patch("app.api.governance.gov.governance_available", return_value=False),
+            patch("app.api.governance.gov.multisig", return_value=fake_ms),
+            patch("app.api.governance.gov.token_supports_votes", return_value=True),
+            patch(
+                "app.api.governance.gov.asset_live",
+                return_value={"treasury_musdc": "0", "votable_supply": "0"},
+            ),
+            patch("app.api.governance.asset_token", return_value=fake_token),
+            patch("app.api.governance._proposal_out", return_value={"id": prop.id, "state": "Active"}),
+        ):
+            for path in (
+                "/dividends",
+                f"/dividends/{ids['dist_id']}",
+                f"/dividends/{merkle_dist.id}",
+                "/dividends/mine",
+                f"/workflow/offerings/{ids['offering_id']}",
+                "/offerings",
+                f"/offerings/{ids['offering_id']}",
+                "/governance/overview",
+                "/governance/multisig/transactions",
+                "/governance/assets",
+                "/governance/proposals",
+                f"/governance/proposals/{prop.id}",
+            ):
+                r = self.client.get(path, headers=self.headers("auditor"))
+                self.assertEqual(r.status_code, 200, f"GET {path} -> {r.status_code}: {r.text}")
+
+        m_div_sync.assert_not_called()
+        m_wf_off_sync.assert_not_called()
+        m_off_sync.assert_not_called()
+        m_gov_sync.assert_not_called()
+
+        # Verify GET /workflow/kyc/{uid} does not insert InvestorProfile and exposes no PII (both existing and missing)
+        self.assertEqual(self.db.query(InvestorProfile).count(), 1)
+        for uid in (self.users["investorA"].id, self.users["investorB"].id):
+            kyc_r = self.client.get(f"/workflow/kyc/{uid}", headers=self.headers("auditor"))
+            self.assertEqual(kyc_r.status_code, 200, kyc_r.text)
+            kyc_body = kyc_r.json()
+            self.assertEqual(kyc_body["allowed_transitions"], [])
+            for pii_key in ("id_number", "cccd", "cccd_enc", "selfie_enc", "full_name", "email"):
+                self.assertNotIn(pii_key, kyc_body)
+        self.db.expire_all()
+        self.assertEqual(self.db.query(InvestorProfile).count(), 1)
+
+    def test_every_mutating_route_in_app_rejects_auditor_with_403(self):
+        public_auth_writes = {
+            ("POST", "/auth/login"),
+            ("POST", "/auth/logout"),
+            ("POST", "/auth/register"),
+        }
+
+        def _fill_path(path: str) -> str:
+            def _sub(match):
+                name = match.group(1)
+                if "address" in name or name in ("wallet",):
+                    return "0x" + "11" * 20
+                if name in ("cid", "public_id", "tx_hash"):
+                    return "bafytest"
+                return "1"
+
+            return re.sub(r"\{([^}]+)\}", _sub, path)
+
+        def _collect_mutating_routes() -> set[tuple[str, str]]:
+            found: set[tuple[str, str]] = set()
+            for r in app.routes:
+                candidates = [r] if isinstance(r, APIRoute) else (r.effective_candidates() if hasattr(r, "effective_candidates") else [])
+                for c in candidates:
+                    if not isinstance(c, APIRoute):
+                        continue
+                    for m in (c.methods or set()) & {"POST", "PUT", "PATCH", "DELETE"}:
+                        found.add((m, c.path))
+            for route_path, ops in app.openapi().get("paths", {}).items():
+                for method_name in ops:
+                    m = method_name.upper()
+                    if m in {"POST", "PUT", "PATCH", "DELETE"}:
+                        found.add((m, route_path))
+            return found - public_auth_writes
+
+        mutating = sorted(_collect_mutating_routes())
+        self.assertGreaterEqual(len(mutating), 70)
+        for method, route_path in mutating:
+            url = _fill_path(route_path)
+            with self.subTest(method=method, route=route_path):
+                res = self.client.request(method, url, headers=self.headers("auditor"))
+                self.assertEqual(
+                    res.status_code,
+                    403,
+                    f"{method} {route_path} ({url}) -> {res.status_code}: {res.text}",
+                )
 
     def test_auditor_forbidden_on_sensitive_kyc_pii(self):
         ids = self._seed_domain()
@@ -502,9 +744,41 @@ class TestAppraiserAndPropertyManager(_RoleTestBase):
         )
         self.assertEqual(r_sign.status_code, 400, r_sign.text)
 
+        # Valuation AI estimate + prepare + relay pass RBAC for appraiser
+        r_est = self.client.post(
+            "/valuation/estimate",
+            json={
+                "asset_id": ids["asset_id"],
+                "inputs": {
+                    "property_type": "apartment",
+                    "province": "Hồ Chí Minh",
+                    "district": "Quận 1",
+                    "area_m2": 80,
+                    "legal_status": "so_do_hong",
+                },
+            },
+            headers=h,
+        )
+        self.assertEqual(r_est.status_code, 200, r_est.text)
+
+        r_prep = self.client.post(
+            "/valuation/appraisals/prepare",
+            json={"asset_id": ids["asset_id"], "ai_valuation_id": r_est.json()["id"], "value_usdc": "1000000"},
+            headers=h,
+        )
+        self.assertEqual(r_prep.status_code, 400, r_prep.text)
+
+        with patch("app.api.valuation.O.oracle", return_value=SimpleNamespace(address="0x" + "dd" * 20)), patch(
+            "app.api.valuation.O.head_timestamp", return_value=1_800_000_000
+        ):
+            r_relay = self.client.post(f"/valuation/assets/{ids['asset_id']}/relay", headers=h)
+            self.assertEqual(r_relay.status_code, 409, r_relay.text)
+
         for method, path, body in [
             ("POST", "/admin/roles/grant", {"user_id": self.users["investorA"].id, "role": "issuer"}),
             ("POST", "/workflow/dossiers", {"title": "Blocked"}),
+            ("PUT", f"/workflow/dossiers/{ids['dossier_id']}/appraisals", {"appraisals": []}),
+            ("POST", "/valuation/appraisers", {"address": self.users["appraiser"].address, "license_id": "LIC-1"}),
             ("POST", f"/kyc/{ids['kyc_id']}/approve", None),
             ("POST", f"/valuation/assets/{ids['asset_id']}/sync-token", None),
             ("GET", "/system/audit", None),

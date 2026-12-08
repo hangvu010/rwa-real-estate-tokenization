@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { RefreshCw, WifiOff } from "lucide-react";
+import { useLanguage } from "@/context/LanguageContext";
 import { api, type SyncReport } from "@/lib/api";
 
 const CAN_VIEW = ["admin", "compliance", "issuer", "auditor"];
@@ -10,6 +11,7 @@ const CAN_RECONCILE = ["admin", "compliance", "issuer"];
 
 /** Sidebar chip: chain ↔ DB sync status, wired to /system/sync-status. */
 export function SyncHealthBadge({ compact = false, role }: { compact?: boolean; role: string }) {
+  const { t } = useLanguage();
   const [report, setReport] = useState<SyncReport | null>(null);
   const [syncing, setSyncing] = useState(false);
   const canView = CAN_VIEW.includes(role);
@@ -42,7 +44,7 @@ export function SyncHealthBadge({ compact = false, role }: { compact?: boolean; 
       >
         <span className="inline-flex items-center gap-1.5 truncate">
           <span className="ds-sync-dot" aria-hidden="true" />
-          {!compact && <span className="truncate">Chain và DB khớp</span>}
+          {!compact && <span className="truncate">{t("sync.badge.ok", "Chain và DB khớp")}</span>}
         </span>
         {!compact && (
           <span className="num ds-faint">
@@ -61,7 +63,13 @@ export function SyncHealthBadge({ compact = false, role }: { compact?: boolean; 
         className="ds-sync is-warn"
       >
         <span className="ds-sync-dot" aria-hidden="true" />
-        {!compact && <span className="truncate">{canReconcile ? `Cần xem (${report.drift_count})` : `Lệch chain (${report.drift_count})`}</span>}
+        {!compact && (
+          <span className="truncate">
+            {canReconcile
+              ? `${t("sync.badge.review", "Cần xem")} (${report.drift_count})`
+              : `${t("sync.badge.drift", "Lệch chain")} (${report.drift_count})`}
+          </span>
+        )}
       </Link>
     );
   }
@@ -91,7 +99,11 @@ export function SyncHealthBadge({ compact = false, role }: { compact?: boolean; 
           ) : (
             <span className="ds-sync-dot" aria-hidden="true" />
           )}
-          {!compact && <span className="truncate">{syncing ? "Đang đồng bộ…" : `Lệch chain (${report.drift_count})`}</span>}
+          {!compact && (
+            <span className="truncate">
+              {syncing ? t("sync.badge.syncing", "Đang đồng bộ…") : `${t("sync.badge.drift", "Lệch chain")} (${report.drift_count})`}
+            </span>
+          )}
         </span>
       </button>
     );

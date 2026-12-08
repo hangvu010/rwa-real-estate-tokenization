@@ -13,12 +13,12 @@ BASE_ROLES = ("admin", "issuer", "compliance", "investor")
 APP_ROLES = ("appraiser", "property_manager", "auditor")
 ALL_ROLES = (*BASE_ROLES, *APP_ROLES)
 READ_ONLY_ROLES = frozenset({"auditor"})
-WRITE_HTTP_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+READ_ONLY_HTTP_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
 
 def _enforce_read_only(user: User, request: Request) -> None:
-    """Block any write HTTP method for read-only roles (except logout, which does not depend on get_current_user)."""
-    if user.role_label in READ_ONLY_ROLES and request.method.upper() in WRITE_HTTP_METHODS:
+    """Block any non-read-only HTTP method for read-only roles (except /auth/logout, which does not depend on get_current_user)."""
+    if user.role_label in READ_ONLY_ROLES and request.method.upper() not in READ_ONLY_HTTP_METHODS:
         raise HTTPException(
             status_code=403,
             detail="Vai trò kiểm toán chỉ có quyền đọc, không được phép thay đổi dữ liệu",
@@ -96,6 +96,7 @@ def get_current_user(request: Request, db: OrmSession = Depends(get_db)) -> User
 
 def require_role(*roles: str):
     def _dep(request: Request, user: User = Depends(get_current_user)) -> User:
+        # Defense-in-depth when tests override get_current_user directly.
         _enforce_read_only(user, request)
         if user.role_label not in roles:
             raise HTTPException(status_code=403, detail="Vai trò của bạn không được phép thao tác này")

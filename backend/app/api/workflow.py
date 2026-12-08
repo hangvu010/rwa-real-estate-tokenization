@@ -497,7 +497,8 @@ def _get_offering(db: Session, oid: int, user: User) -> Offering:
 
 @router.get("/offerings/{oid}")
 def get_offering(oid: int, user: User = Depends(require_role("issuer", *STAFF, "auditor")), db: Session = Depends(get_db)):
-    offering_svc.sync(db)
+    if user.role_label != "auditor":
+        offering_svc.sync(db)
     o = _get_offering(db, oid, user)
     db.refresh(o)
     return {**_offering(o, user), "timeline": [_row(t) for t in wf.timeline(db, "offering", o.id)]}
@@ -565,6 +566,29 @@ def _investor(db: Session, uid: int) -> InvestorProfile:
 
 @router.get("/kyc/{uid}")
 def get_kyc(uid: int, user: User = Depends(require_role(*STAFF, "auditor")), db: Session = Depends(get_db)):
+    if user.role_label == "auditor":
+        u = db.get(User, uid)
+        if u is None or u.role_label != "investor":
+            raise HTTPException(status_code=404, detail="Không tìm thấy nhà đầu tư")
+        p = db.query(InvestorProfile).filter(InvestorProfile.user_id == uid).first()
+        if p is None:
+            return {
+                "user_id": uid,
+                "kyc_status": "none",
+                "tier": 0,
+                "residency_country": None,
+                "kyc_expires_at": None,
+                "rejection_count": 0,
+                "locked_until": None,
+                "onchain_identity": None,
+                "allowed_transitions": [],
+                "timeline": [],
+            }
+        return {
+            **_profile(p, user),
+            "timeline": [_row(t) for t in wf.timeline(db, "kyc", p.id)]
+            + [_row(t) for t in wf.timeline(db, "kyc_tier", p.id)],
+        }
     p = _investor(db, uid)
     return {**_profile(p, user), "timeline": [_row(t) for t in wf.timeline(db, "kyc", p.id)]
             + [_row(t) for t in wf.timeline(db, "kyc_tier", p.id)]}

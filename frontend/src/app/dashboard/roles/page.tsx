@@ -48,16 +48,23 @@ function RolesPage() {
   const cell = (row: RoleRow, role: OnchainManaged) => {
     if (row.roles.admin) return <span className="text-[var(--muted)]">—</span>;
     const has = row.roles[role];
+    if (!has && APP_ROLES.includes(row.role_label as AppManaged)) {
+      return (
+        <span className="text-xs text-[var(--muted)]" title={t("roles.admin.revokeAppFirst", "Thu hồi vai trò ứng dụng trước")}>
+          {t("roles.admin.appRoleLocked", "Đang giữ vai trò ứng dụng")}
+        </span>
+      );
+    }
     const key = `${row.id}-${role}`;
     return (
       <div className="flex items-center gap-2">
-        {has ? <Badge tone="ok">Có</Badge> : <Badge>Không</Badge>}
+        {has ? <Badge tone="ok">{t("roles.admin.yes", "Có")}</Badge> : <Badge>{t("roles.admin.no", "Không")}</Badge>}
         <button
           className={has ? "btn btn-danger btn-sm" : "btn btn-ghost btn-sm"}
           disabled={busy === key}
           onClick={() => void toggle(row, role, has)}
         >
-          {busy === key ? "…" : has ? "Thu hồi" : "Cấp"}
+          {busy === key ? "…" : has ? t("roles.admin.revoke", "Thu hồi") : t("roles.admin.grant", "Cấp")}
         </button>
       </div>
     );
@@ -65,17 +72,29 @@ function RolesPage() {
 
   const appCell = (row: RoleRow, role: AppManaged) => {
     if (row.roles.admin || row.role_label === "admin") return <span className="text-[var(--muted)]">—</span>;
+    const holdsOnchain =
+      row.roles.issuer ||
+      row.roles.compliance ||
+      row.role_label === "issuer" ||
+      row.role_label === "compliance";
+    if (holdsOnchain) {
+      return (
+        <span className="text-xs text-[var(--muted)]" title={t("roles.admin.revokeOnchainFirst", "Thu hồi vai trò on-chain trước")}>
+          {t("roles.admin.onchainLocked", "Đang giữ quyền on-chain")}
+        </span>
+      );
+    }
     const has = row.role_label === role;
     const key = `${row.id}-${role}`;
     return (
       <div className="flex items-center gap-2">
-        {has ? <Badge tone="ok">Có</Badge> : <Badge>Không</Badge>}
+        {has ? <Badge tone="ok">{t("roles.admin.yes", "Có")}</Badge> : <Badge>{t("roles.admin.no", "Không")}</Badge>}
         <button
           className={has ? "btn btn-danger btn-sm" : "btn btn-ghost btn-sm"}
           disabled={busy === key}
           onClick={() => void toggle(row, role, has)}
         >
-          {busy === key ? "…" : has ? "Thu hồi" : "Cấp"}
+          {busy === key ? "…" : has ? t("roles.admin.revoke", "Thu hồi") : t("roles.admin.grant", "Cấp")}
         </button>
       </div>
     );
@@ -121,11 +140,11 @@ function RolesPage() {
           <table className="table">
             <thead>
               <tr>
-                <th>Ví</th>
+                <th>{t("roles.admin.col.wallet", "Ví")}</th>
                 <th>{t("roles.admin.currentRole", "Vai trò hiện tại")}</th>
-                <th>{ROLE_LABEL.appraiser}</th>
-                <th>{ROLE_LABEL.property_manager}</th>
-                <th>{ROLE_LABEL.auditor}</th>
+                <th>{t("roles.role.appraiser", ROLE_LABEL.appraiser)}</th>
+                <th>{t("roles.role.property_manager", ROLE_LABEL.property_manager)}</th>
+                <th>{t("roles.role.auditor", ROLE_LABEL.auditor)}</th>
               </tr>
             </thead>
             <tbody>

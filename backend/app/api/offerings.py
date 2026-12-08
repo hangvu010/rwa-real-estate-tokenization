@@ -196,7 +196,8 @@ def _get(db: Session, oid: int, user: User) -> Offering:
 
 @router.get("")
 def list_offerings(state: str | None = None, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    svc.sync(db)
+    if user.role_label != "auditor":
+        svc.sync(db)
     q = db.query(Offering).filter(Offering.chain_offering_id.isnot(None), Offering.state.in_(PUBLIC_STATES))
     if state:
         q = q.filter(Offering.state == state)
@@ -208,7 +209,8 @@ def list_offerings(state: str | None = None, user: User = Depends(get_current_us
 
 @router.get("/{oid}")
 def get_offering(oid: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    svc.sync(db)
+    if user.role_label != "auditor":
+        svc.sync(db)
     o = _get(db, oid, user)
     db.refresh(o)
     return _view(db, o, user)

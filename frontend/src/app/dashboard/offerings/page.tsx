@@ -152,7 +152,7 @@ function OfferingsPage() {
 
 export default function Page() {
   return (
-    <AppShell>
+    <AppShell allow={["admin", "compliance", "issuer", "investor", "property_manager", "auditor"]}>
       <OfferingsPage />
     </AppShell>
   );
