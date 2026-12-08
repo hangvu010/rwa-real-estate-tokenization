@@ -58,7 +58,7 @@ function SyncPage() {
             <button className="btn btn-ghost" disabled={!!busy} onClick={() => void report.reload()}>
               <RefreshCcw className="h-3.5 w-3.5" strokeWidth={1.75} /> Kiểm tra lại
             </button>
-            {role !== "investor" && (
+            {["admin", "compliance", "issuer"].includes(role) && (
               <button className="btn" disabled={!!busy || !r || fixable === 0} onClick={() => void reconcile()}>
                 {busy === "reconcile" ? "Đang đồng bộ…" : `Đồng bộ cache (${fixable})`}
               </button>
@@ -160,7 +160,7 @@ function SyncPage() {
 
 export default function Page() {
   return (
-    <AppShell allow={["admin", "compliance", "issuer"]}>
+    <AppShell allow={["admin", "compliance", "issuer", "auditor"]}>
       <SyncPage />
     </AppShell>
   );

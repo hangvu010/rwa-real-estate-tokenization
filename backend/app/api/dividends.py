@@ -618,7 +618,7 @@ def _dist_dict(d: DividendDistribution, db: Session, with_payouts: bool = False)
 @router.get("")
 def list_distributions(
     asset_id: int | None = None,
-    user: User = Depends(require_role("issuer", "admin", "compliance")),
+    user: User = Depends(require_role("issuer", "admin", "compliance", "auditor")),
     db: Session = Depends(get_db),
 ):
     _try_sync(db)
@@ -679,7 +679,7 @@ def my_payouts(user: User = Depends(get_current_user), db: Session = Depends(get
 @router.get("/{dist_id}")
 def distribution_detail(
     dist_id: int,
-    user: User = Depends(require_role("issuer", "admin", "compliance")),
+    user: User = Depends(require_role("issuer", "admin", "compliance", "auditor")),
     db: Session = Depends(get_db),
 ):
     d = db.get(DividendDistribution, dist_id)

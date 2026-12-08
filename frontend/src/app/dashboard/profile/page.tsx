@@ -106,11 +106,15 @@ function ProfilePage() {
         <Card title="Email & xác thực thanh toán">
           <form className="grid gap-3" onSubmit={onSave}>
             <Field label="Email">
-              <input className="input" name="email" type="email" defaultValue={user.email ?? ""} placeholder="ban@example.com" />
+              <input className="input" name="email" type="email" defaultValue={user.email ?? ""} placeholder="ban@example.com" disabled={role === "auditor"} />
             </Field>
-            <button className="btn" type="submit" disabled={busy === "save"}>
-              {busy === "save" ? "Đang lưu…" : "Lưu"}
-            </button>
+            {role === "auditor" ? (
+              <p className="text-xs text-[var(--muted)]">Tài khoản kiểm toán chỉ có quyền đọc, không thể cập nhật email.</p>
+            ) : (
+              <button className="btn" type="submit" disabled={busy === "save"}>
+                {busy === "save" ? "Đang lưu…" : "Lưu"}
+              </button>
+            )}
           </form>
           {payment && (
             <div className="mt-4 space-y-1.5 border-t border-[var(--line)] pt-3 text-xs text-[var(--muted)]">

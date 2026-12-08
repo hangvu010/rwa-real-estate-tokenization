@@ -349,7 +349,7 @@ def reconcile(
 @router.get("/audit")
 def audit_log(
     limit: int = 200,
-    _: User = Depends(require_role("admin", "compliance")),
+    _: User = Depends(require_role("admin", "compliance", "auditor")),
     db: Session = Depends(get_db),
 ):
     rows = db.query(AuditSign).order_by(AuditSign.id.desc()).limit(max(1, min(limit, 1000))).all()

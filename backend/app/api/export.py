@@ -72,7 +72,7 @@ def export_assets(user: User = Depends(get_current_user), db: Session = Depends(
 
 
 @router.get("/audit.csv")
-def export_audit(_: User = Depends(require_role("admin", "compliance")), db: Session = Depends(get_db)):
+def export_audit(_: User = Depends(require_role("admin", "compliance", "auditor")), db: Session = Depends(get_db)):
     names = {u.id: u.username for u in db.query(User).all()}
     rows = db.query(AuditSign).order_by(AuditSign.id).all()
     return _csv(
@@ -118,7 +118,7 @@ def export_listings(_: User = Depends(get_current_user), db: Session = Depends(g
 @router.get("/holders/{asset_id}.csv")
 def export_holders(
     asset_id: int,
-    _: User = Depends(require_role("issuer", "compliance")),
+    _: User = Depends(require_role("issuer", "compliance", "auditor")),
     db: Session = Depends(get_db),
 ):
     row = db.get(RealEstate, asset_id)
@@ -141,7 +141,7 @@ def export_holders(
 @router.get("/dividends/{dist_id}.csv")
 def export_dividend(
     dist_id: int,
-    user: User = Depends(require_role("issuer", "admin", "compliance")),
+    user: User = Depends(require_role("issuer", "admin", "compliance", "auditor")),
     db: Session = Depends(get_db),
 ):
     d = db.get(DividendDistribution, dist_id)
@@ -177,7 +177,7 @@ def export_my_dividends(user: User = Depends(get_current_user), db: Session = De
 
 
 @router.get("/aml-alerts.csv")
-def export_aml_alerts(_: User = Depends(require_role("compliance", "admin")), db: Session = Depends(get_db)):
+def export_aml_alerts(_: User = Depends(require_role("compliance", "admin", "auditor")), db: Session = Depends(get_db)):
     rows = db.query(AmlAlert).order_by(AmlAlert.id).all()
     names = {u.address.lower(): u.username for u in db.query(User).all()}
     out = []

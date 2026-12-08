@@ -192,7 +192,7 @@ function AuditPage() {
 
 export default function Page() {
   return (
-    <AppShell allow={["admin", "compliance"]}>
+    <AppShell allow={["admin", "compliance", "auditor"]}>
       <AuditPage />
     </AppShell>
   );

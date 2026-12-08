@@ -5,12 +5,14 @@ import { useCallback, useEffect, useState } from "react";
 import { RefreshCw, WifiOff } from "lucide-react";
 import { api, type SyncReport } from "@/lib/api";
 
+const CAN_VIEW = ["admin", "compliance", "issuer", "auditor"];
 const CAN_RECONCILE = ["admin", "compliance", "issuer"];
 
 /** Sidebar chip: chain ↔ DB sync status, wired to /system/sync-status. */
 export function SyncHealthBadge({ compact = false, role }: { compact?: boolean; role: string }) {
   const [report, setReport] = useState<SyncReport | null>(null);
   const [syncing, setSyncing] = useState(false);
+  const canView = CAN_VIEW.includes(role);
   const canReconcile = CAN_RECONCILE.includes(role);
 
   const load = useCallback(async () => {
@@ -22,13 +24,13 @@ export function SyncHealthBadge({ compact = false, role }: { compact?: boolean; 
   }, []);
 
   useEffect(() => {
-    if (!canReconcile) return;
+    if (!canView) return;
     void load();
     const timer = setInterval(load, 20000);
     return () => clearInterval(timer);
-  }, [canReconcile, load]);
+  }, [canView, load]);
 
-  if (!canReconcile || !report) return null;
+  if (!canView || !report) return null;
   const net = report.chain === "besu" ? "Besu" : "Anvil";
 
   if (report.status === "SYNCED") {
@@ -51,7 +53,7 @@ export function SyncHealthBadge({ compact = false, role }: { compact?: boolean; 
     );
   }
 
-  if (report.status === "DRIFT_DETECTED" && !report.drifts.some((d) => d.fixable)) {
+  if (report.status === "DRIFT_DETECTED" && (!report.drifts.some((d) => d.fixable) || !canReconcile)) {
     return (
       <Link
         href="/dashboard/sync"
@@ -59,7 +61,7 @@ export function SyncHealthBadge({ compact = false, role }: { compact?: boolean; 
         className="ds-sync is-warn"
       >
         <span className="ds-sync-dot" aria-hidden="true" />
-        {!compact && <span className="truncate">Cần xem ({report.drift_count})</span>}
+        {!compact && <span className="truncate">{canReconcile ? `Cần xem (${report.drift_count})` : `Lệch chain (${report.drift_count})`}</span>}
       </Link>
     );
   }

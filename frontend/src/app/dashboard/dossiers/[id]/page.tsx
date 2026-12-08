@@ -1288,7 +1288,7 @@ function ReviewPanel({ d, reload, act, busy, notify }: {
 
 export default function Page() {
   return (
-    <AppShell allow={["issuer", "compliance", "admin"]}>
+    <AppShell allow={["issuer", "compliance", "admin", "appraiser", "auditor"]}>
       <Suspense fallback={<p className="ds-empty">Đang tải…</p>}>
         <DossierPage />
       </Suspense>

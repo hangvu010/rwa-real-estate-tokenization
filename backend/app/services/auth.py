@@ -9,6 +9,21 @@ from app.core.config import get_settings
 from app.models.db import Session as DbSession
 from app.models.db import User, get_db
 
+BASE_ROLES = ("admin", "issuer", "compliance", "investor")
+APP_ROLES = ("appraiser", "property_manager", "auditor")
+ALL_ROLES = (*BASE_ROLES, *APP_ROLES)
+READ_ONLY_ROLES = frozenset({"auditor"})
+WRITE_HTTP_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+
+def _enforce_read_only(user: User, request: Request) -> None:
+    """Block any write HTTP method for read-only roles (except logout, which does not depend on get_current_user)."""
+    if user.role_label in READ_ONLY_ROLES and request.method.upper() in WRITE_HTTP_METHODS:
+        raise HTTPException(
+            status_code=403,
+            detail="Vai trò kiểm toán chỉ có quyền đọc, không được phép thay đổi dữ liệu",
+        )
+
 
 def create_access_token(user: User, db: OrmSession) -> str:
     settings = get_settings()
@@ -75,11 +90,13 @@ def get_current_user(request: Request, db: OrmSession = Depends(get_db)) -> User
     user = db.get(User, int(payload["sub"]))
     if not user:
         raise HTTPException(status_code=401, detail="Không tìm thấy tài khoản")
+    _enforce_read_only(user, request)
     return user
 
 
 def require_role(*roles: str):
-    def _dep(user: User = Depends(get_current_user)) -> User:
+    def _dep(request: Request, user: User = Depends(get_current_user)) -> User:
+        _enforce_read_only(user, request)
         if user.role_label not in roles:
             raise HTTPException(status_code=403, detail="Vai trò của bạn không được phép thao tác này")
         return user

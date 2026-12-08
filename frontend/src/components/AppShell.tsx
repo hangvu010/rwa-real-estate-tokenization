@@ -42,7 +42,14 @@ import { SyncHealthBadge } from "@/components/ui/SyncHealthBadge";
 import { WalletChip } from "@/components/ui/WalletChip";
 import { APP_NAME } from "@/lib/brand";
 
-type Role = "admin" | "compliance" | "issuer" | "investor";
+export type Role =
+  | "admin"
+  | "compliance"
+  | "issuer"
+  | "investor"
+  | "appraiser"
+  | "property_manager"
+  | "auditor";
 
 type NavItem = { href: string; label: string; icon: LucideIcon };
 type NavGroup = { title: string; items: NavItem[] };
@@ -133,6 +140,48 @@ const NAV: Record<Role, NavGroup[]> = {
       ],
     },
   ],
+  appraiser: [
+    {
+      title: "Thẩm định",
+      items: [
+        { href: "/dashboard", label: "Hồ sơ cần định giá", icon: ClipboardCheck },
+        { href: "/dashboard/valuation", label: "Định giá", icon: Calculator },
+        { href: "/dashboard/dossiers", label: "Hồ sơ tài sản", icon: Building2 },
+      ],
+    },
+    {
+      title: "Hệ thống",
+      items: [{ href: "/dashboard/network", label: "Mạng", icon: Network }],
+    },
+  ],
+  property_manager: [
+    {
+      title: "Vận hành (P2)",
+      items: [
+        { href: "/dashboard", label: "Tổng quan vận hành", icon: Building2 },
+        { href: "/dashboard/offerings", label: "Đợt chào bán", icon: Landmark },
+      ],
+    },
+    {
+      title: "Hệ thống",
+      items: [{ href: "/dashboard/network", label: "Mạng", icon: Network }],
+    },
+  ],
+  auditor: [
+    {
+      title: "Kiểm toán (chỉ đọc)",
+      items: [
+        { href: "/dashboard", label: "Tổng quan kiểm toán", icon: LayoutDashboard },
+        { href: "/dashboard/audit", label: "Nhật ký kiểm toán", icon: FileText },
+        { href: "/dashboard/sync", label: "Đồng bộ Chain–DB", icon: RefreshCcw },
+        { href: "/dashboard/dossiers", label: "Hồ sơ phát hành", icon: ClipboardCheck },
+        { href: "/dashboard/offerings", label: "Đợt chào bán", icon: Landmark },
+        { href: "/dashboard/dividends", label: "Cổ tức", icon: Coins },
+        { href: "/dashboard/valuation", label: "Định giá", icon: Calculator },
+        { href: "/dashboard/network", label: "Mạng", icon: Network },
+      ],
+    },
+  ],
 };
 
 const COMMON: NavItem[] = [
@@ -172,7 +221,7 @@ function currentLabel(role: Role, path: string): string {
   if (/^\/dashboard\/offerings\/\d+/.test(path)) return "Chi tiết đợt chào bán";
   if (/^\/dashboard\/dossiers\/new/.test(path)) return "Hồ sơ phát hành mới";
   if (/^\/dashboard\/dossiers\/\d+/.test(path)) return "Hồ sơ phát hành";
-  for (const g of NAV[role]) for (const item of g.items) if (isActive(path, item.href, role)) return item.label;
+  for (const g of NAV[role] ?? NAV.investor) for (const item of g.items) if (isActive(path, item.href, role)) return item.label;
   for (const item of COMMON) if (isActive(path, item.href, role)) return item.label;
   return "Tổng quan";
 }
@@ -285,7 +334,7 @@ export function AppShell({ allow, children }: { allow?: Role[]; children: ReactN
             </div>
 
             <nav className="flex-1 space-y-4 overflow-y-auto py-4" aria-label="Chức năng">
-              {NAV[role].map((group) => (
+              {(NAV[role] ?? NAV.investor).map((group) => (
                 <div key={group.title} className="space-y-0.5">
                   {!collapsed && <div className="ds-nav-title">{group.title}</div>}
                   {group.items.map((item) => {

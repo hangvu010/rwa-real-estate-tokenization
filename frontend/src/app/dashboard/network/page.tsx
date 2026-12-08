@@ -249,7 +249,7 @@ function NetworkPage() {
 
 export default function Page() {
   return (
-    <AppShell allow={["admin", "compliance", "issuer", "investor"]}>
+    <AppShell allow={["admin", "compliance", "issuer", "investor", "appraiser", "property_manager", "auditor"]}>
       <NetworkPage />
     </AppShell>
   );

@@ -697,7 +697,7 @@ def _multisig_out(db: Session, row: MultisigTransaction) -> dict:
 
 
 @router.get("/multisig/transactions")
-def list_multisig(_: User = Depends(require_role("admin", "compliance", "issuer")), db: Session = Depends(get_db)):
+def list_multisig(_: User = Depends(require_role("admin", "compliance", "issuer", "auditor")), db: Session = Depends(get_db)):
     _guard(gov.require_available)
     _sync(db)
     ms = gov.multisig()

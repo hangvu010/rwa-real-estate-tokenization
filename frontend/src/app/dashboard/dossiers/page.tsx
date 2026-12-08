@@ -81,7 +81,7 @@ function DossiersPage() {
 
 export default function Page() {
   return (
-    <AppShell allow={["issuer", "compliance", "admin"]}>
+    <AppShell allow={["issuer", "compliance", "admin", "appraiser", "auditor"]}>
       <DossiersPage />
     </AppShell>
   );
