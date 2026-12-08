@@ -11,6 +11,7 @@ import {DocumentRegistry} from "../src/DocumentRegistry.sol";
 import {RiskAnchor} from "../src/RiskAnchor.sol";
 import {DividendDistributor} from "../src/DividendDistributor.sol";
 import {OfferingEscrow} from "../src/OfferingEscrow.sol";
+import {OrderSettlement} from "../src/OrderSettlement.sol";
 import {ClaimIssuer} from "../src/onchainid/ClaimIssuer.sol";
 import {ClaimTopicsRegistry} from "../src/onchainid/ClaimTopicsRegistry.sol";
 import {TrustedIssuersRegistry} from "../src/onchainid/TrustedIssuersRegistry.sol";
@@ -54,7 +55,7 @@ contract Deploy is Script {
         DividendDistributor dividends = new DividendDistributor(address(usdc), address(registry));
 
         // P0: ONCHAINID (ERC-734/735) + OfferingEscrow, triển khai song song với registry cũ.
-        string memory p0Json = _deployOnchainId(address(usdc));
+        string memory p0Json = string.concat(_deployOnchainId(address(usdc)), _deployOrderSettlement(address(usdc)));
 
         vm.stopBroadcast();
 
@@ -160,6 +161,17 @@ contract Deploy is Script {
         );
         console2.log("ClaimIdentityRegistry", address(claimRegistry));
         console2.log("OfferingEscrow", address(escrow));
+    }
+
+    function _deployOrderSettlement(address usdc) internal returns (string memory) {
+        address operator = vm.envOr("ORDER_SETTLEMENT_OPERATOR", ISSUER);
+        address feeRecipient = vm.envOr("ORDER_SETTLEMENT_FEE_RECIPIENT", ADMIN);
+        address taxWallet = vm.envOr("ORDER_SETTLEMENT_TAX_WALLET", ADMIN);
+        address valuationOracle = vm.envOr("VALUATION_ORACLE", address(0));
+        OrderSettlement settlement =
+            new OrderSettlement(usdc, address(claimRegistry), ADMIN, operator, feeRecipient, taxWallet, valuationOracle);
+        console2.log("OrderSettlement", address(settlement));
+        return _kv("OrderSettlement", address(settlement));
     }
 
     function _kv(string memory k, address v) internal pure returns (string memory) {
