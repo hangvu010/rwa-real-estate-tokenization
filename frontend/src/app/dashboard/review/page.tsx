@@ -5,7 +5,7 @@
  * selfie, bảng hỏi, chọn bậc 1/2 và cư trú khi duyệt.
  */
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppShell, useShell } from "@/components/AppShell";
 import { Tag } from "@/components/ds/primitives";
 import type { Tone } from "@/components/ds/states";
@@ -253,7 +253,9 @@ function KycQueue({ t }: { t: (k: string, f?: string) => string }) {
 
 const WALLET_TONE: Record<LinkedWallet["status"], Tone> = {
   pending: "review",
+  approving: "action",
   approved: "good",
+  unlinking: "action",
   rejected: "bad",
   unlinked: "closed",
 };
@@ -267,25 +269,36 @@ function LinkedWalletsQueue({
 }) {
   const { notify, fail } = useShell();
   const [filter, setFilter] = useState<"pending" | "approved" | "all">("pending");
-  const rows = useData(
-    () => api.complianceLinkedWallets(filter === "all" ? undefined : filter),
-    fail
-  );
+  const [items, setItems] = useState<LinkedWallet[] | null>(null);
   const { busy, run } = useBusy();
   const [notes, setNotes] = useState<Record<number, string>>({});
-  const mountedRef = useRef(false);
-
+  const failRef = useRef(fail);
+  const reqIdRef = useRef(0);
   useEffect(() => {
-    if (!mountedRef.current) {
-      mountedRef.current = true;
-      return;
+    failRef.current = fail;
+  }, [fail]);
+
+  const loadRows = useCallback(async () => {
+    const reqId = ++reqIdRef.current;
+    try {
+      const data = await api.complianceLinkedWallets(filter === "all" ? undefined : filter);
+      if (reqId === reqIdRef.current) setItems(data);
+    } catch (err) {
+      if (reqId === reqIdRef.current) failRef.current(err);
     }
-    void rows.reload();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filter]);
 
+  useEffect(() => {
+    void loadRows();
+    return () => {
+      reqIdRef.current += 1;
+    };
+  }, [loadRows]);
+
   function statusText(status: LinkedWallet["status"]) {
+    if (status === "approving") return t("linkedWallets.status.approving", "Đang đăng ký on-chain");
     if (status === "approved") return t("linkedWallets.status.approved", "Đã liên kết");
+    if (status === "unlinking") return t("linkedWallets.status.unlinking", "Đang gỡ liên kết");
     if (status === "rejected") return t("linkedWallets.status.rejected", "Đã từ chối");
     if (status === "unlinked") return t("linkedWallets.status.unlinked", "Đã gỡ liên kết");
     return t("linkedWallets.status.pending", "Chờ Compliance duyệt");
@@ -296,7 +309,7 @@ function LinkedWalletsQueue({
       <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", gap: 12, marginBottom: 12 }}>
         <h2 style={{ fontSize: 16, fontWeight: 600, display: "flex", gap: 8, alignItems: "center" }}>
           {t("linkedWallets.queue.title", "Hàng đợi liên kết nhiều ví")}
-          {filter === "pending" && rows.data && rows.data.length > 0 ? <Tag tone="action">{rows.data.length}</Tag> : null}
+          {filter === "pending" && items && items.length > 0 ? <Tag tone="action">{items.length}</Tag> : null}
         </h2>
         <div className="ds-filter" role="group" aria-label={t("linkedWallets.queue.title", "Hàng đợi liên kết nhiều ví")}>
           <button type="button" aria-pressed={filter === "pending"} onClick={() => setFilter("pending")}>
@@ -311,13 +324,13 @@ function LinkedWalletsQueue({
         </div>
       </div>
 
-      {!rows.data ? (
+      {!items ? (
         <p className="ds-empty">{t("common.loading", "Đang tải…")}</p>
-      ) : rows.data.length === 0 ? (
+      ) : items.length === 0 ? (
         <p className="ds-empty">{t("linkedWallets.queue.empty", "Không có yêu cầu liên kết ví nào.")}</p>
       ) : (
         <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 16 }}>
-          {rows.data.map((w: LinkedWallet) => (
+          {items.map((w: LinkedWallet) => (
             <li key={w.id} style={{ borderTop: "1px solid var(--ds-line)", paddingTop: 14 }}>
               <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", gap: 8 }}>
                 <div>
@@ -352,16 +365,19 @@ function LinkedWalletsQueue({
                 <Tag tone={WALLET_TONE[w.status]}>{statusText(w.status)}</Tag>
               </div>
 
-              {(w.status === "pending" || w.status === "approved") && (
+              {(w.status === "pending" || w.status === "approving" || w.status === "approved" || w.status === "unlinking") && (
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 10, alignItems: "center" }}>
-                  <input
-                    className="ds-input"
-                    style={{ maxWidth: 280 }}
-                    placeholder={t("linkedWallets.queue.reasonPlaceholder", "Lý do từ chối / gỡ liên kết (tuỳ chọn)")}
-                    value={notes[w.id] ?? ""}
-                    onChange={(e) => setNotes((prev) => ({ ...prev, [w.id]: e.target.value }))}
-                  />
-                  {w.status === "pending" && (
+                  {w.status !== "approving" && (
+                    <input
+                      className="ds-input"
+                      style={{ maxWidth: 280 }}
+                      placeholder={t("linkedWallets.queue.reasonPlaceholder", "Lý do từ chối / gỡ liên kết (tuỳ chọn)")}
+                      value={notes[w.id] ?? ""}
+                      disabled={busy === `lw-row-${w.id}`}
+                      onChange={(e) => setNotes((prev) => ({ ...prev, [w.id]: e.target.value }))}
+                    />
+                  )}
+                  {(w.status === "pending" || w.status === "approving") && (
                     <>
                       <button
                         type="button"
@@ -372,7 +388,7 @@ function LinkedWalletsQueue({
                             try {
                               await api.approveLinkedWallet(w.id);
                               notify(t("linkedWallets.queue.approved", "Đã duyệt và đăng ký ví phụ lên ONCHAINID"));
-                              await rows.reload();
+                              await loadRows();
                               onChanged?.();
                             } catch (err) {
                               fail(err);
@@ -380,30 +396,39 @@ function LinkedWalletsQueue({
                           })
                         }
                       >
-                        {t("linkedWallets.queue.approve", "Duyệt & đăng ký ONCHAINID")}
+                        {w.status === "approving"
+                          ? t("linkedWallets.queue.retryApprove", "Đối soát / Thử lại duyệt")
+                          : t("linkedWallets.queue.approve", "Duyệt & đăng ký ONCHAINID")}
                       </button>
-                      <button
-                        type="button"
-                        className="ds-btn ds-btn-danger ds-btn-sm"
-                        disabled={busy === `lw-row-${w.id}`}
-                        onClick={() =>
-                          void run(`lw-row-${w.id}`, async () => {
-                            try {
-                              await api.rejectLinkedWallet(w.id, (notes[w.id] || "").trim() || undefined);
-                              notify(t("linkedWallets.queue.rejected", "Đã từ chối yêu cầu liên kết ví"));
-                              await rows.reload();
-                              onChanged?.();
-                            } catch (err) {
-                              fail(err);
-                            }
-                          })
-                        }
-                      >
-                        {t("linkedWallets.queue.reject", "Từ chối")}
-                      </button>
+                      {w.status === "pending" && (
+                        <button
+                          type="button"
+                          className="ds-btn ds-btn-danger ds-btn-sm"
+                          disabled={busy === `lw-row-${w.id}`}
+                          onClick={() =>
+                            void run(`lw-row-${w.id}`, async () => {
+                              try {
+                                await api.rejectLinkedWallet(w.id, (notes[w.id] || "").trim() || undefined);
+                                setNotes((prev) => {
+                                  const next = { ...prev };
+                                  delete next[w.id];
+                                  return next;
+                                });
+                                notify(t("linkedWallets.queue.rejected", "Đã từ chối yêu cầu liên kết ví"));
+                                await loadRows();
+                                onChanged?.();
+                              } catch (err) {
+                                fail(err);
+                              }
+                            })
+                          }
+                        >
+                          {t("linkedWallets.queue.reject", "Từ chối")}
+                        </button>
+                      )}
                     </>
                   )}
-                  {w.status === "approved" && (
+                  {(w.status === "approved" || w.status === "unlinking") && (
                     <button
                       type="button"
                       className="ds-btn ds-btn-danger ds-btn-sm"
@@ -412,8 +437,13 @@ function LinkedWalletsQueue({
                         void run(`lw-row-${w.id}`, async () => {
                           try {
                             await api.unlinkLinkedWallet(w.id, (notes[w.id] || "").trim() || undefined);
+                            setNotes((prev) => {
+                              const next = { ...prev };
+                              delete next[w.id];
+                              return next;
+                            });
                             notify(t("linkedWallets.queue.unlinked", "Đã gỡ liên kết ví khỏi ONCHAINID"));
-                            await rows.reload();
+                            await loadRows();
                             onChanged?.();
                           } catch (err) {
                             fail(err);
@@ -421,7 +451,9 @@ function LinkedWalletsQueue({
                         })
                       }
                     >
-                      {t("linkedWallets.queue.unlink", "Gỡ liên kết")}
+                      {w.status === "unlinking"
+                        ? t("linkedWallets.queue.retryUnlink", "Đối soát / Thử lại gỡ")
+                        : t("linkedWallets.queue.unlink", "Gỡ liên kết")}
                     </button>
                   )}
                 </div>

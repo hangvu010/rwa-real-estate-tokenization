@@ -130,7 +130,8 @@ def identity_subscribed(
                 escrow().functions.identitySubscribed(o.chain_offering_id, Web3.to_checksum_address(ident)).call()
             ) // E18
         except Exception as exc:  # noqa: BLE001
-            raise ChainError(f"Không đọc được hạn mức đã đăng ký theo ONCHAINID: {exc}") from exc
+            log.warning("Failed to read OfferingEscrow.identitySubscribed(%s, %s): %s", o.chain_offering_id, ident, exc)
+            raise ChainError("Không đọc được hạn mức đã đăng ký theo ONCHAINID trên blockchain") from exc
     seen: set[str] = set()
     wallet_total = 0
     for w in [*(wallets or []), wallet]:
@@ -140,6 +141,14 @@ def identity_subscribed(
         if key in seen:
             continue
         seen.add(key)
+        if ident and wallet and key != wallet.lower() and onchainid.available():
+            try:
+                w_ident = onchainid.identity_of(w)
+            except Exception as exc:  # noqa: BLE001
+                log.warning("Failed to read ClaimIdentityRegistry.identity(%s): %s", w, exc)
+                raise ChainError("Không kiểm tra được ONCHAINID của ví liên kết trên blockchain") from exc
+            if w_ident is not None and w_ident.lower() != ident.lower():
+                continue
         pos = position(o, w)
         if pos and pos["state"] in ("Escrowed", "Held"):
             wallet_total += pos["amount_tokens"]

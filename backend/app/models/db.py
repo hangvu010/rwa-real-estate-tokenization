@@ -737,7 +737,7 @@ class LinkedWallet(Base):
     Only Compliance can approve (registers on ClaimIdentityRegistry with the investor's existing
     Identity) or unlink (removes from ClaimIdentityRegistry). Historical rejected/unlinked rows
     are kept for auditability; a DB partial unique index enforces uniqueness for active rows
-    (status IN ('pending', 'approved')).
+    (status IN ('pending', 'approving', 'approved', 'unlinking')).
     """
 
     __tablename__ = "linked_wallets"
@@ -747,7 +747,7 @@ class LinkedWallet(Base):
     address: Mapped[str] = mapped_column(String(42), index=True)
     address_lower: Mapped[str] = mapped_column(String(42))
     identity: Mapped[str | None] = mapped_column(String(42), nullable=True)
-    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)  # pending|approved|rejected|unlinked
+    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)  # pending|approving|approved|unlinking|rejected|unlinked
     message: Mapped[str] = mapped_column(Text)
     signature: Mapped[str] = mapped_column(String(140))
     label: Mapped[str] = mapped_column(String(128), default="")
@@ -764,8 +764,8 @@ class LinkedWallet(Base):
             "uq_linked_wallets_active_address",
             "address_lower",
             unique=True,
-            sqlite_where=text("status IN ('pending', 'approved')"),
-            postgresql_where=text("status IN ('pending', 'approved')"),
+            sqlite_where=text("status IN ('pending', 'approving', 'approved', 'unlinking')"),
+            postgresql_where=text("status IN ('pending', 'approving', 'approved', 'unlinking')"),
         ),
     )
 

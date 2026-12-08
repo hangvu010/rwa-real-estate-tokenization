@@ -90,7 +90,7 @@ export type LinkedWallet = {
   user_id: number;
   address: string;
   identity: string | null;
-  status: "pending" | "approved" | "rejected" | "unlinked";
+  status: "pending" | "approving" | "approved" | "unlinking" | "rejected" | "unlinked";
   label: string;
   signature_preview: string;
   message: string;
@@ -114,7 +114,7 @@ export type LinkedWalletChallenge = {
 };
 
 export type MyLinkedWalletsResponse = {
-  primary_address: string;
+  primary_address: string | null;
   identity: string | null;
   wallets: LinkedWallet[];
 };

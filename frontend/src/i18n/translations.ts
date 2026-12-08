@@ -147,7 +147,9 @@ export const UI_STRINGS: Record<string, { vi: string; en: string }> = {
   "linkedWallets.identityPending": { vi: "Chưa cấp (cần duyệt KYC)", en: "Not issued yet (awaiting KYC approval)" },
   "linkedWallets.empty": { vi: "Chưa có ví phụ nào được liên kết.", en: "No secondary wallets linked yet." },
   "linkedWallets.status.pending": { vi: "Chờ Compliance duyệt", en: "Pending compliance" },
+  "linkedWallets.status.approving": { vi: "Đang đăng ký on-chain", en: "Registering on-chain" },
   "linkedWallets.status.approved": { vi: "Đã liên kết", en: "Linked" },
+  "linkedWallets.status.unlinking": { vi: "Đang gỡ liên kết", en: "Unlinking on-chain" },
   "linkedWallets.status.rejected": { vi: "Đã từ chối", en: "Rejected" },
   "linkedWallets.status.unlinked": { vi: "Đã gỡ liên kết", en: "Unlinked" },
   "linkedWallets.addHeading": { vi: "Thêm ví phụ mới", en: "Link a new secondary wallet" },
@@ -171,8 +173,10 @@ export const UI_STRINGS: Record<string, { vi: string; en: string }> = {
   "linkedWallets.queue.filterApproved": { vi: "Đã liên kết", en: "Linked" },
   "linkedWallets.queue.filterAll": { vi: "Tất cả", en: "All" },
   "linkedWallets.queue.approve": { vi: "Duyệt & đăng ký ONCHAINID", en: "Approve & register ONCHAINID" },
+  "linkedWallets.queue.retryApprove": { vi: "Đối soát / Thử lại duyệt", en: "Reconcile / Retry approval" },
   "linkedWallets.queue.reject": { vi: "Từ chối", en: "Reject" },
   "linkedWallets.queue.unlink": { vi: "Gỡ liên kết", en: "Unlink" },
+  "linkedWallets.queue.retryUnlink": { vi: "Đối soát / Thử lại gỡ", en: "Reconcile / Retry unlink" },
   "linkedWallets.queue.reasonPlaceholder": { vi: "Lý do từ chối / gỡ liên kết (tuỳ chọn)", en: "Reason for rejection / unlink (optional)" },
   "linkedWallets.queue.approved": { vi: "Đã duyệt và đăng ký ví phụ lên ONCHAINID", en: "Linked wallet approved and registered on ONCHAINID" },
   "linkedWallets.queue.rejected": { vi: "Đã từ chối yêu cầu liên kết ví", en: "Linked wallet request rejected" },
@@ -185,6 +189,7 @@ export const UI_STRINGS: Record<string, { vi: string; en: string }> = {
   "offering.wallet.select": { vi: "Ví thực hiện đăng ký", en: "Subscribing wallet" },
   "offering.identitySubscribed": { vi: "Danh tính đã đăng ký", en: "Subscribed across identity" },
   "offering.positionsByWallet": { vi: "Vị thế theo từng ví", en: "Positions by wallet" },
+  "offering.wallet.unlinked": { vi: "Đã gỡ liên kết", en: "Unlinked" },
 
   // Roles: giữ nguyên hằng số role Smart Contract chuyên ngành, Việt hóa tên gọi ngắn gọn
   "role.admin.label": { vi: "DEFAULT_ADMIN_ROLE", en: "DEFAULT_ADMIN_ROLE" },

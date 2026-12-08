@@ -3,20 +3,24 @@ issuer / compliance closing steps. Every read syncs chain outcomes into the stat
 
 from __future__ import annotations
 
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from web3 import Web3
 
 from app.api.units import fmt_usdc
 from app.models.db import InvestorProfile, LinkedWallet, Offering, RealEstate, User, get_db
-from app.services import offerings as svc
+from app.services import offerings as svc, onchainid
 from app.services.auth import get_current_user, require_role
 from app.services.chain import contract, ensure_allowance, send_address_tx, send_role_tx
 from app.services.otp import check_otp
 from app.services.wallet import finalizer
 
 router = APIRouter(prefix="/offerings", tags=["offerings"])
+logger = logging.getLogger(__name__)
 
 PUBLIC_STATES = ("scheduled", "open", "paused", "succeeded", "settled", "failed", "cancelled")
 E18 = svc.E18
@@ -43,6 +47,52 @@ def _user_identity_and_wallets(
         .order_by(LinkedWallet.id.asc())
         .all()
     )
+    approved_lowers = {
+        r.address.lower()
+        for r in rows
+        if r.status == "approved" and r.address and Web3.is_address(r.address)
+    }
+    latest_unlinked_id: dict[str, int] = {}
+    for r in rows:
+        if r.status == "unlinked" and r.address and Web3.is_address(r.address):
+            addr_l = r.address.lower()
+            if addr_l not in approved_lowers:
+                latest_unlinked_id[addr_l] = r.id
+    unlinked_lowers = set(latest_unlinked_id.keys())
+    reassigned_lowers: set[str] = set()
+    if unlinked_lowers:
+        reassigned_lowers |= {
+            u_addr.lower()
+            for (u_addr,) in db.query(User.address)
+            .filter(User.id != user.id, func.lower(User.address).in_(unlinked_lowers))
+            .all()
+            if u_addr
+        }
+        for lw_addr, lw_id, lw_status in (
+            db.query(LinkedWallet.address_lower, LinkedWallet.id, LinkedWallet.status)
+            .filter(
+                LinkedWallet.user_id != user.id,
+                LinkedWallet.address_lower.in_(unlinked_lowers),
+                LinkedWallet.status.in_(("pending", "approving", "approved", "unlinking", "unlinked")),
+            )
+            .all()
+        ):
+            if not lw_addr:
+                continue
+            addr_l = lw_addr.lower()
+            if lw_status in ("pending", "approving", "approved", "unlinking") or lw_id > latest_unlinked_id[addr_l]:
+                reassigned_lowers.add(addr_l)
+        if ident and onchainid.available():
+            for addr_lower in unlinked_lowers - reassigned_lowers:
+                try:
+                    chain_w_ident = onchainid.identity_of(Web3.to_checksum_address(addr_lower))
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("Failed to check on-chain owner of unlinked wallet %s: %s", addr_lower, exc)
+                    reassigned_lowers.add(addr_lower)
+                    continue
+                if chain_w_ident is not None and chain_w_ident.lower() != ident.lower():
+                    reassigned_lowers.add(addr_lower)
+
     approved_wallets: list[str] = []
     all_wallets: list[str] = []
     meta: dict[str, dict] = {}
@@ -58,6 +108,8 @@ def _user_identity_and_wallets(
             continue
         cs = Web3.to_checksum_address(r.address)
         key = cs.lower()
+        if r.status == "unlinked" and key in reassigned_lowers:
+            continue
         if key not in meta:
             all_wallets.append(cs)
             meta[key] = {"address": cs, "label": r.label or "", "status": r.status}

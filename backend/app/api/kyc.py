@@ -1,5 +1,6 @@
 import hashlib
 import json
+import logging
 import secrets
 from datetime import datetime, timedelta
 
@@ -23,6 +24,7 @@ from app.services import eip712, onchainid
 from app.services import workflow as wf
 
 router = APIRouter(prefix="/kyc", tags=["kyc"])
+logger = logging.getLogger(__name__)
 
 # P1-04 investor questionnaire (values must match the wizard <select> options).
 _QUESTIONNAIRE_KEYS = (
@@ -287,7 +289,7 @@ def _onboarding_payload(db: Session, user: User) -> dict:
         app_id = None
     steps["wallet"]["linked_count"] = (
         db.query(LinkedWallet)
-        .filter(LinkedWallet.user_id == user.id, LinkedWallet.status.in_(("pending", "approved")))
+        .filter(LinkedWallet.user_id == user.id, LinkedWallet.status.in_(ACTIVE_LINKED_STATUSES))
         .count()
     )
     return {
@@ -524,7 +526,9 @@ def list_pending(
 
 MAX_LINKED_WALLETS_PER_USER = 5
 LINKED_WALLET_CHALLENGE_TTL_MINUTES = 15
-LINKED_WALLET_STATUSES = {"pending", "approved", "rejected", "unlinked"}
+LINKED_WALLET_STUCK_SECONDS = 120
+ACTIVE_LINKED_STATUSES = ("pending", "approving", "approved", "unlinking")
+LINKED_WALLET_STATUSES = {"pending", "approving", "approved", "unlinking", "rejected", "unlinked"}
 
 
 class LinkedWalletRequestBody(BaseModel):
@@ -637,7 +641,7 @@ def _assert_wallet_unclaimed(
         raise HTTPException(status_code=409, detail="Ví này đã gắn với tài khoản khác")
     q = db.query(LinkedWallet).filter(
         LinkedWallet.address_lower == addr.lower(),
-        LinkedWallet.status.in_(("pending", "approved")),
+        LinkedWallet.status.in_(ACTIVE_LINKED_STATUSES),
     )
     if exclude_link_id is not None:
         q = q.filter(LinkedWallet.id != exclude_link_id)
@@ -646,7 +650,8 @@ def _assert_wallet_unclaimed(
     try:
         chain_ident = onchainid.identity_of(addr)
     except Exception as exc:  # noqa: BLE001
-        raise HTTPException(status_code=503, detail=f"Không kiểm tra được ONCHAINID trên blockchain: {exc}") from exc
+        logger.warning("Failed to query ONCHAINID identity_of(%s): %s", addr, exc)
+        raise HTTPException(status_code=503, detail="Không kiểm tra được ONCHAINID trên blockchain") from exc
     if chain_ident is not None and (not expected_identity or chain_ident.lower() != expected_identity.lower()):
         raise HTTPException(status_code=409, detail="Ví này đã thuộc ONCHAINID khác trên blockchain")
 
@@ -654,7 +659,7 @@ def _assert_wallet_unclaimed(
 def _active_linked_count(db: Session, user_id: int) -> int:
     return (
         db.query(LinkedWallet)
-        .filter(LinkedWallet.user_id == user_id, LinkedWallet.status.in_(("pending", "approved")))
+        .filter(LinkedWallet.user_id == user_id, LinkedWallet.status.in_(ACTIVE_LINKED_STATUSES))
         .count()
     )
 
@@ -724,6 +729,17 @@ def linked_wallet_challenge(
             detail=f"Đã đạt giới hạn tối đa {MAX_LINKED_WALLETS_PER_USER} ví phụ đang chờ hoặc đã liên kết",
         )
     _assert_wallet_unclaimed(db, addr, owner_user_id=user.id, expected_identity=identity)
+    # Invalidate any prior unused challenges for (user, address) before issuing a new one.
+    (
+        db.query(LinkedWalletChallenge)
+        .filter(
+            LinkedWalletChallenge.user_id == user.id,
+            func.lower(LinkedWalletChallenge.address) == addr.lower(),
+            LinkedWalletChallenge.used_at.is_(None),
+            LinkedWalletChallenge.expires_at > now,
+        )
+        .update({"expires_at": now - timedelta(seconds=1)}, synchronize_session=False)
+    )
     chain_id = int(get_settings().chain_id or 31337)
     nonce = secrets.token_hex(16)
     expires_at = (now + timedelta(minutes=LINKED_WALLET_CHALLENGE_TTL_MINUTES)).replace(microsecond=0)
@@ -889,11 +905,13 @@ def approve_linked_wallet(
     db: Session = Depends(get_db),
 ):
     _require_onchainid_available()
-    row = db.query(LinkedWallet).filter(LinkedWallet.id == link_id).with_for_update().one_or_none()
+    row = db.get(LinkedWallet, link_id)
     if not row:
         raise HTTPException(status_code=404, detail="Không tìm thấy yêu cầu liên kết ví")
-    if row.status != "pending":
+    if row.status not in ("pending", "approving"):
         raise HTTPException(status_code=400, detail="Yêu cầu liên kết ví này đã được xử lý")
+    from_state = row.status
+    prev_reviewed_at = row.reviewed_at
     owner = db.get(User, row.user_id)
     if not owner or not owner.address or not Web3.is_address(owner.address):
         raise HTTPException(status_code=400, detail="Không tìm thấy tài khoản hoặc ví chính hợp lệ")
@@ -904,11 +922,21 @@ def approve_linked_wallet(
     if not row.identity or row.identity.lower() != identity.lower():
         raise HTTPException(status_code=409, detail="Chữ ký không khớp ONCHAINID hiện tại; nhà đầu tư cần ký lại")
 
-    chain_st = onchainid.status(owner.address)
+    try:
+        chain_st = onchainid.status(owner.address)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Failed to query ONCHAINID status(%s): %s", owner.address, exc)
+        raise HTTPException(status_code=503, detail="Không kiểm tra được trạng thái ONCHAINID trên blockchain") from exc
     if not chain_st.get("verified"):
         raise HTTPException(
             status_code=409,
             detail="Ví chính của nhà đầu tư chưa được xác minh ONCHAINID hợp lệ trên blockchain",
+        )
+    chain_ident = chain_st.get("identity")
+    if not chain_ident or chain_ident.lower() != identity.lower():
+        raise HTTPException(
+            status_code=409,
+            detail="ONCHAINID trên blockchain không khớp với hồ sơ nhà đầu tư",
         )
     if prof.residency_country is not None:
         country = int(prof.residency_country)
@@ -917,21 +945,132 @@ def approve_linked_wallet(
     else:
         raise HTTPException(status_code=409, detail="Thiếu thông tin quốc gia cư trú; hãy cập nhật hồ sơ KYC trước")
 
-    _assert_wallet_unclaimed(
-        db,
-        row.address,
-        owner_user_id=owner.id,
-        expected_identity=identity,
-        exclude_link_id=row.id,
-    )
+    try:
+        chain_w_ident = onchainid.identity_of(row.address)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Failed to query ONCHAINID identity_of(%s): %s", row.address, exc)
+        raise HTTPException(status_code=503, detail="Không kiểm tra được ONCHAINID trên blockchain") from exc
 
-    tx_hash = onchainid.register_linked_wallet(
-        db,
-        wallet=row.address,
-        identity=identity,
-        country=country,
-        actor_id=reviewer.id,
-    )
+    if from_state == "approving":
+        if chain_w_ident is not None and chain_w_ident.lower() == identity.lower():
+            _assert_wallet_unclaimed(
+                db,
+                row.address,
+                owner_user_id=owner.id,
+                expected_identity=identity,
+                exclude_link_id=row.id,
+            )
+            finalized = (
+                db.query(LinkedWallet)
+                .filter(LinkedWallet.id == link_id, LinkedWallet.status == "approving")
+                .update(
+                    {
+                        "status": "approved",
+                        "identity": identity,
+                        "reviewer_id": reviewer.id,
+                        "reviewed_at": now,
+                    },
+                    synchronize_session=False,
+                )
+            )
+            if finalized != 1:
+                db.rollback()
+                raise HTTPException(status_code=409, detail="Yêu cầu liên kết ví này đã được xử lý")
+            db.expire(row)
+            row = db.get(LinkedWallet, link_id)
+            wf.append_audit(
+                db,
+                "linked_wallet",
+                row.id,
+                "approving",
+                "approved",
+                reviewer,
+                {
+                    "now": now,
+                    "reason": f"Đối soát hoàn tất liên kết ví phụ {row.address} vào {identity}",
+                    "tx_hash": row.tx_hash or "",
+                },
+            )
+            db.commit()
+            db.refresh(row)
+            notify(
+                db,
+                owner.id,
+                "kyc",
+                "Ví phụ đã được liên kết vào ONCHAINID",
+                f"Ví {row.address} đã được duyệt và gắn vào danh tính {identity}.",
+                tx_hash=row.tx_hash,
+                link="/dashboard/profile",
+            )
+            return _linked_wallet_dict(row, owner)
+
+        is_stale = prev_reviewed_at is None or (now - prev_reviewed_at).total_seconds() >= LINKED_WALLET_STUCK_SECONDS
+        if not is_stale:
+            raise HTTPException(status_code=409, detail="Yêu cầu liên kết ví này đang được xử lý")
+        if chain_w_ident is not None:
+            db.query(LinkedWallet).filter(
+                LinkedWallet.id == link_id, LinkedWallet.status == "approving"
+            ).update({"status": "pending", "reviewed_at": None}, synchronize_session=False)
+            db.commit()
+            raise HTTPException(status_code=409, detail="Ví này đã thuộc ONCHAINID khác trên blockchain")
+        _assert_wallet_unclaimed(
+            db,
+            row.address,
+            owner_user_id=owner.id,
+            expected_identity=identity,
+            exclude_link_id=row.id,
+        )
+        stale_cond = (
+            LinkedWallet.reviewed_at.is_(None)
+            if prev_reviewed_at is None
+            else LinkedWallet.reviewed_at == prev_reviewed_at
+        )
+        claimed = (
+            db.query(LinkedWallet)
+            .filter(LinkedWallet.id == link_id, LinkedWallet.status == "approving", stale_cond)
+            .update({"reviewed_at": now}, synchronize_session=False)
+        )
+        if claimed != 1:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="Yêu cầu liên kết ví này đang được xử lý")
+        db.commit()
+    else:
+        _assert_wallet_unclaimed(
+            db,
+            row.address,
+            owner_user_id=owner.id,
+            expected_identity=identity,
+            exclude_link_id=row.id,
+        )
+        # Atomically claim the row before sending the on-chain tx so concurrent reviewers cannot
+        # submit duplicate ClaimIdentityRegistry.registerIdentity transactions.
+        claimed = (
+            db.query(LinkedWallet)
+            .filter(LinkedWallet.id == link_id, LinkedWallet.status == "pending")
+            .update({"status": "approving", "reviewed_at": now}, synchronize_session=False)
+        )
+        if claimed != 1:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="Yêu cầu liên kết ví này đang được xử lý")
+        db.commit()
+
+    try:
+        tx_hash = onchainid.register_linked_wallet(
+            db,
+            wallet=row.address,
+            identity=identity,
+            country=country,
+            actor_id=reviewer.id,
+        )
+    except Exception:
+        db.rollback()
+        db.query(LinkedWallet).filter(
+            LinkedWallet.id == link_id, LinkedWallet.status == "approving"
+        ).update({"status": "pending", "reviewed_at": None}, synchronize_session=False)
+        db.commit()
+        raise
+
+    row = db.get(LinkedWallet, link_id)
     row.status = "approved"
     row.identity = identity
     row.tx_hash = tx_hash
@@ -941,7 +1080,7 @@ def approve_linked_wallet(
         db,
         "linked_wallet",
         row.id,
-        "pending",
+        from_state,
         "approved",
         reviewer,
         {"now": now, "reason": f"Duyệt liên kết ví phụ {row.address} vào {identity}", "tx_hash": tx_hash or ""},
@@ -967,7 +1106,7 @@ def reject_linked_wallet(
     reviewer: User = Depends(require_role("compliance")),
     db: Session = Depends(get_db),
 ):
-    row = db.query(LinkedWallet).filter(LinkedWallet.id == link_id).with_for_update().one_or_none()
+    row = db.get(LinkedWallet, link_id)
     if not row:
         raise HTTPException(status_code=404, detail="Không tìm thấy yêu cầu liên kết ví")
     if row.status != "pending":
@@ -977,10 +1116,24 @@ def reject_linked_wallet(
     reason = (body.reason.strip() if body and body.reason else "Yêu cầu liên kết ví bị từ chối")
     reason_code = (body.reason_code.strip() if body and body.reason_code else "WALLET_LINK_REJECTED")
     now = datetime.utcnow()
-    row.status = "rejected"
-    row.reviewer_id = reviewer.id
-    row.reviewed_at = now
-    row.review_note = reason
+    updated = (
+        db.query(LinkedWallet)
+        .filter(LinkedWallet.id == link_id, LinkedWallet.status == "pending")
+        .update(
+            {
+                "status": "rejected",
+                "reviewer_id": reviewer.id,
+                "reviewed_at": now,
+                "review_note": reason,
+            },
+            synchronize_session=False,
+        )
+    )
+    if updated != 1:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Yêu cầu liên kết ví này đã được xử lý")
+    db.expire(row)
+    row = db.get(LinkedWallet, link_id)
     wf.append_audit(
         db,
         "linked_wallet",
@@ -1011,18 +1164,111 @@ def unlink_linked_wallet(
     db: Session = Depends(get_db),
 ):
     _require_onchainid_available()
-    row = db.query(LinkedWallet).filter(LinkedWallet.id == link_id).with_for_update().one_or_none()
+    row = db.get(LinkedWallet, link_id)
     if not row:
         raise HTTPException(status_code=404, detail="Không tìm thấy ví liên kết")
-    if row.status != "approved":
+    if row.status not in ("approved", "unlinking"):
         raise HTTPException(status_code=400, detail="Chỉ gỡ được ví phụ đang ở trạng thái đã liên kết")
     if body is not None and body.reason is not None and not body.reason.strip():
         raise HTTPException(status_code=400, detail="Hãy nhập lý do gỡ liên kết")
     reason = (body.reason.strip() if body and body.reason else "Compliance gỡ liên kết ví phụ")
     reason_code = (body.reason_code.strip() if body and body.reason_code else "WALLET_UNLINKED")
-
-    tx_hash = onchainid.unlink_wallet(db, wallet=row.address, actor_id=reviewer.id)
+    from_state = row.status
+    prev_unlinked_at = row.unlinked_at
     now = datetime.utcnow()
+
+    if from_state == "unlinking":
+        try:
+            chain_w_ident = onchainid.identity_of(row.address)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Failed to query ONCHAINID identity_of(%s): %s", row.address, exc)
+            raise HTTPException(status_code=503, detail="Không kiểm tra được ONCHAINID trên blockchain") from exc
+        if chain_w_ident is None:
+            finalized = (
+                db.query(LinkedWallet)
+                .filter(LinkedWallet.id == link_id, LinkedWallet.status == "unlinking")
+                .update(
+                    {
+                        "status": "unlinked",
+                        "unlinked_at": now,
+                        "reviewer_id": reviewer.id,
+                        "review_note": reason,
+                    },
+                    synchronize_session=False,
+                )
+            )
+            if finalized != 1:
+                db.rollback()
+                raise HTTPException(status_code=409, detail="Ví phụ này đã được xử lý gỡ liên kết")
+            db.expire(row)
+            row = db.get(LinkedWallet, link_id)
+            wf.append_audit(
+                db,
+                "linked_wallet",
+                row.id,
+                "unlinking",
+                "unlinked",
+                reviewer,
+                {
+                    "now": now,
+                    "reason": f"[{row.address} / {row.identity or '-'}] {reason}",
+                    "reason_code": reason_code,
+                    "tx_hash": row.unlink_tx_hash or "",
+                },
+            )
+            db.commit()
+            db.refresh(row)
+            notify(
+                db,
+                row.user_id,
+                "kyc",
+                "Ví phụ đã bị gỡ khỏi ONCHAINID",
+                f"Bộ phận tuân thủ đã gỡ liên kết ví {row.address}: {reason}.",
+                tx_hash=row.unlink_tx_hash,
+                link="/dashboard/profile",
+            )
+            return _linked_wallet_dict(row, db.get(User, row.user_id))
+
+        is_stale = prev_unlinked_at is None or (now - prev_unlinked_at).total_seconds() >= LINKED_WALLET_STUCK_SECONDS
+        if not is_stale:
+            raise HTTPException(status_code=409, detail="Ví phụ này đang được xử lý gỡ liên kết")
+        stale_cond = (
+            LinkedWallet.unlinked_at.is_(None)
+            if prev_unlinked_at is None
+            else LinkedWallet.unlinked_at == prev_unlinked_at
+        )
+        claimed = (
+            db.query(LinkedWallet)
+            .filter(LinkedWallet.id == link_id, LinkedWallet.status == "unlinking", stale_cond)
+            .update({"unlinked_at": now}, synchronize_session=False)
+        )
+        if claimed != 1:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="Ví phụ này đang được xử lý gỡ liên kết")
+        db.commit()
+    else:
+        claimed = (
+            db.query(LinkedWallet)
+            .filter(LinkedWallet.id == link_id, LinkedWallet.status == "approved")
+            .update({"status": "unlinking", "unlinked_at": now}, synchronize_session=False)
+        )
+        if claimed != 1:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="Ví phụ này đang được xử lý gỡ liên kết")
+        db.commit()
+
+    try:
+        tx_hash = onchainid.unlink_wallet(db, wallet=row.address, actor_id=reviewer.id)
+    except Exception:
+        db.rollback()
+        db.query(LinkedWallet).filter(
+            LinkedWallet.id == link_id, LinkedWallet.status == "unlinking"
+        ).update({"status": "approved", "unlinked_at": None}, synchronize_session=False)
+        db.commit()
+        raise
+
+    now = datetime.utcnow()
+    row = db.get(LinkedWallet, link_id)
     row.status = "unlinked"
     row.unlink_tx_hash = tx_hash
     row.unlinked_at = now
@@ -1032,7 +1278,7 @@ def unlink_linked_wallet(
         db,
         "linked_wallet",
         row.id,
-        "approved",
+        from_state,
         "unlinked",
         reviewer,
         {"now": now, "reason": f"[{row.address} / {row.identity or '-'}] {reason}", "reason_code": reason_code, "tx_hash": tx_hash or ""},

@@ -45,8 +45,8 @@ def upgrade() -> None:
         "linked_wallets",
         ["address_lower"],
         unique=True,
-        sqlite_where=sa.text("status IN ('pending', 'approved')"),
-        postgresql_where=sa.text("status IN ('pending', 'approved')"),
+        sqlite_where=sa.text("status IN ('pending', 'approving', 'approved', 'unlinking')"),
+        postgresql_where=sa.text("status IN ('pending', 'approving', 'approved', 'unlinking')"),
     )
 
     op.create_table(

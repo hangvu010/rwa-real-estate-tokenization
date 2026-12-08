@@ -50,6 +50,9 @@ function OfferingPage() {
   const [qty, setQty] = useState("");
   const [selectedWallet, setSelectedWallet] = useState("");
   const o = view.data;
+  const effectiveWallet = o?.linked_wallets?.some((w) => w.address === selectedWallet)
+    ? selectedWallet
+    : (o?.linked_wallets?.[0]?.address ?? "");
 
   if (!o) return <p className="ds-empty">Đang tải đợt chào bán…</p>;
 
@@ -79,7 +82,7 @@ function OfferingPage() {
 
   function subscribe() {
     const amount = String(tokensWanted);
-    const acting = selectedWallet || undefined;
+    const acting = effectiveWallet || undefined;
     void run("subscribe", async () => {
       try {
         await otp.guard({ tx_type: "OFFERING_SUBSCRIBE", target_id: oid, amount }, async (answer) => {
@@ -276,9 +279,14 @@ function OfferingPage() {
                             {shortAddr(wp.address)}
                             {wp.label ? ` (${wp.label})` : ""}
                           </span>
-                          <Tag tone={POSITION_LABEL[wp.state]?.tone ?? "neutral"}>
-                            {POSITION_LABEL[wp.state]?.label ?? wp.state}
-                          </Tag>
+                          <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                            {wp.status === "unlinked" && (
+                              <Tag tone="closed">{t("offering.wallet.unlinked", "Đã gỡ liên kết")}</Tag>
+                            )}
+                            <Tag tone={POSITION_LABEL[wp.state]?.tone ?? "neutral"}>
+                              {POSITION_LABEL[wp.state]?.label ?? wp.state}
+                            </Tag>
+                          </div>
                         </div>
                         <span className="num">
                           {n0(wp.amount_tokens)} token, {musdc(wp.paid_raw)} mUSDC
@@ -361,7 +369,7 @@ function OfferingPage() {
                         <select
                           id="sub-wallet"
                           className="ds-input mono"
-                          value={selectedWallet || o.linked_wallets[0]?.address || ""}
+                          value={effectiveWallet}
                           onChange={(e) => setSelectedWallet(e.target.value)}
                         >
                           {o.linked_wallets.map((w) => (

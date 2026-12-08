@@ -12,7 +12,9 @@ import { connectWallet, personalSign } from "@/lib/wallet";
 
 const STATUS_TONE: Record<LinkedWallet["status"], Tone> = {
   pending: "review",
+  approving: "action",
   approved: "good",
+  unlinking: "action",
   rejected: "bad",
   unlinked: "closed",
 };
@@ -30,7 +32,9 @@ export function LinkedWalletsPanel({ compact = false }: { compact?: boolean }) {
   const canLink = Boolean(data?.identity);
 
   function statusLabel(status: LinkedWallet["status"]) {
+    if (status === "approving") return t("linkedWallets.status.approving", "Đang đăng ký on-chain");
     if (status === "approved") return t("linkedWallets.status.approved", "Đã liên kết");
+    if (status === "unlinking") return t("linkedWallets.status.unlinking", "Đang gỡ liên kết");
     if (status === "rejected") return t("linkedWallets.status.rejected", "Đã từ chối");
     if (status === "unlinked") return t("linkedWallets.status.unlinked", "Đã gỡ liên kết");
     return t("linkedWallets.status.pending", "Chờ Compliance duyệt");
@@ -129,7 +133,7 @@ export function LinkedWalletsPanel({ compact = false }: { compact?: boolean }) {
         <div>
           <dt>{t("linkedWallets.primary", "Ví chính")}</dt>
           <dd className="mono" style={{ fontSize: 13 }}>
-            {data ? shortAddr(data.primary_address) : "—"}
+            {data?.primary_address ? shortAddr(data.primary_address) : "—"}
           </dd>
         </div>
         <div>
@@ -207,7 +211,7 @@ export function LinkedWalletsPanel({ compact = false }: { compact?: boolean }) {
             className="ds-input mono"
             placeholder="0x..."
             value={address}
-            disabled={!canLink}
+            disabled={!canLink || Boolean(busy)}
             onChange={(e) => {
               setAddress(e.target.value);
               setChallengeMsg("");
@@ -222,16 +226,16 @@ export function LinkedWalletsPanel({ compact = false }: { compact?: boolean }) {
             className="ds-input"
             placeholder={t("linkedWallets.field.labelPlaceholder", "Ví dụ: Ví cứng Ledger")}
             value={label}
-            disabled={!canLink}
+            disabled={!canLink || Boolean(busy)}
             onChange={(e) => setLabel(e.target.value)}
           />
         </Field>
 
         <div className="flex flex-wrap gap-2">
-          <Button type="button" disabled={!canLink || busy === "sign" || !address.trim()} onClick={onSignWithWallet}>
+          <Button type="button" disabled={!canLink || Boolean(busy) || !address.trim()} onClick={onSignWithWallet}>
             {t("linkedWallets.signWallet", "Ký bằng ví mới (MetaMask)")}
           </Button>
-          <Button type="button" variant="quiet" disabled={!canLink || busy === "challenge" || !address.trim()} onClick={onGetChallenge}>
+          <Button type="button" variant="quiet" disabled={!canLink || Boolean(busy) || !address.trim()} onClick={onGetChallenge}>
             {t("linkedWallets.getChallenge", "Lấy thông điệp ký")}
           </Button>
         </div>
@@ -254,7 +258,7 @@ export function LinkedWalletsPanel({ compact = false }: { compact?: boolean }) {
             className="ds-input mono"
             placeholder="0x..."
             value={signature}
-            disabled={!canLink}
+            disabled={!canLink || Boolean(busy)}
             onChange={(e) => setSignature(e.target.value)}
           />
         </Field>
@@ -263,7 +267,7 @@ export function LinkedWalletsPanel({ compact = false }: { compact?: boolean }) {
           <Button
             variant="secondary"
             type="submit"
-            disabled={!canLink || busy === "submit" || !address.trim() || !signature.trim()}
+            disabled={!canLink || Boolean(busy) || !address.trim() || !signature.trim()}
           >
             {busy === "submit"
               ? t("linkedWallets.submitting", "Đang gửi…")
