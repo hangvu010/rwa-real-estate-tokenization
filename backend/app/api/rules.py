@@ -21,12 +21,11 @@ BPS = 10_000
 MAX_LOCKUP_SECONDS = 3650 * 24 * 3600
 
 
-def _escrow_addr(raw: str | None) -> str | None:
-    if not raw:
-        return None
-    if not Web3.is_address(raw):
+def _escrow_addr(raw: str) -> str:
+    cleaned = raw.strip()
+    if not cleaned or not Web3.is_address(cleaned):
         raise HTTPException(status_code=400, detail="Địa chỉ ví escrow không hợp lệ")
-    addr = Web3.to_checksum_address(raw)
+    addr = Web3.to_checksum_address(cleaned)
     if int(addr, 16) == 0:
         raise HTTPException(status_code=400, detail="Địa chỉ ví escrow không được là địa chỉ 0")
     return addr
@@ -139,7 +138,7 @@ def set_rules(
         fn=token.functions.setComplianceRules(body.foreign_cap_bps, body.max_holders, body.lockup_seconds),
         db=db,
     )
-    return {**_payload(row), "tx_hash": tx_hash}
+    return {**_payload(row, escrow=_default_marketplace()), "tx_hash": tx_hash}
 
 
 @router.put("/{asset_id}/foreign-only")
@@ -155,8 +154,9 @@ def set_foreign_only(
         current = bool(token.functions.foreignOnly().call())
     except (AttributeError, BadFunctionCallOutput, ContractLogicError) as exc:
         raise HTTPException(status_code=400, detail="Token cũ chưa hỗ trợ chế độ NQ05 (foreignOnly)") from exc
+    market = _default_marketplace()
     if current == body.foreign_only:
-        return {**_payload(row), "tx_hash": None}
+        return {**_payload(row, escrow=market), "tx_hash": None}
     tx_hash = send_role_tx(
         role="compliance",
         user_id=reviewer.id,
@@ -165,7 +165,7 @@ def set_foreign_only(
         fn=token.functions.setForeignOnly(body.foreign_only),
         db=db,
     )
-    return {**_payload(row), "tx_hash": tx_hash}
+    return {**_payload(row, escrow=market), "tx_hash": tx_hash}
 
 
 @router.put("/{asset_id}/trusted-escrow")

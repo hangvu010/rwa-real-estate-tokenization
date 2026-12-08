@@ -242,8 +242,9 @@ class Nq05RulesApiTests(unittest.TestCase):
                 {"address": Web3.to_checksum_address(other_addr), "allowed": False},
             )
 
-            r_bad = self.client.get(f"/rules/{self.asset_id}?escrow=not-an-address")
-            self.assertEqual(r_bad.status_code, 400, r_bad.text)
+            for bad_q in ("not-an-address", ""):
+                r_bad = self.client.get(f"/rules/{self.asset_id}?escrow={bad_q}")
+                self.assertEqual(r_bad.status_code, 400, r_bad.text)
 
     def test_put_endpoints_return_400_for_legacy_tokens(self):
         self.as_user("compliance")
@@ -275,10 +276,13 @@ class Nq05RulesApiTests(unittest.TestCase):
                 self.assertEqual(res.status_code, 403, res.text)
 
     def test_put_foreign_only_toggles_flag_and_skips_redundant_tx(self):
+        market_addr = "0x" + "cd" * 20
+        market_cs = Web3.to_checksum_address(market_addr)
         token, send_tx, state = _token_stub(initial_foreign_only=False)
         with (
             patch("app.api.rules.asset_token", return_value=token),
             patch("app.api.rules.send_role_tx", side_effect=send_tx),
+            patch("app.api.rules.load_deployments", return_value={"Marketplace": market_addr}),
         ):
             self.as_user("compliance")
             # Already false -> no tx sent.
@@ -286,11 +290,13 @@ class Nq05RulesApiTests(unittest.TestCase):
             self.assertEqual(r_noop.status_code, 200, r_noop.text)
             self.assertFalse(r_noop.json()["foreign_only"])
             self.assertIsNone(r_noop.json()["tx_hash"])
+            self.assertEqual(r_noop.json()["trusted_escrow"], {"address": market_cs, "allowed": False})
 
             r_on = self.client.put(f"/rules/{self.asset_id}/foreign-only", json={"foreign_only": True})
             self.assertEqual(r_on.status_code, 200, r_on.text)
             self.assertTrue(r_on.json()["foreign_only"])
             self.assertEqual(r_on.json()["tx_hash"], "0x" + f"{1:064x}")
+            self.assertEqual(r_on.json()["trusted_escrow"], {"address": market_cs, "allowed": False})
 
             r_off = self.client.put(f"/rules/{self.asset_id}/foreign-only", json={"foreign_only": False})
             self.assertEqual(r_off.status_code, 200, r_off.text)
@@ -306,10 +312,13 @@ class Nq05RulesApiTests(unittest.TestCase):
         )
 
     def test_put_rules_is_single_atomic_tx(self):
+        market_addr = "0x" + "cd" * 20
+        market_cs = Web3.to_checksum_address(market_addr)
         token, send_tx, state = _token_stub(initial_foreign_only=False)
         with (
             patch("app.api.rules.asset_token", return_value=token),
             patch("app.api.rules.send_role_tx", side_effect=send_tx),
+            patch("app.api.rules.load_deployments", return_value={"Marketplace": market_addr}),
         ):
             self.as_user("compliance")
             res = self.client.put(
@@ -318,6 +327,7 @@ class Nq05RulesApiTests(unittest.TestCase):
             )
             self.assertEqual(res.status_code, 200, res.text)
             self.assertFalse(res.json()["foreign_only"])
+            self.assertEqual(res.json()["trusted_escrow"], {"address": market_cs, "allowed": False})
             self.assertNotIn("foreign_only_tx_hash", res.json())
 
         self.assertEqual([c[2] for c in state["calls"]], ["setComplianceRules"])
@@ -337,7 +347,7 @@ class Nq05RulesApiTests(unittest.TestCase):
                 self.assertEqual(r_denied.status_code, 403, r_denied.text)
 
         self.as_user("compliance")
-        for bad in ("not-an-address", "0x" + "00" * 20):
+        for bad in ("", "   ", "not-an-address", "0x" + "00" * 20):
             with self.subTest(bad=bad):
                 r_bad = self.client.put(
                     f"/rules/{self.asset_id}/trusted-escrow",
