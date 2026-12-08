@@ -1,4 +1,4 @@
-"""P1-05: NQ05 foreign_only flag in /rules API, ABI, and revert selector mapping."""
+"""P1-05: NQ05 foreign_only & trusted_escrow in /rules API, ABI, and revert selector mapping."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from web3 import Web3
+from web3.exceptions import BadFunctionCallOutput, ContractLogicError
 
 from app.main import app
 from app.models.db import Base, RealEstate, User, get_db
@@ -19,12 +20,13 @@ from app.services.auth import get_current_user
 from app.services.chain import REVERT_SELECTORS, friendly_revert, load_abi
 
 
-def _token_stub(initial_foreign_only: bool = False, *, legacy: bool = False):
+def _token_stub(initial_foreign_only: bool = False, *, legacy_exc: Exception | None = None):
     state = {
         "foreign_cap_bps": 3000,
         "max_holders": 50,
         "lockup_seconds": 0,
         "foreign_only": initial_foreign_only,
+        "trusted_escrow": {},
         "calls": [],
     }
 
@@ -68,15 +70,31 @@ def _token_stub(initial_foreign_only: bool = False, *, legacy: bool = False):
                 args=(cap_bps, max_holders, lockup_seconds),
             )
 
-    if not legacy:
+    if legacy_exc is None:
         def foreignOnly(_self):
             return SimpleNamespace(call=lambda: state["foreign_only"])
 
         def setForeignOnly(_self, enabled):
             return SimpleNamespace(action="setForeignOnly", args=(enabled,))
 
+        def trustedEscrow(_self, addr):
+            return SimpleNamespace(call=lambda: bool(state["trusted_escrow"].get(addr.lower(), False)))
+
+        def setTrustedEscrow(_self, addr, allowed):
+            return SimpleNamespace(action="setTrustedEscrow", args=(addr, allowed))
+
         Fns.foreignOnly = foreignOnly
         Fns.setForeignOnly = setForeignOnly
+        Fns.trustedEscrow = trustedEscrow
+        Fns.setTrustedEscrow = setTrustedEscrow
+    elif not isinstance(legacy_exc, AttributeError):
+        def raising_foreign_only(_self):
+            def _call():
+                raise legacy_exc
+
+            return SimpleNamespace(call=_call)
+
+        Fns.foreignOnly = raising_foreign_only
 
     def send_tx(*, role, user_id, action, contract_name, fn, db, note=None):
         state["calls"].append((role, user_id, action, contract_name, fn.args))
@@ -84,6 +102,9 @@ def _token_stub(initial_foreign_only: bool = False, *, legacy: bool = False):
             state["foreign_cap_bps"], state["max_holders"], state["lockup_seconds"] = fn.args
         elif action == "setForeignOnly":
             state["foreign_only"] = bool(fn.args[0])
+        elif action == "setTrustedEscrow":
+            addr, allowed = fn.args
+            state["trusted_escrow"][addr.lower()] = bool(allowed)
         return "0x" + f"{len(state['calls']):064x}"
 
     return SimpleNamespace(functions=Fns()), send_tx, state
@@ -113,7 +134,7 @@ class Nq05RulesApiTests(unittest.TestCase):
                 s.close()
 
         app.dependency_overrides[get_db] = _db
-        self.client = TestClient(app)
+        self.client = TestClient(app, raise_server_exceptions=True)
 
         self.users = {}
         for i, (name, role) in enumerate(
@@ -164,13 +185,33 @@ class Nq05RulesApiTests(unittest.TestCase):
             self.assertEqual(len(listed.json()), 1)
             self.assertTrue(listed.json()[0]["foreign_only"])
 
-    def test_legacy_token_without_foreign_only_defaults_false(self):
-        token, _send, _state = _token_stub(legacy=True)
-        with patch("app.api.rules.asset_token", return_value=token):
-            self.as_user("investor")
-            res = self.client.get(f"/rules/{self.asset_id}")
-            self.assertEqual(res.status_code, 200, res.text)
-            self.assertFalse(res.json()["foreign_only"])
+    def test_legacy_token_fallbacks_to_false_only_on_missing_method(self):
+        self.as_user("investor")
+        for exc in (
+            AttributeError("no foreignOnly"),
+            BadFunctionCallOutput("empty"),
+            ContractLogicError("reverted"),
+        ):
+            with self.subTest(exc=type(exc).__name__):
+                token, _send, _state = _token_stub(legacy_exc=exc)
+                with patch("app.api.rules.asset_token", return_value=token):
+                    res = self.client.get(f"/rules/{self.asset_id}")
+                    self.assertEqual(res.status_code, 200, res.text)
+                    self.assertFalse(res.json()["foreign_only"])
+
+    def test_rpc_failures_are_not_swallowed_as_false(self):
+        from app.api.rules import rule_state
+
+        self.as_user("investor")
+        for exc in (ConnectionError("rpc down"), TimeoutError("rpc timeout")):
+            with self.subTest(exc=type(exc).__name__):
+                token, _send, _state = _token_stub(legacy_exc=exc)
+                with self.assertRaises(type(exc)):
+                    rule_state(token)
+                with patch("app.api.rules.asset_token", return_value=token):
+                    res = self.client.get(f"/rules/{self.asset_id}")
+                    self.assertEqual(res.status_code, 500, res.text)
+                    self.assertIn(str(exc), res.json()["detail"])
 
     def test_put_foreign_only_requires_compliance(self):
         for role in ("admin", "issuer", "investor"):
@@ -179,13 +220,19 @@ class Nq05RulesApiTests(unittest.TestCase):
                 res = self.client.put(f"/rules/{self.asset_id}/foreign-only", json={"foreign_only": True})
                 self.assertEqual(res.status_code, 403, res.text)
 
-    def test_put_foreign_only_toggles_flag(self):
+    def test_put_foreign_only_toggles_flag_and_skips_redundant_tx(self):
         token, send_tx, state = _token_stub(initial_foreign_only=False)
         with (
             patch("app.api.rules.asset_token", return_value=token),
             patch("app.api.rules.send_role_tx", side_effect=send_tx),
         ):
             self.as_user("compliance")
+            # Already false -> no tx sent.
+            r_noop = self.client.put(f"/rules/{self.asset_id}/foreign-only", json={"foreign_only": False})
+            self.assertEqual(r_noop.status_code, 200, r_noop.text)
+            self.assertFalse(r_noop.json()["foreign_only"])
+            self.assertIsNone(r_noop.json()["tx_hash"])
+
             r_on = self.client.put(f"/rules/{self.asset_id}/foreign-only", json={"foreign_only": True})
             self.assertEqual(r_on.status_code, 200, r_on.text)
             self.assertTrue(r_on.json()["foreign_only"])
@@ -204,34 +251,69 @@ class Nq05RulesApiTests(unittest.TestCase):
             ],
         )
 
-    def test_put_rules_optional_foreign_only(self):
+    def test_put_rules_is_single_atomic_tx(self):
         token, send_tx, state = _token_stub(initial_foreign_only=False)
         with (
             patch("app.api.rules.asset_token", return_value=token),
             patch("app.api.rules.send_role_tx", side_effect=send_tx),
         ):
             self.as_user("compliance")
-            # Backwards-compatible payload: only setComplianceRules is sent.
-            r1 = self.client.put(
+            res = self.client.put(
                 f"/rules/{self.asset_id}",
                 json={"foreign_cap_bps": 10_000, "max_holders": 50, "lockup_seconds": 0},
             )
-            self.assertEqual(r1.status_code, 200, r1.text)
-            self.assertFalse(r1.json()["foreign_only"])
-            self.assertNotIn("foreign_only_tx_hash", r1.json())
+            self.assertEqual(res.status_code, 200, res.text)
+            self.assertFalse(res.json()["foreign_only"])
+            self.assertNotIn("foreign_only_tx_hash", res.json())
 
-            # Optional foreign_only sends both txs and returns foreign_only_tx_hash.
-            r2 = self.client.put(
-                f"/rules/{self.asset_id}",
-                json={"foreign_cap_bps": 10_000, "max_holders": 50, "lockup_seconds": 0, "foreign_only": True},
+        self.assertEqual([c[2] for c in state["calls"]], ["setComplianceRules"])
+
+    def test_put_trusted_escrow(self):
+        escrow_addr = "0x" + "ab" * 20
+        escrow_cs = Web3.to_checksum_address(escrow_addr)
+        token, send_tx, state = _token_stub(initial_foreign_only=False)
+
+        for role in ("admin", "issuer", "investor"):
+            with self.subTest(role=role):
+                self.as_user(role)
+                r_denied = self.client.put(
+                    f"/rules/{self.asset_id}/trusted-escrow",
+                    json={"escrow": escrow_addr, "allowed": True},
+                )
+                self.assertEqual(r_denied.status_code, 403, r_denied.text)
+
+        self.as_user("compliance")
+        for bad in ("not-an-address", "0x" + "00" * 20):
+            with self.subTest(bad=bad):
+                r_bad = self.client.put(
+                    f"/rules/{self.asset_id}/trusted-escrow",
+                    json={"escrow": bad, "allowed": True},
+                )
+                self.assertEqual(r_bad.status_code, 400, r_bad.text)
+
+        with (
+            patch("app.api.rules.asset_token", return_value=token),
+            patch("app.api.rules.send_role_tx", side_effect=send_tx),
+        ):
+            r_allow = self.client.put(
+                f"/rules/{self.asset_id}/trusted-escrow",
+                json={"escrow": escrow_addr, "allowed": True},
             )
-            self.assertEqual(r2.status_code, 200, r2.text)
-            self.assertTrue(r2.json()["foreign_only"])
-            self.assertEqual(r2.json()["foreign_only_tx_hash"], "0x" + f"{3:064x}")
+            self.assertEqual(r_allow.status_code, 200, r_allow.text)
+            self.assertEqual(r_allow.json()["escrow"], escrow_cs)
+            self.assertTrue(r_allow.json()["allowed"])
+            self.assertEqual(r_allow.json()["tx_hash"], "0x" + f"{1:064x}")
+
+            r_noop = self.client.put(
+                f"/rules/{self.asset_id}/trusted-escrow",
+                json={"escrow": escrow_addr, "allowed": True},
+            )
+            self.assertEqual(r_noop.status_code, 200, r_noop.text)
+            self.assertIsNone(r_noop.json()["tx_hash"])
 
         self.assertEqual(
-            [c[2] for c in state["calls"]],
-            ["setComplianceRules", "setComplianceRules", "setForeignOnly"],
+            state["calls"],
+            [("compliance", self.users["compliance"], "setTrustedEscrow", "AssetToken", (escrow_cs, True))],
         )
 
     def test_unknown_asset_returns_404(self):
@@ -245,7 +327,10 @@ class Nq05RulesApiTests(unittest.TestCase):
         names = {(item.get("type"), item.get("name")) for item in abi}
         self.assertIn(("function", "foreignOnly"), names)
         self.assertIn(("function", "setForeignOnly"), names)
+        self.assertIn(("function", "trustedEscrow"), names)
+        self.assertIn(("function", "setTrustedEscrow"), names)
         self.assertIn(("event", "ForeignOnlyUpdated"), names)
+        self.assertIn(("event", "TrustedEscrowUpdated"), names)
         self.assertIn(("error", "NotForeignResident"), names)
 
         sel = "0x" + Web3.keccak(text="NotForeignResident(address)")[:4].hex().removeprefix("0x")

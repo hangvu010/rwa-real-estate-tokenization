@@ -29,9 +29,11 @@ import {SafeCast} from "@openzeppelin/contracts/utils/math/SafeCast.sol";
 ///   from an ISSUER_ROLE wallet such as PrimarySale) cannot leave the buyer's
 ///   wallet until the lock-up ends. A new primary purchase during the lock-up adds
 ///   to the locked amount and restarts the timer for the whole locked amount.
-/// - foreignOnly: NQ05 mode (default false). When enabled, every transfer
-///   (including forcedTransfer) requires the receiver to be a foreign resident
-///   (IdentityRegistry.isForeign). Mint and burn are exempt.
+/// - foreignOnly: NQ05 mode (default false, toggled only by compliance). When enabled,
+///   transfers, mints, and forcedTransfer require the receiver to be a foreign resident
+///   (IdentityRegistry.isForeign), except burns (to == address(0)) and deposits from a
+///   foreign holder into a compliance-approved `trustedEscrow` (e.g. Marketplace) while
+///   keeping the escrow's own IdentityRegistry nationality unchanged.
 /// Compliance forcedTransfer bypasses all other rules (recovery must always work)
 /// while still respecting foreignOnly and keeping holder/foreign accounting exact.
 ///
@@ -66,8 +68,10 @@ contract AssetToken is ERC20, SeparatedAccessControl, Pausable, IERC5805 {
     uint16 public foreignCapBps = 3000;
     uint32 public maxHolders = 50;
     uint64 public lockupPeriod;
-    /// @notice NQ05 mode: when enabled, only foreign residents (identityRegistry.isForeign) may receive transfers.
+    /// @notice NQ05 mode: when enabled, only foreign residents (identityRegistry.isForeign) may receive tokens.
     bool public foreignOnly;
+    /// @notice Secondary-market escrow contracts approved by compliance to hold listed foreign tokens under NQ05.
+    mapping(address => bool) public trustedEscrow;
 
     /// @notice Appraised value of the whole property in raw mUSDC (6 decimals). 0 = not valued yet.
     uint256 public valuation;
@@ -96,7 +100,8 @@ contract AssetToken is ERC20, SeparatedAccessControl, Pausable, IERC5805 {
     event MetadataUpdated(string uri, bytes32 contentHash);
     event ForcedTransfer(address indexed from, address indexed to, uint256 amount);
     event ComplianceRulesUpdated(uint16 foreignCapBps, uint32 maxHolders, uint64 lockupPeriod);
-    event ForeignOnlyUpdated(bool foreignOnly);
+    event ForeignOnlyUpdated(bool foreignOnly, address indexed actor);
+    event TrustedEscrowUpdated(address indexed escrow, bool allowed, address indexed actor);
     event SupplyRulesSet(uint256 maxSupply, address minter);
     event TokensLockedUntil(address indexed holder, uint256 lockedAmount, uint64 until);
     event ForeignStatusSynced(address indexed holder, bool foreign);
@@ -249,14 +254,21 @@ contract AssetToken is ERC20, SeparatedAccessControl, Pausable, IERC5805 {
         emit ComplianceRulesUpdated(capBps, maxHolders_, lockupSeconds);
     }
 
-    /// @notice Compliance toggles NQ05 foreign-only transfer mode. The offering escrow (MINTER_ROLE)
-    /// may also turn it on when creating an NQ05 offering; only compliance can turn it off.
-    function setForeignOnly(bool enabled) external {
-        if (!identityRegistry.isCompliance(msg.sender) && !(enabled && hasRole(MINTER_ROLE, msg.sender))) {
-            revert NotCompliance(msg.sender);
-        }
+    /// @notice Compliance toggles NQ05 foreign-only mode.
+    function setForeignOnly(bool enabled) external onlyCompliance {
+        if (foreignOnly == enabled) return;
         foreignOnly = enabled;
-        emit ForeignOnlyUpdated(enabled);
+        emit ForeignOnlyUpdated(enabled, msg.sender);
+    }
+
+    /// @notice Compliance approves or revokes a secondary-market escrow (e.g. Marketplace) that may
+    /// hold tokens listed by foreign holders while `foreignOnly` is active, without marking the escrow
+    /// foreign in the shared IdentityRegistry.
+    function setTrustedEscrow(address escrow, bool allowed) external onlyCompliance {
+        if (escrow == address(0)) revert InvalidRule();
+        if (trustedEscrow[escrow] == allowed) return;
+        trustedEscrow[escrow] = allowed;
+        emit TrustedEscrowUpdated(escrow, allowed, msg.sender);
     }
 
     /// @notice Re-count `account` after compliance changed its nationality. Anyone may call.
@@ -327,7 +339,8 @@ contract AssetToken is ERC20, SeparatedAccessControl, Pausable, IERC5805 {
     }
 
     /// @dev Compliance gate: verified + not frozen + not paused + rules (skipped during forcedTransfer)
-    /// plus NQ05 foreignOnly check (also enforced during forcedTransfer; mint/burn are exempt).
+    /// plus NQ05 foreignOnly check (enforced on transfers, mints, and forcedTransfer; burns and
+    /// foreign-seller deposits into a compliance-approved `trustedEscrow` are exempt).
     function _update(address from, address to, uint256 amount) internal override {
         bool forcing = _forcing;
         if (!forcing) {
@@ -346,8 +359,10 @@ contract AssetToken is ERC20, SeparatedAccessControl, Pausable, IERC5805 {
                 if (!identityRegistry.isVerified(to)) revert NotVerified(to);
             }
         }
-        if (foreignOnly && from != address(0) && to != address(0) && !identityRegistry.isForeign(to)) {
-            revert NotForeignResident(to);
+        if (foreignOnly && to != address(0) && !identityRegistry.isForeign(to)) {
+            if (!(from != address(0) && trustedEscrow[to] && identityRegistry.isForeign(from))) {
+                revert NotForeignResident(to);
+            }
         }
 
         _syncForeign(from);

@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 from web3 import Web3
+from web3.exceptions import BadFunctionCallOutput, ContractLogicError
 
 from app.models.db import RealEstate, User, get_db
 from app.services.auth import get_current_user, require_role
@@ -25,7 +26,7 @@ def rule_state(token, address: str | None = None) -> dict:
     f = token.functions
     try:
         foreign_only = bool(f.foreignOnly().call())
-    except Exception:  # noqa: BLE001 - pre-P1-05 tokens have no foreignOnly()
+    except (AttributeError, BadFunctionCallOutput, ContractLogicError):
         foreign_only = False
     state = {
         "foreign_cap_bps": int(f.foreignCapBps().call()),
@@ -80,11 +81,15 @@ class RulesBody(BaseModel):
     foreign_cap_bps: int = Field(ge=0, le=BPS)
     max_holders: int = Field(ge=0, le=2**32 - 1)
     lockup_seconds: int = Field(ge=0, le=MAX_LOCKUP_SECONDS)
-    foreign_only: bool | None = None
 
 
 class ForeignOnlyBody(BaseModel):
     foreign_only: bool
+
+
+class TrustedEscrowBody(BaseModel):
+    escrow: str
+    allowed: bool
 
 
 @router.put("/{asset_id}")
@@ -104,16 +109,6 @@ def set_rules(
         fn=token.functions.setComplianceRules(body.foreign_cap_bps, body.max_holders, body.lockup_seconds),
         db=db,
     )
-    if body.foreign_only is not None:
-        foreign_only_tx = send_role_tx(
-            role="compliance",
-            user_id=reviewer.id,
-            action="setForeignOnly",
-            contract_name="AssetToken",
-            fn=token.functions.setForeignOnly(body.foreign_only),
-            db=db,
-        )
-        return {**_payload(row), "tx_hash": tx_hash, "foreign_only_tx_hash": foreign_only_tx}
     return {**_payload(row), "tx_hash": tx_hash}
 
 
@@ -126,6 +121,8 @@ def set_foreign_only(
 ):
     row = _asset_or_404(asset_id, db)
     token = asset_token(row.token_address)
+    if bool(token.functions.foreignOnly().call()) == body.foreign_only:
+        return {**_payload(row), "tx_hash": None}
     tx_hash = send_role_tx(
         role="compliance",
         user_id=reviewer.id,
@@ -135,3 +132,30 @@ def set_foreign_only(
         db=db,
     )
     return {**_payload(row), "tx_hash": tx_hash}
+
+
+@router.put("/{asset_id}/trusted-escrow")
+def set_trusted_escrow(
+    asset_id: int,
+    body: TrustedEscrowBody,
+    reviewer: User = Depends(require_role("compliance")),
+    db: Session = Depends(get_db),
+):
+    if not Web3.is_address(body.escrow):
+        raise HTTPException(status_code=400, detail="Địa chỉ ví escrow không hợp lệ")
+    addr = Web3.to_checksum_address(body.escrow)
+    if int(addr, 16) == 0:
+        raise HTTPException(status_code=400, detail="Địa chỉ ví escrow không được là địa chỉ 0")
+    row = _asset_or_404(asset_id, db)
+    token = asset_token(row.token_address)
+    if bool(token.functions.trustedEscrow(addr).call()) == body.allowed:
+        return {"asset_id": row.id, "escrow": addr, "allowed": body.allowed, "tx_hash": None}
+    tx_hash = send_role_tx(
+        role="compliance",
+        user_id=reviewer.id,
+        action="setTrustedEscrow",
+        contract_name="AssetToken",
+        fn=token.functions.setTrustedEscrow(addr, body.allowed),
+        db=db,
+    )
+    return {"asset_id": row.id, "escrow": addr, "allowed": body.allowed, "tx_hash": tx_hash}

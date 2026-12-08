@@ -261,7 +261,6 @@ contract OfferingEscrow is SeparatedAccessControl, ReentrancyGuard {
         o.status = Status.Active;
         activeOffering[t.asset] = id;
         emit OfferingCreated(id, t.asset, msg.sender, o.terms);
-        if (t.foreignOnly && !token.foreignOnly()) token.setForeignOnly(true);
     }
 
     function _validate(Terms calldata t, AssetToken token) internal view {

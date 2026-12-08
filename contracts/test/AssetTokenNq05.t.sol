@@ -2,6 +2,7 @@
 pragma solidity ^0.8.24;
 
 import {Test} from "forge-std/Test.sol";
+import {Vm} from "forge-std/Vm.sol";
 import {OfferingBase} from "./OfferingBase.sol";
 import {OfferingEscrow} from "../src/OfferingEscrow.sol";
 import {AssetToken} from "../src/AssetToken.sol";
@@ -71,35 +72,66 @@ contract AssetTokenNq05Test is OfferingBase {
     }
 
     function test_onlyComplianceCanSetForeignOnlyAndEmitsEvent() public {
-        address[5] memory unauthorized = [admin, issuer, alice, kim, stranger];
+        address[6] memory unauthorized = [admin, issuer, alice, kim, stranger, address(escrow)];
         for (uint256 i = 0; i < unauthorized.length; i++) {
             vm.prank(unauthorized[i]);
             vm.expectRevert(abi.encodeWithSelector(AssetToken.NotCompliance.selector, unauthorized[i]));
             token.setForeignOnly(true);
+
+            vm.prank(unauthorized[i]);
+            vm.expectRevert(abi.encodeWithSelector(AssetToken.NotCompliance.selector, unauthorized[i]));
+            token.setForeignOnly(false);
         }
 
-        vm.expectEmit(address(token));
-        emit AssetToken.ForeignOnlyUpdated(true);
+        vm.expectEmit(true, false, false, true, address(token));
+        emit AssetToken.ForeignOnlyUpdated(true, compliance);
         vm.prank(compliance);
         token.setForeignOnly(true);
         assertTrue(token.foreignOnly());
 
-        vm.expectEmit(address(token));
-        emit AssetToken.ForeignOnlyUpdated(false);
+        // Idempotent call emits no duplicate event.
+        vm.recordLogs();
+        vm.prank(compliance);
+        token.setForeignOnly(true);
+        Vm.Log[] memory dupLogs = vm.getRecordedLogs();
+        assertEq(dupLogs.length, 0);
+
+        vm.expectEmit(true, false, false, true, address(token));
+        emit AssetToken.ForeignOnlyUpdated(false, compliance);
         vm.prank(compliance);
         token.setForeignOnly(false);
         assertFalse(token.foreignOnly());
+    }
 
-        // MINTER_ROLE (OfferingEscrow) may turn it on for an NQ05 offering, but never off.
-        vm.expectEmit(address(token));
-        emit AssetToken.ForeignOnlyUpdated(true);
-        vm.prank(address(escrow));
-        token.setForeignOnly(true);
-        assertTrue(token.foreignOnly());
+    function test_onlyComplianceCanSetTrustedEscrowAndRejectsZero() public {
+        address dummyEscrow = address(0xE5C);
+        address[4] memory unauthorized = [admin, issuer, alice, address(escrow)];
+        for (uint256 i = 0; i < unauthorized.length; i++) {
+            vm.prank(unauthorized[i]);
+            vm.expectRevert(abi.encodeWithSelector(AssetToken.NotCompliance.selector, unauthorized[i]));
+            token.setTrustedEscrow(dummyEscrow, true);
+        }
 
-        vm.prank(address(escrow));
-        vm.expectRevert(abi.encodeWithSelector(AssetToken.NotCompliance.selector, address(escrow)));
-        token.setForeignOnly(false);
+        vm.prank(compliance);
+        vm.expectRevert(AssetToken.InvalidRule.selector);
+        token.setTrustedEscrow(address(0), true);
+
+        vm.expectEmit(true, true, false, true, address(token));
+        emit AssetToken.TrustedEscrowUpdated(dummyEscrow, true, compliance);
+        vm.prank(compliance);
+        token.setTrustedEscrow(dummyEscrow, true);
+        assertTrue(token.trustedEscrow(dummyEscrow));
+
+        vm.recordLogs();
+        vm.prank(compliance);
+        token.setTrustedEscrow(dummyEscrow, true);
+        assertEq(vm.getRecordedLogs().length, 0);
+
+        vm.expectEmit(true, true, false, true, address(token));
+        emit AssetToken.TrustedEscrowUpdated(dummyEscrow, false, compliance);
+        vm.prank(compliance);
+        token.setTrustedEscrow(dummyEscrow, false);
+        assertFalse(token.trustedEscrow(dummyEscrow));
     }
 
     function test_foreignOnlyBlocksP2pToDomesticAndAllowsForeign() public {
@@ -225,9 +257,12 @@ contract AssetTokenNq05Test is OfferingBase {
         _assertForeignHeldExact();
     }
 
-    function test_offeringEscrowAutoEnablesForeignOnlyAndBlocksPostOfferingTransfer() public {
-        vm.prank(compliance);
+    function test_offeringSettlementWithForeignOnlyBlocksPostOfferingTransfer() public {
+        // Compliance enables NQ05 and 100% foreign cap for this offering asset.
+        vm.startPrank(compliance);
         token.setComplianceRules(10_000, 50, 0);
+        token.setForeignOnly(true);
+        vm.stopPrank();
 
         OfferingEscrow.Terms memory t = _terms();
         t.foreignOnly = true;
@@ -236,19 +271,31 @@ contract AssetTokenNq05Test is OfferingBase {
         t.retainedReceiver = address(0);
 
         uint256 id = _create(t);
-        assertTrue(token.foreignOnly(), "OfferingEscrow enables foreignOnly on createOffering");
+        assertTrue(token.foreignOnly());
 
         vm.warp(t.opensAt);
         vm.prank(alice);
         vm.expectRevert(abi.encodeWithSelector(OfferingEscrow.NotForeignResident.selector, alice));
         escrow.subscribe(id, 10 * U);
 
-        _buy(kim, id, 200);
+        _buy(kim, id, 150);
+        _buy(john, id, 50);
+
+        // If john's residency claim is removed before settle, minting to john under foreignOnly reverts
+        // and OfferingEscrow holds john's position instead of minting to a domestic wallet.
+        Identity johnId = Identity(idRegistry.identity(john));
+        bytes32 resClaimId = keccak256(abi.encode(address(claimIssuer), ClaimTopics.RESIDENCY));
+        vm.prank(compliance);
+        johnId.removeClaim(resClaimId);
+
         vm.warp(t.closesAt);
         escrow.finalize(id);
         escrow.settle(id, 50);
 
-        assertEq(token.balanceOf(kim), 200 * U);
+        assertEq(token.balanceOf(kim), 150 * U);
+        assertEq(token.balanceOf(john), 0);
+        (,, OfferingEscrow.PositionState johnState) = escrow.positionOf(id, john);
+        assertEq(uint8(johnState), uint8(OfferingEscrow.PositionState.Held));
         assertEq(token.foreignHeld(), token.totalSupply());
 
         // Post-offering transfer to domestic is blocked on-chain.
@@ -256,7 +303,8 @@ contract AssetTokenNq05Test is OfferingBase {
         vm.expectRevert(abi.encodeWithSelector(AssetToken.NotForeignResident.selector, alice));
         token.transfer(alice, 10 * U);
 
-        // Foreign-to-foreign transfer works.
+        // Once john has a valid foreign residency claim again, foreign-to-foreign transfer works.
+        _addClaim(johnId, ClaimTopics.RESIDENCY, 840, uint64(block.timestamp + 365 days));
         vm.prank(kim);
         assertTrue(token.transfer(john, 50 * U));
         assertEq(token.balanceOf(john), 50 * U);
@@ -303,6 +351,7 @@ contract AssetTokenNq05MarketplaceAndMintBurnTest is Test {
     IdentityRegistry registry;
     AssetFactory factory;
     AssetToken token;
+    AssetToken otherToken;
     MockUSDC usdc;
     Marketplace market;
 
@@ -322,8 +371,10 @@ contract AssetTokenNq05MarketplaceAndMintBurnTest is Test {
         usdc = new MockUSDC();
         market = new Marketplace(address(usdc), address(registry), admin, admin, 0);
 
-        vm.prank(issuer);
+        vm.startPrank(issuer);
         token = AssetToken(factory.createAsset("NQ05 Tower", "NQ5", "ipfs://nq5"));
+        otherToken = AssetToken(factory.createAsset("Normal Tower", "NRM", "ipfs://nrm"));
+        vm.stopPrank();
 
         vm.startPrank(compliance);
         registry.registerInvestor(issuer, false);
@@ -331,6 +382,7 @@ contract AssetTokenNq05MarketplaceAndMintBurnTest is Test {
         registry.registerInvestor(vn2, false);
         registry.registerInvestor(foreignA, true);
         registry.registerInvestor(foreignB, true);
+        // Marketplace always stays domestic in the shared IdentityRegistry.
         registry.registerInvestor(address(market), false);
         token.setComplianceRules(10_000, 50, 0);
         vm.stopPrank();
@@ -338,6 +390,7 @@ contract AssetTokenNq05MarketplaceAndMintBurnTest is Test {
         vm.startPrank(issuer);
         token.mint(vn1, 200 ether);
         token.mint(foreignA, 200 ether);
+        otherToken.mint(vn1, 200 ether);
         vm.stopPrank();
 
         address[4] memory actors = [vn1, vn2, foreignA, foreignB];
@@ -346,67 +399,94 @@ contract AssetTokenNq05MarketplaceAndMintBurnTest is Test {
             usdc.faucet(1_000_000e6);
             usdc.approve(address(market), type(uint256).max);
             token.approve(address(market), type(uint256).max);
+            otherToken.approve(address(market), type(uint256).max);
             vm.stopPrank();
         }
     }
 
-    function test_foreignOnlyBlocksMarketplaceBuyByDomesticAndAllowsForeign() public {
-        // Listing opened before NQ05 is turned on (marketplace currently domestic).
+    function test_foreignOnlyMarketplaceEscrowFlowKeepsGlobalForeignHeldAccurate() public {
+        // Pre-NQ05 domestic listing opened before compliance turns on NQ05.
         vm.prank(vn1);
-        uint256 idBefore = market.list(address(token), 100 ether, PRICE);
+        uint256 idPreNq05 = market.list(address(token), 100 ether, PRICE);
 
-        vm.prank(compliance);
+        // Compliance approves Marketplace as trustedEscrow (without changing registry.isForeign(market))
+        // and enables foreignOnly on this asset.
+        vm.startPrank(compliance);
+        token.setTrustedEscrow(address(market), true);
         token.setForeignOnly(true);
+        vm.stopPrank();
+
+        assertFalse(registry.isForeign(address(market)));
 
         // Domestic buyer cannot buy from Marketplace escrow.
         vm.prank(vn2);
         vm.expectRevert(abi.encodeWithSelector(AssetToken.NotForeignResident.selector, vn2));
-        market.buy(idBefore, 10 ether);
+        market.buy(idPreNq05, 10 ether);
 
-        // Foreign buyer can buy from Marketplace escrow.
-        vm.prank(foreignB);
-        market.buy(idBefore, 40 ether);
-        assertEq(token.balanceOf(foreignB), 40 ether);
-        assertEq(token.foreignHeld(), 240 ether);
-
-        // When marketplace escrow has foreign residency, foreign seller can list under NQ05 too.
-        vm.prank(compliance);
-        registry.setForeign(address(market), true);
-        token.syncForeignStatus(address(market));
-
-        vm.prank(foreignA);
-        uint256 idWhileForeignOnly = market.list(address(token), 50 ether, PRICE);
-
+        // Domestic seller cannot cancel back to a domestic wallet while NQ05 is active.
         vm.prank(vn1);
         vm.expectRevert(abi.encodeWithSelector(AssetToken.NotForeignResident.selector, vn1));
-        market.buy(idWhileForeignOnly, 10 ether);
+        market.cancel(idPreNq05);
 
+        // Foreign buyer can buy out the pre-NQ05 domestic listing.
         vm.prank(foreignB);
-        market.buy(idWhileForeignOnly, 50 ether);
-        assertEq(token.balanceOf(foreignB), 90 ether);
-        // foreignA (150) + foreignB (90) + market escrow holding remaining 60 from idBefore (marked foreign) = 300.
+        market.buy(idPreNq05, 100 ether);
+        assertEq(token.balanceOf(foreignB), 100 ether);
         assertEq(token.foreignHeld(), 300 ether);
+
+        // Domestic seller cannot open a new listing while NQ05 is active (prevents trapping tokens in escrow).
+        vm.prank(vn1);
+        vm.expectRevert(abi.encodeWithSelector(AssetToken.NotForeignResident.selector, address(market)));
+        market.list(address(token), 10 ether, PRICE);
+
+        // Foreign seller CAN list on Marketplace while NQ05 is active and address(market) stays domestic!
+        vm.prank(foreignA);
+        uint256 idForeign = market.list(address(token), 60 ether, PRICE);
+        // Tokens in domestic market escrow are no longer in foreignA's wallet.
+        assertEq(token.foreignHeld(), 240 ether);
+
+        // Domestic buyer cannot fill the foreign seller's listing.
+        vm.prank(vn1);
+        vm.expectRevert(abi.encodeWithSelector(AssetToken.NotForeignResident.selector, vn1));
+        market.buy(idForeign, 10 ether);
+
+        // Foreign buyer can partially fill, and foreign seller can cancel the rest!
+        vm.prank(foreignB);
+        market.buy(idForeign, 20 ether);
+        assertEq(token.balanceOf(foreignB), 120 ether);
+        assertEq(token.foreignHeld(), 260 ether);
+
+        vm.prank(foreignA);
+        market.cancel(idForeign);
+        assertEq(token.balanceOf(foreignA), 180 ether);
+        assertEq(token.foreignHeld(), 300 ether);
+
+        // Shared Marketplace does NOT inflate foreignHeld on other (non-NQ05) assets!
+        vm.prank(vn1);
+        market.list(address(otherToken), 50 ether, PRICE);
+        assertEq(otherToken.foreignHeld(), 0);
     }
 
-    function test_foreignOnlyAllowsMintAndBurn() public {
+    function test_foreignOnlyBlocksDomesticMintAllowsForeignMintAndAnyBurn() public {
         Nq05BurnableAssetToken burnable = new Nq05BurnableAssetToken(admin, issuer, address(registry));
+
+        // Pre-NQ05 domestic mint (before NQ05 is enabled).
+        vm.prank(issuer);
+        burnable.mint(vn1, 50 ether);
+
         vm.startPrank(compliance);
         burnable.setComplianceRules(10_000, 50, 0);
         burnable.setForeignOnly(true);
         vm.stopPrank();
 
-        // Minting works for both foreign and domestic (from == address(0) exempt).
+        // Mint to foreign succeeds; mint to domestic reverts while NQ05 is active.
         vm.startPrank(issuer);
         burnable.mint(foreignA, 100 ether);
-        burnable.mint(vn1, 50 ether);
+        vm.expectRevert(abi.encodeWithSelector(AssetToken.NotForeignResident.selector, vn1));
+        burnable.mint(vn1, 25 ether);
         vm.stopPrank();
         assertEq(burnable.foreignHeld(), 100 ether);
         assertEq(burnable.totalSupply(), 150 ether);
-
-        // Normal transfer to domestic still reverts.
-        vm.prank(foreignA);
-        vm.expectRevert(abi.encodeWithSelector(AssetToken.NotForeignResident.selector, vn1));
-        burnable.transfer(vn1, 1 ether);
 
         // Burn works for both foreign and domestic (to == address(0) exempt) and keeps accounting exact.
         burnable.burn(foreignA, 40 ether);
