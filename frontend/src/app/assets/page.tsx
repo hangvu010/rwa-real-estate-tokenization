@@ -8,7 +8,7 @@ import { PublicHeader } from "@/components/asset/PublicHeader";
 import { Tag } from "@/components/ds/primitives";
 import { PageHead, SUBTYPES, musdc, n0 } from "@/components/ds/workflow";
 import { useLanguage } from "@/context/LanguageContext";
-import { API_URL, api, type PublicAssetItem } from "@/lib/api";
+import { api, type PublicAssetItem } from "@/lib/api";
 import { APP_NAME, APP_TAGLINE } from "@/lib/brand";
 import { friendlyError, isoTime, pct } from "@/lib/format";
 
@@ -204,7 +204,7 @@ export default function PublicAssetsPage() {
                               {showPhoto ? (
                                 // eslint-disable-next-line @next/next/no-img-element
                                 <img
-                                  src={`${API_URL}${item.cover_photo!.url}`}
+                                  src={api.publicAssetMediaUrl(item.id, item.cover_photo!.cid)}
                                   alt={item.title}
                                   width={72}
                                   height={52}

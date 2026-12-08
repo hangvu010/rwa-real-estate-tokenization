@@ -9,11 +9,12 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Response
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 from web3 import Web3
 
 from app.api import offerings as offering_api
@@ -48,10 +49,41 @@ log = logging.getLogger(__name__)
 
 ANNOUNCED_DOSSIER_STATES = ("offering", "operating", "liquidating", "closed")
 ANNOUNCED_OFFERING_STATES = ("scheduled", "open", "paused", "succeeded", "settled")
+ALLOWED_PUBLIC_IMAGE_MIMES = frozenset({"image/jpeg", "image/png", "image/webp", "image/gif"})
+
+
+def _utc_naive(v: datetime) -> datetime:
+    if v.tzinfo is not None:
+        return v.astimezone(timezone.utc).replace(tzinfo=None)
+    return v
 
 
 def _iso(v: datetime | None) -> str | None:
-    return v.isoformat() + "Z" if v else None
+    return _utc_naive(v).isoformat() + "Z" if v else None
+
+
+def _clean_image_mime(ct: str | None) -> str | None:
+    norm = (ct or "").split(";", 1)[0].strip().lower()
+    return norm if norm in ALLOWED_PUBLIC_IMAGE_MIMES else None
+
+
+def _normalize_country(val: Any) -> int | None:
+    if val is None or str(val).strip() == "":
+        return None
+    try:
+        num = int(val)
+    except (TypeError, ValueError):
+        return None
+    return num if num > 0 else None
+
+
+def _resolve_foreign_only(
+    offering: Offering | None,
+    terms: dict[str, Any],
+    onchain_flag: Any = None,
+) -> bool:
+    db_flag = bool(offering.foreign_only) if offering is not None else bool(terms.get("foreign_only", False))
+    return db_flag or bool(onchain_flag)
 
 
 def mask_sensitive_number(raw: str | None) -> str:
@@ -64,6 +96,17 @@ def mask_sensitive_number(raw: str | None) -> str:
         return "•" * max(4, len(text))
     prefix_len = max(4, len(text) - keep)
     return ("•" * prefix_len) + text[-keep:]
+
+
+def _mask_legal_summary(raw: str | None, cert_no: str, cert_issue_no: str) -> str:
+    text = (raw or "").strip()
+    if not text:
+        return ""
+    if cert_no and cert_no in text:
+        text = text.replace(cert_no, mask_sensitive_number(cert_no))
+    if cert_issue_no and cert_issue_no in text:
+        text = text.replace(cert_issue_no, mask_sensitive_number(cert_issue_no))
+    return re.sub(r"\d{5,}", lambda m: mask_sensitive_number(m.group(0)), text)
 
 
 def _latest_offering(dossier: AssetDossier | None) -> Offering | None:
@@ -200,6 +243,8 @@ def _planned_financials(dossier: AssetDossier | None, valuation_raw: str) -> dic
         expenses = expenses if expenses is not None else 0
         reserve = reserve if reserve is not None else 0
         net = net if net is not None else max(0, rent - expenses - reserve)
+        expense_ratio_pct: float | None = round(100 * expenses / rent, 2) if rent > 0 else None
+        reserve_ratio_pct: float | None = round(100 * reserve / rent, 2) if rent > 0 else None
         basis = "dossier_terms"
     else:
         val_int = _int_or_none(valuation_raw)
@@ -208,9 +253,13 @@ def _planned_financials(dossier: AssetDossier | None, valuation_raw: str) -> dic
             rent = (net * 100) // 80
             expenses = (rent * 15) // 100
             reserve = max(0, rent - net - expenses)
+            expense_ratio_pct = 15
+            reserve_ratio_pct = 5
             basis = "estimated_from_yield"
         else:
             rent = expenses = reserve = net = None
+            expense_ratio_pct = None
+            reserve_ratio_pct = None
             basis = "unavailable"
 
     return {
@@ -220,14 +269,14 @@ def _planned_financials(dossier: AssetDossier | None, valuation_raw: str) -> dic
         "annual_expenses_raw": str(expenses) if expenses is not None else "",
         "reserve_fund_raw": str(reserve) if reserve is not None else "",
         "net_cashflow_raw": str(net) if net is not None else "",
-        "expense_ratio_pct": 15,
-        "reserve_ratio_pct": 5,
+        "expense_ratio_pct": expense_ratio_pct,
+        "reserve_ratio_pct": reserve_ratio_pct,
         "actual_ledger_available": False,
     }
 
 
-def _sig_entry(sig: DocumentSignature, db: Session) -> dict[str, Any]:
-    signer = db.get(User, sig.signer_user_id) if sig.signer_user_id else None
+def _sig_entry(sig: DocumentSignature, db: Session, *, public: bool = False) -> dict[str, Any]:
+    signer = None if public or not sig.signer_user_id else db.get(User, sig.signer_user_id)
     return {
         "purpose": sig.purpose,
         "signer_address": sig.signer_address,
@@ -241,7 +290,7 @@ def _sig_entry(sig: DocumentSignature, db: Session) -> dict[str, Any]:
     }
 
 
-def _legal_signatures(row: RealEstate, db: Session) -> dict[str, Any]:
+def _legal_signatures(row: RealEstate, db: Session, *, public: bool = False) -> dict[str, Any]:
     rows = (
         db.query(DocumentSignature)
         .filter(
@@ -265,8 +314,8 @@ def _legal_signatures(row: RealEstate, db: Session) -> dict[str, Any]:
         except Exception as exc:  # noqa: BLE001
             log.debug("document_signatures read skipped: %s", exc)
 
-    issuer_info = _sig_entry(issuer_row, db) if issuer_row else None
-    comp_info = _sig_entry(comp_row, db) if comp_row else None
+    issuer_info = _sig_entry(issuer_row, db, public=public) if issuer_row else None
+    comp_info = _sig_entry(comp_row, db, public=public) if comp_row else None
     if onchain_deed:
         if issuer_info is None and onchain_deed.get("issuer"):
             issuer_info = {"purpose": eip712.PURPOSE_ISSUER, **onchain_deed["issuer"], "status": "onchain"}
@@ -311,11 +360,11 @@ def _investor_eligibility(
     prof = db.query(InvestorProfile).filter(InvestorProfile.user_id == user.id).one_or_none()
     kyc_status = prof.kyc_status if prof else "none"
     tier = int(prof.tier or 0) if prof else 0
-    residency = prof.residency_country if prof else None
+    residency = _normalize_country(prof.residency_country if prof else None)
     foreign: bool | None = None if residency is None else (residency != wf.VIETNAM)
     verified = kyc_status == "approved"
     expired = (kyc_status == "expired") or bool(
-        prof and prof.kyc_expires_at is not None and prof.kyc_expires_at <= datetime.now(timezone.utc).replace(tzinfo=None)
+        prof and prof.kyc_expires_at is not None and _utc_naive(prof.kyc_expires_at) <= datetime.now(timezone.utc).replace(tzinfo=None)
     )
     identity = prof.onchain_identity if prof else None
 
@@ -325,11 +374,10 @@ def _investor_eligibility(
             if st.get("identity") or st.get("verified"):
                 identity = st.get("identity") or identity
                 verified = bool(st.get("verified"))
-                tier = int(st.get("tier") or tier)
-                if st.get("country") is not None:
-                    residency = int(st["country"])
-                if st.get("foreign") is not None:
-                    foreign = bool(st["foreign"])
+                if "tier" in st and st["tier"] is not None:
+                    tier = int(st["tier"])
+                residency = _normalize_country(st.get("country"))
+                foreign = None if residency is None else (residency != wf.VIETNAM)
         except Exception as exc:  # noqa: BLE001
             log.debug("onchainid status skipped: %s", exc)
 
@@ -366,23 +414,26 @@ def _investor_eligibility(
             }
         )
 
-    if foreign_only:
-        if residency is None and foreign is None:
-            warnings.append(
-                {
-                    "code": "residency_claim_missing",
-                    "severity": "error",
-                    "message": "Đợt chào bán áp dụng NQ05 yêu cầu claim cư trú (RESIDENCY) nhưng hồ sơ của bạn chưa có claim này.",
-                }
-            )
-        elif foreign is False or residency == wf.VIETNAM:
-            warnings.append(
-                {
-                    "code": "nq05_foreign_only",
-                    "severity": "error",
-                    "message": "Tài sản/đợt chào bán bật NQ05: chỉ nhà đầu tư nước ngoài được phép đăng ký mua.",
-                }
-            )
+    if residency is None:
+        warnings.append(
+            {
+                "code": "residency_claim_missing",
+                "severity": "error" if foreign_only else "warning",
+                "message": (
+                    "Đợt chào bán áp dụng NQ05 yêu cầu claim cư trú (RESIDENCY) nhưng hồ sơ của bạn chưa có claim này."
+                    if foreign_only
+                    else "Hồ sơ của bạn chưa có claim cư trú (RESIDENCY) trên ONCHAINID; nên bổ sung để đủ điều kiện mọi đợt chào bán."
+                ),
+            }
+        )
+    elif foreign_only and (foreign is False or residency == wf.VIETNAM):
+        warnings.append(
+            {
+                "code": "nq05_foreign_only",
+                "severity": "error",
+                "message": "Tài sản/đợt chào bán bật NQ05: chỉ nhà đầu tư nước ngoài được phép đăng ký mua.",
+            }
+        )
 
     subscribed_tokens = 0
     position = None
@@ -409,9 +460,8 @@ def _investor_eligibility(
             log.debug("balanceOf read skipped: %s", exc)
 
     remaining_tokens = max(0, limit_tokens - subscribed_tokens) if offering is not None else 0
-    sale_open = (offering is not None and offering.state == "open") or (
-        offering is None and legacy_sale is not None and legacy_sale.open
-    )
+    sale_open = bool(offering is not None and offering.state == "open")
+    has_blocking_error = any(w["severity"] == "error" for w in warnings)
 
     return {
         "is_investor": True,
@@ -427,7 +477,7 @@ def _investor_eligibility(
         "remaining_tokens": remaining_tokens,
         "position": position,
         "balance_raw": balance_raw,
-        "can_subscribe": sale_open and not warnings,
+        "can_subscribe": sale_open and not has_blocking_error,
         "warnings": warnings,
     }
 
@@ -440,7 +490,7 @@ def _photos_for_asset(
     photos: list[dict[str, Any]] = []
     if dossier is not None:
         for doc in dossier.documents or []:
-            if doc.kind == "photo":
+            if doc.kind == "photo" and _clean_image_mime(doc.content_type or "image/jpeg"):
                 photos.append(
                     {
                         "id": doc.id,
@@ -452,7 +502,7 @@ def _photos_for_asset(
                     }
                 )
     for doc in prop_docs:
-        if (doc.content_type or "").startswith("image/") and (doc.doc_type or "") != "legal_deed":
+        if _clean_image_mime(doc.content_type) and (doc.doc_type or "") != "legal_deed":
             if not any(p["cid"] == doc.cid for p in photos):
                 photos.append(
                     {
@@ -473,6 +523,9 @@ def _documents_block(
     prop_docs: list[PropertyDocument],
     chain_verif: dict[str, Any],
     sigs: dict[str, Any],
+    *,
+    public: bool = False,
+    include_sensitive: bool = False,
 ) -> dict[str, Any]:
     verif_by_cid = {d.get("cid"): d for d in (chain_verif.get("documents") or []) if d.get("cid")}
     items: list[dict[str, Any]] = []
@@ -494,7 +547,7 @@ def _documents_block(
                 "content_type": doc.content_type,
                 "doc_type": doc.doc_type or "supporting",
                 "onchain_status": checked.get("status") or ("verified" if row.metadata_sha256 else "unavailable"),
-                "downloadable": bool(doc.cid),
+                "downloadable": bool(doc.cid) and not public,
             }
         )
 
@@ -502,22 +555,45 @@ def _documents_block(
         for doc in dossier.documents or []:
             if doc.kind == "photo":
                 continue
-            category = "inspection" if doc.kind == "inspection" else ("legal" if doc.kind in ("certificate", "legal") else "supporting")
-            items.append(
-                {
-                    "id": f"dossier-{doc.id}",
-                    "source": "dossier_document",
-                    "category": category,
-                    "filename": doc.filename,
-                    "cid": doc.cid,
-                    "sha256": doc.sha256,
-                    "size_bytes": doc.size_bytes,
-                    "content_type": doc.content_type,
-                    "doc_type": doc.kind,
-                    "onchain_status": "hash_recorded" if doc.sha256 else "unavailable",
-                    "downloadable": False,
-                }
-            )
+            is_sensitive_doc = doc.kind in ("certificate", "legal")
+            category = "inspection" if doc.kind == "inspection" else ("legal" if is_sensitive_doc else "supporting")
+            if is_sensitive_doc and not include_sensitive:
+                safe_name = (
+                    "Bản scan Giấy chứng nhận (đã ẩn tệp gốc)"
+                    if doc.kind == "certificate"
+                    else "Tài liệu pháp lý chủ sở hữu (đã ẩn tệp gốc)"
+                )
+                items.append(
+                    {
+                        "id": f"dossier-{doc.id}",
+                        "source": "dossier_document",
+                        "category": category,
+                        "filename": safe_name,
+                        "cid": "",
+                        "sha256": doc.sha256,
+                        "size_bytes": 0,
+                        "content_type": "application/sha256",
+                        "doc_type": doc.kind,
+                        "onchain_status": "hash_recorded" if doc.sha256 else "unavailable",
+                        "downloadable": False,
+                    }
+                )
+            else:
+                items.append(
+                    {
+                        "id": f"dossier-{doc.id}",
+                        "source": "dossier_document",
+                        "category": category,
+                        "filename": doc.filename,
+                        "cid": doc.cid,
+                        "sha256": doc.sha256,
+                        "size_bytes": doc.size_bytes,
+                        "content_type": doc.content_type,
+                        "doc_type": doc.kind,
+                        "onchain_status": "hash_recorded" if doc.sha256 else "unavailable",
+                        "downloadable": False,
+                    }
+                )
         spv = dossier.spv
         if spv is not None:
             for key, label, digest in (
@@ -600,6 +676,9 @@ def _valuation_block(
     seen_sigs: set[str] = set()
     for a in appraisal_rows:
         seen_sigs.add((a.signature or "").lower())
+        a_val = _int_or_none(a.value_usdc)
+        ai_low = _int_or_none(a.ai_low_usdc)
+        ai_high = _int_or_none(a.ai_high_usdc)
         reports.append(
             {
                 "appraiser": a.appraiser,
@@ -615,9 +694,10 @@ def _valuation_block(
                 "status": a.status,
                 "signed": bool(a.signature),
                 "outside_ai_range": bool(
-                    _int_or_none(a.ai_low_usdc)
-                    and _int_or_none(a.ai_high_usdc)
-                    and not (int(a.ai_low_usdc) <= int(a.value_usdc) <= int(a.ai_high_usdc))
+                    a_val is not None
+                    and ai_low is not None
+                    and ai_high is not None
+                    and not (ai_low <= a_val <= ai_high)
                 ),
                 "relay_tx": a.relay_tx,
             }
@@ -750,10 +830,16 @@ def _build_overview(
     *,
     user: User | None,
     public: bool,
+    dossier: AssetDossier | None = None,
+    offering: Offering | None = None,
+    legacy_sale: PrimarySaleRow | None = None,
 ) -> dict[str, Any]:
-    dossier = db.query(AssetDossier).filter(AssetDossier.real_estate_id == row.id).one_or_none()
-    offering = _latest_offering(dossier)
-    legacy_sale = db.query(PrimarySaleRow).filter(PrimarySaleRow.real_estate_id == row.id).one_or_none()
+    if dossier is None:
+        dossier = db.query(AssetDossier).filter(AssetDossier.real_estate_id == row.id).one_or_none()
+    if offering is None:
+        offering = _latest_offering(dossier)
+    if legacy_sale is None:
+        legacy_sale = db.query(PrimarySaleRow).filter(PrimarySaleRow.real_estate_id == row.id).one_or_none()
     prop_docs = (
         db.query(PropertyDocument)
         .filter(PropertyDocument.real_estate_id == row.id)
@@ -761,15 +847,24 @@ def _build_overview(
         .all()
     )
 
+    include_sensitive = bool(
+        not public
+        and user is not None
+        and (
+            user.role_label in ("admin", "compliance")
+            or (user.role_label == "issuer" and row.issuer_id == user.id)
+        )
+    )
+
     chain_data = _safe_chain_reads(row, offering, None if public else user, prop_docs)
     rules = chain_data["rules"]
     off_chain = chain_data["offering_chain"]
 
     terms = (dossier.terms_draft or {}) if dossier else {}
-    foreign_only = bool(
-        (rules.get("foreign_only") if rules is not None else None)
-        if (rules is not None and "foreign_only" in rules)
-        else (offering.foreign_only if offering is not None else terms.get("foreign_only", False))
+    foreign_only = _resolve_foreign_only(
+        offering,
+        terms,
+        rules.get("foreign_only") if rules is not None else None,
     )
     price_raw = (
         offering.price_raw
@@ -790,17 +885,17 @@ def _build_overview(
 
     display_status = _display_status(row, dossier, offering, legacy_sale)
     photos = _photos_for_asset(row.id, dossier, prop_docs)
-    sigs = _legal_signatures(row, db)
+    sigs = _legal_signatures(row, db, public=public)
     val_block = _valuation_block(db, row, dossier, chain_data)
     financials = _planned_financials(dossier, val_block["current_usdc"])
 
-    # Checklist: always return all 6 compliance items in canonical order
+    # Checklist: always return all 6 compliance items in canonical order (hide internal notes on public views)
     raw_checklist = (dossier.legal_checklist or {}) if dossier else {}
     checklist = [
         {
             "key": k,
             "passed": bool((raw_checklist.get(k) or {}).get("passed", False)),
-            "note": (raw_checklist.get(k) or {}).get("note", ""),
+            "note": "" if public else (raw_checklist.get(k) or {}).get("note", ""),
         }
         for k in wf.LEGAL_CHECKLIST
     ]
@@ -818,7 +913,7 @@ def _build_overview(
             "transfer_contract_sha256": spv.transfer_contract_sha256,
             "spv_certificate_sha256": spv.spv_certificate_sha256,
         }
-        if not public:
+        if include_sensitive:
             spv_block["wallet_address"] = spv.wallet_address
             spv_block["representative_name"] = spv.representative_name
 
@@ -826,11 +921,7 @@ def _build_overview(
     cert_issue_no = dossier.certificate_issue_no if dossier else ""
     masked_cert_no = mask_sensitive_number(cert_no)
     masked_issue_no = mask_sensitive_number(cert_issue_no)
-    legal_summary = row.legal_status or ""
-    if cert_no and cert_no in legal_summary:
-        legal_summary = legal_summary.replace(cert_no, masked_cert_no)
-    if cert_issue_no and cert_issue_no in legal_summary:
-        legal_summary = legal_summary.replace(cert_issue_no, masked_issue_no)
+    legal_summary = "" if public else _mask_legal_summary(row.legal_status, cert_no, cert_issue_no)
 
     active_listings = (
         db.query(MarketListing)
@@ -913,7 +1004,15 @@ def _build_overview(
             "signatures": sigs,
         },
         "valuation": val_block,
-        "documents": _documents_block(row, dossier, prop_docs, chain_data["verification"], sigs),
+        "documents": _documents_block(
+            row,
+            dossier,
+            prop_docs,
+            chain_data["verification"],
+            sigs,
+            public=public,
+            include_sensitive=include_sensitive,
+        ),
         "market": {
             "orderbook_enabled": False,
             "phase": "P2",
@@ -937,9 +1036,27 @@ def get_asset_overview(
     db: Session = Depends(get_db),
 ):
     row = db.get(RealEstate, asset_id)
-    if row is None or (not row.token_address and row.issuer_id != user.id):
+    if row is None:
         raise HTTPException(status_code=404, detail="Không tìm thấy tài sản hoặc token")
-    return _build_overview(db, row, user=user, public=False)
+    dossier = db.query(AssetDossier).filter(AssetDossier.real_estate_id == row.id).one_or_none()
+    offering = _latest_offering(dossier)
+    legacy_sale = db.query(PrimarySaleRow).filter(PrimarySaleRow.real_estate_id == row.id).one_or_none()
+
+    is_staff = user.role_label in ("admin", "compliance")
+    is_owner_issuer = user.role_label == "issuer" and row.issuer_id == user.id
+    if not is_staff and not is_owner_issuer:
+        if not _is_announced(row, dossier, offering, legacy_sale):
+            raise HTTPException(status_code=404, detail="Không tìm thấy tài sản hoặc token")
+
+    return _build_overview(
+        db,
+        row,
+        user=user,
+        public=False,
+        dossier=dossier,
+        offering=offering,
+        legacy_sale=legacy_sale,
+    )
 
 
 @router.get("/public/assets")
@@ -950,11 +1067,36 @@ def list_public_assets(status: str | None = None, db: Session = Depends(get_db))
         .order_by(RealEstate.id.desc())
         .all()
     )
+    if not rows:
+        return []
+
+    asset_ids = [r.id for r in rows]
+    dossiers = (
+        db.query(AssetDossier)
+        .options(joinedload(AssetDossier.offerings), joinedload(AssetDossier.documents))
+        .filter(AssetDossier.real_estate_id.in_(asset_ids))
+        .all()
+    )
+    dossier_by_asset = {d.real_estate_id: d for d in dossiers if d.real_estate_id is not None}
+    legacy_by_asset = {
+        s.real_estate_id: s
+        for s in db.query(PrimarySaleRow).filter(PrimarySaleRow.real_estate_id.in_(asset_ids)).all()
+    }
+    prop_docs_by_asset: dict[int, list[PropertyDocument]] = {}
+    for pd in (
+        db.query(PropertyDocument)
+        .filter(PropertyDocument.real_estate_id.in_(asset_ids))
+        .order_by(PropertyDocument.id.asc())
+        .all()
+    ):
+        prop_docs_by_asset.setdefault(pd.real_estate_id, []).append(pd)
+    has_deployments = bool(load_deployments())
+
     items: list[dict[str, Any]] = []
     for row in rows:
-        dossier = db.query(AssetDossier).filter(AssetDossier.real_estate_id == row.id).one_or_none()
+        dossier = dossier_by_asset.get(row.id)
         offering = _latest_offering(dossier)
-        legacy_sale = db.query(PrimarySaleRow).filter(PrimarySaleRow.real_estate_id == row.id).one_or_none()
+        legacy_sale = legacy_by_asset.get(row.id)
         if not _is_announced(row, dossier, offering, legacy_sale):
             continue
         display_status = _display_status(row, dossier, offering, legacy_sale)
@@ -962,12 +1104,14 @@ def list_public_assets(status: str | None = None, db: Session = Depends(get_db))
             continue
 
         terms = (dossier.terms_draft or {}) if dossier else {}
-        foreign_only = bool(offering.foreign_only if offering is not None else terms.get("foreign_only", False))
-        if row.token_address and load_deployments():
+        onchain_foreign_only = False
+        if row.token_address and has_deployments:
             try:
-                foreign_only = bool(asset_token(row.token_address).functions.foreignOnly().call())
+                onchain_foreign_only = bool(asset_token(row.token_address).functions.foreignOnly().call())
             except Exception as exc:  # noqa: BLE001
                 log.debug("public list foreignOnly read skipped: %s", exc)
+        foreign_only = _resolve_foreign_only(offering, terms, onchain_foreign_only)
+
         price_raw = (
             offering.price_raw
             if offering is not None
@@ -984,12 +1128,7 @@ def list_public_assets(status: str | None = None, db: Session = Depends(get_db))
                 sold_tokens = 0
         progress_pct = round(100 * sold_tokens / hard_cap, 2) if hard_cap > 0 else 0.0
 
-        prop_docs = (
-            db.query(PropertyDocument)
-            .filter(PropertyDocument.real_estate_id == row.id)
-            .order_by(PropertyDocument.id.asc())
-            .all()
-        )
+        prop_docs = prop_docs_by_asset.get(row.id, [])
         photos = _photos_for_asset(row.id, dossier, prop_docs)
 
         items.append(
@@ -1026,12 +1165,20 @@ def get_public_asset_detail(asset_id: int, db: Session = Depends(get_db)):
     legacy_sale = db.query(PrimarySaleRow).filter(PrimarySaleRow.real_estate_id == row.id).one_or_none()
     if not _is_announced(row, dossier, offering, legacy_sale):
         raise HTTPException(status_code=404, detail="Tài sản chưa công bố công khai")
-    return _build_overview(db, row, user=None, public=True)
+    return _build_overview(
+        db,
+        row,
+        user=None,
+        public=True,
+        dossier=dossier,
+        offering=offering,
+        legacy_sale=legacy_sale,
+    )
 
 
 @router.get("/public/assets/{asset_id}/media/{cid}")
 def get_public_asset_media(asset_id: int, cid: str, db: Session = Depends(get_db)):
-    """Serve only image photos of an announced asset (never legal deeds or unannounced drafts)."""
+    """Serve only raster image photos of an announced asset (never SVG, legal deeds, or drafts)."""
     row = db.get(RealEstate, asset_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Không tìm thấy tài sản")
@@ -1041,7 +1188,7 @@ def get_public_asset_media(asset_id: int, cid: str, db: Session = Depends(get_db
     if not _is_announced(row, dossier, offering, legacy_sale):
         raise HTTPException(status_code=404, detail="Tài sản chưa công bố công khai")
 
-    media_type = ""
+    media_type: str | None = None
     if dossier is not None:
         photo_doc = (
             db.query(DossierDocument)
@@ -1053,7 +1200,7 @@ def get_public_asset_media(asset_id: int, cid: str, db: Session = Depends(get_db
             .first()
         )
         if photo_doc is not None:
-            media_type = photo_doc.content_type or "image/jpeg"
+            media_type = _clean_image_mime(photo_doc.content_type or "image/jpeg")
 
     if not media_type:
         prop_img = (
@@ -1065,8 +1212,8 @@ def get_public_asset_media(asset_id: int, cid: str, db: Session = Depends(get_db
             )
             .first()
         )
-        if prop_img is not None and (prop_img.content_type or "").startswith("image/"):
-            media_type = prop_img.content_type
+        if prop_img is not None:
+            media_type = _clean_image_mime(prop_img.content_type)
 
     if not media_type or cid.startswith("local-") or cid.startswith("meta-"):
         raise HTTPException(status_code=404, detail="Không tìm thấy ảnh tài sản")
@@ -1076,12 +1223,12 @@ def get_public_asset_media(asset_id: int, cid: str, db: Session = Depends(get_db
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=404, detail="Ảnh hiện chưa khả dụng trên IPFS") from exc
 
-    safe_type = media_type if media_type.startswith("image/") and media_type.isascii() else "application/octet-stream"
     return Response(
         content=data,
-        media_type=safe_type,
+        media_type=media_type,
         headers={
             "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'; sandbox",
             "Cache-Control": "public, max-age=300",
         },
     )

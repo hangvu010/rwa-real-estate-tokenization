@@ -423,7 +423,10 @@ export const UI_STRINGS: Record<string, { vi: string; en: string }> = {
   "asset.action.estimated": { vi: "Số tiền dự kiến", en: "Estimated cost" },
   "asset.action.subscribe": { vi: "Đặt mua", en: "Subscribe" },
   "asset.action.subscribing": { vi: "Đang xử lý đặt mua…", en: "Submitting subscription…" },
-  "asset.action.subscribedOk": { vi: "Đã ký quỹ đặt mua", en: "Escrowed subscription for" },
+  "asset.action.subscribedOk": {
+    vi: "Đã ký quỹ đặt mua {qty} {symbol}",
+    en: "Escrowed subscription for {qty} {symbol}",
+  },
   "asset.action.kycSummary": { vi: "Trạng thái KYC của bạn", en: "Your KYC status" },
   "asset.action.tier": { vi: "Bậc KYC", en: "KYC tier" },
   "asset.action.residency": { vi: "Cư trú", en: "Residency" },
@@ -459,6 +462,10 @@ export const UI_STRINGS: Record<string, { vi: string; en: string }> = {
   "asset.warning.residency_claim_missing": {
     vi: "Đợt chào bán bật NQ05 nhưng ví của bạn chưa có claim cư trú (RESIDENCY).",
     en: "This offering enforces NQ05, but your profile is missing a residency claim.",
+  },
+  "asset.warning.residency_claim_missing_soft": {
+    vi: "Hồ sơ của bạn chưa có claim cư trú (RESIDENCY) trên ONCHAINID; nên bổ sung để tham gia các đợt bật NQ05.",
+    en: "Your ONCHAINID profile is missing a residency claim (RESIDENCY); add one to participate in NQ05 offerings.",
   },
   "asset.warning.nq05_foreign_only": {
     vi: "Đợt chào bán bật NQ05: chỉ nhà đầu tư nước ngoài được phép mua.",
@@ -614,8 +621,6 @@ export const UI_STRINGS: Record<string, { vi: string; en: string }> = {
   "publicAssets.loadError": { vi: "Không tải được danh sách tài sản công khai", en: "Failed to load public assets" },
   "publicAssets.retry": { vi: "Thử lại", en: "Retry" },
   "publicAssets.skipToContent": { vi: "Bỏ qua tới nội dung", en: "Skip to content" },
-  "publicAssets.noPhotoShort": { vi: "Chưa có ảnh", en: "No photo" },
-  "publicAssets.viewLink": { vi: "Xem chi tiết", en: "View details" },
 };
 
 /**

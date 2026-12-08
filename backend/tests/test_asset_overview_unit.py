@@ -9,7 +9,7 @@ import json
 import os
 import tempfile
 import unittest
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
@@ -657,8 +657,19 @@ class PublicEndpointsTests(AssetOverviewTestBase):
         self.assertIsNone(body["legal"]["spv"].get("wallet_address"))
 
         raw_text = res.text
-        for secret in ("CS 01234567", "CT 99887766", "Nguyen Van Private", "Tran Thi Rep Private"):
+        for secret in (
+            "CS 01234567",
+            "CT 99887766",
+            "Nguyen Van Private",
+            "Tran Thi Rep Private",
+            "QmLegal1",
+            "secret-title-scan.pdf",
+            "Issuer One",
+            "Compliance One",
+            "Verified original",
+        ):
             self.assertNotIn(secret, raw_text)
+        self.assertEqual(cert["legal_status_summary"], "")
 
         # Unannounced assets return 404 on public detail
         for hidden_id in (1, 2, 3, 9999):
@@ -667,15 +678,72 @@ class PublicEndpointsTests(AssetOverviewTestBase):
     def test_public_media_rejects_unannounced_and_non_photo_documents(self):
         from unittest.mock import patch
 
+        self.db.add(
+            DossierDocument(
+                dossier_id=4,
+                kind="photo",
+                filename="xss.svg",
+                cid="QmSvgXss",
+                sha256="ab" * 32,
+                content_type="image/svg+xml",
+                size_bytes=512,
+            )
+        )
+        self.db.commit()
+
         self._as_user(None)
         self.assertEqual(self.client.get("/public/assets/2/media/QmPhoto1").status_code, 404)
         self.assertEqual(self.client.get("/public/assets/4/media/QmLegal1").status_code, 404)
         self.assertEqual(self.client.get("/public/assets/4/media/QmDeed1").status_code, 404)
+        self.assertEqual(self.client.get("/public/assets/4/media/QmSvgXss").status_code, 404)
         with patch("app.services.ipfs.cat", return_value=b"\xff\xd8\xff\xe0jpegdata"):
             ok = self.client.get("/public/assets/4/media/QmPhoto1")
         self.assertEqual(ok.status_code, 200)
         self.assertEqual(ok.content, b"\xff\xd8\xff\xe0jpegdata")
         self.assertEqual(ok.headers.get("x-content-type-options"), "nosniff")
+        self.assertIn("sandbox", ok.headers.get("content-security-policy", ""))
+
+    def test_nq05_flag_uses_logical_or_between_offering_and_token(self):
+        from unittest.mock import patch
+
+        class _StubToken:
+            def __init__(self, foreign_only: bool):
+                self._flag = foreign_only
+                self.functions = self
+
+            def foreignOnly(self):  # noqa: N802
+                return SimpleNamespace(call=lambda: self._flag)
+
+        self._as_user(None)
+        with (
+            patch("app.api.asset_overview.load_deployments", return_value={"AssetToken": "0x" + "11" * 20}),
+            patch(
+                "app.api.asset_overview.asset_token",
+                side_effect=lambda addr: _StubToken(addr.lower() == self.trading_re.token_address.lower()),
+            ),
+            patch(
+                "app.api.asset_overview.rule_state",
+                side_effect=lambda tok, _addr=None: {"foreign_only": tok._flag},
+            ),
+        ):
+            list_res = self.client.get("/public/assets")
+            self.assertEqual(list_res.status_code, 200, list_res.text)
+            by_id = {x["id"]: x for x in list_res.json()}
+            # Asset #4 has offering.foreign_only=True, token.foreignOnly()=False -> OR => True
+            self.assertTrue(by_id[4]["foreign_only"])
+            # Asset #5 has offering.foreign_only=False, token.foreignOnly()=True -> OR => True
+            self.assertTrue(by_id[5]["foreign_only"])
+
+            pub_detail = self.client.get("/public/assets/4")
+            self.assertEqual(pub_detail.status_code, 200)
+            self.assertTrue(pub_detail.json()["foreign_only"])
+
+            self._as_user(self.investor_tier1_vn)
+            inv_res = self.client.get("/assets/4/overview")
+            self.assertEqual(inv_res.status_code, 200)
+            inv_body = inv_res.json()
+            self.assertTrue(inv_body["foreign_only"])
+            self.assertIn("nq05_foreign_only", {w["code"] for w in inv_body["investor"]["warnings"]})
 
     def test_public_list_reflects_onchain_nq05_toggle(self):
         from unittest.mock import patch
@@ -848,6 +916,139 @@ class InvestorOverviewTests(AssetOverviewTestBase):
         self.assertIn(self.investor_foreign.address.lower(), {w.lower() for w in captured_wallets})
         self.assertEqual(data["investor"]["subscribed_tokens"], 40)
         self.assertEqual(data["investor"]["remaining_tokens"], 60)
+
+    def test_access_control_blocks_investor_from_unannounced_and_hides_private_spv_and_legal_cid(self):
+        self._as_user(self.investor_foreign)
+        for hidden_id in (1, 2, 3):
+            self.assertEqual(self.client.get(f"/assets/{hidden_id}/overview").status_code, 404)
+
+        inv_res = self.client.get("/assets/4/overview")
+        self.assertEqual(inv_res.status_code, 200, inv_res.text)
+        inv_body = inv_res.json()
+        self.assertIsNone(inv_body["legal"]["spv"].get("representative_name"))
+        self.assertIsNone(inv_body["legal"]["spv"].get("wallet_address"))
+        for secret in ("Tran Thi Rep Private", "QmLegal1", "secret-title-scan.pdf"):
+            self.assertNotIn(secret, inv_res.text)
+
+        # Staff (compliance/admin) can view drafts and unannounced assets, plus internal SPV/legal fields
+        self._as_user(self.compliance)
+        self.assertEqual(self.client.get("/assets/1/overview").status_code, 200)
+        self.assertEqual(self.client.get("/assets/2/overview").status_code, 200)
+        comp_res = self.client.get("/assets/4/overview")
+        self.assertEqual(comp_res.status_code, 200)
+        self.assertEqual(comp_res.json()["legal"]["spv"]["representative_name"], "Tran Thi Rep Private")
+
+    def test_residency_zero_onchain_missing_claim_and_tier_zero_handling(self):
+        from unittest.mock import patch
+
+        # Case A: DB residency_country == 0 treated as missing residency claim
+        prof6 = self.db.query(InvestorProfile).filter(InvestorProfile.user_id == self.investor_tier1_vn.id).one()
+        orig_country = prof6.residency_country
+        prof6.residency_country = 0
+        self.db.commit()
+        try:
+            self._as_user(self.investor_tier1_vn)
+            res_a = self.client.get("/assets/4/overview")
+            self.assertEqual(res_a.status_code, 200)
+            inv_a = res_a.json()["investor"]
+            self.assertIsNone(inv_a["residency_country"])
+            self.assertIsNone(inv_a["foreign"])
+            self.assertFalse(inv_a["can_subscribe"])
+            self.assertEqual(
+                {w["code"]: w["severity"] for w in inv_a["warnings"]}.get("residency_claim_missing"),
+                "error",
+            )
+        finally:
+            prof6.residency_country = orig_country
+            self.db.commit()
+
+        # Case B: onchainid returns tier=0, country=None -> overrides DB tier=1, country=840
+        self._as_user(self.investor_foreign)
+        with (
+            patch("app.api.asset_overview.onchainid.available", return_value=True),
+            patch(
+                "app.api.asset_overview.onchainid.status",
+                return_value={"identity": "0x" + "a8" * 20, "verified": True, "tier": 0, "country": None, "foreign": False},
+            ),
+        ):
+            res_b = self.client.get("/assets/4/overview")
+        self.assertEqual(res_b.status_code, 200)
+        inv_b = res_b.json()["investor"]
+        self.assertEqual(inv_b["tier"], 0)
+        self.assertIsNone(inv_b["residency_country"])
+        self.assertIsNone(inv_b["foreign"])
+        self.assertFalse(inv_b["can_subscribe"])
+        codes_b = {w["code"] for w in inv_b["warnings"]}
+        self.assertIn("kyc_not_verified", codes_b)
+        self.assertIn("residency_claim_missing", codes_b)
+
+        # Case C: onchainid returns country=0 -> treated as missing residency claim
+        with (
+            patch("app.api.asset_overview.onchainid.available", return_value=True),
+            patch(
+                "app.api.asset_overview.onchainid.status",
+                return_value={"identity": "0x" + "a8" * 20, "verified": True, "tier": 2, "country": 0, "foreign": False},
+            ),
+        ):
+            res_c = self.client.get("/assets/4/overview")
+        self.assertEqual(res_c.status_code, 200)
+        inv_c = res_c.json()["investor"]
+        self.assertEqual(inv_c["tier"], 2)
+        self.assertIsNone(inv_c["residency_country"])
+        self.assertIsNone(inv_c["foreign"])
+        self.assertFalse(inv_c["can_subscribe"])
+        self.assertEqual(
+            {w["code"]: w["severity"] for w in inv_c["warnings"]}.get("residency_claim_missing"),
+            "error",
+        )
+
+        # Case D: missing residency claim when NQ05 is OFF -> non-blocking warning
+        o1 = self.db.get(Offering, 1)
+        o1.foreign_only = False
+        self.db.commit()
+        try:
+            self._as_user(self.investor_no_residency)
+            res_d = self.client.get("/assets/4/overview")
+            self.assertEqual(res_d.status_code, 200)
+            inv_d = res_d.json()["investor"]
+            self.assertTrue(inv_d["can_subscribe"])
+            self.assertEqual(
+                {w["code"]: w["severity"] for w in inv_d["warnings"]}.get("residency_claim_missing"),
+                "warning",
+            )
+        finally:
+            o1.foreign_only = True
+            self.db.commit()
+
+    def test_empty_appraisal_value_and_tz_aware_datetime_do_not_crash(self):
+        self.db.add(
+            Appraisal(
+                real_estate_id=4,
+                oracle_address="0x" + "0a" * 20,
+                asset_address=self.announced_re.token_address,
+                appraiser="0x" + "cc" * 20,
+                value_usdc="",
+                ai_estimate_usdc=str(175_000 * 10**6),
+                ai_low_usdc=str(156_000 * 10**6),
+                ai_high_usdc=str(196_000 * 10**6),
+                model_hash="0x" + "m1" * 31 + "ab",
+                report_hash="0x" + "bb" * 32,
+                report_cid="QmReportEmpty",
+                issued_at=1796000000,
+                valid_until=1827536000,
+                nonce="2",
+                signature="",
+                status="pending",
+            )
+        )
+        prof8 = self.db.query(InvestorProfile).filter(InvestorProfile.user_id == self.investor_foreign.id).one()
+        prof8.kyc_expires_at = datetime.now(timezone.utc) + timedelta(days=10)
+        self.db.commit()
+
+        self._as_user(self.investor_foreign)
+        res = self.client.get("/assets/4/overview")
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertTrue(res.json()["investor"]["verified"])
 
 
 if __name__ == "__main__":

@@ -303,7 +303,7 @@ function walletRpcUrl(): string | undefined {
 export async function publicRequest<T>(path: string): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(`${API_BASE}${path}`);
+    res = await fetch(`${API_BASE}${path}`, { credentials: "omit" });
   } catch (err) {
     if (err instanceof TypeError) {
       throw new ApiError("API không trả về phản hồi (kiểm tra backend đang chạy).", 0);
@@ -729,7 +729,7 @@ export const api = {
   assetOverview: (id: number) => request<AssetOverview>(`/assets/${id}/overview`),
   publicAssets: (status?: string) =>
     publicRequest<PublicAssetItem[]>(`/public/assets${status ? `?status=${encodeURIComponent(status)}` : ""}`),
-  publicAssetDetail: (id: number) => publicRequest<AssetOverview>(`/public/assets/${id}`),
+  publicAssetDetail: (id: number) => publicRequest<PublicAssetOverview>(`/public/assets/${id}`),
   publicAssetMediaUrl: (assetId: number, cid: string) =>
     `${API_BASE}/public/assets/${assetId}/media/${encodeURIComponent(cid)}`,
   uploadDocuments: (id: number, form: FormData) =>
@@ -2277,8 +2277,8 @@ export type AssetOverview = {
     annual_expenses_raw: string;
     reserve_fund_raw: string;
     net_cashflow_raw: string;
-    expense_ratio_pct: number;
-    reserve_ratio_pct: number;
+    expense_ratio_pct: number | null;
+    reserve_ratio_pct: number | null;
     actual_ledger_available: boolean;
   };
   legal: {
@@ -2378,3 +2378,5 @@ export type AssetOverview = {
   };
   rules?: AssetRules | null;
 };
+
+export type PublicAssetOverview = Omit<AssetOverview, "investor" | "rules">;

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import {
   AlertTriangle,
   Building2,
@@ -21,7 +21,7 @@ import { LEGAL_ITEMS, Notice, PageHead, SUBTYPES, musdc, n0 } from "@/components
 import type { Tone } from "@/components/ds/states";
 import { usePaymentOtp } from "@/components/ui/PaymentOtpModal";
 import { useLanguage } from "@/context/LanguageContext";
-import { API_URL, api, type AssetOverview, type AssetOverviewDoc } from "@/lib/api";
+import { api, type AssetOverview, type AssetOverviewDoc, type PublicAssetOverview } from "@/lib/api";
 import { duration, friendlyError, isoTime, pct, shortAddr, tokens, usdc } from "@/lib/format";
 
 const STATUS_TONE: Record<string, Tone> = {
@@ -72,7 +72,7 @@ export function AssetOverviewView({
   onPreviewDoc,
   staffSlot,
 }: {
-  data: AssetOverview;
+  data: AssetOverview | PublicAssetOverview;
   mode: "investor" | "public";
   backHref: string;
   backLabel: string;
@@ -91,6 +91,13 @@ export function AssetOverviewView({
   const [qty, setQty] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
+  useEffect(() => {
+    setActivePhotoIdx(0);
+    setBrokenCids({});
+    setVerifyingDocId(null);
+    setQty("");
+  }, [data.id]);
+
   const { header, action, investment, financials, legal, valuation, documents, market, governance, risks } = data;
   const photos = header.photos ?? [];
   const activePhoto = photos[activePhotoIdx] ?? photos[0] ?? null;
@@ -105,7 +112,7 @@ export function AssetOverviewView({
   const hardMusdc = (action.hard_cap_tokens * Number(action.price_raw || "0")) / 1e6;
 
   const checklistLabels = new Map(LEGAL_ITEMS.map((i) => [i.key, i.label]));
-  const investor = mode === "investor" ? data.investor : undefined;
+  const investor = mode === "investor" && "investor" in data ? data.investor : undefined;
   const minQty = action.min_purchase_tokens || 1;
   const qtyTooLow = qty.trim() !== "" && qtyInt < minQty;
   const qtyOverLimit =
@@ -129,7 +136,11 @@ export function AssetOverviewView({
       await otp.guard({ tx_type: "OFFERING_SUBSCRIBE", target_id: action.offering_id, amount }, async (answer) => {
         await api.subscribeOffering(action.offering_id!, amount, answer);
         setQty("");
-        onNotify?.(`${t("asset.action.subscribedOk")} ${n0(qtyInt)} ${data.symbol}`);
+        onNotify?.(
+          t("asset.action.subscribedOk")
+            .replace("{qty}", n0(qtyInt))
+            .replace("{symbol}", data.symbol),
+        );
         await onRefresh?.();
       });
     } catch (err) {
@@ -184,7 +195,7 @@ export function AssetOverviewView({
                     {!brokenCids[activePhoto.cid] ? (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img
-                        src={`${API_URL}${activePhoto.url}`}
+                        src={api.publicAssetMediaUrl(data.id, activePhoto.cid)}
                         alt={activePhoto.filename}
                         width={800}
                         height={300}
@@ -869,7 +880,7 @@ export function AssetOverviewView({
                 <div className="flex items-center justify-between text-xs text-[var(--ds-ink-2)]">
                   <span>{t("asset.action.residency")}</span>
                   <span>
-                    {investor.residency_country == null
+                    {investor.residency_country == null || investor.residency_country <= 0
                       ? t("asset.action.residencyMissing")
                       : investor.residency_country === 704
                         ? t("asset.action.residencyVn")
@@ -885,19 +896,43 @@ export function AssetOverviewView({
               </div>
             )}
 
-            {mode === "investor" && investor?.warnings && investor.warnings.length > 0 && (
-              <div className="ds-err-box ds-stack" style={{ gap: 8 }} role="alert">
-                {investor.warnings.map((w) => (
-                  <div key={w.code} className="flex items-start gap-2 text-xs">
-                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                    <span>{t(`asset.warning.${w.code}`, w.message)}</span>
-                  </div>
-                ))}
-                <Link href="/dashboard/kyc" className="ds-link text-xs">
-                  {t("asset.action.goKyc")} →
-                </Link>
-              </div>
-            )}
+            {mode === "investor" && investor?.warnings && investor.warnings.length > 0 && (() => {
+              const blocking = investor.warnings.filter((w) => w.severity === "error");
+              const soft = investor.warnings.filter((w) => w.severity !== "error");
+              const msgFor = (w: { code: string; severity: string; message: string }) =>
+                w.code === "residency_claim_missing" && w.severity !== "error"
+                  ? t("asset.warning.residency_claim_missing_soft", w.message)
+                  : t(`asset.warning.${w.code}`, w.message);
+              return (
+                <>
+                  {blocking.length > 0 && (
+                    <div className="ds-err-box ds-stack" style={{ gap: 8 }} role="alert">
+                      {blocking.map((w) => (
+                        <div key={w.code} className="flex items-start gap-2 text-xs">
+                          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                          <span>{msgFor(w)}</span>
+                        </div>
+                      ))}
+                      <Link href="/dashboard/kyc" className="ds-link text-xs">
+                        {t("asset.action.goKyc")} →
+                      </Link>
+                    </div>
+                  )}
+                  {soft.length > 0 && (
+                    <div className="ds-sunken ds-stack" style={{ gap: 8 }} role="status">
+                      {soft.map((w) => (
+                        <div key={w.code} className="ds-note warn text-xs">
+                          {msgFor(w)}
+                        </div>
+                      ))}
+                      <Link href="/dashboard/kyc" className="ds-link text-xs">
+                        {t("asset.action.goKyc")} →
+                      </Link>
+                    </div>
+                  )}
+                </>
+              );
+            })()}
 
             {mode === "investor" && investor?.is_investor && (
               <form className="ds-stack" onSubmit={handleSubscribe}>

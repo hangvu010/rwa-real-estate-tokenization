@@ -6,8 +6,8 @@ import { useParams, useRouter } from "next/navigation";
 import { Eye, FilePlus2, FileSignature } from "lucide-react";
 import { AppShell, useShell } from "@/components/AppShell";
 import { AssetOverviewView } from "@/components/asset/AssetOverviewView";
-import { Tag } from "@/components/ds/primitives";
-import { Badge, Empty, Field } from "@/components/ui";
+import { Field, Tag } from "@/components/ds/primitives";
+import type { Tone } from "@/components/ds/states";
 import { SignatureBadges } from "@/components/ui/DocSignatures";
 import { DocxViewerModal } from "@/components/ui/DocxViewerModal";
 import { ExportCsvButton } from "@/components/ui/ExportCsvButton";
@@ -27,8 +27,8 @@ import { useBusy, useData } from "@/lib/useData";
 const isDocx = (filename: string, contentType: string) =>
   filename.toLowerCase().endsWith(".docx") || contentType.includes("wordprocessingml");
 
-function tone(status: string | undefined) {
-  return status === "verified" ? "ok" : status === "mismatch" ? "bad" : "warn";
+function tone(status: string | undefined): Tone {
+  return status === "verified" ? "good" : status === "mismatch" ? "bad" : "action";
 }
 
 function sizeLabel(bytes: number) {
@@ -312,7 +312,7 @@ function AssetPage() {
               )}
             </div>
             {asset.stored_documents.length === 0 ? (
-              <Empty>Chưa có tệp</Empty>
+              <p className="ds-empty">Chưa có tệp</p>
             ) : (
               <table className="ds-table">
                 <thead>
@@ -338,9 +338,9 @@ function AssetPage() {
                         <td className="ds-faint">{sizeLabel(doc.size_bytes)}</td>
                         <td>
                           {isDraft ? (
-                            <Badge>Chưa công bố</Badge>
+                            <Tag tone="neutral">Chưa công bố</Tag>
                           ) : (
-                            <Badge tone={tone(checked?.status)}>{verifyLabel(checked?.status || "missing")}</Badge>
+                            <Tag tone={tone(checked?.status)}>{verifyLabel(checked?.status || "missing")}</Tag>
                           )}
                         </td>
                         {!isDraft && (
@@ -421,10 +421,12 @@ function AssetPage() {
           </div>
 
           {!isDraft && isOwner && !linked && (
-            <form className="ds-row border-t border-[var(--ds-line)] pt-4" onSubmit={onValuation}>
-              <Field label="Định giá mới (mUSDC, cả tài sản)" className="min-w-[220px] flex-1">
-                <input className="ds-input num" name="valuation" required inputMode="decimal" placeholder="5000000" />
-              </Field>
+            <form className="ds-row border-t border-[var(--ds-line)] pt-4" style={{ alignItems: "flex-end" }} onSubmit={onValuation}>
+              <div className="min-w-[220px] flex-1">
+                <Field id="staff-valuation" label="Định giá mới (mUSDC, cả tài sản)">
+                  <input id="staff-valuation" className="ds-input num" name="valuation" required inputMode="decimal" placeholder="5000000" />
+                </Field>
+              </div>
               <button className="ds-btn ds-btn-primary" type="submit" disabled={busy === "valuation"}>
                 {busy === "valuation" ? "Đang ghi on-chain…" : "Cập nhật định giá"}
               </button>
@@ -442,11 +444,11 @@ function AssetPage() {
                 </p>
               )}
               <form className="ds-grid2" onSubmit={onOpenSale}>
-                <Field label="Số token">
-                  <input className="ds-input num" name="amount" required inputMode="decimal" placeholder="1000" />
+                <Field id="staff-sale-amount" label="Số token">
+                  <input id="staff-sale-amount" className="ds-input num" name="amount" required inputMode="decimal" placeholder="1000" />
                 </Field>
-                <Field label="Giá (mUSDC)">
-                  <input className="ds-input num" name="price" required inputMode="decimal" placeholder="50" />
+                <Field id="staff-sale-price" label="Giá (mUSDC)">
+                  <input id="staff-sale-price" className="ds-input num" name="price" required inputMode="decimal" placeholder="50" />
                 </Field>
                 <button className="ds-btn ds-btn-primary col-span-2" type="submit" disabled={busy === "sale" || saleBlocked}>
                   Mở bán
@@ -458,15 +460,15 @@ function AssetPage() {
           {isOwner && !linked && (
             <form className="ds-stack border-t border-[var(--ds-line)] pt-4" onSubmit={onUpload}>
               <h3>Cập nhật hồ sơ (tài sản cũ)</h3>
-              <Field label="Tệp (PDF, ảnh, .docx)">
-                <input className="ds-input" name="files" type="file" multiple />
+              <Field id="staff-upload-files" label="Tệp (PDF, ảnh, .docx)">
+                <input id="staff-upload-files" className="ds-input" name="files" type="file" multiple />
               </Field>
               <div className="ds-grid2">
-                <Field label="Diện tích (m²)">
-                  <input className="ds-input num" name="area_m2" defaultValue={asset.area_m2 ?? ""} inputMode="decimal" />
+                <Field id="staff-upload-area" label="Diện tích (m²)">
+                  <input id="staff-upload-area" className="ds-input num" name="area_m2" defaultValue={asset.area_m2 ?? ""} inputMode="decimal" />
                 </Field>
-                <Field label="Pháp lý">
-                  <input className="ds-input" name="legal_status" defaultValue={asset.legal_status} />
+                <Field id="staff-upload-legal" label="Pháp lý">
+                  <input id="staff-upload-legal" className="ds-input" name="legal_status" defaultValue={asset.legal_status} />
                 </Field>
               </div>
               <button className="ds-btn ds-btn-secondary" type="submit" disabled={busy === "upload"}>
@@ -481,6 +483,7 @@ function AssetPage() {
   return (
     <>
       <AssetOverviewView
+        key={overview.id}
         data={overview}
         mode="investor"
         backHref={backHref}
