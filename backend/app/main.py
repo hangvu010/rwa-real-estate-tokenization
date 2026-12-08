@@ -7,6 +7,7 @@ from fastapi.responses import JSONResponse
 from app.api import (
     admin,
     aml,
+    asset_overview,
     assets,
     auth,
     dividends,
@@ -85,6 +86,7 @@ app.include_router(valuation.router)
 app.include_router(wallet.router)
 app.include_router(workflow.router)
 app.include_router(offerings.router)
+app.include_router(asset_overview.router)
 
 
 @app.exception_handler(WalletActionRequired)
