@@ -1,6 +1,6 @@
-# Đề bài cho coding agent ngoài — P1 (Địa Số / TTCS-RWA)
+# Đề bài cho coding agent ngoài — P1, P2, P3 (Địa Số / TTCS-RWA)
 
-Bộ đề bài này để giao việc **P1** cho Claude Code, Codex CLI hoặc Gemini CLI chạy trong WSL ở `~/ttcs-rwa-week1`.
+Bộ đề bài này để giao việc **P1, P2, P3** cho Cursor Agent, Claude Code, Codex CLI hoặc Gemini CLI chạy trong WSL ở `~/ttcs-rwa-week1`.
 Mỗi gói là một file `P1-XX-*.md`: nhỏ, chạm ít file, có sẵn prompt tiếng Anh để dán cho agent.
 
 ## Nhánh
@@ -8,8 +8,8 @@ Mỗi gói là một file `P1-XX-*.md`: nhỏ, chạm ít file, có sẵn prompt
 | Nhánh / tag | Nội dung | Quy tắc |
 |---|---|---|
 | `main` (`330d4b6`) | Bản cũ hoàn chỉnh để demo | **Không bao giờ đụng vào** |
-| `develop` (`63507df`, tag `p0-done`) | Toàn bộ P0 đã hoàn chỉnh | Không push thẳng; chỉ nhận qua PR |
-| `p1-xx-<tên>` | Nhánh của một gói, tách từ `develop` | Agent chỉ làm trên nhánh này |
+| `develop` (`63507df`, tag `p0-done`) | P0 đã hoàn chỉnh + các gói P1 đã merge qua PR | Không push thẳng; chỉ nhận qua PR |
+| `p1-xx-<tên>`, `p2-xx-<tên>`, `p3-xx-<tên>` | Nhánh của một gói, tách từ `develop` **sau khi** gói trước đã merge | Agent chỉ làm trên nhánh này |
 
 Nếu một nhánh gói bị lỗi hoặc không ưng thì xoá nhánh đó, `develop` và `main` không bị ảnh hưởng. Muốn quay về đúng bản P0: tag `p0-done`.
 
@@ -87,6 +87,45 @@ Vì sao chia như vậy:
 - **Gemini Pro** (trả phí, hạn mức lớn, ngữ cảnh dài): nhận nhiều gói nhất, gồm các gói nhiều file backend + frontend (P1-03, P1-04, P1-06, P1-07, P1-08), và làm **người review thứ hai** cho nhánh của agent khác trước khi mở PR.
 - **Claude** (bản miễn phí, rất ít lượt): chỉ 1 gói ngắn, quan trọng về hợp đồng/tuân thủ (P1-05).
 - **Codex** (bản miễn phí, giới hạn): các gói backend + pytest vừa và tự khép kín (P1-01, P1-02, P1-09).
+
+## Phân việc P2
+
+| Gói | Tên | Agent chính | Dự phòng | Phụ thuộc | Đặc tả |
+|---|---|---|---|---|---|
+| P2-01 | Hợp đồng `OrderSettlement` (DvP, EIP-712, khớp một phần, phí 0,5%, thuế 0,1%, biên độ giá) | Cursor | Claude | Toàn bộ P1 (nhất là P1-05) | F5 bước 4–5 |
+| P2-02 | Sổ lệnh ngoài chuỗi + khớp lệnh (backend) | Cursor | Codex | P2-01 | F5 bước 1–3, 5 |
+| P2-03 | Màn "Giao dịch" 2 tab + khối Thị trường trang NĐT | Gemini | Cursor | P2-02 | Màn NĐT "Giao dịch" |
+| P2-04 | Marketplace: thuế 0,1% + token escrow vẫn được biểu quyết; tắt chuyển P2P | Cursor | Claude | P2-01 (không phụ thuộc P2-02/03) | F5 bước 6, hàng "Thuế" |
+| P2-05 | Vận hành: hợp đồng thuê, sổ thu chi, quỹ dự phòng, sự cố | Gemini | Cursor | P1-08 | F6 bước 1–3 |
+| P2-06 | Báo cáo kỳ ký xác nhận + phân phối Merkle có thuế khấu trừ | Cursor | Codex | P2-05 | F6 bước 4–6 |
+| P2-07 | Mẫu đề xuất biểu quyết nghiệp vụ (ủng hộ, thảo luận, ngưỡng theo loại) | Gemini | Cursor | P1-02 | F7 |
+
+## Phân việc P3
+
+| Gói | Tên | Agent chính | Dự phòng | Phụ thuộc | Đặc tả |
+|---|---|---|---|---|---|
+| P3-01 | Hợp đồng `RedemptionVault` (mua lại, thanh lý, redeem, burn) | Cursor | Claude | P2-07 | F8, F3 bước 5 |
+| P3-02 | Sự kiện doanh nghiệp: backend + màn "Mua lại / thanh lý" + máy trạng thái liquidating | Gemini | Cursor | P3-01, P2-07 | F8 |
+| P3-03 | Công bố thông tin định kỳ và bất thường | Codex | Gemini | P2-05, P2-06, P2-02 (halt) | F9 bước 1–2 |
+| P3-04 | Khiếu nại: phiếu, SLA, hàng đợi Compliance | Codex | Gemini | P1-08 | F9 bước 3 |
+| P3-05 | Đóng băng/cưỡng chế có mã lý do + căn cứ; cổng Kiểm toán | Gemini | Codex | P1-08, P2-01/P2-02, P3-02 | F9 bước 4–5 |
+| P3-06 | E2E Playwright toàn luồng + rà soát giao diện cuối | Gemini | Cursor | Tất cả gói trên | Lộ trình P3 |
+
+**Thứ tự làm đề xuất (tuần tự, mỗi lần một gói, merge vào `develop` xong mới tạo nhánh gói sau):**
+P1-01 … P1-09 → **P2-01 → P2-02 → P2-03 → P2-04 → P2-05 → P2-06 → P2-07** → **P3-01 → P3-02 → P3-03 → P3-04 → P3-05 → P3-06**.
+
+Vì sao:
+- **Cursor** (Pro Student, agent vẫn chạy khi hết usage Grok Bot): các gói hợp đồng và backend lõi của sổ lệnh (P2-01, P2-02, P2-04, P2-06, P3-01).
+- **Claude** (bản miễn phí, ít lượt): chỉ dự phòng cho gói hợp đồng.
+- **Gemini Pro**: gói nhiều màn hình / nhiều file (P2-03, P2-05, P2-07, P3-02, P3-05, P3-06) và review nhánh.
+- **Codex** (bản miễn phí): gói backend nhỏ tự khép kín (P3-03, P3-04).
+
+Quy ước riêng cho P2/P3:
+- **Migration**: mỗi gói dùng số kế tiếp sau migration mới nhất trong `backend/alembic/versions/` lúc làm (P1-03 dự kiến 0015, P1-04/P1-06 có thể dùng thêm). Không ghi cứng số trong brief P2/P3.
+- **Thuế cổ tức**: mức khấu trừ **chưa chốt** ("cần xác minh") → P2-06 để cấu hình được, mặc định 0.
+- **Thuế chuyển nhượng TNCN 0,1%**: thu từ người bán, cả sổ lệnh (P2-01) và escrow (P2-04).
+- **Giá khớp sổ lệnh**: = giá lệnh bán (cố định trong `OrderSettlement`).
+- **DocumentRegistry**: `attest` chỉ nhận purpose `ISSUER_ATTEST` / `COMPLIANCE_REVIEW`; báo cáo kỳ và công bố phân loại bằng `docType`, không sửa hợp đồng.
 
 ## Prompt review cho Gemini (dán khi review nhánh của agent khác, trước khi mở PR)
 
