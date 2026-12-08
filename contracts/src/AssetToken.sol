@@ -29,8 +29,11 @@ import {SafeCast} from "@openzeppelin/contracts/utils/math/SafeCast.sol";
 ///   from an ISSUER_ROLE wallet such as PrimarySale) cannot leave the buyer's
 ///   wallet until the lock-up ends. A new primary purchase during the lock-up adds
 ///   to the locked amount and restarts the timer for the whole locked amount.
-/// Compliance forcedTransfer bypasses all rules (recovery must always work) but
-/// still keeps holder/foreign accounting exact.
+/// - foreignOnly: NQ05 mode (default false). When enabled, every transfer
+///   (including forcedTransfer) requires the receiver to be a foreign resident
+///   (IdentityRegistry.isForeign). Mint and burn are exempt.
+/// Compliance forcedTransfer bypasses all other rules (recovery must always work)
+/// while still respecting foreignOnly and keeping holder/foreign accounting exact.
 ///
 /// Holder governance (docs/quan-tri-timelock-multisig.md): the token is its own vote source
 /// (IERC5805, block-number clock). Voting power = balance, checkpointed on every transfer, so
@@ -63,6 +66,8 @@ contract AssetToken is ERC20, SeparatedAccessControl, Pausable, IERC5805 {
     uint16 public foreignCapBps = 3000;
     uint32 public maxHolders = 50;
     uint64 public lockupPeriod;
+    /// @notice NQ05 mode: when enabled, only foreign residents (identityRegistry.isForeign) may receive transfers.
+    bool public foreignOnly;
 
     /// @notice Appraised value of the whole property in raw mUSDC (6 decimals). 0 = not valued yet.
     uint256 public valuation;
@@ -91,6 +96,7 @@ contract AssetToken is ERC20, SeparatedAccessControl, Pausable, IERC5805 {
     event MetadataUpdated(string uri, bytes32 contentHash);
     event ForcedTransfer(address indexed from, address indexed to, uint256 amount);
     event ComplianceRulesUpdated(uint16 foreignCapBps, uint32 maxHolders, uint64 lockupPeriod);
+    event ForeignOnlyUpdated(bool foreignOnly);
     event SupplyRulesSet(uint256 maxSupply, address minter);
     event TokensLockedUntil(address indexed holder, uint256 lockedAmount, uint64 until);
     event ForeignStatusSynced(address indexed holder, bool foreign);
@@ -99,6 +105,7 @@ contract AssetToken is ERC20, SeparatedAccessControl, Pausable, IERC5805 {
     error NotVerified(address account);
     error AccountFrozen(address account);
     error NotCompliance(address account);
+    error NotForeignResident(address account);
     error ForeignCapExceeded(uint256 foreignAfter, uint256 cap);
     error MaxHoldersReached(uint256 maxHolders);
     error TokensLocked(address holder, uint256 lockedUntil);
@@ -242,6 +249,16 @@ contract AssetToken is ERC20, SeparatedAccessControl, Pausable, IERC5805 {
         emit ComplianceRulesUpdated(capBps, maxHolders_, lockupSeconds);
     }
 
+    /// @notice Compliance toggles NQ05 foreign-only transfer mode. The offering escrow (MINTER_ROLE)
+    /// may also turn it on when creating an NQ05 offering; only compliance can turn it off.
+    function setForeignOnly(bool enabled) external {
+        if (!identityRegistry.isCompliance(msg.sender) && !(enabled && hasRole(MINTER_ROLE, msg.sender))) {
+            revert NotCompliance(msg.sender);
+        }
+        foreignOnly = enabled;
+        emit ForeignOnlyUpdated(enabled);
+    }
+
     /// @notice Re-count `account` after compliance changed its nationality. Anyone may call.
     function syncForeignStatus(address account) external {
         _syncForeign(account);
@@ -285,7 +302,8 @@ contract AssetToken is ERC20, SeparatedAccessControl, Pausable, IERC5805 {
         _unpause();
     }
 
-    /// @notice Compliance recovery (ERC-3643 agent) — bypasses whitelist/frozen/pause checks.
+    /// @notice Compliance recovery (ERC-3643 agent) — bypasses whitelist/frozen/pause/cap/lockup checks,
+    /// but still enforces NQ05 foreignOnly when enabled.
     function forcedTransfer(address from, address to, uint256 amount) external onlyCompliance {
         _forcing = true;
         _update(from, to, amount);
@@ -308,7 +326,8 @@ contract AssetToken is ERC20, SeparatedAccessControl, Pausable, IERC5805 {
         return from == address(0) || hasRole(ISSUER_ROLE, from);
     }
 
-    /// @dev Compliance gate: verified + not frozen + not paused + rules (skipped during forcedTransfer).
+    /// @dev Compliance gate: verified + not frozen + not paused + rules (skipped during forcedTransfer)
+    /// plus NQ05 foreignOnly check (also enforced during forcedTransfer; mint/burn are exempt).
     function _update(address from, address to, uint256 amount) internal override {
         bool forcing = _forcing;
         if (!forcing) {
@@ -326,6 +345,9 @@ contract AssetToken is ERC20, SeparatedAccessControl, Pausable, IERC5805 {
                 if (_frozen[to]) revert AccountFrozen(to);
                 if (!identityRegistry.isVerified(to)) revert NotVerified(to);
             }
+        }
+        if (foreignOnly && from != address(0) && to != address(0) && !identityRegistry.isForeign(to)) {
+            revert NotForeignResident(to);
         }
 
         _syncForeign(from);

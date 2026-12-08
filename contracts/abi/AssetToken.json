@@ -407,6 +407,19 @@
   },
   {
     "type": "function",
+    "name": "foreignOnly",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "bool",
+        "internalType": "bool"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "foreignShareBps",
     "inputs": [],
     "outputs": [
@@ -874,6 +887,19 @@
   },
   {
     "type": "function",
+    "name": "setForeignOnly",
+    "inputs": [
+      {
+        "name": "enabled",
+        "type": "bool",
+        "internalType": "bool"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
     "name": "setFrozen",
     "inputs": [
       {
@@ -1269,6 +1295,19 @@
         "type": "uint256",
         "indexed": false,
         "internalType": "uint256"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "ForeignOnlyUpdated",
+    "inputs": [
+      {
+        "name": "foreignOnly",
+        "type": "bool",
+        "indexed": false,
+        "internalType": "bool"
       }
     ],
     "anonymous": false
@@ -1755,6 +1794,17 @@
     "type": "error",
     "name": "NotDeployer",
     "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "NotForeignResident",
+    "inputs": [
+      {
+        "name": "account",
+        "type": "address",
+        "internalType": "address"
+      }
+    ]
   },
   {
     "type": "error",
