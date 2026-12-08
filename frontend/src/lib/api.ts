@@ -300,6 +300,20 @@ function walletRpcUrl(): string | undefined {
   return lastRpcUrl;
 }
 
+export async function publicRequest<T>(path: string): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, { credentials: "omit" });
+  } catch (err) {
+    if (err instanceof TypeError) {
+      throw new ApiError("API không trả về phản hồi (kiểm tra backend đang chạy).", 0);
+    }
+    throw err;
+  }
+  if (!res.ok) throw new ApiError(await errorText(res), res.status);
+  return res.json() as Promise<T>;
+}
+
 /** Download a file from an authenticated GET endpoint (CSV export, documents). */
 export async function downloadAuthed(path: string, fallbackName: string): Promise<string> {
   const headers = new Headers();
@@ -712,6 +726,12 @@ export const api = {
       body: JSON.stringify({ amount }),
     }),
   assetDetail: (id: number) => request<AssetDetail>(`/assets/${id}`),
+  assetOverview: (id: number) => request<AssetOverview>(`/assets/${id}/overview`),
+  publicAssets: (status?: string) =>
+    publicRequest<PublicAssetItem[]>(`/public/assets${status ? `?status=${encodeURIComponent(status)}` : ""}`),
+  publicAssetDetail: (id: number) => publicRequest<PublicAssetOverview>(`/public/assets/${id}`),
+  publicAssetMediaUrl: (assetId: number, cid: string) =>
+    `${API_BASE}/public/assets/${assetId}/media/${encodeURIComponent(cid)}`,
   uploadDocuments: (id: number, form: FormData) =>
     request<{
       metadata_cid: string;
@@ -2100,3 +2120,263 @@ export type AuditAnchorStatus = {
   entries_since_anchor: number | null;
   history: { head: string; entries: number; tx_hash: string; created_at: string | null }[];
 };
+
+// ------------------------------------------------------------ P1-07 Asset Overview & Public Assets
+
+export type AssetOverviewPhoto = {
+  id: number;
+  filename: string;
+  cid: string;
+  sha256: string;
+  content_type: string;
+  url: string;
+};
+
+export type PublicAssetItem = {
+  id: number;
+  symbol: string;
+  title: string;
+  subtype: string;
+  location: string;
+  province: string;
+  area_m2: number | null;
+  price_raw: string;
+  expected_yield_bps: number;
+  soft_cap_tokens: number;
+  hard_cap_tokens: number;
+  sold_tokens: number;
+  progress_pct: number;
+  display_status: string;
+  foreign_only: boolean;
+  closes_at: string | null;
+  cover_photo: AssetOverviewPhoto | null;
+};
+
+export type AssetOverviewWarning = {
+  code: string;
+  severity: string;
+  message: string;
+};
+
+export type AssetOverviewSignature = {
+  purpose: string;
+  signer_address: string;
+  signer_name?: string | null;
+  status: string;
+  signed_via?: string;
+  tx_hash?: string | null;
+  digest?: string;
+  document_hash?: string;
+  signed_at?: number;
+  created_at?: string | null;
+};
+
+export type AssetOverviewDoc = {
+  id: string;
+  source: string;
+  category: string;
+  filename: string;
+  cid: string;
+  sha256: string;
+  size_bytes: number;
+  content_type: string;
+  doc_type: string;
+  onchain_status: string;
+  downloadable: boolean;
+};
+
+export type AssetOverviewAppraisal = {
+  appraiser: string;
+  appraiser_label: string | null;
+  value_usdc: string;
+  report_hash: string;
+  report_cid: string;
+  valid_until: string | null;
+  status: string;
+  signed: boolean;
+  outside_ai_range: boolean;
+  relay_tx: string | null;
+};
+
+export type AssetOverviewProposal = {
+  id: number;
+  proposal_id: string;
+  description: string;
+  state: string;
+  for_votes: string;
+  against_votes: string;
+  abstain_votes: string;
+  vote_start: number;
+  vote_end: number;
+  actions: { label?: string }[];
+  execute_tx: string | null;
+  created_at: string | null;
+};
+
+export type AssetOverview = {
+  id: number;
+  symbol: string;
+  token_address: string | null;
+  dossier_id: number | null;
+  offering_id: number | null;
+  foreign_only: boolean;
+  header: {
+    title: string;
+    subtype: string;
+    address: string;
+    province: string;
+    commune: string;
+    area_m2: number | null;
+    land_area_m2: number | null;
+    floor_area_m2: number | null;
+    year_built: number | null;
+    floors: number | null;
+    condition: string;
+    description: string;
+    display_status: string;
+    dossier_state: string | null;
+    offering_state: string | null;
+    foreign_only: boolean;
+    photos: AssetOverviewPhoto[];
+  };
+  action: {
+    offering_id: number | null;
+    offering_state: string | null;
+    price_raw: string;
+    min_purchase_tokens: number;
+    tier1_max_tokens: number;
+    tier2_max_tokens: number;
+    soft_cap_tokens: number;
+    hard_cap_tokens: number;
+    sold_tokens: number;
+    investor_count: number;
+    progress_pct: number;
+    soft_cap_reached: boolean;
+    opens_at: string | null;
+    closes_at: string | null;
+    legacy_sale_open: boolean;
+  };
+  investment: {
+    valuation_raw: string;
+    offering_value_raw: string;
+    max_supply_tokens: number;
+    total_supply_raw: string | null;
+    expected_yield_bps: number;
+    fee_bps: number;
+    retained_tokens: number;
+    retained_pct: number;
+    retained_lockup_days: number;
+    token_lockup_seconds: number | null;
+    foreign_cap_bps: number | null;
+    max_holders: number | null;
+  };
+  financials: {
+    basis: string;
+    expected_yield_bps: number;
+    annual_rent_raw: string;
+    annual_expenses_raw: string;
+    reserve_fund_raw: string;
+    net_cashflow_raw: string;
+    expense_ratio_pct: number | null;
+    reserve_ratio_pct: number | null;
+    actual_ledger_available: boolean;
+  };
+  legal: {
+    certificate: {
+      number_masked: string;
+      issue_no_masked: string;
+      sha256: string;
+      parcel_no: string;
+      map_sheet: string;
+      land_purpose: string;
+      land_term: string;
+      ownership_form: string;
+      legal_status_summary: string;
+    };
+    spv: {
+      name: string;
+      enterprise_code: string;
+      registered_address: string;
+      status: string;
+      charter_capital_raw: string;
+      charter_sha256: string;
+      transfer_contract_sha256: string;
+      spv_certificate_sha256: string;
+      wallet_address?: string | null;
+      representative_name?: string | null;
+    } | null;
+    checklist: { key: string; passed: boolean; note: string }[];
+    signatures: {
+      registry: string | null;
+      deed_id: number | null;
+      deed_cid: string | null;
+      complete: boolean;
+      issuer: AssetOverviewSignature | null;
+      compliance: AssetOverviewSignature | null;
+    };
+  };
+  valuation: {
+    current_usdc: string;
+    valid_until: string | null;
+    onchain: OnchainValuation | null;
+    ai: {
+      estimate_usdc: string;
+      low_usdc: string;
+      high_usdc: string;
+      model_version: string | null;
+      model_hash: string | null;
+      deviation_pct: number | null;
+    } | null;
+    reports: AssetOverviewAppraisal[];
+    history: ValuationHistoryRow[];
+  };
+  documents: {
+    items: AssetOverviewDoc[];
+    onchain_verification: {
+      status: string;
+      metadata_cid: string;
+      onchain_uri: string;
+      onchain_sha256: string;
+      computed_sha256: string | null;
+      registry: string | null;
+    };
+  };
+  market: {
+    orderbook_enabled: boolean;
+    phase: string;
+    active_escrow_listings: number;
+    message: string;
+  };
+  governance: {
+    enabled: boolean;
+    governor_address: string | null;
+    timelock_address: string | null;
+    record_address: string | null;
+    open_proposals: AssetOverviewProposal[];
+    executed_decisions: AssetOverviewProposal[];
+  };
+  risks: {
+    spv_interest_notice: string;
+    items: { code: string; title: string; detail: string }[];
+  };
+  investor?: {
+    is_investor: boolean;
+    role: string;
+    verified: boolean;
+    kyc_status: string | null;
+    tier: number;
+    residency_country: number | null;
+    foreign: boolean | null;
+    onchain_identity?: string | null;
+    limit_tokens: number;
+    subscribed_tokens: number;
+    remaining_tokens: number;
+    position: { amount_tokens: number; paid_raw: string; state: string } | null;
+    balance_raw: string;
+    can_subscribe: boolean;
+    warnings: AssetOverviewWarning[];
+  };
+  rules?: AssetRules | null;
+};
+
+export type PublicAssetOverview = Omit<AssetOverview, "investor" | "rules">;
