@@ -292,6 +292,14 @@ class Nq05RulesApiTests(unittest.TestCase):
             self.assertIsNone(r_noop.json()["tx_hash"])
             self.assertEqual(r_noop.json()["trusted_escrow"], {"address": market_cs, "allowed": False})
 
+            # Enabling NQ05 while foreign_cap_bps < 10000 is refused with HTTP 400 (0 txs sent).
+            r_low_cap = self.client.put(f"/rules/{self.asset_id}/foreign-only", json={"foreign_only": True})
+            self.assertEqual(r_low_cap.status_code, 400, r_low_cap.text)
+            self.assertIn("10000 bps", r_low_cap.json()["detail"])
+            self.assertEqual(state["calls"], [])
+
+            # Once foreign_cap_bps == 10000, toggling NQ05 on and off succeeds.
+            state["foreign_cap_bps"] = 10_000
             r_on = self.client.put(f"/rules/{self.asset_id}/foreign-only", json={"foreign_only": True})
             self.assertEqual(r_on.status_code, 200, r_on.text)
             self.assertTrue(r_on.json()["foreign_only"])
@@ -367,6 +375,9 @@ class Nq05RulesApiTests(unittest.TestCase):
             self.assertEqual(r_allow.json()["escrow"], escrow_cs)
             self.assertTrue(r_allow.json()["allowed"])
             self.assertEqual(r_allow.json()["tx_hash"], "0x" + f"{1:064x}")
+            self.assertEqual(r_allow.json()["foreign_cap_bps"], 3000)
+            self.assertFalse(r_allow.json()["foreign_only"])
+            self.assertEqual(r_allow.json()["trusted_escrow"], {"address": escrow_cs, "allowed": True})
 
             r_noop = self.client.put(
                 f"/rules/{self.asset_id}/trusted-escrow",
@@ -374,6 +385,7 @@ class Nq05RulesApiTests(unittest.TestCase):
             )
             self.assertEqual(r_noop.status_code, 200, r_noop.text)
             self.assertIsNone(r_noop.json()["tx_hash"])
+            self.assertEqual(r_noop.json()["trusted_escrow"], {"address": escrow_cs, "allowed": True})
 
         self.assertEqual(
             state["calls"],

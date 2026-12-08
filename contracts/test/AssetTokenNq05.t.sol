@@ -505,4 +505,45 @@ contract AssetTokenNq05MarketplaceAndMintBurnTest is Test {
         assertEq(burnable.foreignHeld(), 60 ether);
         assertEq(burnable.totalSupply(), 60 ether);
     }
+
+    function test_foreignOnlyWithLowForeignCapRevertsEscrowReturnButAllowsP2p() public {
+        // Total supply of `token` in setUp is 400 ether (vn1: 200, foreignA: 200).
+        // If compliance lowers foreignCapBps to 5000 (50% = 200 ether) and enables NQ05:
+        vm.startPrank(compliance);
+        token.setComplianceRules(5000, 50, 0);
+        token.setTrustedEscrow(address(market), true);
+        token.setForeignOnly(true);
+        vm.stopPrank();
+
+        // Foreign P2P transfer stays at 200 ether (<= cap), so it works.
+        vm.prank(foreignA);
+        assertTrue(token.transfer(foreignB, 50 ether));
+        assertEq(token.foreignHeld(), 200 ether);
+
+        // If foreignA lists on domestic Marketplace while above/at cap, foreignHeld drops to 150,
+        // and if compliance then lowers foreignCapBps to 3000 (cap = 120 ether), cancel/buy back
+        // to foreign would exceed cap until foreignCapBps is raised to 10_000 (100%).
+        vm.prank(foreignA);
+        uint256 id = market.list(address(token), 50 ether, PRICE);
+        assertEq(token.foreignHeld(), 150 ether);
+
+        vm.prank(compliance);
+        token.setComplianceRules(3000, 50, 0);
+
+        vm.prank(foreignA);
+        vm.expectRevert(abi.encodeWithSelector(AssetToken.ForeignCapExceeded.selector, 200 ether, 120 ether));
+        market.cancel(id);
+
+        vm.prank(foreignB);
+        vm.expectRevert(abi.encodeWithSelector(AssetToken.ForeignCapExceeded.selector, 200 ether, 120 ether));
+        market.buy(id, 50 ether);
+
+        // Raising foreignCapBps back to 10_000 unblocks both buy and cancel.
+        vm.prank(compliance);
+        token.setComplianceRules(10_000, 50, 0);
+
+        vm.prank(foreignA);
+        market.cancel(id);
+        assertEq(token.foreignHeld(), 200 ether);
+    }
 }

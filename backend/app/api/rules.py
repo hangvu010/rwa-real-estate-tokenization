@@ -157,6 +157,11 @@ def set_foreign_only(
     market = _default_marketplace()
     if current == body.foreign_only:
         return {**_payload(row, escrow=market), "tx_hash": None}
+    if body.foreign_only and int(token.functions.foreignCapBps().call()) < BPS:
+        raise HTTPException(
+            status_code=400,
+            detail="Chế độ NQ05 (chỉ NĐT nước ngoài) yêu cầu nâng trần sở hữu nước ngoài lên 100% (10000 bps) trước khi bật",
+        )
     tx_hash = send_role_tx(
         role="compliance",
         user_id=reviewer.id,
@@ -183,7 +188,7 @@ def set_trusted_escrow(
     except (AttributeError, BadFunctionCallOutput, ContractLogicError) as exc:
         raise HTTPException(status_code=400, detail="Token cũ chưa hỗ trợ cấu hình trustedEscrow") from exc
     if current == body.allowed:
-        return {"asset_id": row.id, "escrow": addr, "allowed": body.allowed, "tx_hash": None}
+        return {**_payload(row, escrow=addr), "escrow": addr, "allowed": body.allowed, "tx_hash": None}
     tx_hash = send_role_tx(
         role="compliance",
         user_id=reviewer.id,
@@ -192,4 +197,4 @@ def set_trusted_escrow(
         fn=token.functions.setTrustedEscrow(addr, body.allowed),
         db=db,
     )
-    return {"asset_id": row.id, "escrow": addr, "allowed": body.allowed, "tx_hash": tx_hash}
+    return {**_payload(row, escrow=addr), "escrow": addr, "allowed": body.allowed, "tx_hash": tx_hash}
