@@ -165,6 +165,10 @@ function KycWizardPage() {
     e.preventDefault();
     void run("documents", async () => {
       try {
+        if (data?.steps.documents.done && data.steps.documents.ocr_extraction_id && !ocr) {
+          setStep(3);
+          return;
+        }
         let extraction = ocr;
         if (!extraction) {
           const front = frontRef.current?.files?.[0];
