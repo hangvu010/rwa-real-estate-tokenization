@@ -94,7 +94,14 @@ def _token_stub(initial_foreign_only: bool = False, *, legacy_exc: Exception | N
 
             return SimpleNamespace(call=_call)
 
+        def raising_trusted_escrow(_self, _addr):
+            def _call():
+                raise legacy_exc
+
+            return SimpleNamespace(call=_call)
+
         Fns.foreignOnly = raising_foreign_only
+        Fns.trustedEscrow = raising_trusted_escrow
 
     def send_tx(*, role, user_id, action, contract_name, fn, db, note=None):
         state["calls"].append((role, user_id, action, contract_name, fn.args))
@@ -212,6 +219,53 @@ class Nq05RulesApiTests(unittest.TestCase):
                     res = self.client.get(f"/rules/{self.asset_id}")
                     self.assertEqual(res.status_code, 500, res.text)
                     self.assertIn(str(exc), res.json()["detail"])
+
+    def test_get_rules_exposes_trusted_escrow_status(self):
+        market_addr = "0x" + "cd" * 20
+        market_cs = Web3.to_checksum_address(market_addr)
+        token, _send, state = _token_stub(initial_foreign_only=True)
+        state["trusted_escrow"][market_addr.lower()] = True
+        self.as_user("investor")
+        with (
+            patch("app.api.rules.asset_token", return_value=token),
+            patch("app.api.rules.load_deployments", return_value={"Marketplace": market_addr}),
+        ):
+            r_default = self.client.get(f"/rules/{self.asset_id}")
+            self.assertEqual(r_default.status_code, 200, r_default.text)
+            self.assertEqual(r_default.json()["trusted_escrow"], {"address": market_cs, "allowed": True})
+
+            other_addr = "0x" + "ef" * 20
+            r_query = self.client.get(f"/rules/{self.asset_id}?escrow={other_addr}")
+            self.assertEqual(r_query.status_code, 200, r_query.text)
+            self.assertEqual(
+                r_query.json()["trusted_escrow"],
+                {"address": Web3.to_checksum_address(other_addr), "allowed": False},
+            )
+
+            r_bad = self.client.get(f"/rules/{self.asset_id}?escrow=not-an-address")
+            self.assertEqual(r_bad.status_code, 400, r_bad.text)
+
+    def test_put_endpoints_return_400_for_legacy_tokens(self):
+        self.as_user("compliance")
+        escrow_addr = "0x" + "ab" * 20
+        for exc in (
+            AttributeError("no method"),
+            BadFunctionCallOutput("empty"),
+            ContractLogicError("reverted"),
+        ):
+            with self.subTest(exc=type(exc).__name__):
+                token, _send, _state = _token_stub(legacy_exc=exc)
+                with patch("app.api.rules.asset_token", return_value=token):
+                    r_fo = self.client.put(f"/rules/{self.asset_id}/foreign-only", json={"foreign_only": True})
+                    self.assertEqual(r_fo.status_code, 400, r_fo.text)
+                    self.assertIn("foreignOnly", r_fo.json()["detail"])
+
+                    r_esc = self.client.put(
+                        f"/rules/{self.asset_id}/trusted-escrow",
+                        json={"escrow": escrow_addr, "allowed": True},
+                    )
+                    self.assertEqual(r_esc.status_code, 400, r_esc.text)
+                    self.assertIn("trustedEscrow", r_esc.json()["detail"])
 
     def test_put_foreign_only_requires_compliance(self):
         for role in ("admin", "issuer", "investor"):

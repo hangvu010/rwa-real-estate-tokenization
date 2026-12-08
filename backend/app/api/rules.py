@@ -13,7 +13,7 @@ from web3.exceptions import BadFunctionCallOutput, ContractLogicError
 
 from app.models.db import RealEstate, User, get_db
 from app.services.auth import get_current_user, require_role
-from app.services.chain import asset_token, send_role_tx
+from app.services.chain import asset_token, load_deployments, send_role_tx
 
 router = APIRouter(prefix="/rules", tags=["rules"])
 
@@ -21,7 +21,23 @@ BPS = 10_000
 MAX_LOCKUP_SECONDS = 3650 * 24 * 3600
 
 
-def rule_state(token, address: str | None = None) -> dict:
+def _escrow_addr(raw: str | None) -> str | None:
+    if not raw:
+        return None
+    if not Web3.is_address(raw):
+        raise HTTPException(status_code=400, detail="Địa chỉ ví escrow không hợp lệ")
+    addr = Web3.to_checksum_address(raw)
+    if int(addr, 16) == 0:
+        raise HTTPException(status_code=400, detail="Địa chỉ ví escrow không được là địa chỉ 0")
+    return addr
+
+
+def _default_marketplace() -> str | None:
+    addr = load_deployments().get("Marketplace")
+    return Web3.to_checksum_address(addr) if addr and Web3.is_address(addr) else None
+
+
+def rule_state(token, address: str | None = None, escrow: str | None = None) -> dict:
     """Current rule parameters and counters of one AssetToken (raw units as strings)."""
     f = token.functions
     try:
@@ -39,6 +55,13 @@ def rule_state(token, address: str | None = None) -> dict:
         "foreign_cap": str(f.foreignCap().call()),
         "foreign_share_bps": int(f.foreignShareBps().call()),
     }
+    if escrow:
+        escrow_cs = Web3.to_checksum_address(escrow)
+        try:
+            allowed = bool(f.trustedEscrow(escrow_cs).call())
+        except (AttributeError, BadFunctionCallOutput, ContractLogicError):
+            allowed = False
+        state["trusted_escrow"] = {"address": escrow_cs, "allowed": allowed}
     if address:
         addr = Web3.to_checksum_address(address)
         state["mine"] = {
@@ -56,25 +79,32 @@ def _asset_or_404(asset_id: int, db: Session) -> RealEstate:
     return row
 
 
-def _payload(row: RealEstate, address: str | None = None) -> dict:
+def _payload(row: RealEstate, address: str | None = None, escrow: str | None = None) -> dict:
     return {
         "asset_id": row.id,
         "title": row.title,
         "symbol": row.symbol,
         "token_address": row.token_address,
-        **rule_state(asset_token(row.token_address), address),
+        **rule_state(asset_token(row.token_address), address, escrow=escrow),
     }
 
 
 @router.get("")
 def list_rules(_: User = Depends(require_role("compliance")), db: Session = Depends(get_db)):
     rows = db.query(RealEstate).filter(RealEstate.token_address.isnot(None)).order_by(RealEstate.id.desc()).all()
-    return [_payload(r) for r in rows]
+    market = _default_marketplace()
+    return [_payload(r, escrow=market) for r in rows]
 
 
 @router.get("/{asset_id}")
-def get_rules(asset_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    return _payload(_asset_or_404(asset_id, db), user.address)
+def get_rules(
+    asset_id: int,
+    escrow: str | None = None,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    target_escrow = _escrow_addr(escrow) if escrow is not None else _default_marketplace()
+    return _payload(_asset_or_404(asset_id, db), user.address, escrow=target_escrow)
 
 
 class RulesBody(BaseModel):
@@ -121,7 +151,11 @@ def set_foreign_only(
 ):
     row = _asset_or_404(asset_id, db)
     token = asset_token(row.token_address)
-    if bool(token.functions.foreignOnly().call()) == body.foreign_only:
+    try:
+        current = bool(token.functions.foreignOnly().call())
+    except (AttributeError, BadFunctionCallOutput, ContractLogicError) as exc:
+        raise HTTPException(status_code=400, detail="Token cũ chưa hỗ trợ chế độ NQ05 (foreignOnly)") from exc
+    if current == body.foreign_only:
         return {**_payload(row), "tx_hash": None}
     tx_hash = send_role_tx(
         role="compliance",
@@ -141,14 +175,14 @@ def set_trusted_escrow(
     reviewer: User = Depends(require_role("compliance")),
     db: Session = Depends(get_db),
 ):
-    if not Web3.is_address(body.escrow):
-        raise HTTPException(status_code=400, detail="Địa chỉ ví escrow không hợp lệ")
-    addr = Web3.to_checksum_address(body.escrow)
-    if int(addr, 16) == 0:
-        raise HTTPException(status_code=400, detail="Địa chỉ ví escrow không được là địa chỉ 0")
+    addr = _escrow_addr(body.escrow)
     row = _asset_or_404(asset_id, db)
     token = asset_token(row.token_address)
-    if bool(token.functions.trustedEscrow(addr).call()) == body.allowed:
+    try:
+        current = bool(token.functions.trustedEscrow(addr).call())
+    except (AttributeError, BadFunctionCallOutput, ContractLogicError) as exc:
+        raise HTTPException(status_code=400, detail="Token cũ chưa hỗ trợ cấu hình trustedEscrow") from exc
+    if current == body.allowed:
         return {"asset_id": row.id, "escrow": addr, "allowed": body.allowed, "tx_hash": None}
     tx_hash = send_role_tx(
         role="compliance",

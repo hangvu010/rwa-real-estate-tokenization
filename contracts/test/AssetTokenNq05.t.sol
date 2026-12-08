@@ -103,35 +103,43 @@ contract AssetTokenNq05Test is OfferingBase {
         assertFalse(token.foreignOnly());
     }
 
-    function test_onlyComplianceCanSetTrustedEscrowAndRejectsZero() public {
-        address dummyEscrow = address(0xE5C);
+    function test_onlyComplianceCanSetTrustedEscrowAndRejectsZeroOrEoa() public {
+        address eoa = address(0xE5C);
+        address contractEscrow = address(escrow);
         address[4] memory unauthorized = [admin, issuer, alice, address(escrow)];
         for (uint256 i = 0; i < unauthorized.length; i++) {
             vm.prank(unauthorized[i]);
             vm.expectRevert(abi.encodeWithSelector(AssetToken.NotCompliance.selector, unauthorized[i]));
-            token.setTrustedEscrow(dummyEscrow, true);
+            token.setTrustedEscrow(contractEscrow, true);
         }
 
-        vm.prank(compliance);
+        vm.startPrank(compliance);
         vm.expectRevert(AssetToken.InvalidRule.selector);
         token.setTrustedEscrow(address(0), true);
 
+        // Approving an EOA (no bytecode) is blocked so domestic EOAs cannot receive NQ05 tokens.
+        vm.expectRevert(AssetToken.InvalidRule.selector);
+        token.setTrustedEscrow(eoa, true);
+        // Revoking an EOA address never reverts on code.length == 0.
+        token.setTrustedEscrow(eoa, false);
+        vm.stopPrank();
+
         vm.expectEmit(true, true, false, true, address(token));
-        emit AssetToken.TrustedEscrowUpdated(dummyEscrow, true, compliance);
+        emit AssetToken.TrustedEscrowUpdated(contractEscrow, true, compliance);
         vm.prank(compliance);
-        token.setTrustedEscrow(dummyEscrow, true);
-        assertTrue(token.trustedEscrow(dummyEscrow));
+        token.setTrustedEscrow(contractEscrow, true);
+        assertTrue(token.trustedEscrow(contractEscrow));
 
         vm.recordLogs();
         vm.prank(compliance);
-        token.setTrustedEscrow(dummyEscrow, true);
+        token.setTrustedEscrow(contractEscrow, true);
         assertEq(vm.getRecordedLogs().length, 0);
 
         vm.expectEmit(true, true, false, true, address(token));
-        emit AssetToken.TrustedEscrowUpdated(dummyEscrow, false, compliance);
+        emit AssetToken.TrustedEscrowUpdated(contractEscrow, false, compliance);
         vm.prank(compliance);
-        token.setTrustedEscrow(dummyEscrow, false);
-        assertFalse(token.trustedEscrow(dummyEscrow));
+        token.setTrustedEscrow(contractEscrow, false);
+        assertFalse(token.trustedEscrow(contractEscrow));
     }
 
     function test_foreignOnlyBlocksP2pToDomesticAndAllowsForeign() public {

@@ -266,6 +266,7 @@ contract AssetToken is ERC20, SeparatedAccessControl, Pausable, IERC5805 {
     /// foreign in the shared IdentityRegistry.
     function setTrustedEscrow(address escrow, bool allowed) external onlyCompliance {
         if (escrow == address(0)) revert InvalidRule();
+        if (allowed && escrow.code.length == 0) revert InvalidRule();
         if (trustedEscrow[escrow] == allowed) return;
         trustedEscrow[escrow] = allowed;
         emit TrustedEscrowUpdated(escrow, allowed, msg.sender);
