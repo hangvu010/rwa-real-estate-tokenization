@@ -29,8 +29,13 @@ import {SafeCast} from "@openzeppelin/contracts/utils/math/SafeCast.sol";
 ///   from an ISSUER_ROLE wallet such as PrimarySale) cannot leave the buyer's
 ///   wallet until the lock-up ends. A new primary purchase during the lock-up adds
 ///   to the locked amount and restarts the timer for the whole locked amount.
-/// Compliance forcedTransfer bypasses all rules (recovery must always work) but
-/// still keeps holder/foreign accounting exact.
+/// - foreignOnly: NQ05 mode (default false, toggled only by compliance). When enabled,
+///   transfers, mints, and forcedTransfer require the receiver to be a foreign resident
+///   (IdentityRegistry.isForeign), except burns (to == address(0)) and deposits from a
+///   foreign holder into a compliance-approved `trustedEscrow` (e.g. Marketplace) while
+///   keeping the escrow's own IdentityRegistry nationality unchanged.
+/// Compliance forcedTransfer bypasses all other rules (recovery must always work)
+/// while still respecting foreignOnly and keeping holder/foreign accounting exact.
 ///
 /// Holder governance (docs/quan-tri-timelock-multisig.md): the token is its own vote source
 /// (IERC5805, block-number clock). Voting power = balance, checkpointed on every transfer, so
@@ -63,6 +68,10 @@ contract AssetToken is ERC20, SeparatedAccessControl, Pausable, IERC5805 {
     uint16 public foreignCapBps = 3000;
     uint32 public maxHolders = 50;
     uint64 public lockupPeriod;
+    /// @notice NQ05 mode: when enabled, only foreign residents (identityRegistry.isForeign) may receive tokens.
+    bool public foreignOnly;
+    /// @notice Secondary-market escrow contracts approved by compliance to hold listed foreign tokens under NQ05.
+    mapping(address => bool) public trustedEscrow;
 
     /// @notice Appraised value of the whole property in raw mUSDC (6 decimals). 0 = not valued yet.
     uint256 public valuation;
@@ -91,6 +100,8 @@ contract AssetToken is ERC20, SeparatedAccessControl, Pausable, IERC5805 {
     event MetadataUpdated(string uri, bytes32 contentHash);
     event ForcedTransfer(address indexed from, address indexed to, uint256 amount);
     event ComplianceRulesUpdated(uint16 foreignCapBps, uint32 maxHolders, uint64 lockupPeriod);
+    event ForeignOnlyUpdated(bool foreignOnly, address indexed actor);
+    event TrustedEscrowUpdated(address indexed escrow, bool allowed, address indexed actor);
     event SupplyRulesSet(uint256 maxSupply, address minter);
     event TokensLockedUntil(address indexed holder, uint256 lockedAmount, uint64 until);
     event ForeignStatusSynced(address indexed holder, bool foreign);
@@ -99,6 +110,7 @@ contract AssetToken is ERC20, SeparatedAccessControl, Pausable, IERC5805 {
     error NotVerified(address account);
     error AccountFrozen(address account);
     error NotCompliance(address account);
+    error NotForeignResident(address account);
     error ForeignCapExceeded(uint256 foreignAfter, uint256 cap);
     error MaxHoldersReached(uint256 maxHolders);
     error TokensLocked(address holder, uint256 lockedUntil);
@@ -242,6 +254,24 @@ contract AssetToken is ERC20, SeparatedAccessControl, Pausable, IERC5805 {
         emit ComplianceRulesUpdated(capBps, maxHolders_, lockupSeconds);
     }
 
+    /// @notice Compliance toggles NQ05 foreign-only mode.
+    function setForeignOnly(bool enabled) external onlyCompliance {
+        if (foreignOnly == enabled) return;
+        foreignOnly = enabled;
+        emit ForeignOnlyUpdated(enabled, msg.sender);
+    }
+
+    /// @notice Compliance approves or revokes a secondary-market escrow (e.g. Marketplace) that may
+    /// hold tokens listed by foreign holders while `foreignOnly` is active, without marking the escrow
+    /// foreign in the shared IdentityRegistry.
+    function setTrustedEscrow(address escrow, bool allowed) external onlyCompliance {
+        if (escrow == address(0)) revert InvalidRule();
+        if (allowed && escrow.code.length == 0) revert InvalidRule();
+        if (trustedEscrow[escrow] == allowed) return;
+        trustedEscrow[escrow] = allowed;
+        emit TrustedEscrowUpdated(escrow, allowed, msg.sender);
+    }
+
     /// @notice Re-count `account` after compliance changed its nationality. Anyone may call.
     function syncForeignStatus(address account) external {
         _syncForeign(account);
@@ -285,7 +315,8 @@ contract AssetToken is ERC20, SeparatedAccessControl, Pausable, IERC5805 {
         _unpause();
     }
 
-    /// @notice Compliance recovery (ERC-3643 agent) — bypasses whitelist/frozen/pause checks.
+    /// @notice Compliance recovery (ERC-3643 agent) — bypasses whitelist/frozen/pause/cap/lockup checks,
+    /// but still enforces NQ05 foreignOnly when enabled.
     function forcedTransfer(address from, address to, uint256 amount) external onlyCompliance {
         _forcing = true;
         _update(from, to, amount);
@@ -308,7 +339,9 @@ contract AssetToken is ERC20, SeparatedAccessControl, Pausable, IERC5805 {
         return from == address(0) || hasRole(ISSUER_ROLE, from);
     }
 
-    /// @dev Compliance gate: verified + not frozen + not paused + rules (skipped during forcedTransfer).
+    /// @dev Compliance gate: verified + not frozen + not paused + rules (skipped during forcedTransfer)
+    /// plus NQ05 foreignOnly check (enforced on transfers, mints, and forcedTransfer; burns and
+    /// foreign-seller deposits into a compliance-approved `trustedEscrow` are exempt).
     function _update(address from, address to, uint256 amount) internal override {
         bool forcing = _forcing;
         if (!forcing) {
@@ -325,6 +358,11 @@ contract AssetToken is ERC20, SeparatedAccessControl, Pausable, IERC5805 {
             if (to != address(0)) {
                 if (_frozen[to]) revert AccountFrozen(to);
                 if (!identityRegistry.isVerified(to)) revert NotVerified(to);
+            }
+        }
+        if (foreignOnly && to != address(0) && !identityRegistry.isForeign(to)) {
+            if (!(from != address(0) && trustedEscrow[to] && identityRegistry.isForeign(from))) {
+                revert NotForeignResident(to);
             }
         }
 
