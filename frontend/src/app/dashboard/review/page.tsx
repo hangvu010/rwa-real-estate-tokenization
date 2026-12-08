@@ -8,9 +8,10 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { AppShell, useShell } from "@/components/AppShell";
 import { Tag } from "@/components/ds/primitives";
+import type { Tone } from "@/components/ds/states";
 import { AssetStateTag, DossierTrack, PageHead, n0, nextStep } from "@/components/ds/workflow";
 import { useLanguage } from "@/context/LanguageContext";
-import { api, type Dossier, type PendingKycRow } from "@/lib/api";
+import { api, type Dossier, type LinkedWallet, type PendingKycRow } from "@/lib/api";
 import { isoTime, shortAddr } from "@/lib/format";
 import { useBusy, useData } from "@/lib/useData";
 
@@ -23,7 +24,7 @@ const TABS = [
   { key: "rejected", label: "Từ chối", states: ["rejected"] },
 ] as const;
 type TabKey = (typeof TABS)[number]["key"];
-type Queue = "kyc" | "dossiers";
+type Queue = "kyc" | "wallets" | "dossiers";
 
 const DAY = 86400 * 1000;
 const age = (iso: string | null | undefined) => (iso ? Date.now() - new Date(/[zZ]$/.test(iso) ? iso : `${iso}Z`).getTime() : 0);
@@ -250,6 +251,179 @@ function KycQueue({ t }: { t: (k: string, f?: string) => string }) {
   );
 }
 
+const WALLET_TONE: Record<LinkedWallet["status"], Tone> = {
+  pending: "review",
+  approved: "good",
+  rejected: "bad",
+  unlinked: "closed",
+};
+
+function LinkedWalletsQueue({
+  t,
+  onChanged,
+}: {
+  t: (k: string, f?: string) => string;
+  onChanged?: () => void;
+}) {
+  const { notify, fail } = useShell();
+  const [filter, setFilter] = useState<"pending" | "approved" | "all">("pending");
+  const rows = useData(
+    () => api.complianceLinkedWallets(filter === "all" ? undefined : filter),
+    fail
+  );
+  const { busy, run } = useBusy();
+  const [notes, setNotes] = useState<Record<number, string>>({});
+
+  useEffect(() => {
+    void rows.reload();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filter]);
+
+  function statusText(status: LinkedWallet["status"]) {
+    if (status === "approved") return t("linkedWallets.status.approved", "Đã liên kết");
+    if (status === "rejected") return t("linkedWallets.status.rejected", "Đã từ chối");
+    if (status === "unlinked") return t("linkedWallets.status.unlinked", "Đã gỡ liên kết");
+    return t("linkedWallets.status.pending", "Chờ Compliance duyệt");
+  }
+
+  return (
+    <section className="ds-panel" aria-label={t("linkedWallets.queue.title", "Hàng đợi liên kết nhiều ví")}>
+      <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", gap: 12, marginBottom: 12 }}>
+        <h2 style={{ fontSize: 16, fontWeight: 600, display: "flex", gap: 8, alignItems: "center" }}>
+          {t("linkedWallets.queue.title", "Hàng đợi liên kết nhiều ví")}
+          {filter === "pending" && rows.data && rows.data.length > 0 ? <Tag tone="action">{rows.data.length}</Tag> : null}
+        </h2>
+        <div className="ds-filter" role="group" aria-label={t("linkedWallets.queue.title", "Hàng đợi liên kết nhiều ví")}>
+          <button type="button" aria-pressed={filter === "pending"} onClick={() => setFilter("pending")}>
+            {t("linkedWallets.queue.filterPending", "Chờ duyệt")}
+          </button>
+          <button type="button" aria-pressed={filter === "approved"} onClick={() => setFilter("approved")}>
+            {t("linkedWallets.queue.filterApproved", "Đã liên kết")}
+          </button>
+          <button type="button" aria-pressed={filter === "all"} onClick={() => setFilter("all")}>
+            {t("linkedWallets.queue.filterAll", "Tất cả")}
+          </button>
+        </div>
+      </div>
+
+      {!rows.data ? (
+        <p className="ds-empty">{t("common.loading", "Đang tải…")}</p>
+      ) : rows.data.length === 0 ? (
+        <p className="ds-empty">{t("linkedWallets.queue.empty", "Không có yêu cầu liên kết ví nào.")}</p>
+      ) : (
+        <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 16 }}>
+          {rows.data.map((w: LinkedWallet) => (
+            <li key={w.id} style={{ borderTop: "1px solid var(--ds-line)", paddingTop: 14 }}>
+              <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", gap: 8 }}>
+                <div>
+                  <div style={{ fontWeight: 600 }}>
+                    {w.user?.display_name || `User #${w.user_id}`}{" "}
+                    <span className="ds-muted" style={{ fontWeight: 400 }}>
+                      ({w.user?.username || w.user_id})
+                    </span>
+                  </div>
+                  <div className="ds-muted" style={{ fontSize: 12, marginTop: 2 }}>
+                    {t("linkedWallets.primary", "Ví chính")}:{" "}
+                    <span className="mono">{w.user?.address ? shortAddr(w.user.address) : "—"}</span> ·{" "}
+                    {t("linkedWallets.field.address", "Ví mới")}:{" "}
+                    <span className="mono">{w.address}</span>
+                    {w.label ? ` · ${w.label}` : ""}
+                  </div>
+                  <div className="ds-muted" style={{ fontSize: 12, marginTop: 2 }}>
+                    ONCHAINID: <span className="mono">{w.identity || "—"}</span> ·{" "}
+                    {isoTime(w.created_at)}
+                    {w.tx_hash ? ` · tx ${shortAddr(w.tx_hash)}` : ""}
+                    {w.unlink_tx_hash ? ` · unlink ${shortAddr(w.unlink_tx_hash)}` : ""}
+                  </div>
+                  <div className="mono ds-muted" style={{ fontSize: 11, marginTop: 4 }}>
+                    sig: {w.signature.slice(0, 22)}…{w.signature.slice(-8)}
+                  </div>
+                </div>
+                <Tag tone={WALLET_TONE[w.status]}>{statusText(w.status)}</Tag>
+              </div>
+
+              {(w.status === "pending" || w.status === "approved") && (
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 10, alignItems: "center" }}>
+                  <input
+                    className="ds-input"
+                    style={{ maxWidth: 280 }}
+                    placeholder={t("linkedWallets.queue.reasonPlaceholder", "Lý do từ chối / gỡ liên kết (tuỳ chọn)")}
+                    value={notes[w.id] ?? ""}
+                    onChange={(e) => setNotes((prev) => ({ ...prev, [w.id]: e.target.value }))}
+                  />
+                  {w.status === "pending" && (
+                    <>
+                      <button
+                        type="button"
+                        className="ds-btn ds-btn-primary ds-btn-sm"
+                        disabled={busy === `lw-ok-${w.id}`}
+                        onClick={() =>
+                          void run(`lw-ok-${w.id}`, async () => {
+                            try {
+                              await api.approveLinkedWallet(w.id);
+                              notify(t("linkedWallets.queue.approved", "Đã duyệt và đăng ký ví phụ lên ONCHAINID"));
+                              await rows.reload();
+                              onChanged?.();
+                            } catch (err) {
+                              fail(err);
+                            }
+                          })
+                        }
+                      >
+                        {t("linkedWallets.queue.approve", "Duyệt & đăng ký ONCHAINID")}
+                      </button>
+                      <button
+                        type="button"
+                        className="ds-btn ds-btn-danger ds-btn-sm"
+                        disabled={busy === `lw-no-${w.id}`}
+                        onClick={() =>
+                          void run(`lw-no-${w.id}`, async () => {
+                            try {
+                              await api.rejectLinkedWallet(w.id, (notes[w.id] || "").trim() || undefined);
+                              notify(t("linkedWallets.queue.rejected", "Đã từ chối yêu cầu liên kết ví"));
+                              await rows.reload();
+                              onChanged?.();
+                            } catch (err) {
+                              fail(err);
+                            }
+                          })
+                        }
+                      >
+                        {t("linkedWallets.queue.reject", "Từ chối")}
+                      </button>
+                    </>
+                  )}
+                  {w.status === "approved" && (
+                    <button
+                      type="button"
+                      className="ds-btn ds-btn-danger ds-btn-sm"
+                      disabled={busy === `lw-un-${w.id}`}
+                      onClick={() =>
+                        void run(`lw-un-${w.id}`, async () => {
+                          try {
+                            await api.unlinkLinkedWallet(w.id, (notes[w.id] || "").trim() || undefined);
+                            notify(t("linkedWallets.queue.unlinked", "Đã gỡ liên kết ví khỏi ONCHAINID"));
+                            await rows.reload();
+                            onChanged?.();
+                          } catch (err) {
+                            fail(err);
+                          }
+                        })
+                      }
+                    >
+                      {t("linkedWallets.queue.unlink", "Gỡ liên kết")}
+                    </button>
+                  )}
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 function ReviewPage() {
   const { role, fail } = useShell();
   const { t } = useLanguage();
@@ -257,6 +431,20 @@ function ReviewPage() {
   const mine: string[] = role === "admin" ? ["listing_review"] : ["submitted", "legal_review"];
   const [picked, setTab] = useState<TabKey | null>(null);
   const [queue, setQueue] = useState<Queue>(role === "compliance" ? "kyc" : "dossiers");
+  const [pendingWalletCount, setPendingWalletCount] = useState(0);
+
+  const reloadPendingWalletCount = () => {
+    if (role !== "compliance") return;
+    void api
+      .complianceLinkedWallets("pending")
+      .then((res) => setPendingWalletCount(res.length))
+      .catch(() => {});
+  };
+
+  useEffect(() => {
+    reloadPendingWalletCount();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [role]);
   const all = list.data;
   const tab: TabKey = picked ?? ((mine.find((k) => (all ?? []).some((d) => d.state === k)) ?? mine[0]) as TabKey);
 
@@ -279,6 +467,10 @@ function ReviewPage() {
           <button type="button" aria-pressed={queue === "kyc"} onClick={() => setQueue("kyc")}>
             {t("kyc.review.queue", "Hàng đợi KYC")}
           </button>
+          <button type="button" aria-pressed={queue === "wallets"} onClick={() => setQueue("wallets")}>
+            {t("linkedWallets.queue.tab", "Ví liên kết")}
+            {pendingWalletCount > 0 ? <span className="num">{pendingWalletCount}</span> : null}
+          </button>
           <button type="button" aria-pressed={queue === "dossiers"} onClick={() => setQueue("dossiers")}>
             {t("kyc.review.dossiers", "Hồ sơ tài sản")}
           </button>
@@ -287,6 +479,8 @@ function ReviewPage() {
 
       {queue === "kyc" && role === "compliance" ? (
         <KycQueue t={t} />
+      ) : queue === "wallets" && role === "compliance" ? (
+        <LinkedWalletsQueue t={t} onChanged={reloadPendingWalletCount} />
       ) : (
         <>
           <dl className="ds-figures" style={{ marginBottom: 24 }}>

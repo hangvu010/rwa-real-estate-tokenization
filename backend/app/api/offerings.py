@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from web3 import Web3
 
 from app.api.units import fmt_usdc
-from app.models.db import Offering, RealEstate, User, get_db
+from app.models.db import InvestorProfile, LinkedWallet, Offering, RealEstate, User, get_db
 from app.services import offerings as svc
 from app.services.auth import get_current_user, require_role
 from app.services.chain import contract, ensure_allowance, send_address_tx, send_role_tx
@@ -24,6 +24,40 @@ E18 = svc.E18
 
 def _iso(v):
     return v.isoformat() + "Z" if v else None
+
+
+def _user_identity_and_wallets(db: Session, user: User) -> tuple[str | None, list[str]]:
+    prof = db.query(InvestorProfile).filter(InvestorProfile.user_id == user.id).one_or_none()
+    ident = prof.onchain_identity if prof and prof.onchain_identity else None
+    linked = [
+        r.address
+        for r in db.query(LinkedWallet)
+        .filter(LinkedWallet.user_id == user.id, LinkedWallet.status == "approved")
+        .all()
+    ]
+    seen: set[str] = set()
+    wallets: list[str] = []
+    for addr in [user.address, *linked]:
+        if not addr:
+            continue
+        cs = Web3.to_checksum_address(addr)
+        if cs.lower() not in seen:
+            seen.add(cs.lower())
+            wallets.append(cs)
+    return ident, wallets
+
+
+def _resolve_acting_wallet(db: Session, user: User, requested: str | None) -> tuple[str, str | None, list[str]]:
+    ident, wallets = _user_identity_and_wallets(db, user)
+    if not requested:
+        return Web3.to_checksum_address(user.address), ident, wallets
+    cleaned = requested.strip()
+    if not Web3.is_address(cleaned):
+        raise HTTPException(status_code=400, detail="Địa chỉ ví không hợp lệ")
+    addr = Web3.to_checksum_address(cleaned)
+    if addr.lower() not in {w.lower() for w in wallets}:
+        raise HTTPException(status_code=403, detail="Ví này chưa được liên kết và duyệt cho tài khoản của bạn")
+    return addr, ident, wallets
 
 
 def _view(db: Session, o: Offering, user: User | None) -> dict:
@@ -49,9 +83,11 @@ def _view(db: Session, o: Offering, user: User | None) -> dict:
         "spv_name": d.spv.name if d.spv else None,
     }
     if user is not None and user.role_label == "investor":
+        ident, wallets = _user_identity_and_wallets(db, user)
         elig = svc.eligibility(o, user.address)
         pos = svc.position(o, user.address)
-        held = pos["amount_tokens"] if pos and pos["state"] in ("Escrowed", "Held") else 0
+        held = svc.identity_subscribed(o, user.address, identity=ident, wallets=wallets)
+        elig["identity_subscribed_tokens"] = held
         elig["remaining_tokens"] = max(0, elig["limit_tokens"] - held)
         out["eligibility"], out["position"] = elig, pos
     return out
@@ -93,6 +129,7 @@ def sync_now(_: User = Depends(require_role("issuer", "compliance", "admin")), d
 
 class SubscribeIn(BaseModel):
     amount: str = Field(pattern=r"^[0-9]+$")  # whole tokens
+    wallet: str | None = None
     otp_id: str | None = None
     otp_code: str | None = None
 
@@ -112,15 +149,15 @@ def subscribe(oid: int, body: SubscribeIn, user: User = Depends(require_role("in
     tokens = int(body.amount)
     if tokens <= 0:
         raise HTTPException(status_code=400, detail="Số token phải lớn hơn 0")
-    elig = svc.eligibility(o, user.address)
+    acting_wallet, ident, wallets = _resolve_acting_wallet(db, user, body.wallet)
+    elig = svc.eligibility(o, acting_wallet)
     if not elig["eligible"]:
         raise HTTPException(status_code=400, detail="; ".join(elig["reasons"]))
-    pos = svc.position(o, user.address)
-    held = pos["amount_tokens"] if pos and pos["state"] == "Escrowed" else 0
+    held = svc.identity_subscribed(o, acting_wallet, identity=ident, wallets=wallets)
     if tokens + held > elig["limit_tokens"]:
         raise HTTPException(status_code=400, detail=(
             f"Vượt hạn mức mua theo bậc KYC {elig['tier']}: tối đa {elig['limit_tokens']} token, "
-            f"bạn đã đăng ký {held}"))
+            f"danh tính đã đăng ký {held}"))
     if tokens < o.min_purchase_tokens:
         raise HTTPException(status_code=400, detail=f"Mua tối thiểu {o.min_purchase_tokens} token")
     left = o.hard_cap_tokens - svc.chain_view(o)["sold_tokens"]
@@ -129,19 +166,19 @@ def subscribe(oid: int, body: SubscribeIn, user: User = Depends(require_role("in
     tokens = min(tokens, left)  # the escrow accepts up to the hard cap and charges only that
     cost = tokens * int(o.price_raw)
     usdc = contract("MockUSDC")
-    bal = int(usdc.functions.balanceOf(Web3.to_checksum_address(user.address)).call())
+    bal = int(usdc.functions.balanceOf(acting_wallet).call())
     if bal < cost:
         raise HTTPException(status_code=400, detail=f"Cần {fmt_usdc(cost)}, ví chỉ có {fmt_usdc(bal)}. Hãy nhận thêm mUSDC trước.")
     e = svc.escrow()
     fn = e.functions.subscribe(o.chain_offering_id, tokens * E18)
     # Approval first: from a browser wallet it is its own transaction and the request is retried,
     # so the one-time OTP must not be spent before it.
-    ensure_allowance(token=usdc, owner=user.address, spender=e.address, amount=cost, role_label=user.role_label,
+    ensure_allowance(token=usdc, owner=acting_wallet, spender=e.address, amount=cost, role_label=user.role_label,
                      user_id=user.id, action="approveOfferingPayment", contract_name="MockUSDC", db=db)
     check_otp(db, user, tx_type="OFFERING_SUBSCRIBE", target_id=o.id, amount=tokens, otp_id=body.otp_id,
               otp_code=body.otp_code)
-    ctx = {"offering_id": o.id, "amount": str(tokens)}
-    tx_hash = send_address_tx(address=user.address, role_label=user.role_label, user_id=user.id,
+    ctx = {"offering_id": o.id, "amount": str(tokens), "wallet": acting_wallet}
+    tx_hash = send_address_tx(address=acting_wallet, role_label=user.role_label, user_id=user.id,
                               action="subscribeOffering", contract_name="OfferingEscrow", fn=fn, db=db,
                               wallet_action=("offerings.subscribe", ctx))
     return finish_subscribe(db, user, tx_hash, ctx)
@@ -154,25 +191,30 @@ def finish_subscribe(db: Session, user: User, tx_hash: str, ctx: dict) -> dict:
     return {"tx_hash": tx_hash, "requested_tokens": int(ctx["amount"]), "offering": _view(db, o, user)}
 
 
-def _investor_tx(db: Session, user: User, o: Offering, action: str, fn, kind: str) -> dict:
-    ctx = {"offering_id": o.id}
-    tx_hash = send_address_tx(address=user.address, role_label=user.role_label, user_id=user.id, action=action,
+def _investor_tx(db: Session, user: User, o: Offering, action: str, fn, kind: str,
+                 wallet: str | None = None) -> dict:
+    acting_wallet, _, _ = _resolve_acting_wallet(db, user, wallet)
+    ctx = {"offering_id": o.id, "wallet": acting_wallet}
+    tx_hash = send_address_tx(address=acting_wallet, role_label=user.role_label, user_id=user.id, action=action,
                               contract_name="OfferingEscrow", fn=fn, db=db, wallet_action=(kind, ctx))
     return _finish_investor(db, user, tx_hash, ctx)
 
 
 @router.post("/{oid}/cancel-subscription")
-def cancel_subscription(oid: int, user: User = Depends(require_role("investor")), db: Session = Depends(get_db)):
+def cancel_subscription(oid: int, wallet: str | None = None, user: User = Depends(require_role("investor")),
+                        db: Session = Depends(get_db)):
     o = _get(db, oid, user)
     return _investor_tx(db, user, o, "cancelSubscription",
-                        svc.escrow().functions.cancelSubscription(o.chain_offering_id), "offerings.cancel")
+                        svc.escrow().functions.cancelSubscription(o.chain_offering_id), "offerings.cancel",
+                        wallet=wallet)
 
 
 @router.post("/{oid}/claim-refund")
-def claim_refund(oid: int, user: User = Depends(require_role("investor")), db: Session = Depends(get_db)):
+def claim_refund(oid: int, wallet: str | None = None, user: User = Depends(require_role("investor")),
+                 db: Session = Depends(get_db)):
     o = _get(db, oid, user)
     return _investor_tx(db, user, o, "claimRefund", svc.escrow().functions.claimRefund(o.chain_offering_id),
-                        "offerings.refund")
+                        "offerings.refund", wallet=wallet)
 
 
 @finalizer("offerings.cancel")

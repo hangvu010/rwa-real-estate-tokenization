@@ -731,6 +731,33 @@ class InvestorProfile(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
+class LinkedWallet(Base):
+    """Secondary wallet linked (or requested to be linked) to an investor's ONCHAINID.
+
+    Only Compliance can approve (registers on ClaimIdentityRegistry with the investor's existing
+    Identity) or unlink (removes from ClaimIdentityRegistry). Historical rejected/unlinked rows
+    are kept for auditability; active uniqueness (pending|approved) is enforced in the API.
+    """
+
+    __tablename__ = "linked_wallets"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    address: Mapped[str] = mapped_column(String(42), index=True)
+    identity: Mapped[str | None] = mapped_column(String(42), nullable=True)
+    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)  # pending|approved|rejected|unlinked
+    message: Mapped[str] = mapped_column(Text)
+    signature: Mapped[str] = mapped_column(String(140))
+    label: Mapped[str] = mapped_column(String(128), default="")
+    tx_hash: Mapped[str | None] = mapped_column(String(66), nullable=True)
+    unlink_tx_hash: Mapped[str | None] = mapped_column(String(66), nullable=True)
+    reviewer_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    review_note: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    unlinked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
 class StateTransition(Base):
     """Append-only audit log of state changes, hash-chained: entry_hash = sha256 over the row's
     fields and prev_hash (the previous row's entry_hash, "0"*64 for the first row)."""

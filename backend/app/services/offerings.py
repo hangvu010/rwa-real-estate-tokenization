@@ -112,6 +112,40 @@ def position(o: Offering, wallet: str | None) -> dict | None:
     return {"amount_tokens": int(amount) // E18, "paid_raw": str(int(paid)), "state": POSITION[int(state)]}
 
 
+def identity_subscribed(
+    o: Offering,
+    wallet: str | None,
+    *,
+    identity: str | None = None,
+    wallets: list[str] | None = None,
+) -> int:
+    """Tokens already subscribed across the investor's ONCHAINID (on-chain counter + all linked wallets)."""
+    if o.chain_offering_id is None or not available():
+        return 0
+    ident = identity or (onchainid.status(wallet).get("identity") if wallet else None)
+    onchain_total = 0
+    if ident:
+        try:
+            onchain_total = int(
+                escrow().functions.identitySubscribed(o.chain_offering_id, Web3.to_checksum_address(ident)).call()
+            ) // E18
+        except Exception:  # noqa: BLE001
+            onchain_total = 0
+    seen: set[str] = set()
+    wallet_total = 0
+    for w in [*(wallets or []), wallet]:
+        if not w:
+            continue
+        key = w.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        pos = position(o, w)
+        if pos and pos["state"] in ("Escrowed", "Held"):
+            wallet_total += pos["amount_tokens"]
+    return max(onchain_total, wallet_total)
+
+
 def eligibility(o: Offering, wallet: str | None) -> dict:
     st = onchainid.status(wallet) if wallet else {"verified": False, "tier": 0, "foreign": None}
     tier = int(st.get("tier") or 0)
