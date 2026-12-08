@@ -13,6 +13,10 @@ WEB_PORT="${WEB_PORT:-$(envval WEB_PORT)}"; WEB_PORT="${WEB_PORT:-3000}"
 export E2E_WEB_URL="${E2E_WEB_URL:-http://127.0.0.1:$WEB_PORT}"
 export E2E_API_URL="${E2E_API_URL:-http://127.0.0.1:$API_PORT}"
 export E2E_RPC_URL="${E2E_RPC_URL:-http://127.0.0.1:$ANVIL_PORT}"
+# Playwright 1.57 has no build for Ubuntu 26.04 (WSL Resolute); fall back to the 24.04 binary.
+if [[ -z "${PLAYWRIGHT_HOST_PLATFORM_OVERRIDE:-}" ]] && grep -q 'VERSION_ID="26.04"' /etc/os-release 2>/dev/null; then
+  export PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu24.04-x64
+fi
 
 if [[ "${E2E_SKIP_UP:-0}" != 1 ]]; then
   # The suite relies on LAB_SHOW_OTP (OTP shown in the modal) and lab accounts; never custodial.
@@ -24,5 +28,26 @@ for _ in $(seq 1 60); do
 done
 cd frontend
 [[ -d node_modules/@playwright/test ]] || npm install
-npx playwright install chromium >/dev/null
+# Playwright's post-download unzip can hang forever on some WSL hosts after "100%",
+# and `playwright install` may delete a working chromium-1200 ("Removing unused browser")
+# before hanging. Only install when forced or when the binary is missing.
+PW_CACHE="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
+CHROME_BIN="$PW_CACHE/chromium-1200/chrome-linux64/chrome"
+SHELL_BIN="$PW_CACHE/chromium_headless_shell-1200/chrome-headless-shell-linux64/chrome-headless-shell"
+if [[ "${E2E_FORCE_BROWSER_INSTALL:-0}" == 1 ]]; then
+  echo "==> E2E_FORCE_BROWSER_INSTALL=1 → npx playwright install chromium"
+  npx playwright install chromium
+elif [[ -x "$CHROME_BIN" && -x "$SHELL_BIN" ]]; then
+  echo "==> Playwright Chromium already present (skip install)"
+  echo "    $CHROME_BIN"
+elif [[ -x "$CHROME_BIN" ]]; then
+  echo "==> Chromium present but headless-shell missing; skip full install to avoid hang."
+  echo "    If tests fail to launch, extract chromium_headless_shell-1200 manually."
+else
+  echo "ERROR: Playwright Chromium missing at $CHROME_BIN" >&2
+  echo "On Ubuntu 26.04 / WSL, do NOT run bare 'npx playwright install' (unzip hangs)." >&2
+  echo "Extract chromium-linux.zip into \$HOME/.cache/ms-playwright/chromium-1200 then retry." >&2
+  echo "Or set E2E_FORCE_BROWSER_INSTALL=1 if install works on this host." >&2
+  exit 1
+fi
 npx playwright test "$@"
