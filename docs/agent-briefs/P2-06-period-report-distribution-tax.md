@@ -18,7 +18,7 @@
 - `backend/app/services/dividends_merkle.py` + `backend/app/services/holders.py` (`with_escrow_owners`: token escrow tính cho người bán).
 - `DividendDistributor.sol`: `createDistribution`, `claim`, `reclaim`. Đặc tả: "Giữ, thêm trường thuế khấu trừ và hash báo cáo kỳ" → **ưu tiên lưu off-chain** (bảng DB) và ghi hash báo cáo qua `DocumentRegistry.attest` nếu làm được mà không sửa hợp đồng. Chỉ sửa hợp đồng nếu bắt buộc, và ghi lý do.
 - Ký EIP-712 mẫu: thẩm định viên ký báo cáo định giá (`backend/app/api/valuation.py`: `POST /valuation/appraisals/prepare` → ký typed-data → `POST /valuation/appraisals/{id}/signature`). Làm theo mẫu này.
-- `DocumentRegistry`: `DocumentAttestation(assetToken, documentHash, cid, docType, purpose, nonce, deadline)`; đã có các hằng purpose `ISSUER_ATTEST`, `COMPLIANCE_REVIEW`. Thêm purpose mới `PERIOD_REPORT` nếu cần.
+- `DocumentRegistry`: `DocumentAttestation(assetToken, documentHash, cid, docType, purpose, nonce, deadline)`; đã có các hằng purpose `ISSUER_ATTEST`, `COMPLIANCE_REVIEW`. `attest` chỉ nhận 2 purpose này (khác thì revert `InvalidPurpose`) → **không thêm purpose**, dùng purpose `ISSUER_ATTEST` với `docType = keccak256("PERIOD_REPORT")`.
 - P2-05: `GET /operations/assets/{asset_id}/periods/{period}/summary`.
 
 ## Thiết kế bắt buộc
@@ -31,7 +31,7 @@
 1. Issuer tạo báo cáo kỳ từ tổng hợp P2-05 (số liệu lấy từ sổ, không sửa tay; nếu cần điều chỉnh thì phải thêm dòng sổ ở P2-05).
 2. Sinh file báo cáo (PDF hoặc DOCX — repo có `docx_service.py`), tính sha256.
 3. `GET /operations/period-reports/{id}/typed-data` → Issuer ký, rồi Auditor ký (`PeriodReport(address assetToken, string period, uint256 distributable, bytes32 reportHash)`), domain của backend (giống mẫu valuation).
-4. Đủ 2 chữ ký → `approved`; ghi hash vào `DocumentRegistry` (purpose `PERIOD_REPORT`).
+4. Đủ 2 chữ ký → `approved`; ghi hash vào `DocumentRegistry` (purpose `ISSUER_ATTEST`, `docType = keccak256("PERIOD_REPORT")`).
 5. Issuer tạo phân phối Merkle từ báo cáo đã duyệt: `total = distributable_raw`; mỗi NĐT: `gross = theo tỷ lệ token tại snapshot`, `tax = gross * tax_bps / 10000`, `net = gross - tax`. **Phân phối on-chain theo `net`**; phần thuế giữ lại ở ví thuế (`taxWallet`, cùng ví với P2-01/P2-04). Nếu `tax_bps = 0` thì như cũ.
    - Nếu không chuyển được phần thuế on-chain mà không sửa `DividendDistributor`: ghi nhận off-chain và nêu rõ trong báo cáo gói.
 6. Kỳ phân phối 0 đồng (tài sản trống): vẫn phải công bố, kèm lý do; không tạo phân phối on-chain.
@@ -84,7 +84,7 @@ Task (spec flow F6, steps 4-6):
 - Period reports built from the P2-05 ledger summary (no manual totals). Generate a report file (PDF/DOCX) and its sha256.
 - Issuer and auditor both sign the report with EIP-712 (follow the appraisal signing pattern in backend/app/api/valuation.py:
   prepare typed data -> wallet signs -> submit signature). When both signed: status approved; anchor the report hash in
-  DocumentRegistry (purpose PERIOD_REPORT).
+  DocumentRegistry (purpose ISSUER_ATTEST, docType keccak256("PERIOD_REPORT"); do not add purposes).
 - Merkle distribution (backend/app/api/dividends.py, dividends_merkle.py) for dossier assets must be created from an approved
   period report (409 period_report_not_approved otherwise). Legacy assets keep the old way.
 - Store per-investor gross_raw, tax_raw, net_raw; withholding tax_bps configurable, default 0 (the dividend tax rate is not
