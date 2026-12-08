@@ -228,7 +228,7 @@ function DossierPage() {
                     editable={editable}
                     busy={busy === "photos"}
                     act={act}
-                    onChanged={() => void reload()}
+                    onChanged={reload}
                     onNext={() => setStep(5)}
                   />
                 )}
@@ -713,7 +713,7 @@ function StepPhotos({ d, editable, busy, act, onChanged, onNext }: {
   editable: boolean;
   busy: boolean;
   act: (key: string, fn: () => Promise<void>) => void;
-  onChanged: () => void;
+  onChanged: () => Promise<unknown>;
   onNext: () => void;
 }) {
   const { t } = useLanguage();
@@ -731,7 +731,7 @@ function StepPhotos({ d, editable, busy, act, onChanged, onNext }: {
         content_type: file.type || "application/octet-stream",
         size_bytes: file.size,
       });
-      onChanged();
+      await onChanged();
     });
   }
 
@@ -837,11 +837,12 @@ function StepValuation({ d, editable, busy, onSave }: {
 }) {
   const { t } = useLanguage();
   const existing = d.appraisals ?? [];
-  const [rows, setRows] = useState<AppraisalFormRow[]>([
-    emptyAppraisalRow(existing[0]),
-    emptyAppraisalRow(existing[1]),
-  ]);
-  const reportsReady = rows.every((r) => /^[0-9a-f]{64}$/.test(r.report_sha256));
+  const [rows, setRows] = useState<AppraisalFormRow[]>(() =>
+    existing.length >= 2
+      ? existing.map((row) => emptyAppraisalRow(row))
+      : [emptyAppraisalRow(existing[0]), emptyAppraisalRow(existing[1])],
+  );
+  const reportsReady = rows.length >= 2 && rows.every((r) => /^[0-9a-f]{64}$/.test(r.report_sha256));
   return (
     <form
       className="ds-stack"
