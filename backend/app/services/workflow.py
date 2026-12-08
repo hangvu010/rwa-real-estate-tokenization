@@ -28,6 +28,8 @@ KYC_VALID_DAYS = 365
 KYC_MAX_REJECTIONS = 3
 KYC_LOCK_DAYS = 30
 VIETNAM = 704
+MIN_DOSSIER_PHOTOS = 6
+MIN_APPRAISALS = 2
 
 # Compliance legal checklist (thẩm định pháp lý); every item must pass before listing review.
 LEGAL_CHECKLIST = (
@@ -37,6 +39,31 @@ LEGAL_CHECKLIST = (
     "no_dispute",  # không tranh chấp
     "no_mortgage",  # không thế chấp hoặc đã giải chấp
     "tax_obligations",  # đã hoàn thành nghĩa vụ tài chính
+)
+
+# Issuer-side owner papers (wizard step 3), collected before submit.
+OWNER_LEGAL_KEYS = (
+    "id_card",
+    "co_owner_consent",
+    "no_dispute",
+    "no_seizure",
+    "mortgage_cleared",
+    "planning_ok",
+    "building_permit",
+    "lease_contract",  # optional ("nếu có"); kept for storage / UI, not required to submit
+)
+
+# Keys that must be true for wizard completeness (lease_contract is optional).
+OWNER_LEGAL_REQUIRED = tuple(k for k in OWNER_LEGAL_KEYS if k != "lease_contract")
+
+WIZARD_STEPS = (
+    ("info", "Thông tin cơ bản"),
+    ("certificate", "Giấy chứng nhận"),
+    ("legal", "Pháp lý và giấy tờ chủ sở hữu"),
+    ("photos", "Ảnh và kiểm định"),
+    ("valuation", "Định giá độc lập"),
+    ("spv", "SPV"),
+    ("terms", "Điều khoản chào bán"),
 )
 
 LIVE_OFFERING_STATES = ("scheduled", "open", "paused", "succeeded", "settled")
@@ -85,6 +112,88 @@ def _dossier_complete(db: Session, d: AssetDossier, p: dict) -> list[str]:
     if d.spv is None:
         missing.append("spv")
     return missing
+
+
+def _doc_kinds(d: AssetDossier) -> list[str]:
+    docs = getattr(d, "documents", None) or []
+    return [doc.kind for doc in docs]
+
+
+def wizard_missing(d: AssetDossier) -> list[str]:
+    """Fields / artefacts still needed for the 7-step issuer wizard (spec P1-03)."""
+    missing: list[str] = []
+    if not d.title or not d.subtype or not d.address:
+        missing.append("info.core")
+    if not d.area_m2 or d.area_m2 <= 0:
+        missing.append("area_m2")
+    if not (d.province and d.commune and d.condition):
+        missing.append("info.location")
+    if d.year_built is None or d.floors is None:
+        missing.append("info.building")
+    if not d.certificate_no or not d.certificate_sha256:
+        missing.append("certificate.scan")
+    if not d.owner_name or not d.certificate_issue_no:
+        missing.append("certificate.details")
+    if not all((d.parcel_no, d.map_sheet, d.land_purpose, d.land_term, d.ownership_form)):
+        missing.append("certificate.parcel")
+    legal = d.owner_legal or {}
+    for key in OWNER_LEGAL_REQUIRED:
+        if not legal.get(key):
+            missing.append(f"owner_legal.{key}")
+    kinds = _doc_kinds(d)
+    if sum(1 for k in kinds if k == "photo") < MIN_DOSSIER_PHOTOS:
+        missing.append("photos.min_6")
+    if "inspection" not in kinds:
+        missing.append("inspection")
+    appraisals = list(d.appraisals_json or [])
+    good = [
+        a for a in appraisals
+        if a.get("appraiser") and a.get("value_raw") and a.get("report_sha256") and a.get("signature")
+    ]
+    if len(good) < MIN_APPRAISALS:
+        missing.append("appraisals.min_2")
+    if d.spv is None:
+        missing.append("spv")
+    else:
+        if not d.spv.name or not d.spv.enterprise_code:
+            missing.append("spv.identity")
+        if not (d.spv.representative_name and d.spv.charter_capital_raw):
+            missing.append("spv.details")
+        if not (d.spv.transfer_contract_sha256 and d.spv.spv_certificate_sha256):
+            missing.append("spv.docs")
+    if not d.max_supply_tokens or d.max_supply_tokens <= 0:
+        missing.append("max_supply_tokens")
+    terms = d.terms_draft or {}
+    if not terms.get("price_raw") or not terms.get("soft_cap_tokens") or not terms.get("hard_cap_tokens"):
+        missing.append("terms_draft")
+    return missing
+
+
+def wizard_step_status(d: AssetDossier) -> list[dict]:
+    missing = set(wizard_missing(d))
+    checks = {
+        "info": not any(m.startswith("info.") or m == "area_m2" for m in missing),
+        "certificate": not any(m.startswith("certificate.") for m in missing),
+        "legal": not any(m.startswith("owner_legal.") for m in missing),
+        "photos": "photos.min_6" not in missing and "inspection" not in missing,
+        "valuation": "appraisals.min_2" not in missing,
+        "spv": not any(m == "spv" or m.startswith("spv.") or m == "max_supply_tokens" for m in missing),
+        "terms": "terms_draft" not in missing,
+    }
+    return [{"key": k, "label": label, "ok": checks[k]} for k, label in WIZARD_STEPS]
+
+
+def wizard_completeness(d: AssetDossier) -> dict:
+    missing = wizard_missing(d)
+    terms = d.terms_draft or {}
+    return {
+        "complete": not missing,
+        "ready_to_submit": not missing,
+        "missing": missing,
+        "steps": wizard_step_status(d),
+        "price_raw": str(terms.get("price_raw") or DEFAULT_PRICE_RAW),
+        "foreign_only": bool(terms.get("foreign_only", False)),
+    }
 
 
 def _ready_for_listing(db: Session, d: AssetDossier, p: dict) -> list[str]:

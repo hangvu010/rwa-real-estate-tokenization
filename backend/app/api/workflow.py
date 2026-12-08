@@ -7,22 +7,29 @@ expiry) are "system" moves and cannot be requested here."""
 
 from __future__ import annotations
 
+import hashlib
+import logging
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.models.db import AssetDossier, InvestorProfile, Offering, Spv, StateTransition, User, get_db
+from app.models.db import AssetDossier, DossierDocument, InvestorProfile, Offering, Spv, StateTransition, User, get_db
 from app.services import audit_anchor
 from app.services import offerings as offering_svc
 from app.services import workflow as wf
 from app.services.auth import require_role
+from app.services.documents import MAX_UPLOAD_BYTES, safe_filename
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/workflow", tags=["workflow"])
 
 EDITABLE = ("draft", "needs_info")
 STAFF = ("compliance", "admin")
+DOC_KINDS = ("photo", "inspection", "certificate", "legal", "other")
+SHA256_RE = r"^([0-9a-f]{64})?$"
 
 
 def _err(e: wf.TransitionError) -> HTTPException:
@@ -61,22 +68,48 @@ def _latest_offering(d: AssetDossier) -> dict | None:
     return None if o is None else {"id": o.id, "state": o.state}
 
 
+def _doc(doc: DossierDocument) -> dict:
+    return {
+        "id": doc.id, "dossier_id": doc.dossier_id, "kind": doc.kind, "filename": doc.filename,
+        "cid": doc.cid, "sha256": doc.sha256, "content_type": doc.content_type,
+        "size_bytes": doc.size_bytes, "created_at": _iso(doc.created_at),
+    }
+
+
+def _spv(s: Spv) -> dict:
+    return {
+        "name": s.name, "enterprise_code": s.enterprise_code, "status": s.status,
+        "registered_address": s.registered_address, "charter_sha256": s.charter_sha256,
+        "wallet_address": s.wallet_address, "charter_capital_raw": s.charter_capital_raw,
+        "representative_name": s.representative_name,
+        "transfer_contract_sha256": s.transfer_contract_sha256,
+        "spv_certificate_sha256": s.spv_certificate_sha256,
+    }
+
+
 def _dossier(db: Session, d: AssetDossier, user: User, full: bool = False) -> dict:
     out = {
         "id": d.id, "issuer_id": d.issuer_id, "state": d.state, "title": d.title, "subtype": d.subtype,
         "address": d.address, "area_m2": d.area_m2, "description": d.description,
+        "province": d.province, "commune": d.commune, "lat": d.lat, "lng": d.lng,
+        "land_area_m2": d.land_area_m2, "floor_area_m2": d.floor_area_m2,
+        "year_built": d.year_built, "floors": d.floors, "condition": d.condition,
         "certificate_no": d.certificate_no, "certificate_sha256": d.certificate_sha256,
+        "certificate_issue_no": d.certificate_issue_no, "parcel_no": d.parcel_no, "map_sheet": d.map_sheet,
+        "land_purpose": d.land_purpose, "land_term": d.land_term, "ownership_form": d.ownership_form,
+        "owner_name": d.owner_name, "owner_legal": d.owner_legal or {},
         "max_supply_tokens": d.max_supply_tokens, "valuation_raw": d.valuation_raw,
         "valuation_valid_until": _iso(d.valuation_valid_until), "legal_checklist": d.legal_checklist or {},
-        "spv": None if d.spv is None else {
-            "name": d.spv.name, "enterprise_code": d.spv.enterprise_code, "status": d.spv.status,
-            "registered_address": d.spv.registered_address, "charter_sha256": d.spv.charter_sha256,
-            "wallet_address": d.spv.wallet_address},
+        "appraisals": list(d.appraisals_json or []), "ai_valuation_raw": d.ai_valuation_raw,
+        "terms_draft": d.terms_draft or {}, "expected_yield_bps": d.expected_yield_bps,
+        "documents": [_doc(x) for x in (d.documents or [])],
+        "spv": None if d.spv is None else _spv(d.spv),
         "allowed_transitions": wf.allowed(d, user),
         "token_address": d.token_address, "real_estate_id": d.real_estate_id,
         "updated_at": _iso(d.updated_at),
         # Latest offering in short, so list screens can show the next action without a second request.
         "offering": _latest_offering(d),
+        "completeness": wf.wizard_completeness(d),
     }
     if full:
         out["timeline"] = [_row(t) for t in wf.timeline(db, "asset", d.id)]
@@ -101,8 +134,17 @@ class DossierIn(BaseModel):
     area_m2: float | None = Field(default=None, gt=0)
     description: str = ""
     certificate_no: str = Field(default="", max_length=64)
-    certificate_sha256: str = Field(default="", pattern=r"^([0-9a-f]{64})?$")
+    certificate_sha256: str = Field(default="", pattern=SHA256_RE)
     max_supply_tokens: int = Field(default=0, ge=0)
+    province: str = Field(default="", max_length=128)
+    commune: str = Field(default="", max_length=128)
+    lat: float | None = None
+    lng: float | None = None
+    land_area_m2: float | None = Field(default=None, gt=0)
+    floor_area_m2: float | None = Field(default=None, gt=0)
+    year_built: int | None = Field(default=None, ge=1800, le=2100)
+    floors: int | None = Field(default=None, ge=0, le=200)
+    condition: str = Field(default="", max_length=256)
 
 
 class DossierPatch(BaseModel):
@@ -112,16 +154,40 @@ class DossierPatch(BaseModel):
     area_m2: float | None = Field(default=None, gt=0)
     description: str | None = None
     certificate_no: str | None = Field(default=None, max_length=64)
-    certificate_sha256: str | None = Field(default=None, pattern=r"^([0-9a-f]{64})?$")
+    certificate_sha256: str | None = Field(default=None, pattern=SHA256_RE)
     max_supply_tokens: int | None = Field(default=None, ge=0)
+    province: str | None = Field(default=None, max_length=128)
+    commune: str | None = Field(default=None, max_length=128)
+    lat: float | None = None
+    lng: float | None = None
+    land_area_m2: float | None = Field(default=None, gt=0)
+    floor_area_m2: float | None = Field(default=None, gt=0)
+    year_built: int | None = Field(default=None, ge=1800, le=2100)
+    floors: int | None = Field(default=None, ge=0, le=200)
+    condition: str | None = Field(default=None, max_length=256)
+    certificate_issue_no: str | None = Field(default=None, max_length=64)
+    parcel_no: str | None = Field(default=None, max_length=64)
+    map_sheet: str | None = Field(default=None, max_length=64)
+    land_purpose: str | None = Field(default=None, max_length=128)
+    land_term: str | None = Field(default=None, max_length=128)
+    ownership_form: str | None = Field(default=None, max_length=128)
+    owner_name: str | None = Field(default=None, max_length=256)
+    owner_legal: dict[str, bool] | None = None
+    ai_valuation_raw: str | None = Field(default=None, pattern=r"^([0-9]+)?$")
+    expected_yield_bps: int | None = Field(default=None, ge=0, le=100_000)
+    terms_draft: dict | None = None
 
 
 class SpvIn(BaseModel):
     name: str = Field(min_length=1, max_length=256)
     enterprise_code: str = Field(default="", max_length=32)
     registered_address: str = Field(default="", max_length=512)
-    charter_sha256: str = Field(default="", pattern=r"^([0-9a-f]{64})?$")
+    charter_sha256: str = Field(default="", pattern=SHA256_RE)
     wallet_address: str | None = Field(default=None, pattern=r"^0x[0-9a-fA-F]{40}$")
+    charter_capital_raw: str = Field(default="", pattern=r"^([0-9]+)?$")
+    representative_name: str = Field(default="", max_length=256)
+    transfer_contract_sha256: str = Field(default="", pattern=SHA256_RE)
+    spv_certificate_sha256: str = Field(default="", pattern=SHA256_RE)
 
 
 class ChecklistItem(BaseModel):
@@ -136,17 +202,43 @@ class LegalReviewIn(BaseModel):
     spv_status: str | None = Field(default=None, pattern=r"^(pending|registered)$")
 
 
+class AppraisalIn(BaseModel):
+    appraiser: str = Field(min_length=1, max_length=256)
+    value_raw: str = Field(pattern=r"^[0-9]+$")
+    report_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    valid_until: datetime | None = None
+    signature: str = Field(min_length=1, max_length=200)
+
+
+class AppraisalsIn(BaseModel):
+    appraisals: list[AppraisalIn] = Field(default_factory=list)
+
+
+class DocMetaIn(BaseModel):
+    kind: str = Field(pattern=r"^(photo|inspection|certificate|legal|other)$")
+    filename: str = Field(min_length=1, max_length=256)
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    content_type: str = Field(default="application/octet-stream", max_length=128)
+    size_bytes: int = Field(default=0, ge=0)
+    cid: str = Field(default="", max_length=128)
+
+
 class TransitionIn(BaseModel):
     to: str = Field(min_length=1, max_length=32)
     reason: str = Field(default="", max_length=2000)
     reason_code: str = Field(default="", max_length=64)
-    attachment_sha256: str = Field(default="", pattern=r"^([0-9a-f]{64})?$")
+    attachment_sha256: str = Field(default="", pattern=SHA256_RE)
     tx_hash: str = Field(default="", pattern=r"^(0x[0-9a-fA-F]{64})?$")
+    # When true, also require the 7-step wizard completeness (P1-03). Omitted by legacy clients.
+    wizard: bool = False
 
 
 @router.post("/dossiers", status_code=201)
 def create_dossier(body: DossierIn, user: User = Depends(require_role("issuer")), db: Session = Depends(get_db)):
-    d = AssetDossier(issuer_id=user.id, state="draft", legal_checklist={}, **body.model_dump())
+    d = AssetDossier(
+        issuer_id=user.id, state="draft", legal_checklist={}, owner_legal={}, appraisals_json=[],
+        terms_draft={}, **body.model_dump(),
+    )
     db.add(d)
     db.commit()
     db.refresh(d)
@@ -175,9 +267,21 @@ def patch_dossier(did: int, body: DossierPatch, user: User = Depends(require_rol
     d = _get_dossier(db, did, user)
     if d.state not in EDITABLE:
         raise HTTPException(status_code=409, detail="Hồ sơ đang được xét duyệt, không sửa được")
-    for k, v in body.model_dump(exclude_unset=True).items():
+    data = body.model_dump(exclude_unset=True)
+    if "owner_legal" in data and data["owner_legal"] is not None:
+        unknown = set(data["owner_legal"]) - set(wf.OWNER_LEGAL_KEYS)
+        if unknown:
+            raise HTTPException(status_code=422, detail=f"Mục pháp lý không hợp lệ: {sorted(unknown)}")
+        data["owner_legal"] = {**(d.owner_legal or {}), **data["owner_legal"]}
+    if "terms_draft" in data and data["terms_draft"] is not None:
+        terms = dict(data["terms_draft"])
+        terms.setdefault("price_raw", wf.DEFAULT_PRICE_RAW)
+        terms.setdefault("foreign_only", False)
+        data["terms_draft"] = terms
+    for k, v in data.items():
         setattr(d, k, v)
     db.commit()
+    db.refresh(d)
     return _dossier(db, d, user)
 
 
@@ -224,12 +328,115 @@ def put_legal_review(did: int, body: LegalReviewIn, user: User = Depends(require
 def move_dossier(did: int, body: TransitionIn, user: User = Depends(require_role("issuer", *STAFF)),
                  db: Session = Depends(get_db)):
     d = _get_dossier(db, did, user)
+    if body.wizard and body.to == "submitted":
+        missing = wf.wizard_missing(d)
+        if missing:
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "wizard_incomplete", "message": "Hồ sơ wizard chưa đủ 7 bước", "missing": missing},
+            )
     try:
-        wf.transition(db, d, body.to, user, **body.model_dump(exclude={"to"}))
+        wf.transition(db, d, body.to, user, **body.model_dump(exclude={"to", "wizard"}))
     except wf.TransitionError as e:
         raise _err(e) from e
     db.refresh(d)
     return _dossier(db, d, user, full=True)
+
+
+@router.get("/dossiers/{did}/completeness")
+def dossier_completeness(did: int, user: User = Depends(require_role("issuer", *STAFF)),
+                         db: Session = Depends(get_db)):
+    return wf.wizard_completeness(_get_dossier(db, did, user))
+
+
+@router.put("/dossiers/{did}/appraisals")
+def put_appraisals(did: int, body: AppraisalsIn, user: User = Depends(require_role("issuer")),
+                   db: Session = Depends(get_db)):
+    d = _get_dossier(db, did, user)
+    if d.state not in EDITABLE:
+        raise HTTPException(status_code=409, detail="Hồ sơ đang được xét duyệt, không sửa được")
+    rows = []
+    for a in body.appraisals:
+        item = a.model_dump()
+        if item.get("valid_until") is not None:
+            item["valid_until"] = item["valid_until"].replace(tzinfo=None).isoformat() + "Z"
+        rows.append(item)
+    d.appraisals_json = rows
+    if rows:
+        # Mirror the first appraisal into the P0 valuation fields used by listing review.
+        d.valuation_raw = rows[0]["value_raw"]
+        try:
+            d.valuation_valid_until = datetime.fromisoformat(str(rows[0]["valid_until"]).rstrip("Z"))
+        except (TypeError, ValueError):
+            d.valuation_valid_until = None
+    db.commit()
+    db.refresh(d)
+    return _dossier(db, d, user)
+
+
+@router.get("/dossiers/{did}/documents")
+def list_dossier_documents(did: int, user: User = Depends(require_role("issuer", *STAFF)),
+                           db: Session = Depends(get_db)):
+    d = _get_dossier(db, did, user)
+    return [_doc(x) for x in d.documents]
+
+
+def _add_doc(db: Session, d: AssetDossier, *, kind: str, filename: str, sha256: str,
+             content_type: str, size_bytes: int, cid: str = "") -> DossierDocument:
+    if kind not in DOC_KINDS:
+        raise HTTPException(status_code=422, detail="Loại tài liệu không hợp lệ")
+    row = DossierDocument(
+        dossier_id=d.id, kind=kind, filename=safe_filename(filename),
+        cid=cid or f"meta-{sha256[:24]}", sha256=sha256,
+        content_type=content_type[:128], size_bytes=size_bytes,
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+@router.post("/dossiers/{did}/documents", status_code=201)
+def register_dossier_document(did: int, body: DocMetaIn, user: User = Depends(require_role("issuer")),
+                              db: Session = Depends(get_db)):
+    """Register a dossier attachment by sha256 (browser hashes the file; IPFS cid optional)."""
+    d = _get_dossier(db, did, user)
+    if d.state not in EDITABLE:
+        raise HTTPException(status_code=409, detail="Hồ sơ đang được xét duyệt, không sửa được")
+    return _doc(_add_doc(
+        db, d, kind=body.kind, filename=body.filename, sha256=body.sha256,
+        content_type=body.content_type, size_bytes=body.size_bytes, cid=body.cid,
+    ))
+
+
+@router.post("/dossiers/{did}/documents/upload", status_code=201)
+async def upload_dossier_document(
+    did: int,
+    kind: str = Form(...),
+    file: UploadFile = File(...),
+    user: User = Depends(require_role("issuer")),
+    db: Session = Depends(get_db),
+):
+    d = _get_dossier(db, did, user)
+    if d.state not in EDITABLE:
+        raise HTTPException(status_code=409, detail="Hồ sơ đang được xét duyệt, không sửa được")
+    data = await file.read()
+    if not data:
+        raise HTTPException(status_code=400, detail="Tệp rỗng")
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=400, detail="Tệp vượt quá 8MB")
+    digest = hashlib.sha256(data).hexdigest()
+    cid = ""
+    try:
+        from app.services.ipfs import add_bytes
+        cid = add_bytes(data, safe_filename(file.filename))
+    except Exception as exc:
+        logger.warning("dossier document IPFS pin failed, storing local cid: %s", exc)
+        cid = f"local-{digest[:24]}"
+    return _doc(_add_doc(
+        db, d, kind=kind, filename=file.filename or "upload.bin", sha256=digest,
+        content_type=file.content_type or "application/octet-stream", size_bytes=len(data), cid=cid,
+    ))
 
 
 class TokenizeIn(BaseModel):

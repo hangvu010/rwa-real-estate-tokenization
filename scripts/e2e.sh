@@ -13,6 +13,10 @@ WEB_PORT="${WEB_PORT:-$(envval WEB_PORT)}"; WEB_PORT="${WEB_PORT:-3000}"
 export E2E_WEB_URL="${E2E_WEB_URL:-http://127.0.0.1:$WEB_PORT}"
 export E2E_API_URL="${E2E_API_URL:-http://127.0.0.1:$API_PORT}"
 export E2E_RPC_URL="${E2E_RPC_URL:-http://127.0.0.1:$ANVIL_PORT}"
+# Playwright 1.57 has no official build for Ubuntu 26.04; fall back to the 24.04 binary.
+if [[ -z "${PLAYWRIGHT_HOST_PLATFORM_OVERRIDE:-}" ]] && grep -q 'VERSION_ID="26.04"' /etc/os-release 2>/dev/null; then
+  export PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu24.04-x64
+fi
 
 if [[ "${E2E_SKIP_UP:-0}" != 1 ]]; then
   # The suite relies on LAB_SHOW_OTP (OTP shown in the modal) and lab accounts; never custodial.
@@ -24,5 +28,11 @@ for _ in $(seq 1 60); do
 done
 cd frontend
 [[ -d node_modules/@playwright/test ]] || npm install
-npx playwright install chromium >/dev/null
+# Default: always install (CI / macOS / clean machines). Opt out with E2E_SKIP_BROWSER_INSTALL=1
+# when Chromium was prepared manually (e.g. WSL unzip hang after "100%").
+if [[ "${E2E_SKIP_BROWSER_INSTALL:-0}" == 1 ]]; then
+  echo "==> E2E_SKIP_BROWSER_INSTALL=1 → skip npx playwright install chromium"
+else
+  npx playwright install chromium
+fi
 npx playwright test "$@"
