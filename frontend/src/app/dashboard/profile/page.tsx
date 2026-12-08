@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { FormEvent } from "react";
 import { AppShell, useShell } from "@/components/AppShell";
+import { LinkedWalletsPanel } from "@/components/LinkedWalletsPanel";
 import { Badge, Card, Empty, Field, PageHeader } from "@/components/ui";
 import { ExportCsvButton } from "@/components/ui/ExportCsvButton";
 import { useLanguage } from "@/context/LanguageContext";
@@ -144,6 +145,11 @@ function ProfilePage() {
           )}
         </Card>
       </div>
+      {role === "investor" && (
+        <div className="mt-5">
+          <LinkedWalletsPanel />
+        </div>
+      )}
     </>
   );
 }

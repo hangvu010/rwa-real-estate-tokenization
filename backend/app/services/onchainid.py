@@ -22,7 +22,7 @@ from web3 import Web3
 from app.services.chain import ChainError, contract, get_web3, load_deployments, private_key_for_role, send_role_tx
 
 __all__ = ["ChainError", "KYC", "TIER", "RESIDENCY", "VIETNAM", "sign_claim", "issue_claims", "revoke_claims",
-           "update_residency", "status", "available"]
+           "update_residency", "identity_of", "register_linked_wallet", "unlink_wallet", "status", "available"]
 
 KYC, TIER, RESIDENCY = 1, 2, 3
 VIETNAM = 704
@@ -51,6 +51,52 @@ def _claim_id(issuer: str, topic: int) -> bytes:
 def _identity_of(wallet: str) -> str | None:
     addr = contract("ClaimIdentityRegistry").functions.identity(Web3.to_checksum_address(wallet)).call()
     return None if int(addr, 16) == 0 else Web3.to_checksum_address(addr)
+
+
+def identity_of(wallet: str) -> str | None:
+    """Return the ONCHAINID contract registered for `wallet`, or None when unregistered / unavailable."""
+    if not available():
+        return None
+    return _identity_of(wallet)
+
+
+def register_linked_wallet(db, *, wallet: str, identity: str, country: int, actor_id: int | None) -> str:
+    """Bind a secondary wallet to an existing ONCHAINID on ClaimIdentityRegistry (compliance key)."""
+    if not available():
+        raise ChainError("ONCHAINID / ClaimIdentityRegistry chưa sẵn sàng trên blockchain")
+    wallet_cs = Web3.to_checksum_address(wallet)
+    identity_cs = Web3.to_checksum_address(identity)
+    if int(wallet_cs, 16) == 0 or int(identity_cs, 16) == 0:
+        raise ChainError("Địa chỉ ví hoặc ONCHAINID không hợp lệ (zero address)")
+    existing = _identity_of(wallet_cs)
+    if existing and existing.lower() != identity_cs.lower():
+        raise ChainError(f"Ví {wallet_cs} đã thuộc ONCHAINID khác ({existing})")
+    reg = contract("ClaimIdentityRegistry")
+    if existing and existing.lower() == identity_cs.lower():
+        if int(reg.functions.investorCountry(wallet_cs).call()) != int(country):
+            return send_role_tx(
+                "compliance", actor_id, "updateCountry", "ClaimIdentityRegistry",
+                reg.functions.updateCountry(wallet_cs, int(country)), db,
+            )
+        return ""
+    return send_role_tx(
+        "compliance", actor_id, "registerLinkedWallet", "ClaimIdentityRegistry",
+        reg.functions.registerIdentity(wallet_cs, identity_cs, int(country)), db,
+    )
+
+
+def unlink_wallet(db, *, wallet: str, actor_id: int | None) -> str | None:
+    """Remove a linked wallet from ClaimIdentityRegistry (compliance key)."""
+    if not available():
+        raise ChainError("ONCHAINID / ClaimIdentityRegistry chưa sẵn sàng trên blockchain")
+    wallet_cs = Web3.to_checksum_address(wallet)
+    reg = contract("ClaimIdentityRegistry")
+    if not reg.functions.contains(wallet_cs).call():
+        return None
+    return send_role_tx(
+        "compliance", actor_id, "deleteIdentity", "ClaimIdentityRegistry",
+        reg.functions.deleteIdentity(wallet_cs), db,
+    )
 
 
 def _ensure_identity(db, wallet: str, actor_id: int | None, hashes: list[str]) -> str:

@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint, create_engine
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint, create_engine, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
 
 from app.core.config import get_settings
@@ -729,6 +729,62 @@ class InvestorProfile(Base):
     locked_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     onchain_identity: Mapped[str | None] = mapped_column(String(42), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class LinkedWallet(Base):
+    """Secondary wallet linked (or requested to be linked) to an investor's ONCHAINID.
+
+    Only Compliance can approve (registers on ClaimIdentityRegistry with the investor's existing
+    Identity) or unlink (removes from ClaimIdentityRegistry). Historical rejected/unlinked rows
+    are kept for auditability; a DB partial unique index enforces uniqueness for active rows
+    (status IN ('pending', 'approving', 'approved', 'unlinking')).
+    """
+
+    __tablename__ = "linked_wallets"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    address: Mapped[str] = mapped_column(String(42), index=True)
+    address_lower: Mapped[str] = mapped_column(String(42))
+    identity: Mapped[str | None] = mapped_column(String(42), nullable=True)
+    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)  # pending|approving|approved|unlinking|rejected|unlinked
+    message: Mapped[str] = mapped_column(Text)
+    signature: Mapped[str] = mapped_column(String(140))
+    label: Mapped[str] = mapped_column(String(128), default="")
+    tx_hash: Mapped[str | None] = mapped_column(String(66), nullable=True)
+    unlink_tx_hash: Mapped[str | None] = mapped_column(String(66), nullable=True)
+    reviewer_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    review_note: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    unlinked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+    __table_args__ = (
+        Index(
+            "uq_linked_wallets_active_address",
+            "address_lower",
+            unique=True,
+            sqlite_where=text("status IN ('pending', 'approving', 'approved', 'unlinking')"),
+            postgresql_where=text("status IN ('pending', 'approving', 'approved', 'unlinking')"),
+        ),
+    )
+
+
+class LinkedWalletChallenge(Base):
+    """Single-use, time-bounded EIP-191 ownership challenge for linking a secondary wallet."""
+
+    __tablename__ = "linked_wallet_challenges"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    address: Mapped[str] = mapped_column(String(42), index=True)
+    identity: Mapped[str] = mapped_column(String(42))
+    nonce: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    chain_id: Mapped[int] = mapped_column(Integer)
+    message: Mapped[str] = mapped_column(Text)
+    expires_at: Mapped[datetime] = mapped_column(DateTime)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
 class StateTransition(Base):

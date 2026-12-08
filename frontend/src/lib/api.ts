@@ -71,7 +71,7 @@ export type KycOnboarding = {
     documents: { done: boolean; ocr_extraction_id: number | null };
     selfie: { done: boolean; sha256: string | null };
     questionnaire: { done: boolean; answers: KycQuestionnaireAnswers | Record<string, unknown> | null };
-    wallet: { done: boolean; address: string; multi_wallet_soon: boolean };
+    wallet: { done: boolean; address: string; multi_wallet_soon: boolean; linked_count?: number };
   };
   claims: {
     kyc: boolean;
@@ -83,6 +83,40 @@ export type KycOnboarding = {
     identity: string | null;
     foreign: boolean | null;
   };
+};
+
+export type LinkedWallet = {
+  id: number;
+  user_id: number;
+  address: string;
+  identity: string | null;
+  status: "pending" | "approving" | "approved" | "unlinking" | "rejected" | "unlinked";
+  label: string;
+  signature_preview: string;
+  message: string;
+  tx_hash: string | null;
+  unlink_tx_hash: string | null;
+  reviewer_id: number | null;
+  review_note: string;
+  created_at: string | null;
+  reviewed_at: string | null;
+  unlinked_at: string | null;
+  user?: { id: number; username: string; display_name: string; address: string };
+};
+
+export type LinkedWalletChallenge = {
+  address: string;
+  identity: string | null;
+  nonce: string;
+  chain_id: number;
+  expires_at: string;
+  message: string;
+};
+
+export type MyLinkedWalletsResponse = {
+  primary_address: string | null;
+  identity: string | null;
+  wallets: LinkedWallet[];
 };
 
 export type PendingKycRow = {
@@ -377,15 +411,21 @@ export const api = {
     }),
   offerings: (state?: string) => request<OfferingView[]>(`/offerings${state ? `?state=${encodeURIComponent(state)}` : ""}`),
   offering: (id: number) => request<OfferingView>(`/offerings/${id}`),
-  subscribeOffering: (id: number, amount: string, otp?: OtpAnswer) =>
+  subscribeOffering: (id: number, amount: string, otp?: OtpAnswer, wallet?: string) =>
     request<{ tx_hash: string; requested_tokens: number; offering: OfferingView }>(`/offerings/${id}/subscribe`, {
       method: "POST",
-      body: JSON.stringify({ amount, ...(otp ?? {}) }),
+      body: JSON.stringify({ amount, ...(wallet ? { wallet } : {}), ...(otp ?? {}) }),
     }),
-  cancelSubscription: (id: number) =>
-    request<{ tx_hash: string; offering: OfferingView }>(`/offerings/${id}/cancel-subscription`, { method: "POST" }),
-  claimRefund: (id: number) =>
-    request<{ tx_hash: string; offering: OfferingView }>(`/offerings/${id}/claim-refund`, { method: "POST" }),
+  cancelSubscription: (id: number, wallet?: string) =>
+    request<{ tx_hash: string; offering: OfferingView }>(`/offerings/${id}/cancel-subscription`, {
+      method: "POST",
+      body: JSON.stringify(wallet ? { wallet } : {}),
+    }),
+  claimRefund: (id: number, wallet?: string) =>
+    request<{ tx_hash: string; offering: OfferingView }>(`/offerings/${id}/claim-refund`, {
+      method: "POST",
+      body: JSON.stringify(wallet ? { wallet } : {}),
+    }),
   finalizeOffering: (id: number) =>
     request<{ tx_hash: string; offering: OfferingView }>(`/offerings/${id}/finalize`, { method: "POST" }),
   resolveHeld: (id: number, investor: string, refund: boolean) =>
@@ -536,6 +576,28 @@ export const api = {
     }),
   submitKycOnboarding: () =>
     request<{ id: number; status: string }>("/kyc/me/onboarding/submit", { method: "POST" }),
+  linkedWalletChallenge: (address: string) =>
+    request<LinkedWalletChallenge>(`/kyc/me/linked-wallets/challenge?address=${encodeURIComponent(address)}`),
+  myLinkedWallets: () => request<MyLinkedWalletsResponse>("/kyc/me/linked-wallets"),
+  requestLinkedWallet: (body: { address: string; signature: string; nonce?: string; label?: string }) =>
+    request<LinkedWallet>("/kyc/me/linked-wallets", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  complianceLinkedWallets: (status?: string) =>
+    request<LinkedWallet[]>(`/kyc/linked-wallets${status ? `?status=${encodeURIComponent(status)}` : ""}`),
+  approveLinkedWallet: (id: number) =>
+    request<LinkedWallet>(`/kyc/linked-wallets/${id}/approve`, { method: "POST" }),
+  rejectLinkedWallet: (id: number, reason?: string) =>
+    request<LinkedWallet>(`/kyc/linked-wallets/${id}/reject`, {
+      method: "POST",
+      body: JSON.stringify(reason ? { reason } : {}),
+    }),
+  unlinkLinkedWallet: (id: number, reason?: string) =>
+    request<LinkedWallet>(`/kyc/linked-wallets/${id}/unlink`, {
+      method: "POST",
+      body: JSON.stringify(reason ? { reason } : {}),
+    }),
   kycSelfieUrl: (kycId: number) => `${API_BASE}/kyc/${kycId}/selfie`,
   fetchKycSelfieBlob: async (kycId: number) => {
     const res = await send(`/kyc/${kycId}/selfie`, { method: "GET" }, {});
@@ -2012,9 +2074,19 @@ export type OfferingView = {
     tier: number;
     foreign: boolean | null;
     limit_tokens: number;
+    identity_subscribed_tokens?: number;
     remaining_tokens: number;
   };
   position?: { amount_tokens: number; paid_raw: string; state: string } | null;
+  positions_by_wallet?: {
+    address: string;
+    label: string;
+    status: string;
+    amount_tokens: number;
+    paid_raw: string;
+    state: string;
+  }[];
+  linked_wallets?: { address: string; label: string; status: string }[];
 };
 
 export type AuditAnchorStatus = {

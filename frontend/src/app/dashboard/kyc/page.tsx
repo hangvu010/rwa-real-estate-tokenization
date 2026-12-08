@@ -7,7 +7,8 @@
 import Link from "next/link";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { AppShell, useShell } from "@/components/AppShell";
-import { Button, Field, Tag } from "@/components/ds/primitives";
+import { LinkedWalletsPanel } from "@/components/LinkedWalletsPanel";
+import { Button, Field } from "@/components/ds/primitives";
 import { PageHead } from "@/components/ds/workflow";
 import { useLanguage } from "@/context/LanguageContext";
 import {
@@ -460,12 +461,12 @@ function KycWizardPage() {
           )}
 
           {step === 5 && (
-            <div className="grid gap-3" style={{ maxWidth: 520 }}>
+            <div className="grid gap-4" style={{ maxWidth: 560 }}>
               <p>
                 {t("kyc.wallet.current", "Ví hiện tại")}:{" "}
                 <span className="mono">{shortAddr(data?.steps.wallet.address || user.address)}</span>
               </p>
-              <Tag tone="action">{t("kyc.wallet.soon", "Sắp có: liên kết nhiều ví (P1-06)")}</Tag>
+              <LinkedWalletsPanel compact />
               {!locked && (
                 <Button
                   variant="primary"

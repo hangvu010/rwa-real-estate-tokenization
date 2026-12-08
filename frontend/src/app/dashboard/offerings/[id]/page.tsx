@@ -22,6 +22,7 @@ import {
   n0,
 } from "@/components/ds/workflow";
 import { usePaymentOtp } from "@/components/ui/PaymentOtpModal";
+import { useLanguage } from "@/context/LanguageContext";
 import { api, type OfferingView, type TransitionRow } from "@/lib/api";
 import { isoTime, shortAddr } from "@/lib/format";
 import { useBusy, useData } from "@/lib/useData";
@@ -37,6 +38,7 @@ function OfferingPage() {
   const { id } = useParams<{ id: string }>();
   const oid = Number(id);
   const { role, notify, fail, refreshUsdc } = useShell();
+  const { t } = useLanguage();
   const { busy, run } = useBusy();
   const otp = usePaymentOtp();
   const view = useData(() => api.offering(oid), fail);
@@ -46,7 +48,11 @@ function OfferingPage() {
     () => undefined
   );
   const [qty, setQty] = useState("");
+  const [selectedWallet, setSelectedWallet] = useState("");
   const o = view.data;
+  const effectiveWallet = o?.linked_wallets?.some((w) => w.address === selectedWallet)
+    ? selectedWallet
+    : (o?.linked_wallets?.[0]?.address ?? "");
 
   if (!o) return <p className="ds-empty">Đang tải đợt chào bán…</p>;
 
@@ -76,10 +82,11 @@ function OfferingPage() {
 
   function subscribe() {
     const amount = String(tokensWanted);
+    const acting = effectiveWallet || undefined;
     void run("subscribe", async () => {
       try {
         await otp.guard({ tx_type: "OFFERING_SUBSCRIBE", target_id: oid, amount }, async (answer) => {
-          await api.subscribeOffering(oid, amount, answer);
+          await api.subscribeOffering(oid, amount, answer, acting);
           setQty("");
           await after(`Đã ký quỹ đăng ký ${n0(tokensWanted)} token`);
         });
@@ -262,7 +269,64 @@ function OfferingPage() {
                 <OfferingStateTag state={o.state} />
               </div>
               <div className="ds-panel-body ds-stack">
-                {pos && (
+                {o.positions_by_wallet && o.positions_by_wallet.length > 0 ? (
+                  <div className="ds-stack" style={{ gap: 8 }}>
+                    <strong style={{ fontSize: 13 }}>{t("offering.positionsByWallet", "Vị thế theo từng ví")}</strong>
+                    {o.positions_by_wallet.map((wp) => (
+                      <div key={wp.address} className="ds-ok-box" style={{ display: "grid", gap: 6 }}>
+                        <div className="ds-row" style={{ justifyContent: "space-between", gap: 8 }}>
+                          <span className="mono" style={{ fontSize: 12 }}>
+                            {shortAddr(wp.address)}
+                            {wp.label ? ` (${wp.label})` : ""}
+                          </span>
+                          <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                            {wp.status === "unlinked" && (
+                              <Tag tone="closed">{t("offering.wallet.unlinked", "Đã gỡ liên kết")}</Tag>
+                            )}
+                            <Tag tone={POSITION_LABEL[wp.state]?.tone ?? "neutral"}>
+                              {POSITION_LABEL[wp.state]?.label ?? wp.state}
+                            </Tag>
+                          </div>
+                        </div>
+                        <span className="num">
+                          {n0(wp.amount_tokens)} token, {musdc(wp.paid_raw)} mUSDC
+                        </span>
+                        {wp.state === "Escrowed" && ["open", "paused"].includes(o.state) && (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            disabled={busy === `cancel-${wp.address}`}
+                            onClick={() =>
+                              act(
+                                `cancel-${wp.address}`,
+                                () => api.cancelSubscription(oid, wp.address),
+                                "Đã rút đăng ký, tiền đã hoàn về ví"
+                              )
+                            }
+                          >
+                            {busy === `cancel-${wp.address}` ? "Đang rút…" : "Rút đăng ký"}
+                          </Button>
+                        )}
+                        {wp.state === "Escrowed" && ["failed", "cancelled"].includes(o.state) && (
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            disabled={busy === `refund-${wp.address}`}
+                            onClick={() =>
+                              act(
+                                `refund-${wp.address}`,
+                                () => api.claimRefund(oid, wp.address),
+                                "Đã nhận lại tiền ký quỹ"
+                              )
+                            }
+                          >
+                            {busy === `refund-${wp.address}` ? "Đang hoàn…" : "Nhận lại tiền ký quỹ"}
+                          </Button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                ) : pos ? (
                   <div className="ds-ok-box" style={{ display: "grid", gap: 6 }}>
                     <div className="ds-row" style={{ justifyContent: "space-between" }}>
                       <strong>Vị thế của bạn</strong>
@@ -272,7 +336,7 @@ function OfferingPage() {
                       {n0(pos.amount_tokens)} token, {musdc(pos.paid_raw)} mUSDC
                     </span>
                   </div>
-                )}
+                ) : null}
                 {elig && (
                   <dl className="ds-dl">
                     <dt>KYC</dt>
@@ -280,6 +344,14 @@ function OfferingPage() {
                       Cấp {elig.tier}
                       {elig.foreign ? ", nước ngoài" : ""}
                     </dd>
+                    {elig.identity_subscribed_tokens != null && (
+                      <>
+                        <dt>{t("offering.identitySubscribed", "Danh tính đã đăng ký")}</dt>
+                        <dd className="num">
+                          {n0(elig.identity_subscribed_tokens)} / {n0(elig.limit_tokens)} token
+                        </dd>
+                      </>
+                    )}
                     <dt>Còn được mua</dt>
                     <dd className="num">{n0(elig.remaining_tokens)} token</dd>
                   </dl>
@@ -292,6 +364,23 @@ function OfferingPage() {
 
                 {o.state === "open" && elig?.eligible && !soldOut && (
                   <>
+                    {o.linked_wallets && o.linked_wallets.length > 1 && (
+                      <Field id="sub-wallet" label={t("offering.wallet.select", "Ví thực hiện đăng ký")}>
+                        <select
+                          id="sub-wallet"
+                          className="ds-input mono"
+                          value={effectiveWallet}
+                          onChange={(e) => setSelectedWallet(e.target.value)}
+                        >
+                          {o.linked_wallets.map((w) => (
+                            <option key={w.address} value={w.address}>
+                              {shortAddr(w.address)}
+                              {w.label ? ` — ${w.label}` : ""}
+                            </option>
+                          ))}
+                        </select>
+                      </Field>
+                    )}
                     <Field id="qty" label="Số token" hint={`Tối thiểu ${n0(o.min_purchase_tokens)}, tối đa ${n0(Math.min(elig.remaining_tokens, o.hard_cap_tokens - o.sold_tokens))}`}>
                       <div className="ds-affix">
                         <input
@@ -330,7 +419,7 @@ function OfferingPage() {
                 {o.state === "paused" && <Notice tone="action">Compliance đang tạm dừng đợt này.</Notice>}
                 {o.state === "open" && soldOut && <p className="ds-muted">Đã đủ hard cap, chờ chốt đợt.</p>}
 
-                {pos?.state === "Escrowed" && ["open", "paused"].includes(o.state) && (
+                {!(o.positions_by_wallet && o.positions_by_wallet.length > 0) && pos?.state === "Escrowed" && ["open", "paused"].includes(o.state) && (
                   <Button
                     variant="secondary"
                     block
@@ -340,7 +429,7 @@ function OfferingPage() {
                     {busy === "cancel" ? "Đang rút…" : "Rút đăng ký"}
                   </Button>
                 )}
-                {pos?.state === "Escrowed" && ["failed", "cancelled"].includes(o.state) && (
+                {!(o.positions_by_wallet && o.positions_by_wallet.length > 0) && pos?.state === "Escrowed" && ["failed", "cancelled"].includes(o.state) && (
                   <Button
                     variant="primary"
                     block
