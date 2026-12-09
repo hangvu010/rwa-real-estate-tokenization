@@ -71,6 +71,22 @@ PURCHASE_ACK_TYPE = [
     {"name": "deadline", "type": "uint256"},
 ]
 
+ORDER_DOMAIN_NAME = "TTCS-RWA-OrderSettlement"
+ORDER_DOMAIN_VERSION = "1"
+ORDER_TYPE = [
+    {"name": "maker", "type": "address"},
+    {"name": "assetToken", "type": "address"},
+    {"name": "side", "type": "uint8"},
+    {"name": "amount", "type": "uint256"},
+    {"name": "pricePerToken", "type": "uint256"},
+    {"name": "expiry", "type": "uint64"},
+    {"name": "nonce", "type": "uint256"},
+    {"name": "salt", "type": "uint256"},
+]
+CANCEL_ORDER_TYPE = [
+    {"name": "orderHash", "type": "bytes32"},
+]
+
 
 class SignatureError(ValueError):
     """Signature that does not verify (wrong signer, tampered message, malleable s...)."""
@@ -296,5 +312,54 @@ def kyc_fields_typed_data(
             "purpose": tag(KYC_FIELDS_TAG),
             "nonce": int(nonce),
             "deadline": int(deadline),
+        },
+    }
+
+
+def make_order_settlement_domain(chain_id: int, verifying_contract: str) -> dict:
+    return {
+        "name": ORDER_DOMAIN_NAME,
+        "version": ORDER_DOMAIN_VERSION,
+        "chainId": int(chain_id),
+        "verifyingContract": Web3.to_checksum_address(verifying_contract),
+    }
+
+
+def order_typed_data(
+    domain: dict,
+    *,
+    maker: str,
+    asset_token: str,
+    side: int,
+    amount: int,
+    price_per_token: int,
+    expiry: int,
+    nonce: int,
+    salt: int,
+) -> dict:
+    return {
+        "types": {"EIP712Domain": EIP712_DOMAIN_TYPE, "Order": ORDER_TYPE},
+        "primaryType": "Order",
+        "domain": domain,
+        "message": {
+            "maker": Web3.to_checksum_address(maker),
+            "assetToken": Web3.to_checksum_address(asset_token),
+            "side": int(side),
+            "amount": int(amount),
+            "pricePerToken": int(price_per_token),
+            "expiry": int(expiry),
+            "nonce": int(nonce),
+            "salt": int(salt),
+        },
+    }
+
+
+def cancel_order_typed_data(domain: dict, *, order_hash: str) -> dict:
+    return {
+        "types": {"EIP712Domain": EIP712_DOMAIN_TYPE, "CancelOrder": CANCEL_ORDER_TYPE},
+        "primaryType": "CancelOrder",
+        "domain": domain,
+        "message": {
+            "orderHash": hex32(order_hash),
         },
     }

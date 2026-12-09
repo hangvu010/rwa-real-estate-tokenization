@@ -19,6 +19,7 @@ from app.api import (
     notifications,
     ocr,
     offerings,
+    orderbook,
     payments,
     rules,
     sales,
@@ -87,6 +88,7 @@ app.include_router(wallet.router)
 app.include_router(workflow.router)
 app.include_router(offerings.router)
 app.include_router(asset_overview.router)
+app.include_router(orderbook.router)
 
 
 @app.exception_handler(WalletActionRequired)
