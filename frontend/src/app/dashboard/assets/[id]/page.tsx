@@ -6,6 +6,7 @@ import { useParams, useRouter } from "next/navigation";
 import { Eye, FilePlus2, FileSignature } from "lucide-react";
 import { AppShell, useShell } from "@/components/AppShell";
 import { AssetOverviewView } from "@/components/asset/AssetOverviewView";
+import { CompactOrderBookPanel } from "@/components/orderbook/CompactOrderBookPanel";
 import { Field, Tag } from "@/components/ds/primitives";
 import type { Tone } from "@/components/ds/states";
 import { SignatureBadges } from "@/components/ui/DocSignatures";
@@ -498,6 +499,17 @@ function AssetPage() {
         onFail={fail}
         onDownloadDoc={download}
         onPreviewDoc={(cid, filename) => setViewing({ cid, filename })}
+        marketSlot={
+          <CompactOrderBookPanel
+            assetId={overview.id}
+            symbol={overview.symbol}
+            tokenAddress={overview.token_address}
+            foreignOnly={overview.foreign_only}
+            displayStatus={overview.header.display_status}
+            canTrade={role === "investor"}
+            activeEscrowListings={overview.market.active_escrow_listings}
+          />
+        }
         staffSlot={staffSlot}
       />
       {viewing && (

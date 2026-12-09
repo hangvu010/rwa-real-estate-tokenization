@@ -243,6 +243,7 @@ export const EN_OURS_MAP: Array<[string, string]> = [
   ["Thông tin", "Information"],
   ["Thị trường thứ cấp", "Secondary market"],
   ["Thị trường", "Market"],
+  ["Giao dịch", "Trading"],
   ["Thời điểm", "Time"],
   ["Token ERC-20 cho từng bất động sản", "An ERC-20 token per property"],
   ["Token bất động sản", "Property tokens"],

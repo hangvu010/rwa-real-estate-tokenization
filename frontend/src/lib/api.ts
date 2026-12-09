@@ -911,6 +911,39 @@ export const api = {
       `/admin/assets/${assetId}/${paused ? "pause" : "unpause"}`,
       { method: "POST" }
     ),
+
+  // ------------------------------------------------------------ P2-02/P2-03 Orderbook (EIP-712 + OrderSettlement)
+  orderbook: (assetId: number, depth = 50) =>
+    request<OrderbookSnapshot>(`/orderbook/assets/${assetId}/book?depth=${depth}`),
+  orderTypedData: (
+    assetId: number,
+    body: { side: "buy" | "sell"; amount: string; price: string; expiry?: number; salt?: string; wallet?: string },
+  ) =>
+    request<OrderTypedDataResponse>(`/orderbook/assets/${assetId}/typed-data`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  submitOrder: (body: { order: OrderMessage; signature: string; asset_id?: number }) =>
+    request<{ order: OrderItem; fills: OrderFillItem[] }>("/orderbook/orders", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  myOrders: (opts?: { asset_id?: number; status?: string }) => {
+    const q = new URLSearchParams();
+    if (opts?.asset_id != null) q.set("asset_id", String(opts.asset_id));
+    if (opts?.status) q.set("status", opts.status);
+    const s = q.toString();
+    return request<{ items: OrderItem[] }>(`/orderbook/my-orders${s ? `?${s}` : ""}`);
+  },
+  cancelOrderTypedData: (orderId: number) =>
+    request<CancelTypedDataResponse>(`/orderbook/orders/${orderId}/cancel-typed-data`),
+  cancelOrder: (orderId: number, signature: string) =>
+    request<OrderItem>(`/orderbook/orders/${orderId}/cancel`, {
+      method: "POST",
+      body: JSON.stringify({ signature }),
+    }),
+  orderFills: (orderId: number) => request<OrderFillItem[]>(`/orderbook/orders/${orderId}/fills`),
+  syncOrderbook: () => request<Record<string, number>>("/orderbook/sync", { method: "POST" }),
 };
 
 export type ForcedTransferBody = {
@@ -2445,3 +2478,124 @@ export type AssetOverview = {
 };
 
 export type PublicAssetOverview = Omit<AssetOverview, "investor" | "rules">;
+
+// ------------------------------------------------------------ P2-02/P2-03 Orderbook Types
+
+export type OrderbookLevel = {
+  price_raw: string;
+  total_remaining_raw: string;
+  order_count: number;
+};
+
+export type OrderbookLastTrade = {
+  fill_id: number;
+  price_raw: string;
+  fill_amount_raw: string;
+  cost_raw: string;
+  tx_hash: string | null;
+  settled_at: string | null;
+};
+
+export type OrderbookPriceBand = {
+  reference_price_raw: string | null;
+  band_bps: number;
+  band_pct: number;
+  min_price_raw: string | null;
+  max_price_raw: string | null;
+  oracle_error: string | null;
+  skipped: boolean;
+};
+
+export type OrderbookSnapshot = {
+  asset_id: number;
+  symbol: string;
+  title: string;
+  token_address: string | null;
+  bids: OrderbookLevel[];
+  asks: OrderbookLevel[];
+  last_trade: OrderbookLastTrade | null;
+  price_band: OrderbookPriceBand | null;
+  halted: boolean;
+  halt_reason: string;
+  fee_bps: number;
+  tax_bps: number;
+};
+
+export type OrderMessage = {
+  maker: string;
+  assetToken: string;
+  side: number | string;
+  amount: string;
+  pricePerToken: string;
+  expiry: string;
+  nonce: string;
+  salt: string;
+};
+
+export type Eip712TypedData = {
+  types: Record<string, { name: string; type: string }[]>;
+  primaryType: string;
+  domain: {
+    name?: string;
+    version?: string;
+    chainId?: number | string;
+    verifyingContract?: string;
+  };
+  message: Record<string, unknown>;
+};
+
+export type OrderTypedDataResponse = {
+  typed_data: Eip712TypedData;
+  signer: string;
+  maker: string;
+  asset_token: string;
+  nonce: number;
+  order: OrderMessage;
+};
+
+export type CancelTypedDataResponse = {
+  typed_data: Eip712TypedData;
+  signer: string;
+};
+
+export type OrderStatus = "open" | "partially_filled" | "filled" | "expired" | "cancelled" | "halted";
+
+export type OrderItem = {
+  id: number;
+  asset_id: number;
+  asset_symbol: string | null;
+  asset_title: string | null;
+  asset_token: string;
+  maker: string;
+  maker_identity: string | null;
+  side: "buy" | "sell";
+  amount_raw: string;
+  filled_raw: string;
+  remaining_raw: string;
+  price_raw: string;
+  expiry: number;
+  nonce: number;
+  salt: string;
+  order_hash: string;
+  status: OrderStatus | string;
+  error_code: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+};
+
+export type OrderFillItem = {
+  id: number;
+  asset_id: number;
+  buy_order_id: number;
+  sell_order_id: number;
+  fill_amount_raw: string;
+  price_raw: string;
+  cost_raw: string;
+  status: string;
+  tx_hash: string | null;
+  fee_raw: string;
+  tax_raw: string;
+  error_code: string | null;
+  error_message: string | null;
+  created_at: string | null;
+};

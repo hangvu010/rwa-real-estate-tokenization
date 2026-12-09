@@ -132,7 +132,7 @@ const NAV: Record<Role, NavGroup[]> = {
         { href: "/dashboard/kyc", label: "KYC & ví liên kết", icon: ShieldCheck },
         { href: "/dashboard/offerings", label: "Đợt chào bán", icon: Landmark },
         { href: "/dashboard/sale", label: "Sơ cấp (tài sản cũ)", icon: Store },
-        { href: "/dashboard/market", label: "Thị trường", icon: ListChecks },
+        { href: "/dashboard/trading", label: "Giao dịch", icon: ListChecks },
         { href: "/dashboard/transfer", label: "Chuyển token", icon: ArrowLeftRight },
         { href: "/dashboard/dividends", label: "Cổ tức", icon: Coins },
         { href: "/dashboard/governance", label: "Biểu quyết", icon: Vote },
@@ -214,6 +214,7 @@ export function useShell() {
 function isActive(path: string, href: string, role?: Role) {
   // An issuer's dossier pages belong to "Tài sản" (/dashboard), the list they open from.
   if (href === "/dashboard") return path === "/dashboard" || (role === "issuer" && path.startsWith("/dashboard/dossiers"));
+  if (href === "/dashboard/trading") return path.startsWith("/dashboard/trading") || path.startsWith("/dashboard/market");
   return path.startsWith(href);
 }
 
@@ -224,6 +225,7 @@ function currentLabel(role: Role, path: string): string {
   if (/^\/dashboard\/dossiers\/\d+/.test(path)) return "Hồ sơ phát hành";
   if (path.startsWith("/dashboard/dossiers")) return "Hồ sơ phát hành";
   if (path.startsWith("/dashboard/kyc")) return "KYC & ví liên kết";
+  if (path.startsWith("/dashboard/trading") || path.startsWith("/dashboard/market")) return "Giao dịch";
   for (const g of NAV[role] ?? NAV.investor) for (const item of g.items) if (isActive(path, item.href, role)) return item.label;
   for (const item of COMMON) if (isActive(path, item.href, role)) return item.label;
   return "Tổng quan";
