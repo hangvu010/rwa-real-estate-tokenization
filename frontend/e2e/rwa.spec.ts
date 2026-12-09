@@ -316,3 +316,85 @@ test("dividend claim from the investor's wallet", async ({ browser }) => {
   await expect(page.getByText(/Đã nhận .* về ví/)).toBeVisible({ timeout: 90_000 });
   await expect(row.getByRole("button", { name: "Nhận cổ tức" })).toHaveCount(0);
 });
+
+test("secondary trading orderbook: compact asset view, EIP-712 limit order match, and signed cancel", async ({ browser }) => {
+  test.setTimeout(360_000);
+  const seller = await investorPage(browser, investorKey);
+  await loginWithPassword(seller);
+
+  // 1. Investor asset page replaces P1 placeholder with compact order book + "Đặt lệnh" CTA
+  await seller.goto(`/dashboard/assets/${assetId}`, { timeout: 180_000 });
+  await expect(seller.getByRole("heading", { name: "Thị trường thứ cấp" })).toBeVisible({ timeout: 60_000 });
+  await expect(seller.getByText("chỗ giữ chỗ")).toHaveCount(0);
+  await seller.getByRole("link", { name: "Đặt lệnh", exact: true }).click();
+  await seller.waitForURL(new RegExp(`/dashboard/trading\\?asset=${assetId}`), { timeout: 180_000 });
+
+  // 2. Trading screen has sidebar "Giao dịch" and two tabs
+  await expect(seller.getByRole("link", { name: "Giao dịch" })).toBeVisible();
+  await expect(seller.getByRole("tab", { name: "Sổ lệnh" })).toBeVisible();
+  await expect(seller.getByRole("tab", { name: "Niêm yết escrow" })).toBeVisible();
+  await expect(seller.getByText(/±20% so với định giá/)).toBeVisible({ timeout: 30_000 });
+
+  // 3. Out-of-band warning + fee/tax preview + OrderSettlement approval + EIP-712 sell order
+  await seller.getByRole("button", { name: "Bán", exact: true }).click();
+  await seller.locator('input[name="amount"]').fill("1");
+  await seller.locator('input[name="price"]').fill("75");
+  await expect(seller.getByRole("alert").filter({ hasText: "nằm ngoài biên độ cho phép" })).toBeVisible();
+
+  await seller.locator('input[name="price"]').fill("55");
+  await expect(seller.getByText("Phí sàn (0,5%) dự kiến")).toBeVisible();
+  await expect(seller.getByText("Thuế TNCN (0,1%) dự kiến")).toBeVisible();
+
+  const approveSellerBtn = seller.getByRole("button", { name: new RegExp(`Cấp quyền ${symbol}`) });
+  await expect(approveSellerBtn).toBeVisible({ timeout: 30_000 });
+  await approveSellerBtn.click();
+  await expect(seller.getByText(new RegExp(`Đã cấp quyền ${symbol} cho OrderSettlement`))).toBeVisible({
+    timeout: 90_000,
+  });
+  await expect(approveSellerBtn).toBeHidden({ timeout: 30_000 });
+
+  await seller.getByRole("button", { name: "Ký và đặt lệnh", exact: true }).click();
+  await expect(seller.getByText(/Đã ký và đưa lệnh #\d+ lên sổ lệnh/)).toBeVisible({ timeout: 90_000 });
+  const myOrdersSection = seller.locator("section").filter({ hasText: "Lệnh của tôi" });
+  await expect(myOrdersSection.locator("tbody tr").filter({ hasText: "55" }).filter({ hasText: "Đang mở" }).first()).toBeVisible();
+
+  // 4. Buyer B places matching EIP-712 buy order at 55 mUSDC -> on-chain DvP settlement
+  const buyerB = new Wallet(INVESTOR_B_KEY).address;
+  const before = await balance(buyerB);
+  const buyer = await investorPage(browser, INVESTOR_B_KEY);
+  await loginLab(buyer, "Investor B");
+  await buyer.goto(`/dashboard/trading?asset=${assetId}`, { timeout: 120_000 });
+  await expect(buyer.getByText(/±20% so với định giá/)).toBeVisible({ timeout: 30_000 });
+  await buyer.getByRole("button", { name: "Mua", exact: true }).click();
+  await buyer.locator('input[name="amount"]').fill("1");
+  await buyer.locator('input[name="price"]').fill("55");
+
+  const approveBuyerBtn = buyer.getByRole("button", { name: /Cấp quyền mUSDC/ });
+  await expect(approveBuyerBtn).toBeVisible({ timeout: 30_000 });
+  await approveBuyerBtn.click();
+  await expect(buyer.getByText("Đã cấp quyền mUSDC cho OrderSettlement")).toBeVisible({ timeout: 90_000 });
+  await expect(approveBuyerBtn).toBeHidden({ timeout: 30_000 });
+
+  await buyer.getByRole("button", { name: "Ký và đặt lệnh", exact: true }).click();
+  await expect(buyer.getByText(/đã khớp \d+ giao dịch trên chain/)).toBeVisible({ timeout: 90_000 });
+  expect(await balance(buyerB)).toBe(before + BigInt(1) * TOKEN);
+
+  // 5. Seller places another order at 58 mUSDC and cancels it with EIP-712 CancelOrder signature
+  await seller.getByRole("button", { name: "Làm mới" }).click();
+  await expect(myOrdersSection.locator("tbody tr").filter({ hasText: "55" }).filter({ hasText: "Khớp hết" }).first()).toBeVisible();
+  await seller.locator('input[name="amount"]').fill("1");
+  await seller.locator('input[name="price"]').fill("58");
+  await expect(approveSellerBtn).toBeVisible({ timeout: 30_000 });
+  await approveSellerBtn.click();
+  await expect(seller.getByText(new RegExp(`Đã cấp quyền ${symbol} cho OrderSettlement`))).toBeVisible({
+    timeout: 90_000,
+  });
+  await expect(approveSellerBtn).toBeHidden({ timeout: 30_000 });
+  await seller.getByRole("button", { name: "Ký và đặt lệnh", exact: true }).click();
+  await expect(seller.getByText(/Đã ký và đưa lệnh #\d+ lên sổ lệnh/)).toBeVisible({ timeout: 90_000 });
+
+  const cancelTargetRow = myOrdersSection.locator("tbody tr").filter({ hasText: "58" }).filter({ hasText: "Đang mở" }).first();
+  await cancelTargetRow.getByRole("button", { name: "Hủy", exact: true }).click();
+  await expect(seller.getByText(/Đã ký hủy lệnh #\d+/)).toBeVisible({ timeout: 90_000 });
+  await expect(myOrdersSection.locator("tbody tr").filter({ hasText: "58" }).filter({ hasText: "Đã hủy" }).first()).toBeVisible();
+});

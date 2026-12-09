@@ -71,6 +71,7 @@ export function AssetOverviewView({
   onFail,
   onDownloadDoc,
   onPreviewDoc,
+  marketSlot,
   staffSlot,
 }: {
   data: AssetOverview | PublicAssetOverview;
@@ -83,6 +84,7 @@ export function AssetOverviewView({
   onFail?: (err: unknown) => void;
   onDownloadDoc?: (cid: string, filename: string) => void;
   onPreviewDoc?: (cid: string, filename: string) => void;
+  marketSlot?: ReactNode;
   staffSlot?: ReactNode;
 }) {
   const { t } = useLanguage();
@@ -741,26 +743,28 @@ export function AssetOverviewView({
             </div>
           </section>
 
-          {/* 8. Market (P2 placeholder) */}
-          <section className="ds-panel" aria-labelledby="sec-market">
-            <div className="ds-panel-head">
-              <h2 id="sec-market" className="inline-flex items-center gap-2">
-                <Landmark className="h-4 w-4 text-[var(--ds-blue)]" strokeWidth={1.75} aria-hidden="true" />
-                {t("asset.market.title")}
-              </h2>
-              <Tag tone="neutral">{market.phase}</Tag>
-            </div>
-            <div className="ds-panel-body ds-stack">
-              <p className="ds-muted text-sm">{t("asset.market.placeholder")}</p>
-              {mode === "investor" && (!viewerRole || viewerRole === "investor") && market.active_escrow_listings > 0 && (
-                <div>
-                  <Link href="/dashboard/market" className="ds-btn ds-btn-secondary ds-btn-sm">
-                    {t("asset.market.goMarket")} ({market.active_escrow_listings})
-                  </Link>
-                </div>
-              )}
-            </div>
-          </section>
+          {/* 8. Market */}
+          {marketSlot ?? (
+            <section className="ds-panel" aria-labelledby="sec-market">
+              <div className="ds-panel-head">
+                <h2 id="sec-market" className="inline-flex items-center gap-2">
+                  <Landmark className="h-4 w-4 text-[var(--ds-blue)]" strokeWidth={1.75} aria-hidden="true" />
+                  {t("asset.market.title")}
+                </h2>
+                <Tag tone="neutral">{market.phase}</Tag>
+              </div>
+              <div className="ds-panel-body ds-stack">
+                <p className="ds-muted text-sm">{t("asset.market.placeholder")}</p>
+                {mode === "investor" && (!viewerRole || viewerRole === "investor") && market.active_escrow_listings > 0 && (
+                  <div>
+                    <Link href="/dashboard/market" className="ds-btn ds-btn-secondary ds-btn-sm">
+                      {t("asset.market.goMarket")} ({market.active_escrow_listings})
+                    </Link>
+                  </div>
+                )}
+              </div>
+            </section>
+          )}
 
           {/* 9. Governance & Disclosures */}
           <section className="ds-panel" aria-labelledby="sec-gov">
