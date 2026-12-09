@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint, create_engine, text
+from sqlalchemy import JSON, BigInteger, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint, create_engine, false, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
 
 from app.core.config import get_settings
@@ -840,3 +840,69 @@ class AuditAnchor(Base):
     contract_address: Mapped[str] = mapped_column(String(42), default="")
     anchored_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class Order(Base):
+    """Off-chain EIP-712 limit order for OrderSettlement (P2-02)."""
+
+    __tablename__ = "orders"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    asset_id: Mapped[int] = mapped_column(ForeignKey("real_estates.id"), index=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
+    maker: Mapped[str] = mapped_column(String(42), index=True)
+    maker_identity: Mapped[str | None] = mapped_column(String(42), nullable=True, index=True)
+    asset_token: Mapped[str] = mapped_column(String(42), index=True)
+    side: Mapped[str] = mapped_column(String(8))  # buy|sell
+    amount_raw: Mapped[str] = mapped_column(String(80))
+    filled_raw: Mapped[str] = mapped_column(String(80), default="0", server_default="0")
+    price_raw: Mapped[str] = mapped_column(String(80))
+    expiry: Mapped[int] = mapped_column(BigInteger)
+    nonce: Mapped[int] = mapped_column(BigInteger)
+    salt: Mapped[str] = mapped_column(String(80))
+    order_hash: Mapped[str] = mapped_column(String(66), unique=True, index=True)
+    signature: Mapped[str] = mapped_column(String(140))
+    # open -> partially_filled -> filled | cancelled | expired | halted | failed
+    status: Mapped[str] = mapped_column(String(24), default="open", server_default="open", index=True)
+    pre_halt_status: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class OrderFill(Base):
+    """Matched fill between one buy order and one sell order settled on OrderSettlement."""
+
+    __tablename__ = "order_fills"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    asset_id: Mapped[int] = mapped_column(ForeignKey("real_estates.id"), index=True)
+    buy_order_id: Mapped[int] = mapped_column(ForeignKey("orders.id"), index=True)
+    sell_order_id: Mapped[int] = mapped_column(ForeignKey("orders.id"), index=True)
+    fill_amount_raw: Mapped[str] = mapped_column(String(80))
+    price_raw: Mapped[str] = mapped_column(String(80))
+    cost_raw: Mapped[str] = mapped_column(String(80), default="0", server_default="0")
+    # pending -> submitted -> settled | reverted
+    status: Mapped[str] = mapped_column(String(16), default="pending", server_default="pending", index=True)
+    tx_hash: Mapped[str | None] = mapped_column(String(66), nullable=True, index=True)
+    fee_raw: Mapped[str] = mapped_column(String(80), default="0", server_default="0")
+    tax_raw: Mapped[str] = mapped_column(String(80), default="0", server_default="0")
+    error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class AssetTradingHalt(Base):
+    """Per-asset secondary order book trading halt synced with OrderSettlement.tradingPaused."""
+
+    __tablename__ = "asset_trading_halts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    asset_id: Mapped[int] = mapped_column(ForeignKey("real_estates.id"), unique=True, index=True)
+    halted: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    reason: Mapped[str] = mapped_column(Text, default="", server_default="")
+    actor: Mapped[str] = mapped_column(String(128), default="", server_default="")
+    tx_hash: Mapped[str | None] = mapped_column(String(66), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)

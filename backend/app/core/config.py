@@ -117,6 +117,10 @@ class Settings(BaseSettings):
     # Marketplace (secondary) listings: warning only beyond this band (free market between holders).
     valuation_market_band: float = 0.30
 
+    # OrderSettlement (P2-02 secondary order book DvP)
+    order_settlement_address: str = ""
+    order_settlement_operator_key: str = ""
+
     # AES-256-GCM key for CCCD numbers: 32 bytes as 64 hex chars or base64. Empty = derived from
     # JWT_SECRET (HKDF-SHA256), fine for the lab, never for production.
     pii_enc_key: str = ""
@@ -165,6 +169,8 @@ class Settings(BaseSettings):
                 self.lab_show_otp = True
             if self.offering_notice_days is None:
                 self.offering_notice_days = 0
+            if not self.order_settlement_operator_key:
+                self.order_settlement_operator_key = self.issuer_private_key
             return self
         if self.offering_notice_days is None:
             self.offering_notice_days = 15
@@ -176,7 +182,8 @@ class Settings(BaseSettings):
         if self.jwt_secret and (self.jwt_secret == LAB_JWT_SECRET or len(self.jwt_secret) < 32):
             problems.append("JWT_SECRET must be a random value of at least 32 characters")
         for attr in ("admin_private_key", "issuer_private_key", "compliance_private_key", "investor_a_private_key",
-                     "investor_b_private_key", "extra_lab_keys", "board_private_keys", "appraiser_private_keys"):
+                     "investor_b_private_key", "extra_lab_keys", "board_private_keys", "appraiser_private_keys",
+                     "order_settlement_operator_key"):
             keys = [k.strip().lower() for k in getattr(self, attr).split(",") if k.strip()]
             if any(k in ANVIL_PUBLIC_KEYS for k in keys):
                 problems.append(f"{attr.upper()} is a public Anvil test key")
