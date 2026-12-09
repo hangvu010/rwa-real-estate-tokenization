@@ -80,7 +80,7 @@ export function PaymentOtpModal({
       onClick={(e) => e.target === e.currentTarget && !busy && onClose()}
       onKeyDown={(e) => e.key === "Escape" && !busy && onClose()}
     >
-      <div role="dialog" aria-modal="true" className="w-full max-w-md overflow-hidden rounded-lg border border-[#142030]/15 bg-white shadow-[0_24px_60px_-16px_rgba(20, 32, 48,0.45)]">
+      <div role="dialog" aria-modal="true" className="w-full max-w-md overflow-hidden rounded-lg border border-[#142030]/15 bg-white shadow-[0_24px_60px_-16px_rgba(20,32,48,0.45)]">
         <div className="flex items-center justify-between border-b border-[#142030]/10 bg-[#F7F9FA] px-5 py-3.5">
           <div className="flex items-center gap-2.5">
             <div className="grid h-9 w-9 place-items-center rounded-md bg-[#142030]/10 text-[#142030]">

@@ -41,6 +41,7 @@ from app.services.chain import (
     send_role_tx,
 )
 from app.services.notify import notify_role, user_by_address
+from app.services.wallet import submitted_tx_hashes
 
 router = APIRouter(prefix="/governance", tags=["governance"])
 
@@ -167,6 +168,9 @@ def list_assets(user: User = Depends(get_current_user), db: Session = Depends(ge
 def enable_governance(asset_id: int, user: User = Depends(require_role("issuer", "admin")), db: Session = Depends(get_db)):
     _guard(gov.require_available)
     row = _asset_row(asset_id, db)
+    issuer_id = getattr(row, "issuer_id", None)
+    if user.role_label == "issuer" and issuer_id is not None and issuer_id != user.id:
+        raise HTTPException(status_code=403, detail="Chỉ đơn vị phát hành của tài sản này mới bật được biểu quyết")
     existing = db.query(GovernanceAsset).filter(GovernanceAsset.real_estate_id == row.id).one_or_none()
     if existing:
         return {"asset_id": row.id, "already": True, **gov.asset_live(existing)}
@@ -205,6 +209,10 @@ class AmountBody(BaseModel):
 def fund_treasury(asset_id: int, body: AmountBody, user: User = Depends(require_role("issuer")), db: Session = Depends(get_db)):
     """Issuer moves rental income into the asset's treasury (its timelock). Only a passed proposal
     can spend it afterwards."""
+    row = _asset_row(asset_id, db)
+    issuer_id = getattr(row, "issuer_id", None)
+    if issuer_id is not None and issuer_id != user.id:
+        raise HTTPException(status_code=403, detail="Chỉ đơn vị phát hành của tài sản này mới nạp quỹ được")
     ga = _ga(asset_id, db)
     amount = parse_positive_int(body.amount, "amount")
     usdc = contract("MockUSDC")
@@ -277,7 +285,7 @@ def propose(body: ProposeBody, user: User = Depends(require_role("investor", "is
     g = gov.governor_of(ga)
     description = _description(body)
     pid = int(g.functions.hashProposal(targets, values, calldatas, Web3.keccak(text=description)).call())
-    if int(g.functions.proposalSnapshot(pid).call()) != 0:
+    if not submitted_tx_hashes() and int(g.functions.proposalSnapshot(pid).call()) != 0:
         raise HTTPException(status_code=409, detail="Đã có đề xuất y hệt (cùng tiêu đề, nội dung và hành động)")
     tx = send_address_tx(
         address=user.address, role_label=user.role_label, user_id=user.id, action="governance:propose",
@@ -431,15 +439,20 @@ def _keyed_sender(user: User):
 
 
 @router.post("/proposals/{row_id}/queue")
-def queue(row_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def queue(
+    row_id: int,
+    user: User = Depends(require_role("admin", "compliance", "issuer", "investor")),
+    db: Session = Depends(get_db),
+):
     row = db.get(GovernanceProposal, row_id)
     if not row:
         raise HTTPException(status_code=404, detail="Không tìm thấy đề xuất")
     ga = db.query(GovernanceAsset).filter(GovernanceAsset.governor_address == row.governor_address).one()
     g = gov.governor_of(ga)
-    state = gov.STATES[int(g.functions.state(int(row.proposal_id)).call())]
-    if state != "Succeeded":
-        raise HTTPException(status_code=409, detail=f"Chỉ xếp hàng được đề xuất đã thông qua (hiện tại: {state})")
+    if not submitted_tx_hashes():
+        state = gov.STATES[int(g.functions.state(int(row.proposal_id)).call())]
+        if state != "Succeeded":
+            raise HTTPException(status_code=409, detail=f"Chỉ xếp hàng được đề xuất đã thông qua (hiện tại: {state})")
     tx = send_address_tx(
         address=_keyed_sender(user), role_label=user.role_label, user_id=user.id, action="governance:queue",
         contract_name="AssetGovernor", fn=g.functions.queue(*_proposal_call_args(row)), db=db,
@@ -449,20 +462,25 @@ def queue(row_id: int, user: User = Depends(get_current_user), db: Session = Dep
 
 
 @router.post("/proposals/{row_id}/execute")
-def execute(row_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def execute(
+    row_id: int,
+    user: User = Depends(require_role("admin", "compliance", "issuer", "investor")),
+    db: Session = Depends(get_db),
+):
     row = db.get(GovernanceProposal, row_id)
     if not row:
         raise HTTPException(status_code=404, detail="Không tìm thấy đề xuất")
     ga = db.query(GovernanceAsset).filter(GovernanceAsset.governor_address == row.governor_address).one()
     g = gov.governor_of(ga)
     pid = int(row.proposal_id)
-    state = gov.STATES[int(g.functions.state(pid).call())]
-    if state != "Queued":
-        raise HTTPException(status_code=409, detail=f"Chỉ thực thi được đề xuất đã xếp hàng (hiện tại: {state})")
-    eta = int(g.functions.proposalEta(pid).call())
-    now = int(get_web3().eth.get_block("latest")["timestamp"])
-    if now < eta:
-        raise HTTPException(status_code=409, detail=f"Chưa hết thời gian khóa của timelock: còn {eta - now} giây")
+    if not submitted_tx_hashes():
+        state = gov.STATES[int(g.functions.state(pid).call())]
+        if state != "Queued":
+            raise HTTPException(status_code=409, detail=f"Chỉ thực thi được đề xuất đã xếp hàng (hiện tại: {state})")
+        eta = int(g.functions.proposalEta(pid).call())
+        now = int(get_web3().eth.get_block("latest")["timestamp"])
+        if now < eta:
+            raise HTTPException(status_code=409, detail=f"Chưa hết thời gian khóa của timelock: còn {eta - now} giây")
     tx = send_address_tx(
         address=_keyed_sender(user), role_label=user.role_label, user_id=user.id, action="governance:execute",
         contract_name="AssetGovernor", fn=g.functions.execute(*_proposal_call_args(row)), db=db,
@@ -474,7 +492,10 @@ def execute(row_id: int, user: User = Depends(get_current_user), db: Session = D
 
 
 @router.post("/sync")
-def sync(_: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def sync(
+    _: User = Depends(require_role("admin", "compliance", "issuer", "investor")),
+    db: Session = Depends(get_db),
+):
     return _guard(lambda: gov.sync_governance(db))
 
 
@@ -487,7 +508,10 @@ class AdvanceBody(BaseModel):
 
 
 @router.post("/lab/advance")
-def lab_advance(body: AdvanceBody, _: User = Depends(get_current_user)):
+def lab_advance(
+    body: AdvanceBody,
+    _: User = Depends(require_role("admin", "compliance", "issuer", "investor")),
+):
     """Anvil only: mine blocks / move time forward so a voting period or a timelock delay can pass
     in a demo. Besu runs on real time (2 s per block), there you just wait."""
     if get_settings().chain != "anvil":

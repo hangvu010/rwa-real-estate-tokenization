@@ -105,7 +105,8 @@ function KycQueue({ t }: { t: (k: string, f?: string) => string }) {
 
   return (
     <section className="ds-panel" aria-label={t("kyc.review.queue", "Hàng đợi KYC")}>
-      <h2 style={{ fontSize: 16, fontWeight: 600, marginBottom: 12, display: "flex", gap: 8, alignItems: "center" }}>
+      <div className="ds-panel-body">
+        <h2 style={{ fontSize: 16, fontWeight: 600, marginBottom: 12, display: "flex", gap: 8, alignItems: "center" }}>
         {t("kyc.review.queue", "Hàng đợi KYC")}
         {pending.data && pending.data.length > 0 ? <Tag tone="action">{pending.data.length}</Tag> : null}
       </h2>
@@ -152,7 +153,7 @@ function KycQueue({ t }: { t: (k: string, f?: string) => string }) {
                         {k.ocr.qr_ok ? " · QR" : ""}
                         {k.ocr.mrz_ok ? " · MRZ" : ""}
                         {(k.ocr.warnings || []).length > 0 && (
-                          <ul style={{ color: "var(--ds-coral, #AD2417)", marginTop: 4 }}>
+                          <ul style={{ color: "var(--ds-red, #AD2417)", marginTop: 4 }}>
                             {k.ocr.warnings.map((w) => (
                               <li key={w.code}>{w.message}</li>
                             ))}
@@ -247,6 +248,7 @@ function KycQueue({ t }: { t: (k: string, f?: string) => string }) {
           })}
         </ul>
       )}
+      </div>
     </section>
   );
 }
@@ -306,7 +308,8 @@ function LinkedWalletsQueue({
 
   return (
     <section className="ds-panel" aria-label={t("linkedWallets.queue.title", "Hàng đợi liên kết nhiều ví")}>
-      <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", gap: 12, marginBottom: 12 }}>
+      <div className="ds-panel-body">
+        <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", gap: 12, marginBottom: 12 }}>
         <h2 style={{ fontSize: 16, fontWeight: 600, display: "flex", gap: 8, alignItems: "center" }}>
           {t("linkedWallets.queue.title", "Hàng đợi liên kết nhiều ví")}
           {filter === "pending" && items && items.length > 0 ? <Tag tone="action">{items.length}</Tag> : null}
@@ -462,6 +465,7 @@ function LinkedWalletsQueue({
           ))}
         </ul>
       )}
+      </div>
     </section>
   );
 }

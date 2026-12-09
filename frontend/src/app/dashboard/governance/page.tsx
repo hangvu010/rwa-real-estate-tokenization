@@ -148,7 +148,7 @@ function GovernancePage() {
   const [key, setKey] = useState(0);
   const ov = useData(() => governanceApi.overview(), fail);
   const assets = useData(() => governanceApi.assets(), fail);
-  const accounts = useData(() => api.accounts(), fail);
+  const accounts = useData(() => api.accounts().catch(() => []), fail);
   const proposals = useData(() => governanceApi.proposals(), fail);
   const changed = () => {
     setKey((k) => k + 1);
@@ -268,7 +268,7 @@ function GovernancePage() {
 
 export default function Page() {
   return (
-    <AppShell>
+    <AppShell allow={["admin", "compliance", "issuer", "investor"]}>
       <GovernancePage />
     </AppShell>
   );

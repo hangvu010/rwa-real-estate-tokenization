@@ -21,25 +21,32 @@ const TABS = [
 ] as const;
 
 const H48 = 48 * 3600 * 1000;
-const ms = (iso: string | null) => (iso ? new Date(iso).getTime() : NaN);
+const ms = (iso: string | null) => {
+  if (!iso) return NaN;
+  const norm = /[zZ]$|[+-]\d{2}:\d{2}$/.test(iso) ? iso : `${iso}Z`;
+  return new Date(norm).getTime();
+};
 
 function OfferingsPage() {
   const { role, fail } = useShell();
   const list = useData(() => api.offerings(), fail);
   const [tab, setTab] = useState<(typeof TABS)[number]["key"]>("live");
   const all = list.data;
-  const now = Date.now();
 
   const figures = useMemo(() => {
+    const now = Date.now();
     const rows = all ?? [];
     const live = rows.filter((o) => o.state === "open" || o.state === "paused");
     return {
       live: live.length,
       escrow: live.reduce((s, o) => s + o.sold_tokens * Number(o.price_raw), 0),
-      closing: live.filter((o) => ms(o.closes_at) - now < H48).length,
+      closing: live.filter((o) => {
+        const delta = ms(o.closes_at) - now;
+        return delta > 0 && delta < H48;
+      }).length,
       investors: live.reduce((s, o) => s + o.investor_count, 0),
     };
-  }, [all, now]);
+  }, [all]);
 
   const rows = (all ?? []).filter((o) => (TABS.find((t) => t.key === tab)!.states as readonly string[]).includes(o.state));
 
@@ -105,7 +112,8 @@ function OfferingsPage() {
             </thead>
             <tbody>
               {rows.map((o) => {
-                const closing = (o.state === "open" || o.state === "paused") && ms(o.closes_at) - now < H48;
+                const delta = ms(o.closes_at) - Date.now();
+                const closing = (o.state === "open" || o.state === "paused") && delta > 0 && delta < H48;
                 return (
                   <tr key={o.id}>
                     <td>

@@ -174,9 +174,21 @@ def _questionnaire_complete(answers: dict | None) -> bool:
     return True
 
 
+def _can_renew_profile(db: Session, user: User) -> tuple[InvestorProfile | None, bool]:
+    prof = wf.investor_profile(db, user.id) if user.role_label == "investor" else None
+    can_renew = prof is not None and prof.kyc_status in ("expired", "revoked", "rejected")
+    return prof, can_renew
+
+
 def _assert_can_edit_onboarding(db: Session, user: User) -> None:
-    """Block mid-wizard writes once a pending app exists or the wallet is already verified."""
-    if _on_chain_verified(user.address):
+    """Block mid-wizard writes once a pending app exists, the wallet is verified, or rejections lock it."""
+    prof, can_renew = _can_renew_profile(db, user)
+    if prof is not None and prof.locked_until is not None and prof.locked_until > datetime.utcnow():
+        raise HTTPException(
+            status_code=409,
+            detail="Hồ sơ KYC đang tạm khóa 30 ngày do bị từ chối nhiều lần; vui lòng thử lại sau.",
+        )
+    if not can_renew and _on_chain_verified(user.address):
         raise HTTPException(status_code=409, detail="Ví của bạn đã được xác minh, không cần gửi lại hồ sơ")
     pending = (
         db.query(KycApplication)
@@ -268,6 +280,7 @@ def _claims_payload(db: Session, user: User) -> dict:
 
 
 def _onboarding_payload(db: Session, user: User) -> dict:
+    prof = wf.investor_profile(db, user.id) if user.role_label == "investor" else None
     draft = _get_draft(db, user)
     latest = (
         db.query(KycApplication)
@@ -279,13 +292,18 @@ def _onboarding_payload(db: Session, user: User) -> dict:
         steps = _step_flags(draft, user)
         status = "draft"
         app_id = draft.id
+    elif latest and latest.status == "rejected":
+        steps = _step_flags(None, user)
+        steps["profile"]["full_name"] = latest.full_name or ""
+        status = "rejected"
+        app_id = latest.id
     elif latest:
         steps = _step_flags(latest, user)
         status = latest.status
         app_id = latest.id
     else:
         steps = _step_flags(None, user)
-        status = wf.investor_profile(db, user.id).kyc_status if user.role_label == "investor" else "none"
+        status = prof.kyc_status if prof else "none"
         app_id = None
     steps["wallet"]["linked_count"] = (
         db.query(LinkedWallet)
@@ -296,6 +314,8 @@ def _onboarding_payload(db: Session, user: User) -> dict:
         "status": status,
         "draft_id": draft.id if draft else None,
         "application_id": app_id,
+        "rejection_count": int(prof.rejection_count or 0) if prof else 0,
+        "locked_until": (prof.locked_until.isoformat() + "Z") if (prof and prof.locked_until) else None,
         "steps": steps,
         "can_submit": bool(draft) and _can_submit_steps(steps),
         "claims": _claims_payload(db, user),
@@ -457,7 +477,8 @@ def submit_kyc(
     )
     if pending:
         raise HTTPException(status_code=409, detail="Bạn đã có hồ sơ KYC đang chờ duyệt")
-    if _on_chain_verified(user.address):
+    _, can_renew = _can_renew_profile(db, user)
+    if not can_renew and _on_chain_verified(user.address):
         raise HTTPException(status_code=409, detail="Ví của bạn đã được xác minh, không cần gửi lại hồ sơ")
     extraction = None
     if body.ocr_extraction_id:
@@ -485,7 +506,7 @@ def submit_kyc(
         extraction.kyc_application_id = app.id
         db.commit()
     notify_role(db, "compliance", "kyc", "Hồ sơ KYC mới chờ duyệt",
-                f"{user.display_name} ({user.username}) vừa nộp hồ sơ KYC.", link="/dashboard")
+                f"{user.display_name} ({user.username}) vừa nộp hồ sơ KYC.", link="/dashboard/review")
     return {"id": app.id, "status": app.status}
 
 
@@ -1759,7 +1780,7 @@ def reject_kyc(
     app.reviewer_id = reviewer.id
     db.commit()
     notify(db, app.user_id, "kyc", "Hồ sơ KYC bị từ chối",
-           "Bộ phận tuân thủ đã từ chối hồ sơ. Hãy kiểm tra thông tin và nộp lại.", link="/dashboard")
+           "Bộ phận tuân thủ đã từ chối hồ sơ. Hãy kiểm tra thông tin và nộp lại.", link="/dashboard/kyc")
     return {"id": app.id, "status": app.status}
 
 

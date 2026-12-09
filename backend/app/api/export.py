@@ -17,6 +17,7 @@ from app.models.db import (
     AuditSign,
     DividendDistribution,
     DividendPayout,
+    LinkedWallet,
     MarketListing,
     PrimarySaleRow,
     RealEstate,
@@ -118,7 +119,7 @@ def export_listings(_: User = Depends(get_current_user), db: Session = Depends(g
 @router.get("/holders/{asset_id}.csv")
 def export_holders(
     asset_id: int,
-    _: User = Depends(require_role("issuer", "compliance", "auditor")),
+    _: User = Depends(require_role("admin", "issuer", "compliance", "auditor")),
     db: Session = Depends(get_db),
 ):
     row = db.get(RealEstate, asset_id)
@@ -160,9 +161,19 @@ def export_dividend(
 
 @router.get("/my-dividends.csv")
 def export_my_dividends(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    addrs = [Web3.to_checksum_address(user.address)]
+    linked = (
+        db.query(LinkedWallet)
+        .filter(LinkedWallet.user_id == user.id, LinkedWallet.status == "approved")
+        .all()
+    )
+    for lw in linked:
+        cs = Web3.to_checksum_address(lw.address)
+        if cs not in addrs:
+            addrs.append(cs)
     rows = (
         db.query(DividendPayout)
-        .filter(DividendPayout.investor_address == Web3.to_checksum_address(user.address))
+        .filter(DividendPayout.investor_address.in_(addrs))
         .order_by(DividendPayout.id)
         .all()
     )
@@ -184,7 +195,8 @@ def export_aml_alerts(_: User = Depends(require_role("compliance", "admin", "aud
     for r in rows:
         out.append([
             r.id, r.status, f"{r.risk_score:.2f}", r.kind, r.wallet, names.get((r.wallet or "").lower(), ""),
-            r.counterparty or "", r.real_estate_id or "", r.amount or "", r.cost or "",
+            r.counterparty or "", r.real_estate_id or "", _dec(r.amount, 18) if r.amount else "",
+            _dec(r.cost, 6) if r.cost else "",
             r.rule_flags, r.model_version, r.tx_hash, r.report_hash or "", r.anchor_tx_hash or "",
             _iso(r.created_at), r.note or "",
         ])

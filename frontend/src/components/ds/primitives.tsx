@@ -70,8 +70,8 @@ export function ProcessTrack({ state, stoppedAt }: { state: AssetState; stoppedA
 
 /** Số tiền đã gọi so với soft cap và hard cap (mUSDC). Mốc soft cap là vạch đứng trên thanh. */
 export function CapBar({ raised, softCap, hardCap }: { raised: number; softCap: number; hardCap: number }) {
-  const fill = Math.min(100, (raised / hardCap) * 100);
-  const soft = (softCap / hardCap) * 100;
+  const fill = hardCap > 0 ? Math.min(100, (raised / hardCap) * 100) : 0;
+  const soft = hardCap > 0 ? Math.min(100, (softCap / hardCap) * 100) : 0;
   const reached = raised >= softCap;
   return (
     <div className="ds-cap">

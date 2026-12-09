@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { CheckCheck } from "lucide-react";
 import { AppShell, useShell } from "@/components/AppShell";
 import { Card, Empty, PageHeader } from "@/components/ui";
@@ -70,6 +71,20 @@ function NotificationsPage() {
                   {n.tx_hash && (
                     <div className="mono mt-1 text-[var(--muted)]" title={n.tx_hash}>
                       tx {shortAddr(n.tx_hash)}
+                    </div>
+                  )}
+                  {n.link && (
+                    <div className="mt-1">
+                      <Link
+                        href={n.link}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (!isReadOnly && !n.is_read) void markOne(n.id);
+                        }}
+                        className="ds-link text-xs"
+                      >
+                        Mở trang liên quan →
+                      </Link>
                     </div>
                   )}
                 </div>

@@ -12,7 +12,7 @@ import logging
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
 from app.models.db import AssetDossier, DossierDocument, InvestorProfile, Offering, Spv, StateTransition, User, get_db
@@ -140,8 +140,8 @@ class DossierIn(BaseModel):
     commune: str = Field(default="", max_length=128)
     lat: float | None = None
     lng: float | None = None
-    land_area_m2: float | None = Field(default=None, gt=0)
-    floor_area_m2: float | None = Field(default=None, gt=0)
+    land_area_m2: float | None = Field(default=None, ge=0)
+    floor_area_m2: float | None = Field(default=None, ge=0)
     year_built: int | None = Field(default=None, ge=1800, le=2100)
     floors: int | None = Field(default=None, ge=0, le=200)
     condition: str = Field(default="", max_length=256)
@@ -160,8 +160,8 @@ class DossierPatch(BaseModel):
     commune: str | None = Field(default=None, max_length=128)
     lat: float | None = None
     lng: float | None = None
-    land_area_m2: float | None = Field(default=None, gt=0)
-    floor_area_m2: float | None = Field(default=None, gt=0)
+    land_area_m2: float | None = Field(default=None, ge=0)
+    floor_area_m2: float | None = Field(default=None, ge=0)
     year_built: int | None = Field(default=None, ge=1800, le=2100)
     floors: int | None = Field(default=None, ge=0, le=200)
     condition: str | None = Field(default=None, max_length=256)
@@ -188,6 +188,13 @@ class SpvIn(BaseModel):
     representative_name: str = Field(default="", max_length=256)
     transfer_contract_sha256: str = Field(default="", pattern=SHA256_RE)
     spv_certificate_sha256: str = Field(default="", pattern=SHA256_RE)
+
+    @field_validator("wallet_address", mode="before")
+    @classmethod
+    def _empty_wallet_to_none(cls, v):
+        if isinstance(v, str) and not v.strip():
+            return None
+        return v
 
 
 class ChecklistItem(BaseModel):
@@ -433,10 +440,36 @@ async def upload_dossier_document(
     except Exception as exc:
         logger.warning("dossier document IPFS pin failed, storing local cid: %s", exc)
         cid = f"local-{digest[:24]}"
+    ct = (file.content_type or "").strip().lower()
+    if (not ct or ct == "application/octet-stream") and kind == "photo":
+        ext = (file.filename or "").rsplit(".", 1)[-1].lower()
+        ct = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "webp": "image/webp", "gif": "image/gif"}.get(ext, ct)
     return _doc(_add_doc(
         db, d, kind=kind, filename=file.filename or "upload.bin", sha256=digest,
-        content_type=file.content_type or "application/octet-stream", size_bytes=len(data), cid=cid,
+        content_type=ct or "application/octet-stream", size_bytes=len(data), cid=cid,
     ))
+
+
+@router.delete("/dossiers/{did}/documents/{doc_id}")
+def delete_dossier_document(
+    did: int,
+    doc_id: int,
+    user: User = Depends(require_role("issuer")),
+    db: Session = Depends(get_db),
+):
+    d = _get_dossier(db, did, user)
+    if d.state not in EDITABLE:
+        raise HTTPException(status_code=409, detail="Hồ sơ đang được xét duyệt, không sửa được")
+    doc = (
+        db.query(DossierDocument)
+        .filter(DossierDocument.id == doc_id, DossierDocument.dossier_id == d.id)
+        .one_or_none()
+    )
+    if doc is None:
+        raise HTTPException(status_code=404, detail="Không tìm thấy tài liệu")
+    db.delete(doc)
+    db.commit()
+    return {"deleted": doc_id}
 
 
 class TokenizeIn(BaseModel):

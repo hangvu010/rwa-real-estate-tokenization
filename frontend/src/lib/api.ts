@@ -65,6 +65,8 @@ export type KycOnboarding = {
   status: string;
   draft_id: number | null;
   application_id: number | null;
+  rejection_count?: number;
+  locked_until?: string | null;
   can_submit: boolean;
   steps: {
     profile: { done: boolean; full_name: string; id_masked: string };
@@ -177,8 +179,21 @@ async function errorText(res: Response): Promise<string> {
   try {
     const body = JSON.parse(text) as { detail?: unknown };
     if (typeof body.detail === "string" && body.detail) return body.detail;
-    // FastAPI 422: a list of field errors. Never show the raw JSON.
-    if (Array.isArray(body.detail)) return "Dữ liệu gửi lên không hợp lệ";
+    // FastAPI 422: a list of field errors. Surface concise field names without raw JSON.
+    if (Array.isArray(body.detail)) {
+      const items = body.detail
+        .slice(0, 3)
+        .map((e) => {
+          if (!e || typeof e !== "object") return null;
+          const row = e as { loc?: unknown[]; msg?: string };
+          const loc = Array.isArray(row.loc) ? row.loc.filter((x) => x !== "body") : [];
+          const field = loc.length ? String(loc[loc.length - 1]) : "";
+          const msg = row.msg ? String(row.msg) : "không hợp lệ";
+          return field ? `${field}: ${msg}` : msg;
+        })
+        .filter(Boolean);
+      return items.length ? `Dữ liệu gửi lên không hợp lệ (${items.join("; ")})` : "Dữ liệu gửi lên không hợp lệ";
+    }
   } catch {
     /* response was not JSON */
   }
@@ -232,12 +247,32 @@ async function send(path: string, init: RequestInit | undefined, extra: Record<s
 const MISSING_LABELS: Record<string, string> = {
   title: "tên tài sản",
   address: "địa chỉ",
-  area_m2: "diện tích",
+  area_m2: "diện tích sử dụng",
+  "info.core": "tên, loại hoặc địa chỉ",
+  "info.location": "tỉnh/thành, xã/phường hoặc hiện trạng",
+  "info.building": "năm xây hoặc số tầng",
   certificate_no: "số giấy chứng nhận",
   certificate_sha256: "bản scan giấy chứng nhận",
+  "certificate.scan": "số GCN hoặc bản scan SHA-256",
+  "certificate.details": "số phát hành hoặc tên chủ sở hữu",
+  "certificate.parcel": "thửa, tờ bản đồ, mục đích/thời hạn/hình thức sở hữu",
+  "owner_legal.id_card": "CCCD/ĐKKD chủ sở hữu",
+  "owner_legal.co_owner_consent": "đồng ý đồng sở hữu",
+  "owner_legal.no_dispute": "xác nhận không tranh chấp",
+  "owner_legal.no_seizure": "xác nhận không kê biên",
+  "owner_legal.mortgage_cleared": "xác nhận giải chấp thế chấp",
+  "owner_legal.planning_ok": "xác nhận không vướng quy hoạch",
+  "owner_legal.building_permit": "giấy phép xây dựng",
+  "photos.min_6": "tối thiểu 6 ảnh hiện trạng",
+  inspection: "tối thiểu 1 báo cáo kiểm định",
+  "appraisals.min_2": "tối thiểu 2 báo cáo định giá độc lập có chữ ký EIP-712",
   max_supply_tokens: "tổng số token",
   spv: "thông tin SPV",
+  "spv.identity": "tên hoặc mã số doanh nghiệp SPV",
+  "spv.details": "người đại diện hoặc vốn điều lệ SPV",
+  "spv.docs": "hợp đồng chuyển nhượng hoặc GCN đứng tên SPV",
   "spv.registered": "SPV đã đăng ký",
+  terms_draft: "điều khoản chào bán (giá, soft/hard cap)",
   legal_checklist: "danh mục pháp lý",
   valuation: "định giá còn hạn",
   notice_period: "thời gian thông báo trước khi mở bán",
@@ -246,7 +281,7 @@ const MISSING_LABELS: Record<string, string> = {
   "offering.unique": "chỉ một đợt chào bán",
   "offering.scheduled": "đợt chào bán đã lên lịch",
 };
-const missingLabel = (k: string) => MISSING_LABELS[k] ?? k;
+export const missingLabel = (k: string) => MISSING_LABELS[k] ?? k;
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const txHashes: string[] = [];
@@ -403,6 +438,14 @@ export const api = {
   dossierDocuments: (id: number) => request<DossierDocument[]>(`/workflow/dossiers/${id}/documents`),
   registerDossierDocument: (id: number, body: DossierDocumentInput) =>
     request<DossierDocument>(`/workflow/dossiers/${id}/documents`, { method: "POST", body: JSON.stringify(body) }),
+  uploadDossierDocument: (id: number, kind: string, file: File) => {
+    const form = new FormData();
+    form.append("kind", kind);
+    form.append("file", file);
+    return request<DossierDocument>(`/workflow/dossiers/${id}/documents/upload`, { method: "POST", body: form });
+  },
+  deleteDossierDocument: (id: number, docId: number) =>
+    request<{ deleted: number }>(`/workflow/dossiers/${id}/documents/${docId}`, { method: "DELETE" }),
   moveDossier: (id: number, body: TransitionInput) =>
     request<Dossier>(`/workflow/dossiers/${id}/transitions`, { method: "POST", body: JSON.stringify(body) }),
   tokenizeDossier: (id: number, symbol: string) =>
@@ -680,6 +723,16 @@ export const api = {
   rules: (assetId: number) => request<AssetRules>(`/rules/${assetId}`),
   setRules: (assetId: number, body: { foreign_cap_bps: number; max_holders: number; lockup_seconds: number }) =>
     request<AssetRules>(`/rules/${assetId}`, { method: "PUT", body: JSON.stringify(body) }),
+  setForeignOnly: (assetId: number, foreign_only: boolean) =>
+    request<AssetRules & { tx_hash: string | null }>(`/rules/${assetId}/foreign-only`, {
+      method: "PUT",
+      body: JSON.stringify({ foreign_only }),
+    }),
+  setTrustedEscrow: (assetId: number, escrow: string, allowed: boolean) =>
+    request<AssetRules & { escrow: string; allowed: boolean; tx_hash: string | null }>(`/rules/${assetId}/trusted-escrow`, {
+      method: "PUT",
+      body: JSON.stringify({ escrow, allowed }),
+    }),
   listAssets: () =>
     request<
       {
@@ -904,7 +957,14 @@ export type FreezeRow = {
 
 export type AdminOverview = {
   chain: { connected: boolean; block?: number; chain_id?: number; error?: string };
-  counts: { users: number; assets: number; open_sales: number; active_listings: number; pending_kyc: number };
+  counts: {
+    users: number;
+    assets: number;
+    open_sales: number;
+    active_listings: number;
+    pending_kyc: number;
+    pending_listing_review?: number;
+  };
   assets: {
     id: number;
     title: string;
@@ -941,6 +1001,8 @@ export type RuleState = {
   foreign_cap_bps: number;
   max_holders: number;
   lockup_seconds: number;
+  foreign_only?: boolean;
+  trusted_escrow?: { address: string; allowed: boolean } | null;
   holder_count: number;
   total_supply: string;
   foreign_held: string;
@@ -2016,7 +2078,7 @@ export type SpvInput = {
   enterprise_code?: string;
   registered_address?: string;
   charter_sha256?: string;
-  wallet_address?: string;
+  wallet_address?: string | null;
   charter_capital_raw?: string;
   representative_name?: string;
   transfer_contract_sha256?: string;

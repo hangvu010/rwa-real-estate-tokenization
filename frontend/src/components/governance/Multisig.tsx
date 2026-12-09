@@ -327,11 +327,13 @@ function NewMultisigTx({
 function TxRow({
   tx,
   now,
+  canSubmit,
   onChanged,
   onAdvance,
 }: {
   tx: MultisigTx;
   now: number;
+  canSubmit: boolean;
   onChanged: () => void;
   onAdvance?: (blocks: number, seconds?: number) => Promise<void>;
 }) {
@@ -378,67 +380,69 @@ function TxRow({
             {tl?.state === "Waiting" && tl.ready_at && <span>· chạy được lúc {dateTime(tl.ready_at)}</span>}
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {!tx.executed &&
-            tx.signers
-              .filter((s) => !s.confirmed && s.label in SIGNER_NAME)
-              .map((s) => (
-                <button
-                  key={s.label}
-                  className="btn btn-ghost btn-sm"
-                  disabled={!!busy}
-                  title={
-                    s.label === "admin"
-                      ? "Ký on-chain bằng ví admin"
-                      : "Ký EIP-712 bằng khóa lab của thành viên; ví admin chuyển chữ ký lên chain"
-                  }
-                  onClick={() =>
-                    void act(
-                      `c-${s.label}`,
-                      () => governanceApi.confirmMultisig(tx.id, s.label as "admin" | "board1" | "board2"),
-                      `${SIGNER_NAME[s.label]} đã ký`,
-                    )
-                  }
-                >
-                  {busy === `c-${s.label}` ? "Đang ký…" : `Ký: ${SIGNER_NAME[s.label]}`}
-                </button>
-              ))}
-          {!tx.executed && (
-            <button
-              className="btn btn-sm"
-              disabled={!enough || !!busy}
-              onClick={() =>
-                void act(
-                  "exec",
-                  () => governanceApi.executeMultisig(tx.id),
-                  tl ? "Đã lên lịch trong AdminTimelock" : "Đã thực thi",
-                )
-              }
-            >
-              {busy === "exec" ? "Đang thực thi…" : tl ? "Thực thi (lên lịch timelock)" : "Thực thi"}
-            </button>
-          )}
-          {tx.executed && tl && tl.state !== "Done" && (
-            <>
+        {canSubmit && (
+          <div className="flex flex-wrap items-center gap-2">
+            {!tx.executed &&
+              tx.signers
+                .filter((s) => !s.confirmed && s.label in SIGNER_NAME)
+                .map((s) => (
+                  <button
+                    key={s.label}
+                    className="btn btn-ghost btn-sm"
+                    disabled={!!busy}
+                    title={
+                      s.label === "admin"
+                        ? "Ký on-chain bằng ví admin"
+                        : "Ký EIP-712 bằng khóa lab của thành viên; ví admin chuyển chữ ký lên chain"
+                    }
+                    onClick={() =>
+                      void act(
+                        `c-${s.label}`,
+                        () => governanceApi.confirmMultisig(tx.id, s.label as "admin" | "board1" | "board2"),
+                        `${SIGNER_NAME[s.label]} đã ký`,
+                      )
+                    }
+                  >
+                    {busy === `c-${s.label}` ? "Đang ký…" : `Ký: ${SIGNER_NAME[s.label]}`}
+                  </button>
+                ))}
+            {!tx.executed && (
               <button
                 className="btn btn-sm"
-                disabled={tl.state !== "Ready" || !!busy}
-                onClick={() => void act("tl", () => governanceApi.executeTimelock(tx.id), "AdminTimelock đã thực thi")}
+                disabled={!enough || !!busy}
+                onClick={() =>
+                  void act(
+                    "exec",
+                    () => governanceApi.executeMultisig(tx.id),
+                    tl ? "Đã lên lịch trong AdminTimelock" : "Đã thực thi",
+                  )
+                }
               >
-                {busy === "tl" ? "Đang thực thi…" : "Thực thi timelock"}
+                {busy === "exec" ? "Đang thực thi…" : tl ? "Thực thi (lên lịch timelock)" : "Thực thi"}
               </button>
-              {wait > 0 && onAdvance && (
+            )}
+            {tx.executed && tl && tl.state !== "Done" && (
+              <>
                 <button
-                  className="btn btn-ghost btn-sm"
-                  disabled={!!busy}
-                  onClick={() => void run("adv", () => onAdvance(1, wait + 1).then(onChanged))}
+                  className="btn btn-sm"
+                  disabled={tl.state !== "Ready" || !!busy}
+                  onClick={() => void act("tl", () => governanceApi.executeTimelock(tx.id), "AdminTimelock đã thực thi")}
                 >
-                  Tua {duration(wait)} (lab)
+                  {busy === "tl" ? "Đang thực thi…" : "Thực thi timelock"}
                 </button>
-              )}
-            </>
-          )}
-        </div>
+                {wait > 0 && onAdvance && (
+                  <button
+                    className="btn btn-ghost btn-sm"
+                    disabled={!!busy}
+                    onClick={() => void run("adv", () => onAdvance(1, wait + 1).then(onChanged))}
+                  >
+                    Tua {duration(wait)} (lab)
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+        )}
       </div>
     </li>
   );
@@ -480,7 +484,14 @@ export function MultisigPanel({
           ) : (
             <ul className="divide-y divide-[var(--line)]">
               {pending.map((t) => (
-                <TxRow key={t.id} tx={t} now={ov.now} onChanged={refresh} onAdvance={canSubmit ? onAdvance : undefined} />
+                <TxRow
+                  key={t.id}
+                  tx={t}
+                  now={ov.now}
+                  canSubmit={canSubmit}
+                  onChanged={refresh}
+                  onAdvance={canSubmit ? onAdvance : undefined}
+                />
               ))}
             </ul>
           )}

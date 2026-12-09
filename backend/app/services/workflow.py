@@ -199,7 +199,13 @@ def wizard_completeness(d: AssetDossier) -> dict:
 def _ready_for_listing(db: Session, d: AssetDossier, p: dict) -> list[str]:
     checklist = d.legal_checklist or {}
     missing = [f"legal_checklist.{k}" for k in LEGAL_CHECKLIST if not (checklist.get(k) or {}).get("passed")]
-    if not d.valuation_raw or d.valuation_valid_until is None or d.valuation_valid_until <= p["now"]:
+    if (
+        not d.valuation_raw
+        or not str(d.valuation_raw).isdigit()
+        or int(d.valuation_raw) <= 0
+        or d.valuation_valid_until is None
+        or d.valuation_valid_until <= p["now"]
+    ):
         missing.append("valuation")
     if d.spv is None or d.spv.status != "registered":
         missing.append("spv.registered")

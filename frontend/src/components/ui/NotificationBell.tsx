@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
@@ -15,6 +16,7 @@ import {
   TrendingUp,
 } from "lucide-react";
 import { api, type NotificationItem } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 import { useLanguage } from "@/context/LanguageContext";
 
 /** Pages call this after an action so the bell refreshes without waiting for the poll. */
@@ -43,6 +45,9 @@ export function formatNotifTime(iso: string | null | undefined, lang: string) {
 /** Bell with unread count; wired to our /notifications API. */
 export function NotificationBell() {
   const { lang, t } = useLanguage();
+  const { user } = useAuth();
+  const router = useRouter();
+  const isReadOnly = user?.role_label === "auditor";
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState<NotificationItem[]>([]);
   const [unread, setUnread] = useState(0);
@@ -87,15 +92,25 @@ export function NotificationBell() {
   }, [open]);
 
   const markRead = async (id: number) => {
+    if (isReadOnly) return;
     setItems((prev) => prev.map((n) => (n.id === id ? { ...n, is_read: true } : n)));
     setUnread((u) => Math.max(0, u - 1));
     await api.readNotification(id).catch(() => undefined);
   };
 
   const markAllRead = async () => {
+    if (isReadOnly) return;
     setItems((prev) => prev.map((n) => ({ ...n, is_read: true })));
     setUnread(0);
     await api.readAllNotifications().catch(() => undefined);
+  };
+
+  const openItem = (item: NotificationItem) => {
+    if (!item.is_read && !isReadOnly) void markRead(item.id);
+    if (item.link) {
+      setOpen(false);
+      router.push(item.link);
+    }
   };
 
   const copyTx = async (id: number, hash: string) => {
@@ -129,12 +144,12 @@ export function NotificationBell() {
       </button>
 
       {open && (
-        <div className="absolute right-0 z-50 mt-2 w-80 overflow-hidden rounded-lg border border-[#142030]/15 bg-white shadow-[0_20px_50px_-18px_rgba(20, 32, 48,0.28)] sm:w-96">
+        <div className="absolute right-0 z-50 mt-2 w-80 overflow-hidden rounded-lg border border-[#142030]/15 bg-white shadow-[0_20px_50px_-18px_rgba(20,32,48,0.28)] sm:w-96">
           <div className="flex items-center justify-between border-b border-[#142030]/10 bg-[#EEF1F4]/90 px-4 py-3">
             <div className="text-xs font-semibold text-[#142030] tabular-nums">
               {t("notif.header")} ({unread} {t("notif.unread")})
             </div>
-            {unread > 0 && (
+            {!isReadOnly && unread > 0 && (
               <button
                 type="button"
                 onClick={markAllRead}
@@ -150,15 +165,17 @@ export function NotificationBell() {
             {items.length === 0 ? (
               <div className="px-4 py-8 text-center text-xs text-[#142030]/55">{t("notif.empty")}</div>
             ) : (
-              items.map((item) => (
+              items.map((item) => {
+                const clickable = Boolean(item.link) || (!isReadOnly && !item.is_read);
+                return (
                 <div
                   key={item.id}
-                  role={item.is_read ? undefined : "button"}
-                  tabIndex={item.is_read ? undefined : 0}
-                  aria-label={item.is_read ? undefined : "Đánh dấu đã đọc"}
-                  onClick={() => !item.is_read && markRead(item.id)}
-                  onKeyDown={(e) => !item.is_read && (e.key === "Enter" || e.key === " ") && (e.preventDefault(), markRead(item.id))}
-                  className={`cursor-pointer px-4 py-3 text-xs transition-colors hover:bg-[#EEF1F4]/70 ${
+                  role={clickable ? "button" : undefined}
+                  tabIndex={clickable ? 0 : undefined}
+                  aria-label={clickable ? (item.link ? item.title : "Đánh dấu đã đọc") : undefined}
+                  onClick={() => clickable && openItem(item)}
+                  onKeyDown={(e) => clickable && (e.key === "Enter" || e.key === " ") && (e.preventDefault(), openItem(item))}
+                  className={`${clickable ? "cursor-pointer" : ""} px-4 py-3 text-xs transition-colors hover:bg-[#EEF1F4]/70 ${
                     !item.is_read ? "bg-[#EAF0F7]" : "bg-white"
                   }`}
                 >
@@ -197,7 +214,8 @@ export function NotificationBell() {
                     </div>
                   </div>
                 </div>
-              ))
+                );
+              })
             )}
           </div>
           <Link

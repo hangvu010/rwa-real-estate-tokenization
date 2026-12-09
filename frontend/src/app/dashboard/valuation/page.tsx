@@ -444,7 +444,7 @@ function ValuationPage() {
   const { role, fail, notify } = useShell();
   const card = useData(valuationApi.model, fail);
   const assets = useData(valuationApi.assets, fail);
-  const reg = useData(valuationApi.appraisers, fail);
+  const reg = useData(() => valuationApi.appraisers().catch(() => ({ oracle: null, appraisers: [], lab: [] })), fail);
   const [selected, setSelected] = useState<number | null>(null);
   const detail = useData(() => (selected == null ? Promise.resolve(null) : valuationApi.asset(selected)), fail);
   const { busy, run } = useBusy();
@@ -468,6 +468,7 @@ function ValuationPage() {
   const refresh = () => Promise.all([detail.reload(), assets.reload(), reg.reload()]);
 
   const st = onchainState(d?.onchain ?? null);
+  const canSign = role === "admin" || role === "issuer" || role === "compliance" || role === "appraiser";
   const isIssuerOfAsset = role === "issuer" && asset && user && d && asset.issuer_id === user.id;
 
   const sync = () =>
@@ -536,7 +537,11 @@ function ValuationPage() {
         </Card>
 
         <div className="grid min-w-0 content-start gap-5">
-          {!asset || !card.data ? (
+          {assets.data && assets.data.length === 0 ? (
+            <Card>
+              <Empty>Chưa có tài sản đã token hóa để định giá.</Empty>
+            </Card>
+          ) : !asset || !card.data ? (
             <Card>
               <Empty>Đang tải…</Empty>
             </Card>
@@ -579,20 +584,20 @@ function ValuationPage() {
                 />
               </div>
 
-              <AiPanel card={card.data} asset={asset} last={lastAi} appraised={d?.onchain?.value_usdc ?? null} readOnly={role === "auditor"} onDone={() => void refresh()} />
+              <AiPanel card={card.data} asset={asset} last={lastAi} appraised={d?.onchain?.value_usdc ?? null} readOnly={!canSign} onDone={() => void refresh()} />
 
-              {role !== "auditor" && (
+              {canSign && (
                 <SignPanel
                   asset={asset}
                   ai={lastAi}
-                  canLabSign={role === "admin" || role === "issuer" || role === "compliance" || role === "appraiser"}
+                  canLabSign={canSign}
                   lab={reg.data?.lab ?? []}
                   registry={registry}
                   onDone={() => void refresh()}
                 />
               )}
 
-              {d && <PendingPanel asset={asset} rows={d.appraisals} now={d.now ?? Math.floor(Date.now() / 1000)} minAppraisers={d.oracle?.min_appraisers ?? 1} readOnly={role === "auditor"} onDone={() => void refresh()} />}
+              {d && <PendingPanel asset={asset} rows={d.appraisals} now={d.now ?? Math.floor(Date.now() / 1000)} minAppraisers={d.oracle?.min_appraisers ?? 1} readOnly={role === "auditor" || role === "property_manager"} onDone={() => void refresh()} />}
 
               <Card title="Lịch sử trên ValuationOracle" flush>
                 {!d ? (

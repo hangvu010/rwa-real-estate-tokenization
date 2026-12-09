@@ -2,6 +2,7 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { AppLang, EN_PHRASE_MAP, UI_STRINGS, VI_PURE_MAP } from "@/i18n/translations";
+import { APP_NAME } from "@/lib/brand";
 
 interface LanguageContextType {
   lang: AppLang;
@@ -122,8 +123,8 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
     document.documentElement.lang = lang;
     document.title =
       lang === "en"
-        ? "RWA Real Estate — tokenization lab"
-        : "RWA Bất động sản — lab token hóa";
+        ? `${APP_NAME} — Real Estate Tokenization`
+        : `${APP_NAME} — Token hóa Bất động sản`;
 
     const origTexts = origTextMapRef.current;
     const origPlaceholders = origPlaceholderMapRef.current;

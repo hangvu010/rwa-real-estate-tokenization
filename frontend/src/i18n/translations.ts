@@ -82,6 +82,15 @@ export const UI_STRINGS: Record<string, { vi: string; en: string }> = {
     vi: "Ví đã xác minh hoặc hồ sơ đã duyệt.",
     en: "Wallet verified or application already approved.",
   },
+  "kyc.rejectedBanner": {
+    vi: "Hồ sơ KYC trước đã bị từ chối. Vui lòng cập nhật lại đầy đủ các bước và nộp lại.",
+    en: "Your previous KYC application was rejected. Please update all steps and resubmit.",
+  },
+  "kyc.locked.rejectedLimit": {
+    vi: "Hồ sơ KYC đang tạm khóa do bị từ chối nhiều lần.",
+    en: "KYC onboarding is temporarily locked after repeated rejections.",
+  },
+  "kyc.savedMasked": { vi: "Đã lưu", en: "Saved" },
   "kyc.notify.profile": { vi: "Đã lưu hồ sơ", en: "Profile saved" },
   "kyc.notify.documents": { vi: "Đã gắn kết quả OCR", en: "OCR result linked" },
   "kyc.notify.selfie": { vi: "Đã lưu selfie", en: "Selfie saved" },
@@ -390,6 +399,21 @@ export const UI_STRINGS: Record<string, { vi: string; en: string }> = {
     vi: "Cần chọn đủ 2 báo cáo thẩm định trước khi lưu",
     en: "Choose both appraisal reports before saving",
   },
+  "wizard.prev": { vi: "Quay lại", en: "Back" },
+  "wizard.deleteDoc": { vi: "Xóa", en: "Delete" },
+  "wizard.missingDetail": { vi: "Mục còn thiếu:", en: "Still missing:" },
+  "wizard.offering.editTerms": {
+    vi: "Kiểm tra lại ngày mở/đóng và điều khoản trước khi tạo đợt chào bán từ hồ sơ đã duyệt.",
+    en: "Review opening/closing dates and terms before creating the offering from this approved dossier.",
+  },
+  "wizard.offering.createSubmit": { vi: "Tạo đợt chào bán", en: "Create offering" },
+  "wizard.review.fullDossier": { vi: "Chi tiết hồ sơ 7 bước issuer đã nộp", en: "Full 7-step dossier submitted by issuer" },
+  "wizard.field.charterCapitalMusdc": { vi: "Vốn điều lệ (mUSDC)", en: "Charter capital (mUSDC)" },
+  "asset.warning.kyc_limit_reached": {
+    vi: "Bạn đã dùng hết hạn mức mua theo bậc KYC cho đợt chào bán này.",
+    en: "You have used 100% of your KYC tier limit for this offering.",
+  },
+  "asset.action.soldOut": { vi: "Đã đủ hard cap", en: "Hard cap reached" },
 
   // P1-07 Investor Asset Overview & Public Asset List/Detail
   "asset.status.upcoming": { vi: "Sắp mở bán", en: "Upcoming" },

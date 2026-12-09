@@ -334,7 +334,7 @@ function IssuerDividends() {
             <button className="btn btn-ghost" type="submit" disabled={busy === "preview"}>
               {busy === "preview" ? "Đang tính…" : "Xem trước phân bổ"}
             </button>
-            <button className="btn" type="button" disabled={!plan || !!busy} onClick={() => void distribute()}>
+            <button className="btn" type="button" disabled={!plan || plan.payouts.length === 0 || !!busy} onClick={() => void distribute()}>
               {busy === "distribute"
                 ? merkle
                   ? "Đang nạp mUSDC + root…"

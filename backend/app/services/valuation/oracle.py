@@ -189,12 +189,33 @@ def latest(asset_address: str) -> dict | None:
     }
 
 
+LOG_CHUNK = 2_000
+
+
+def _get_logs_chunked(
+    event,
+    *,
+    from_block: int = 0,
+    to_block: int | str = "latest",
+    argument_filters: dict | None = None,
+) -> list:
+    end = int(get_web3().eth.block_number) if to_block == "latest" else int(to_block)
+    if end < from_block:
+        return []
+    logs: list = []
+    kw = {"argument_filters": argument_filters} if argument_filters is not None else {}
+    for lo in range(from_block, end + 1, LOG_CHUNK):
+        hi = min(lo + LOG_CHUNK - 1, end)
+        logs.extend(event.get_logs(from_block=lo, to_block=hi, **kw))
+    return logs
+
+
 def history(asset_address: str) -> list[dict]:
     """ValuationRecorded + AppraisalAccepted events of one asset, newest first (the chain is the history)."""
     o = oracle()
     asset = cs(asset_address)
-    recorded = o.events.ValuationRecorded().get_logs(from_block=0, to_block="latest", argument_filters={"asset": asset})
-    accepted = o.events.AppraisalAccepted().get_logs(from_block=0, to_block="latest", argument_filters={"asset": asset})
+    recorded = _get_logs_chunked(o.events.ValuationRecorded(), from_block=0, to_block="latest", argument_filters={"asset": asset})
+    accepted = _get_logs_chunked(o.events.AppraisalAccepted(), from_block=0, to_block="latest", argument_filters={"asset": asset})
     by_tx: dict[str, list[dict]] = {}
     for ev in accepted:
         a = ev["args"]
@@ -241,7 +262,7 @@ def registry() -> list[dict]:
     """Every address that ever held APPRAISER_ROLE (events), with its current licence state."""
     o = oracle()
     seen: dict[str, dict] = {}
-    for ev in o.events.AppraiserAdded().get_logs(from_block=0, to_block="latest"):
+    for ev in _get_logs_chunked(o.events.AppraiserAdded(), from_block=0, to_block="latest"):
         seen[ev["args"]["appraiser"]] = {}
     for lab in lab_appraisers():
         seen.setdefault(lab.address, {})

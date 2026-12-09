@@ -18,7 +18,7 @@ from web3 import Web3
 from app.models.db import AssetDossier, ChainSyncCursor, Offering, RealEstate
 from app.services import onchainid
 from app.services import workflow as wf
-from app.services.chain import ChainError, contract, get_web3, load_abi, load_deployments, send_role_tx
+from app.services.chain import ChainError, asset_token, contract, get_web3, load_abi, load_deployments, send_role_tx
 
 log = logging.getLogger(__name__)
 
@@ -229,6 +229,17 @@ def schedule(db: Session, o: Offering, issuer, **p) -> str:
     p.pop("tx_hash", None)
     wf.check(db, o, "scheduled", issuer, **p)
     d = o.dossier
+    if o.foreign_only and d.token_address:
+        tok = asset_token(d.token_address)
+        if int(tok.functions.foreignCapBps().call()) != 10_000:
+            send_role_tx("compliance", issuer.id, "setForeignCapBps", "AssetToken",
+                         tok.functions.setForeignCapBps(10_000), db)
+        try:
+            if not bool(tok.functions.foreignOnly().call()):
+                send_role_tx("compliance", issuer.id, "setForeignOnly", "AssetToken",
+                             tok.functions.setForeignOnly(True), db)
+        except Exception as exc:  # noqa: BLE001 - legacy token without foreignOnly
+            log.debug("setForeignOnly skipped on token %s: %s", d.token_address, exc)
     receiver = (d.spv.wallet_address if d.spv and d.spv.wallet_address else None) or issuer.address
     terms = chain_terms(o, asset=Web3.to_checksum_address(d.token_address),
                         proceeds=Web3.to_checksum_address(receiver), retained=Web3.to_checksum_address(issuer.address))

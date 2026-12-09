@@ -343,7 +343,7 @@ def reconcile(
         )
     )
     db.commit()
-    return {"reconciled_records": after["fixed"], "before": before, "sync_report": inspect(db)}
+    return {"reconciled_records": after["fixed"], "before": before, "sync_report": inspect(db, deadline=time.monotonic() + SYNC_STATUS_BUDGET_SEC)}
 
 
 @router.get("/audit")

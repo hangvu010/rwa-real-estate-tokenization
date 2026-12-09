@@ -37,16 +37,22 @@ const POSITION_LABEL: Record<string, { label: string; tone: "neutral" | "review"
 function OfferingPage() {
   const { id } = useParams<{ id: string }>();
   const oid = Number(id);
+  const validOid = Number.isInteger(oid) && oid > 0;
   const { role, notify, fail, refreshUsdc } = useShell();
   const { t } = useLanguage();
   const { busy, run } = useBusy();
   const otp = usePaymentOtp();
-  const view = useData(() => api.offering(oid), fail);
+  const view = useData(
+    () => (validOid ? api.offering(oid) : Promise.reject(new Error("Mã đợt chào bán không hợp lệ"))),
+    fail,
+    id,
+  );
   const canSeeTimeline = ["issuer", "compliance", "admin", "auditor"].includes(role);
   const canOperate = ["issuer", "compliance", "admin"].includes(role);
   const timeline = useData<(TransitionRow[]) | null>(
-    () => (canSeeTimeline ? api.wfOffering(oid).then((w) => w.timeline) : Promise.resolve(null)),
-    () => undefined
+    () => (validOid && canSeeTimeline ? api.wfOffering(oid).then((w) => w.timeline) : Promise.resolve(null)),
+    () => undefined,
+    id,
   );
   const [qty, setQty] = useState("");
   const [selectedWallet, setSelectedWallet] = useState("");
@@ -55,16 +61,21 @@ function OfferingPage() {
     ? selectedWallet
     : (o?.linked_wallets?.[0]?.address ?? "");
 
+  if (!validOid) return <p className="ds-empty">Mã đợt chào bán không hợp lệ.</p>;
   if (!o) return <p className="ds-empty">Đang tải đợt chào bán…</p>;
 
   const price = Number(o.price_raw) / 1e6;
   const tokensWanted = Math.max(0, Math.floor(Number(qty) || 0));
   const cost = tokensWanted * price;
   const fee = (cost * o.fee_bps) / 10000;
-  const soldOut = o.sold_tokens >= o.hard_cap_tokens;
+  const remainingHardCap = Math.max(0, o.hard_cap_tokens - o.sold_tokens);
+  const soldOut = remainingHardCap <= 0;
+  const maxBuy = o.eligibility ? Math.min(o.eligibility.remaining_tokens, remainingHardCap) : remainingHardCap;
+  const minRequired = remainingHardCap > 0 && remainingHardCap < o.min_purchase_tokens ? remainingHardCap : o.min_purchase_tokens;
   const raised = (o.sold_tokens * Number(o.price_raw)) / 1e6;
   const pos = o.position;
   const elig = o.eligibility;
+  const hasAllocated = pos?.state === "Allocated" || Boolean(o.positions_by_wallet?.some((p) => p.state === "Allocated"));
 
   const after = async (msg: string) => {
     notify(msg);
@@ -382,15 +393,15 @@ function OfferingPage() {
                         </select>
                       </Field>
                     )}
-                    <Field id="qty" label="Số token" hint={`Tối thiểu ${n0(o.min_purchase_tokens)}, tối đa ${n0(Math.min(elig.remaining_tokens, o.hard_cap_tokens - o.sold_tokens))}`}>
+                    <Field id="qty" label="Số token" hint={`Tối thiểu ${n0(minRequired)}, tối đa ${n0(maxBuy)}`}>
                       <div className="ds-affix">
                         <input
                           id="qty"
                           className="ds-input num"
                           type="number"
                           inputMode="numeric"
-                          min={o.min_purchase_tokens}
-                          max={elig.remaining_tokens}
+                          min={minRequired}
+                          max={maxBuy}
                           step="1"
                           value={qty}
                           onChange={(e) => setQty(e.target.value)}
@@ -410,7 +421,7 @@ function OfferingPage() {
                       block
                       size="lg"
                       onClick={subscribe}
-                      disabled={busy === "subscribe" || tokensWanted < o.min_purchase_tokens || tokensWanted > elig.remaining_tokens}
+                      disabled={busy === "subscribe" || tokensWanted < minRequired || tokensWanted > maxBuy}
                     >
                       {busy === "subscribe" ? "Đang ký quỹ…" : "Đăng ký và ký quỹ"}
                     </Button>
@@ -440,7 +451,7 @@ function OfferingPage() {
                     {busy === "refund" ? "Đang hoàn…" : "Nhận lại tiền ký quỹ"}
                   </Button>
                 )}
-                {pos?.state === "Allocated" && o.real_estate_id && (
+                {hasAllocated && o.real_estate_id && (
                   <Link className="ds-btn ds-btn-secondary ds-block" href={`/dashboard/assets/${o.real_estate_id}`}>
                     Xem tài sản đang nắm giữ
                   </Link>
@@ -492,9 +503,13 @@ function OperatePanel({ o, busy, act }: {
   const { role } = useShell();
   const [reason, setReason] = useState("");
   const [held, setHeld] = useState("");
-  const closed = Date.now() >= new Date(o.closes_at ?? 0).getTime();
-  const canFinalize = ["open", "paused"].includes(o.state) && (closed || o.sold_tokens >= o.hard_cap_tokens);
+  const closesMs = o.closes_at
+    ? new Date(/[zZ]$|[+-]\d{2}:\d{2}$/.test(o.closes_at) ? o.closes_at : `${o.closes_at}Z`).getTime()
+    : 0;
+  const closed = Date.now() >= closesMs;
+  const canFinalize = o.state === "open" && (closed || o.sold_tokens >= o.hard_cap_tokens);
   const isCompliance = role === "compliance";
+  const canCancel = role === "issuer" || role === "compliance";
   return (
     <>
       <div className="ds-panel-head">
@@ -513,7 +528,10 @@ function OperatePanel({ o, busy, act }: {
             {busy === "finalize" ? "Đang chốt…" : o.soft_cap_reached ? "Chốt đợt, đạt soft cap" : "Chốt đợt, hoàn tiền"}
           </Button>
         )}
-        {["open", "paused"].includes(o.state) && !canFinalize && <p className="ds-faint">Chốt được sau {isoTime(o.closes_at)} hoặc khi đủ hard cap.</p>}
+        {o.state === "paused" && (
+          <p className="ds-faint">Đợt đang tạm dừng — Compliance cần mở lại đợt trước khi chốt trên chain.</p>
+        )}
+        {o.state === "open" && !canFinalize && <p className="ds-faint">Chốt được sau {isoTime(o.closes_at)} hoặc khi đủ hard cap.</p>}
         {o.state === "succeeded" && !o.settled && (
           <Button variant="primary" block disabled={busy === "settle"} onClick={() => act("settle", () => api.settleOffering(o.id), "Đã phân bổ token và chuyển tiền")}>
             {busy === "settle" ? "Đang phân bổ…" : "Phân bổ token, chuyển tiền cho SPV"}
@@ -521,7 +539,7 @@ function OperatePanel({ o, busy, act }: {
         )}
         {o.state === "settled" && <div className="ds-ok-box">Đã phân bổ token cho {n0(o.investor_count)} nhà đầu tư; tài sản chuyển sang vận hành.</div>}
 
-        {["scheduled", "open", "paused"].includes(o.state) && (
+        {["scheduled", "open", "paused"].includes(o.state) && (isCompliance || canCancel) && (
           <>
             <hr className="ds-rule" />
             <Field id="op-reason" label="Lý do" hint="Bắt buộc khi tạm dừng hoặc hủy">
@@ -537,10 +555,14 @@ function OperatePanel({ o, busy, act }: {
                 Mở lại đợt
               </Button>
             )}
-            <Button variant="danger" block disabled={!reason.trim() || busy === "cancelled"} onClick={() => window.confirm("Hủy đợt chào bán? Nhà đầu tư sẽ nhận lại toàn bộ tiền ký quỹ; không hoàn tác được.") && act("cancelled", () => api.moveOffering(o.id, { to: "cancelled", reason }), "Đã hủy đợt, nhà đầu tư nhận lại tiền")}>
-              Hủy đợt chào bán
-            </Button>
-            <p className="ds-faint">Hủy được tới 48 giờ trước khi đóng; nhà đầu tư tự nhận lại tiền.</p>
+            {canCancel && (
+              <>
+                <Button variant="danger" block disabled={!reason.trim() || busy === "cancelled"} onClick={() => window.confirm("Hủy đợt chào bán? Nhà đầu tư sẽ nhận lại toàn bộ tiền ký quỹ; không hoàn tác được.") && act("cancelled", () => api.moveOffering(o.id, { to: "cancelled", reason }), "Đã hủy đợt, nhà đầu tư nhận lại tiền")}>
+                  Hủy đợt chào bán
+                </Button>
+                <p className="ds-faint">Hủy được tới 48 giờ trước khi đóng; nhà đầu tư tự nhận lại tiền.</p>
+              </>
+            )}
           </>
         )}
 

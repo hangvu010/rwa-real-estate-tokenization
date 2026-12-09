@@ -138,15 +138,10 @@ export function ProposalList({
   onChanged: () => void;
 }) {
   const { notify, fail, refreshUsdc } = useShell();
-  const list = useData(() => governanceApi.proposals(), fail);
+  const list = useData(() => governanceApi.proposals(), fail, refreshKey);
   const { busy, run } = useBusy();
   const [open, setOpen] = useState<number | null>(null);
   const [reason, setReason] = useState<Record<number, string>>({});
-  const [seen, setSeen] = useState(refreshKey);
-  if (seen !== refreshKey) {
-    setSeen(refreshKey);
-    void list.reload();
-  }
 
   const act = (key: string, fn: () => Promise<Proposal>, ok: (p: Proposal) => string) =>
     run(key, async () => {

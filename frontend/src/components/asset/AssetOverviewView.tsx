@@ -21,7 +21,7 @@ import { LEGAL_ITEMS, Notice, PageHead, SUBTYPES, musdc, n0 } from "@/components
 import type { Tone } from "@/components/ds/states";
 import { usePaymentOtp } from "@/components/ui/PaymentOtpModal";
 import { useLanguage } from "@/context/LanguageContext";
-import { api, type AssetOverview, type AssetOverviewDoc, type PublicAssetOverview } from "@/lib/api";
+import { API_URL, api, type AssetOverview, type AssetOverviewDoc, type PublicAssetOverview } from "@/lib/api";
 import { duration, friendlyError, isoTime, pct, shortAddr, tokens, usdc } from "@/lib/format";
 
 const STATUS_TONE: Record<string, Tone> = {
@@ -63,6 +63,7 @@ export function AssetStatusBadge({ status }: { status: string }) {
 export function AssetOverviewView({
   data,
   mode,
+  viewerRole,
   backHref,
   backLabel,
   onRefresh,
@@ -74,6 +75,7 @@ export function AssetOverviewView({
 }: {
   data: AssetOverview | PublicAssetOverview;
   mode: "investor" | "public";
+  viewerRole?: string;
   backHref: string;
   backLabel: string;
   onRefresh?: () => Promise<unknown> | void;
@@ -113,18 +115,27 @@ export function AssetOverviewView({
 
   const checklistLabels = new Map(LEGAL_ITEMS.map((i) => [i.key, i.label]));
   const investor = mode === "investor" && "investor" in data ? data.investor : undefined;
-  const minQty = action.min_purchase_tokens || 1;
+  const remainingHardCap = Math.max(0, action.hard_cap_tokens - action.sold_tokens);
+  const soldOut = action.hard_cap_tokens > 0 && remainingHardCap <= 0;
+  const maxBuy = investor?.is_investor && action.offering_id
+    ? Math.min(investor.remaining_tokens, remainingHardCap)
+    : remainingHardCap;
+  const minQty = remainingHardCap > 0 && remainingHardCap < (action.min_purchase_tokens || 1)
+    ? remainingHardCap
+    : (action.min_purchase_tokens || 1);
   const qtyTooLow = qty.trim() !== "" && qtyInt < minQty;
   const qtyOverLimit =
     qty.trim() !== "" &&
-    Boolean(investor?.is_investor && action.offering_id && investor.limit_tokens > 0 && qtyInt > investor.remaining_tokens);
+    Boolean(investor?.is_investor && action.offering_id && (
+      (investor.limit_tokens > 0 && qtyInt > investor.remaining_tokens) || qtyInt > remainingHardCap
+    ));
   const qtyError = qtyTooLow
     ? `${t("asset.action.minError")}: ${n0(minQty)} token`
     : qtyOverLimit
-      ? `${t("asset.action.limitError")}: ${n0(investor?.remaining_tokens ?? 0)} token`
+      ? `${t("asset.action.limitError")}: ${n0(maxBuy)} token`
       : null;
   const canSubscribe = Boolean(
-    investor?.is_investor && investor?.can_subscribe && action.offering_id && action.offering_state === "open",
+    investor?.is_investor && investor?.can_subscribe && action.offering_id && action.offering_state === "open" && !soldOut,
   );
 
   async function handleSubscribe(e: FormEvent) {
@@ -169,7 +180,7 @@ export function AssetOverviewView({
         title={header.title}
         sub={`${header.address}${header.province ? ` · ${header.province}` : ""}`}
         actions={
-          mode === "investor" && data.offering_id ? (
+          mode === "investor" && data.offering_id && viewerRole !== "appraiser" ? (
             <Link href={`/dashboard/offerings/${data.offering_id}`} className="ds-btn ds-btn-secondary ds-btn-sm">
               {t("asset.action.openOfferingPage")}
             </Link>
@@ -195,7 +206,7 @@ export function AssetOverviewView({
                     {!brokenCids[activePhoto.cid] ? (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img
-                        src={api.publicAssetMediaUrl(data.id, activePhoto.cid)}
+                        src={activePhoto.url ? `${API_URL}${activePhoto.url}` : api.publicAssetMediaUrl(data.id, activePhoto.cid)}
                         alt={activePhoto.filename}
                         width={800}
                         height={300}
@@ -551,7 +562,9 @@ export function AssetOverviewView({
                     {valuation.reports.map((r, idx) => (
                       <tr key={`${r.appraiser}-${r.report_hash}-${idx}`}>
                         <td>
-                          <div>{r.appraiser_label || shortAddr(r.appraiser)}</div>
+                          <div>
+                            {r.appraiser_label || (/^0x[0-9a-fA-F]{40}$/.test(r.appraiser) ? shortAddr(r.appraiser) : r.appraiser)}
+                          </div>
                           <div className="ds-hash" title={r.report_hash}>
                             {r.report_hash ? `${r.report_hash.slice(0, 14)}…` : "—"}
                           </div>
@@ -739,7 +752,7 @@ export function AssetOverviewView({
             </div>
             <div className="ds-panel-body ds-stack">
               <p className="ds-muted text-sm">{t("asset.market.placeholder")}</p>
-              {mode === "investor" && market.active_escrow_listings > 0 && (
+              {mode === "investor" && (!viewerRole || viewerRole === "investor") && market.active_escrow_listings > 0 && (
                 <div>
                   <Link href="/dashboard/market" className="ds-btn ds-btn-secondary ds-btn-sm">
                     {t("asset.market.goMarket")} ({market.active_escrow_listings})
@@ -944,6 +957,7 @@ export function AssetOverviewView({
                       name="quantity"
                       type="number"
                       min={minQty}
+                      max={maxBuy > 0 ? maxBuy : undefined}
                       step={1}
                       autoComplete="off"
                       aria-invalid={qtyError ? "true" : undefined}
@@ -957,6 +971,7 @@ export function AssetOverviewView({
                   </div>
                   {qtyError && <span className="ds-error">{qtyError}</span>}
                 </div>
+                {soldOut && <p className="ds-faint text-xs">{t("asset.action.soldOut")}</p>}
                 {qtyInt > 0 && (
                   <div className="ds-cost">
                     <span>{t("asset.action.estimated")}</span>

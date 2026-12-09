@@ -31,6 +31,9 @@ const ROLES = [
   { r: "Issuer", can: "Lập hồ sơ, token hóa tài sản đã duyệt, lên lịch đợt chào bán, chốt và phân bổ", cannot: "Tự duyệt hồ sơ của mình, mint thêm token" },
   { r: "Compliance", can: "Duyệt KYC, thẩm định pháp lý, tạm dừng đợt, đóng băng ví, neo nhật ký", cannot: "Phát hành tài sản" },
   { r: "Admin", can: "Duyệt niêm yết, quản lý vai trò qua multisig", cannot: "Thay Compliance duyệt KYC hay pháp lý" },
+  { r: "Thẩm định viên", can: "Ước tính AI và ký chứng thư định giá EIP-712 lên ValuationOracle", cannot: "Duyệt hồ sơ hay giao dịch thay NĐT" },
+  { r: "Quản lý vận hành", can: "Theo dõi tài sản vận hành và danh sách đợt chào bán", cannot: "Phát hành token hay duyệt KYC" },
+  { r: "Kiểm toán", can: "Đọc nhật ký băm, đối chiếu Chain–DB và xuất báo cáo CSV", cannot: "Thực hiện bất kỳ thao tác ghi hoặc giao dịch nào" },
 ];
 
 export function LandingPage() {
@@ -54,6 +57,7 @@ export function LandingPage() {
           </span>
         </Link>
         <nav aria-label="Trang giới thiệu" className="ds-land-nav">
+          <Link href="/assets">Danh mục tài sản</Link>
           <a href="#quy-trinh">Quy trình</a>
           <a href="#bao-ve">Bảo vệ nhà đầu tư</a>
           <a href="#vai-tro">Vai trò</a>
@@ -87,10 +91,16 @@ export function LandingPage() {
               SPV đứng tên tài sản; chỉ ví đã KYC mới được nắm giữ.
             </p>
             <div className="ds-row" style={{ marginTop: 28 }}>
-              <Link href={user ? "/dashboard/offerings" : "/register"} className="ds-btn ds-btn-primary ds-btn-lg">
-                {user ? "Xem đợt chào bán" : "Mở tài khoản nhà đầu tư"}
+              <Link
+                href={user ? (user.role_label === "appraiser" ? "/dashboard" : "/dashboard/offerings") : "/register"}
+                className="ds-btn ds-btn-primary ds-btn-lg"
+              >
+                {user ? (user.role_label === "appraiser" ? "Vào bảng điều khiển" : "Xem đợt chào bán") : "Mở tài khoản nhà đầu tư"}
               </Link>
-              <a href="#quy-trinh" className="ds-btn ds-btn-secondary ds-btn-lg">
+              <Link href="/assets" className="ds-btn ds-btn-secondary ds-btn-lg">
+                Danh mục tài sản
+              </Link>
+              <a href="#quy-trinh" className="ds-btn ds-btn-quiet ds-btn-lg">
                 Xem quy trình
               </a>
             </div>
@@ -188,7 +198,7 @@ export function LandingPage() {
 
         <section id="vai-tro" className="ds-land-section" aria-labelledby="roles-h">
           <div className="ds-land-head">
-            <h2 id="roles-h">Bốn vai trò tách biệt</h2>
+            <h2 id="roles-h">Bảy vai trò tách biệt</h2>
             <p>Không ai vừa phát hành vừa tự duyệt; khóa của từng vai trò ký riêng.</p>
           </div>
           <div className="ds-panel">

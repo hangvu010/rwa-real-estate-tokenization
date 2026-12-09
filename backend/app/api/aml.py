@@ -189,10 +189,10 @@ def get_alert(
 
 
 def _review(row: AmlAlert, officer: User, body: ReviewBody, status: str, decision: int, db: Session) -> AmlAlert:
-    if row.status != "open" and status != "frozen":
-        # Allow freeze after escalate; otherwise a closed alert stays closed.
-        if row.status in ("dismissed", "frozen"):
-            raise HTTPException(status_code=400, detail=f"Cảnh báo đã ở trạng thái «{row.status}»")
+    if row.status in ("dismissed", "frozen"):
+        raise HTTPException(status_code=400, detail=f"Cảnh báo đã xử lý ({row.status})")
+    if status != "frozen" and row.status != "open":
+        raise HTTPException(status_code=400, detail=f"Cảnh báo đã ở trạng thái «{row.status}»")
     row.status = status
     row.reviewer_id = officer.id
     row.reviewed_at = datetime.utcnow()
@@ -246,6 +246,8 @@ def freeze_from_alert(
     row = db.get(AmlAlert, alert_id)
     if not row:
         raise HTTPException(status_code=404, detail="Không tìm thấy cảnh báo AML")
+    if row.status in ("dismissed", "frozen"):
+        raise HTTPException(status_code=400, detail=f"Cảnh báo đã xử lý ({row.status})")
     if not row.token_address or not row.wallet:
         raise HTTPException(status_code=400, detail="Cảnh báo thiếu địa chỉ token hoặc ví để đóng băng")
     token = asset_token(row.token_address)

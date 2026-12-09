@@ -74,22 +74,26 @@ function ClaimsBar({ claims, t }: { claims: KycOnboarding["claims"]; t: (k: stri
   ];
   return (
     <section className="ds-panel" aria-label={t("kyc.claimsAria", "Tiến độ cấp KYC và claim")}>
-      <h2 style={{ fontSize: 16, fontWeight: 600, marginBottom: 12 }}>
-        {t("kyc.claimsTitle", "Cấp KYC & claim ONCHAINID")}
-      </h2>
-      <div className="ds-track" role="img" aria-label={t("kyc.claimsAria", "Tiến độ cấp KYC và claim")}>
-        {items.map((it) => (
-          <i key={it.label} className={it.ok ? "done" : ""} title={`${it.label}: ${it.value}`} />
-        ))}
+      <div className="ds-panel-head">
+        <h2 style={{ fontSize: 16, fontWeight: 600 }}>
+          {t("kyc.claimsTitle", "Cấp KYC & claim ONCHAINID")}
+        </h2>
       </div>
-      <dl className="ds-figures" style={{ marginTop: 16 }}>
-        {items.map((it) => (
-          <div key={it.label}>
-            <dt>{it.label}</dt>
-            <dd style={{ fontSize: 14 }}>{it.value}</dd>
-          </div>
-        ))}
-      </dl>
+      <div className="ds-panel-body">
+        <div className="ds-track" role="img" aria-label={t("kyc.claimsAria", "Tiến độ cấp KYC và claim")}>
+          {items.map((it) => (
+            <i key={it.label} className={it.ok ? "done" : ""} title={`${it.label}: ${it.value}`} />
+          ))}
+        </div>
+        <dl className="ds-figures" style={{ marginTop: 16 }}>
+          {items.map((it) => (
+            <div key={it.label}>
+              <dt>{it.label}</dt>
+              <dd style={{ fontSize: 14 }}>{it.value}</dd>
+            </div>
+          ))}
+        </dl>
+      </div>
     </section>
   );
 }
@@ -106,6 +110,7 @@ function KycWizardPage() {
   const [idNumber, setIdNumber] = useState("");
   const [answers, setAnswers] = useState<KycQuestionnaireAnswers>(EMPTY_Q);
   const [selfiePreview, setSelfiePreview] = useState<string | null>(null);
+  const [hasFrontFile, setHasFrontFile] = useState(false);
   const frontRef = useRef<HTMLInputElement>(null);
   const backRef = useRef<HTMLInputElement>(null);
   const selfieRef = useRef<HTMLInputElement>(null);
@@ -127,7 +132,7 @@ function KycWizardPage() {
         const row = await reload();
         const keys: StepKey[] = ["profile", "documents", "selfie", "questionnaire", "wallet"];
         const first = keys.findIndex((k) => !row.steps[k].done);
-        setStep(first >= 0 ? first + 1 : 5);
+        setStep(row.status === "rejected" ? 1 : (first >= 0 ? first + 1 : 5));
       } catch (err) {
         fail(err);
       }
@@ -141,7 +146,16 @@ function KycWizardPage() {
     };
   }, [selfiePreview]);
 
-  const locked = data?.status === "pending" || data?.status === "approved" || data?.claims.verified;
+  const expiresMs = data?.claims.expires_at ? new Date(data.claims.expires_at).getTime() : NaN;
+  const isClaimExpired =
+    data?.claims.kyc_status === "expired" ||
+    data?.claims.kyc_status === "revoked" ||
+    (Number.isFinite(expiresMs) && expiresMs <= Date.now());
+  const lockedBy30Day = Boolean(data?.locked_until && new Date(data.locked_until).getTime() > Date.now());
+  const locked =
+    lockedBy30Day ||
+    data?.status === "pending" ||
+    (!isClaimExpired && (data?.status === "approved" || (data?.claims.verified && data?.claims.kyc_status === "approved")));
   const stepMeta = STEPS[step - 1];
   const doneCount = useMemo(() => {
     if (!data) return 0;
@@ -244,52 +258,67 @@ function KycWizardPage() {
       {data && <ClaimsBar claims={data.claims} t={t} />}
 
       <section className="ds-panel" style={{ marginTop: 24 }} aria-label={t("kyc.stepsAria", "Các bước onboarding KYC")}>
-        <div className="ds-track" role="img" aria-label={`${doneCount}/5`}>
-          {STEPS.map((s, i) => (
-            <i
-              key={s.key}
-              className={data?.steps[s.key].done ? "done" : i + 1 === step ? "now" : ""}
-            />
-          ))}
-        </div>
-        <div className="ds-filter" role="tablist" aria-label={t("kyc.stepsAria", "Các bước onboarding KYC")} style={{ marginTop: 16 }}>
-          {STEPS.map((s, i) => (
-            <button
-              key={s.key}
-              type="button"
-              aria-pressed={step === i + 1}
-              onClick={() => setStep(i + 1)}
-            >
-              {t(s.titleKey, s.key)}
-              {data?.steps[s.key].done ? <span className="num">✓</span> : <span className="num">{i + 1}</span>}
-            </button>
-          ))}
-        </div>
+        <div className="ds-panel-body ds-stack">
+          <div className="ds-track" role="img" aria-label={`${doneCount}/5`}>
+            {STEPS.map((s, i) => (
+              <i
+                key={s.key}
+                className={data?.steps[s.key].done ? "done" : i + 1 === step ? "now" : ""}
+              />
+            ))}
+          </div>
+          <div className="ds-filter" role="group" aria-label={t("kyc.stepsAria", "Các bước onboarding KYC")}>
+            {STEPS.map((s, i) => (
+              <button
+                key={s.key}
+                type="button"
+                aria-pressed={step === i + 1}
+                onClick={() => setStep(i + 1)}
+              >
+                {t(s.titleKey, s.key)}
+                {data?.steps[s.key].done ? <span className="num">✓</span> : <span className="num">{i + 1}</span>}
+              </button>
+            ))}
+          </div>
 
-        <div style={{ marginTop: 20 }}>
-          <h2 style={{ fontSize: 18, marginBottom: 4 }}>{t(stepMeta.titleKey)}</h2>
-          <p className="ds-muted" style={{ marginBottom: 16 }}>
-            {t(stepMeta.hintKey)}
-          </p>
-
-          {locked && (
-            <p className="ds-empty" style={{ marginBottom: 16 }}>
-              {data?.status === "pending"
-                ? t("kyc.locked.pending", "Hồ sơ đang chờ duyệt — không chỉnh sửa wizard.")
-                : t("kyc.locked.done", "Ví đã xác minh hoặc hồ sơ đã duyệt.")}
-            </p>
+          {data?.status === "rejected" && !lockedBy30Day && (
+            <div className="ds-err-box">
+              {t("kyc.rejectedBanner", "Hồ sơ KYC trước đã bị từ chối. Vui lòng cập nhật lại đầy đủ các bước và nộp lại.")}
+              {data.rejection_count ? ` (${data.rejection_count}/3)` : ""}
+            </div>
           )}
+
+          {lockedBy30Day && (
+            <div className="ds-err-box">
+              {t("kyc.locked.rejectedLimit", "Hồ sơ KYC đang tạm khóa do bị từ chối nhiều lần.")}
+            </div>
+          )}
+
+          <div>
+            <h2 style={{ fontSize: 18, marginBottom: 4 }}>{t(stepMeta.titleKey)}</h2>
+            <p className="ds-muted" style={{ marginBottom: 16 }}>
+              {t(stepMeta.hintKey)}
+            </p>
+
+            {locked && !lockedBy30Day && (
+              <p className="ds-empty" style={{ marginBottom: 16 }}>
+                {data?.status === "pending"
+                  ? t("kyc.locked.pending", "Hồ sơ đang chờ duyệt — không chỉnh sửa wizard.")
+                  : t("kyc.locked.done", "Ví đã xác minh hoặc hồ sơ đã duyệt.")}
+              </p>
+            )}
 
           {!locked && step === 1 && (
             <form className="grid gap-3" onSubmit={onSaveProfile} style={{ maxWidth: 480 }}>
               <Field id="kyc-full-name" label={t("kyc.field.fullName", "Họ tên")}>
                 <input id="kyc-full-name" className="ds-input" value={fullName} onChange={(e) => setFullName(e.target.value)} required />
               </Field>
-              <Field id="kyc-id-number" label={t("kyc.field.idNumber", "Số CCCD")}>
+              <Field id="kyc-id-number" label={t("kyc.field.idNumber", "Số CCCD")} hint={data?.steps.profile.id_masked ? `${t("kyc.savedMasked", "Đã lưu")}: ${data.steps.profile.id_masked}` : undefined}>
                 <input
                   id="kyc-id-number"
                   className="ds-input"
                   value={idNumber}
+                  placeholder={data?.steps.profile.id_masked || ""}
                   onChange={(e) => setIdNumber(e.target.value)}
                   required
                   inputMode="numeric"
@@ -310,10 +339,20 @@ function KycWizardPage() {
                 )}
               </p>
               <Field id="kyc-front" label={t("kyc.field.front", "Mặt trước CCCD")}>
-                <input className="ds-input" ref={frontRef} type="file" accept="image/*" />
+                <input
+                  id="kyc-front"
+                  className="ds-input"
+                  ref={frontRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={(e) => {
+                    setHasFrontFile(Boolean(e.target.files?.[0]));
+                    setOcr(null);
+                  }}
+                />
               </Field>
               <Field id="kyc-back" label={t("kyc.field.back", "Mặt sau (MRZ)")}>
-                <input className="ds-input" ref={backRef} type="file" accept="image/*" />
+                <input id="kyc-back" className="ds-input" ref={backRef} type="file" accept="image/*" onChange={() => setOcr(null)} />
               </Field>
               {ocr && (
                 <div className="ds-muted" style={{ fontSize: 12 }}>
@@ -343,7 +382,7 @@ function KycWizardPage() {
                 >
                   {t("kyc.ocr.run", "Đọc OCR")}
                 </Button>
-                <Button variant="primary" type="submit" disabled={busy === "documents" || (!ocr && !data?.steps.documents.done)}>
+                <Button variant="primary" type="submit" disabled={busy === "documents" || (!ocr && !hasFrontFile && !data?.steps.documents.done)}>
                   {t("kyc.saveNext", "Lưu và tiếp tục")}
                 </Button>
               </div>
@@ -354,6 +393,7 @@ function KycWizardPage() {
             <form className="grid gap-3" onSubmit={onSaveSelfie} style={{ maxWidth: 480 }}>
               <Field id="kyc-selfie" label={t("kyc.field.selfie", "Ảnh selfie cầm CCCD")}>
                 <input
+                  id="kyc-selfie"
                   className="ds-input"
                   ref={selfieRef}
                   type="file"
@@ -384,6 +424,7 @@ function KycWizardPage() {
             <form className="grid gap-3" onSubmit={onSaveQuestionnaire} style={{ maxWidth: 520 }}>
               <Field id="kyc-exp" label={t("kyc.q.experience", "Kinh nghiệm đầu tư")}>
                 <select
+                  id="kyc-exp"
                   className="ds-input"
                   value={answers.experience}
                   onChange={(e) => setAnswers((a) => ({ ...a, experience: e.target.value }))}
@@ -398,6 +439,7 @@ function KycWizardPage() {
               </Field>
               <Field id="kyc-risk" label={t("kyc.q.risk", "Khẩu vị rủi ro")}>
                 <select
+                  id="kyc-risk"
                   className="ds-input"
                   value={answers.risk_tolerance}
                   onChange={(e) => setAnswers((a) => ({ ...a, risk_tolerance: e.target.value }))}
@@ -411,6 +453,7 @@ function KycWizardPage() {
               </Field>
               <Field id="kyc-source" label={t("kyc.q.source", "Nguồn tiền")}>
                 <select
+                  id="kyc-source"
                   className="ds-input"
                   value={answers.source_of_funds}
                   onChange={(e) => setAnswers((a) => ({ ...a, source_of_funds: e.target.value }))}
@@ -425,6 +468,7 @@ function KycWizardPage() {
               </Field>
               <Field id="kyc-income" label={t("kyc.q.income", "Thu nhập năm (ước tính)")}>
                 <select
+                  id="kyc-income"
                   className="ds-input"
                   value={answers.annual_income}
                   onChange={(e) => setAnswers((a) => ({ ...a, annual_income: e.target.value }))}
@@ -485,6 +529,7 @@ function KycWizardPage() {
               )}
             </div>
           )}
+          </div>
         </div>
       </section>
 

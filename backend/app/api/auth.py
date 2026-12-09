@@ -10,7 +10,8 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.models.db import KycApplication, User, get_db
+from app.models.db import KycApplication, LinkedWallet, User, get_db
+from app.services import workflow as wf
 from app.services.auth import create_access_token, get_current_user, request_token, revoke_token
 from app.services.chain import extra_lab_addresses
 from app.services.crypto import encrypt_pii, hash_password, mask_tail, verify_password
@@ -107,6 +108,12 @@ def list_lab_accounts(db: Session = Depends(get_db)):
 @router.get("/register/slots")
 def registration_slots(db: Session = Depends(get_db)):
     used = {u.address.lower() for u in db.query(User).all()}
+    used.update(
+        lw.address_lower
+        for lw in db.query(LinkedWallet)
+        .filter(LinkedWallet.status.in_(("pending", "approving", "approved", "unlinking")))
+        .all()
+    )
     free = [a for a in extra_lab_addresses() if a.lower() not in used]
     return {"total": len(extra_lab_addresses()), "free": len(free)}
 
@@ -138,6 +145,12 @@ def register(body: RegisterBody, response: Response, db: Session = Depends(get_d
     if db.query(User).filter(func.lower(User.email) == email).first():
         raise HTTPException(status_code=409, detail="Email này đã được đăng ký")
     used = {u.address.lower() for u in db.query(User).all()}
+    used.update(
+        lw.address_lower
+        for lw in db.query(LinkedWallet)
+        .filter(LinkedWallet.status.in_(("pending", "approving", "approved", "unlinking")))
+        .all()
+    )
     if body.wallet_address:
         own = _own_wallet(body, username)
         if own.lower() in used:
@@ -174,12 +187,15 @@ def register(body: RegisterBody, response: Response, db: Session = Depends(get_d
             status="pending",
         )
     )
+    prof = wf.investor_profile(db, user.id)
+    if prof.kyc_status in ("none", "rejected", "expired", "revoked"):
+        wf.transition(db, prof, "pending", user, reason="Tự đăng ký tài khoản")
     db.commit()
     db.refresh(user)
-    notify(db, user.id, "system", "Chào mừng bạn đến với RWA Bất động sản",
+    notify(db, user.id, "system", "Chào mừng bạn đến với Địa Số",
            f"Tài khoản dùng ví {user.address}. Hồ sơ KYC đang chờ bộ phận tuân thủ duyệt.")
     notify_role(db, "compliance", "kyc", "Hồ sơ KYC mới chờ duyệt",
-                f"{display} ({username}) vừa tự đăng ký và nộp hồ sơ KYC.", link="/dashboard")
+                f"{display} ({username}) vừa tự đăng ký và nộp hồ sơ KYC.", link="/dashboard/review")
     token = create_access_token(user, db)
     response.set_cookie(key="lab_session", value=token, httponly=True, samesite="lax", max_age=60 * 60 * 12)
     return {"access_token": token, "token_type": "bearer", "user": _public(user)}

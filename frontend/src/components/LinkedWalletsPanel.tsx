@@ -281,7 +281,7 @@ export function LinkedWalletsPanel({ compact = false }: { compact?: boolean }) {
   if (compact) return body;
   return (
     <section className="ds-panel" aria-label={t("linkedWallets.title", "Ví liên kết ONCHAINID")}>
-      {body}
+      <div className="ds-panel-body">{body}</div>
     </section>
   );
 }

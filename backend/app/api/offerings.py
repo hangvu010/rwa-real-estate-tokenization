@@ -143,10 +143,21 @@ def _resolve_acting_wallet(
     return addr, ident, all_wallets
 
 
+def _mask_cert(raw: str | None) -> str:
+    text = (raw or "").strip()
+    if not text:
+        return ""
+    keep = 4 if len(text) > 5 else (2 if len(text) > 2 else 0)
+    if keep == 0:
+        return "•" * max(4, len(text))
+    return ("•" * max(4, len(text) - keep)) + text[-keep:]
+
+
 def _view(db: Session, o: Offering, user: User | None) -> dict:
     d = o.dossier
     chain = svc.chain_view(o)
     asset = db.get(RealEstate, d.real_estate_id) if d.real_estate_id else None
+    cert_no = _mask_cert(d.certificate_no) if (user is None or user.role_label == "investor") else d.certificate_no
     out = {
         "id": o.id, "dossier_id": d.id, "real_estate_id": d.real_estate_id, "token_address": d.token_address,
         "symbol": asset.symbol if asset else None, "title": d.title, "address": d.address, "subtype": d.subtype,
@@ -160,8 +171,8 @@ def _view(db: Session, o: Offering, user: User | None) -> dict:
         "sold_tokens": chain["sold_tokens"], "investor_count": chain["investor_count"], "settled": chain["settled"],
         "progress_pct": round(100 * chain["sold_tokens"] / o.hard_cap_tokens, 2) if o.hard_cap_tokens else 0,
         "soft_cap_reached": chain["sold_tokens"] >= o.soft_cap_tokens,
-        # Disclosure for the property page: what compliance checked, never the files themselves.
-        "certificate_no": d.certificate_no, "certificate_sha256": d.certificate_sha256,
+        # Disclosure for the property page: mask certificate number for investors.
+        "certificate_no": cert_no, "certificate_sha256": d.certificate_sha256,
         "legal_checklist": d.legal_checklist or {}, "valuation_valid_until": _iso(d.valuation_valid_until),
         "spv_name": d.spv.name if d.spv else None,
     }
@@ -252,12 +263,13 @@ def subscribe(oid: int, body: SubscribeIn, user: User = Depends(require_role("in
         raise HTTPException(status_code=400, detail=(
             f"Vượt hạn mức mua theo bậc KYC {elig['tier']}: tối đa {elig['limit_tokens']} token, "
             f"danh tính đã đăng ký {held}"))
-    if tokens < o.min_purchase_tokens:
-        raise HTTPException(status_code=400, detail=f"Mua tối thiểu {o.min_purchase_tokens} token")
     left = o.hard_cap_tokens - svc.chain_view(o)["sold_tokens"]
     if left <= 0:
         raise HTTPException(status_code=400, detail="Đợt chào bán đã bán hết")
-    tokens = min(tokens, left)  # the escrow accepts up to the hard cap and charges only that
+    if tokens > left:
+        raise HTTPException(status_code=400, detail=f"Đợt chào bán chỉ còn {left} token, hãy giảm số lượng đặt mua")
+    if tokens < o.min_purchase_tokens and tokens != left:
+        raise HTTPException(status_code=400, detail=f"Mua tối thiểu {o.min_purchase_tokens} token")
     cost = tokens * int(o.price_raw)
     usdc = contract("MockUSDC")
     bal = int(usdc.functions.balanceOf(acting_wallet).call())

@@ -339,6 +339,7 @@ def _investor_eligibility(
     legacy_sale: PrimarySaleRow | None,
     foreign_only: bool,
     row: RealEstate,
+    sold_tokens: int = 0,
 ) -> dict[str, Any]:
     if user.role_label != "investor":
         return {
@@ -460,7 +461,16 @@ def _investor_eligibility(
             log.debug("balanceOf read skipped: %s", exc)
 
     remaining_tokens = max(0, limit_tokens - subscribed_tokens) if offering is not None else 0
+    if offering is not None and limit_tokens > 0 and remaining_tokens <= 0 and not any(w["severity"] == "error" for w in warnings):
+        warnings.append(
+            {
+                "code": "kyc_limit_reached",
+                "severity": "error",
+                "message": "Bạn đã dùng hết hạn mức mua theo bậc KYC cho đợt chào bán này.",
+            }
+        )
     sale_open = bool(offering is not None and offering.state == "open")
+    sold_out = bool(offering is not None and offering.hard_cap_tokens > 0 and sold_tokens >= offering.hard_cap_tokens)
     has_blocking_error = any(w["severity"] == "error" for w in warnings)
 
     return {
@@ -477,7 +487,7 @@ def _investor_eligibility(
         "remaining_tokens": remaining_tokens,
         "position": position,
         "balance_raw": balance_raw,
-        "can_subscribe": sale_open and not has_blocking_error,
+        "can_subscribe": sale_open and not sold_out and not has_blocking_error,
         "warnings": warnings,
     }
 
@@ -486,7 +496,10 @@ def _photos_for_asset(
     asset_id: int,
     dossier: AssetDossier | None,
     prop_docs: list[PropertyDocument],
+    *,
+    authenticated: bool = False,
 ) -> list[dict[str, Any]]:
+    prefix = f"/assets/{asset_id}/media" if authenticated else f"/public/assets/{asset_id}/media"
     photos: list[dict[str, Any]] = []
     if dossier is not None:
         for doc in dossier.documents or []:
@@ -498,7 +511,7 @@ def _photos_for_asset(
                         "cid": doc.cid,
                         "sha256": doc.sha256,
                         "content_type": doc.content_type,
-                        "url": f"/public/assets/{asset_id}/media/{doc.cid}",
+                        "url": f"{prefix}/{doc.cid}",
                     }
                 )
     for doc in prop_docs:
@@ -511,7 +524,7 @@ def _photos_for_asset(
                         "cid": doc.cid,
                         "sha256": doc.sha256,
                         "content_type": doc.content_type,
-                        "url": f"/public/assets/{asset_id}/media/{doc.cid}",
+                        "url": f"{prefix}/{doc.cid}",
                     }
                 )
     return photos
@@ -546,7 +559,7 @@ def _documents_block(
                 "size_bytes": doc.size_bytes,
                 "content_type": doc.content_type,
                 "doc_type": doc.doc_type or "supporting",
-                "onchain_status": checked.get("status") or ("verified" if row.metadata_sha256 else "unavailable"),
+                "onchain_status": checked.get("status") or ("hash_recorded" if row.metadata_sha256 else "unavailable"),
                 "downloadable": bool(doc.cid) and not public,
             }
         )
@@ -884,7 +897,12 @@ def _build_overview(
     offering_value_raw = str(hard_cap * int(price_raw)) if hard_cap > 0 and _int_or_none(price_raw) else ""
 
     display_status = _display_status(row, dossier, offering, legacy_sale)
-    photos = _photos_for_asset(row.id, dossier, prop_docs)
+    photos = _photos_for_asset(
+        row.id,
+        dossier,
+        prop_docs,
+        authenticated=not public and not _is_announced(row, dossier, offering, legacy_sale),
+    )
     sigs = _legal_signatures(row, db, public=public)
     val_block = _valuation_block(db, row, dossier, chain_data)
     financials = _planned_financials(dossier, val_block["current_usdc"])
@@ -1024,9 +1042,20 @@ def _build_overview(
     }
 
     if not public and user is not None:
-        payload["investor"] = _investor_eligibility(db, user, offering, legacy_sale, foreign_only, row)
+        payload["investor"] = _investor_eligibility(db, user, offering, legacy_sale, foreign_only, row, sold_tokens=sold_tokens)
         payload["rules"] = rules
     return payload
+
+
+def _safe_sync_offerings(db: Session, user: User | None = None) -> None:
+    if user is not None and user.role_label == "auditor":
+        return
+    if not load_deployments():
+        return
+    try:
+        offering_svc.sync(db)
+    except Exception as exc:  # noqa: BLE001
+        log.debug("offering sync skipped: %s", exc)
 
 
 @router.get("/assets/{asset_id}/overview")
@@ -1035,6 +1064,7 @@ def get_asset_overview(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    _safe_sync_offerings(db, user)
     row = db.get(RealEstate, asset_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Không tìm thấy tài sản hoặc token")
@@ -1042,7 +1072,7 @@ def get_asset_overview(
     offering = _latest_offering(dossier)
     legacy_sale = db.query(PrimarySaleRow).filter(PrimarySaleRow.real_estate_id == row.id).one_or_none()
 
-    is_staff = user.role_label in ("admin", "compliance")
+    is_staff = user.role_label in ("admin", "compliance", "auditor", "appraiser", "property_manager")
     is_owner_issuer = user.role_label == "issuer" and row.issuer_id == user.id
     if not is_staff and not is_owner_issuer:
         if not _is_announced(row, dossier, offering, legacy_sale):
@@ -1061,6 +1091,7 @@ def get_asset_overview(
 
 @router.get("/public/assets")
 def list_public_assets(status: str | None = None, db: Session = Depends(get_db)):
+    _safe_sync_offerings(db)
     rows = (
         db.query(RealEstate)
         .filter(RealEstate.token_address.isnot(None))
@@ -1129,7 +1160,7 @@ def list_public_assets(status: str | None = None, db: Session = Depends(get_db))
         progress_pct = round(100 * sold_tokens / hard_cap, 2) if hard_cap > 0 else 0.0
 
         prop_docs = prop_docs_by_asset.get(row.id, [])
-        photos = _photos_for_asset(row.id, dossier, prop_docs)
+        photos = _photos_for_asset(row.id, dossier, prop_docs, authenticated=False)
 
         items.append(
             {
@@ -1157,6 +1188,7 @@ def list_public_assets(status: str | None = None, db: Session = Depends(get_db))
 
 @router.get("/public/assets/{asset_id}")
 def get_public_asset_detail(asset_id: int, db: Session = Depends(get_db)):
+    _safe_sync_offerings(db)
     row = db.get(RealEstate, asset_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Không tìm thấy tài sản công khai")
@@ -1176,18 +1208,7 @@ def get_public_asset_detail(asset_id: int, db: Session = Depends(get_db)):
     )
 
 
-@router.get("/public/assets/{asset_id}/media/{cid}")
-def get_public_asset_media(asset_id: int, cid: str, db: Session = Depends(get_db)):
-    """Serve only raster image photos of an announced asset (never SVG, legal deeds, or drafts)."""
-    row = db.get(RealEstate, asset_id)
-    if row is None:
-        raise HTTPException(status_code=404, detail="Không tìm thấy tài sản")
-    dossier = db.query(AssetDossier).filter(AssetDossier.real_estate_id == row.id).one_or_none()
-    offering = _latest_offering(dossier)
-    legacy_sale = db.query(PrimarySaleRow).filter(PrimarySaleRow.real_estate_id == row.id).one_or_none()
-    if not _is_announced(row, dossier, offering, legacy_sale):
-        raise HTTPException(status_code=404, detail="Tài sản chưa công bố công khai")
-
+def _serve_asset_media(db: Session, row: RealEstate, dossier: AssetDossier | None, cid: str) -> Response:
     media_type: str | None = None
     if dossier is not None:
         photo_doc = (
@@ -1232,3 +1253,37 @@ def get_public_asset_media(asset_id: int, cid: str, db: Session = Depends(get_db
             "Cache-Control": "public, max-age=300",
         },
     )
+
+
+@router.get("/assets/{asset_id}/media/{cid}")
+def get_asset_media(
+    asset_id: int,
+    cid: str,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    row = db.get(RealEstate, asset_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Không tìm thấy tài sản")
+    dossier = db.query(AssetDossier).filter(AssetDossier.real_estate_id == row.id).one_or_none()
+    offering = _latest_offering(dossier)
+    legacy_sale = db.query(PrimarySaleRow).filter(PrimarySaleRow.real_estate_id == row.id).one_or_none()
+    is_staff = user.role_label in ("admin", "compliance", "auditor", "appraiser", "property_manager")
+    is_owner_issuer = user.role_label == "issuer" and row.issuer_id == user.id
+    if not is_staff and not is_owner_issuer and not _is_announced(row, dossier, offering, legacy_sale):
+        raise HTTPException(status_code=404, detail="Tài sản chưa công bố công khai")
+    return _serve_asset_media(db, row, dossier, cid)
+
+
+@router.get("/public/assets/{asset_id}/media/{cid}")
+def get_public_asset_media(asset_id: int, cid: str, db: Session = Depends(get_db)):
+    """Serve only raster image photos of an announced asset (never SVG, legal deeds, or drafts)."""
+    row = db.get(RealEstate, asset_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Không tìm thấy tài sản")
+    dossier = db.query(AssetDossier).filter(AssetDossier.real_estate_id == row.id).one_or_none()
+    offering = _latest_offering(dossier)
+    legacy_sale = db.query(PrimarySaleRow).filter(PrimarySaleRow.real_estate_id == row.id).one_or_none()
+    if not _is_announced(row, dossier, offering, legacy_sale):
+        raise HTTPException(status_code=404, detail="Tài sản chưa công bố công khai")
+    return _serve_asset_media(db, row, dossier, cid)

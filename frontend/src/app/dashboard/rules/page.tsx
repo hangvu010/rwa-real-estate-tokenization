@@ -4,7 +4,7 @@ import { FormEvent, useCallback, useEffect, useState } from "react";
 import { AppShell, useShell } from "@/components/AppShell";
 import { Badge, Card, Empty, Field, PageHeader, Stat, Who } from "@/components/ui";
 import { api, type AssetRules } from "@/lib/api";
-import { ROLE_LABEL, duration, pct, tokens } from "@/lib/format";
+import { ROLE_LABEL, duration, pct, shortAddr, tokens } from "@/lib/format";
 import { useBusy, useData } from "@/lib/useData";
 
 const UNITS: { value: number; label: string }[] = [
@@ -98,6 +98,37 @@ function RulesPage() {
         fail(err);
       }
     });
+
+  const toggleForeignOnly = () => {
+    if (!rules) return;
+    const target = rules.asset_id;
+    const nextVal = !rules.foreign_only;
+    void run("nq05", async () => {
+      try {
+        const next = await api.setForeignOnly(target, nextVal);
+        setRules(next);
+        notify(nextVal ? "Đã bật chế độ NQ05 (chỉ nhà đầu tư nước ngoài)" : "Đã tắt chế độ NQ05");
+      } catch (err) {
+        fail(err);
+      }
+    });
+  };
+
+  const toggleTrustedEscrow = () => {
+    if (!rules?.trusted_escrow) return;
+    const target = rules.asset_id;
+    const { address, allowed } = rules.trusted_escrow;
+    const nextVal = !allowed;
+    void run("escrow", async () => {
+      try {
+        const next = await api.setTrustedEscrow(target, address, nextVal);
+        setRules(next);
+        notify(nextVal ? "Đã bật ví ký quỹ tin cậy (Trusted Escrow)" : "Đã tắt ví ký quỹ tin cậy");
+      } catch (err) {
+        fail(err);
+      }
+    });
+  };
 
   const asset = assets.data?.find((a) => a.id === (rules?.asset_id ?? assetId));
   const lock = splitLockup(rules?.lockup_seconds ?? 0);
@@ -216,6 +247,55 @@ function RulesPage() {
                   Mô hình giản lược theo Luật Nhà ở 2023 (Điều 19): người nước ngoài sở hữu tối đa 30% số căn hộ của
                   một tòa chung cư. Hợp đồng token tự chặn mọi giao dịch vi phạm.
                 </p>
+
+                <div className="mt-2 space-y-3 border-t border-[var(--line)] pt-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-medium text-[var(--ink)]">
+                        Chế độ NQ05 (chỉ nhà đầu tư nước ngoài)
+                      </div>
+                      <div className="text-xs text-[var(--muted)]">
+                        {rules.foreign_only ? (
+                          <Badge tone="info">Đang bật</Badge>
+                        ) : rules.foreign_cap_bps < 10000 ? (
+                          "Cần nâng trần sở hữu nước ngoài lên 100% trước khi bật"
+                        ) : (
+                          "Đang tắt (giao dịch thông thường)"
+                        )}
+                      </div>
+                    </div>
+                    <button
+                      className="btn btn-ghost btn-sm"
+                      type="button"
+                      disabled={busy === "nq05" || (!rules.foreign_only && rules.foreign_cap_bps < 10000)}
+                      onClick={toggleForeignOnly}
+                    >
+                      {busy === "nq05" ? "Đang lưu…" : rules.foreign_only ? "Tắt NQ05" : "Bật NQ05"}
+                    </button>
+                  </div>
+
+                  {rules.trusted_escrow && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--line)] pt-3">
+                      <div className="min-w-0">
+                        <div className="text-xs font-medium text-[var(--ink)]">
+                          Ví ký quỹ tin cậy (Trusted Escrow)
+                        </div>
+                        <div className="mono text-xs text-[var(--muted)]" title={rules.trusted_escrow.address}>
+                          {shortAddr(rules.trusted_escrow.address)} ·{" "}
+                          {rules.trusted_escrow.allowed ? <Badge tone="ok">Đã cho phép</Badge> : <Badge tone="bad">Chưa cho phép</Badge>}
+                        </div>
+                      </div>
+                      <button
+                        className="btn btn-ghost btn-sm"
+                        type="button"
+                        disabled={busy === "escrow"}
+                        onClick={toggleTrustedEscrow}
+                      >
+                        {busy === "escrow" ? "Đang lưu…" : rules.trusted_escrow.allowed ? "Thu hồi" : "Cho phép"}
+                      </button>
+                    </div>
+                  )}
+                </div>
               </form>
             </Card>
 

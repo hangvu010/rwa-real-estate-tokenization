@@ -10,6 +10,7 @@ so running it again cannot duplicate on-chain whitelist entries.
 import os
 
 from eth_account import Account
+from web3 import Web3
 
 from app.core.config import get_settings
 from app.models.db import Base, SessionLocal, User, engine
@@ -22,6 +23,19 @@ LAB_USERS = [
     ("investorA", "Investor A", "investor", "investor_a_private_key"),
     ("investorB", "Investor B", "investor", "investor_b_private_key"),
 ]
+
+
+def _app_role_lab_accounts(settings) -> list[tuple[str, str, str, str]]:
+    """Return deterministic lab accounts for the 3 P1-08 roles (appraiser, property_manager, auditor)."""
+    appraiser_keys = [k.strip() for k in (getattr(settings, "appraiser_private_keys", "") or "").split(",") if k.strip()]
+    appraiser_pk = appraiser_keys[0] if appraiser_keys else Web3.keccak(text="dia-so-lab-appraiser").hex()
+    pm_pk = Web3.keccak(text="dia-so-lab-property-manager").hex()
+    auditor_pk = Web3.keccak(text="dia-so-lab-auditor").hex()
+    return [
+        ("appraiser", "Thẩm định viên Lab", "appraiser", Account.from_key(appraiser_pk).address),
+        ("property_manager", "Quản lý vận hành Lab", "property_manager", Account.from_key(pm_pk).address),
+        ("auditor", "Kiểm toán Lab", "auditor", Account.from_key(auditor_pk).address),
+    ]
 
 
 def upsert_lab_user(db, username: str, display: str, role: str, address: str, password: str) -> str:
@@ -49,10 +63,32 @@ def upsert_lab_user(db, username: str, display: str, role: str, address: str, pa
     return "created"
 
 
+def seed_lab_users(db, settings, password: str) -> tuple[int, int]:
+    created = updated = 0
+    accounts: list[tuple[str, str, str, str]] = [
+        (username, display, role, Account.from_key(getattr(settings, key_attr)).address)
+        for username, display, role, key_attr in LAB_USERS
+    ]
+    if settings.lab_mode:
+        accounts.extend(_app_role_lab_accounts(settings))
+    for username, display, role, address in accounts:
+        action = upsert_lab_user(db, username, display, role, address, password)
+        if action == "created":
+            created += 1
+        else:
+            updated += 1
+    db.commit()
+    for username, _, _, _ in accounts:
+        count = db.query(User).filter(User.username == username).count()
+        if count != 1:
+            raise SystemExit(f"seed failed: expected 1 row for {username}, found {count}")
+    return created, updated
+
+
 def main() -> None:
     Base.metadata.create_all(bind=engine)
     settings = get_settings()
-    # Password of the 5 seeded accounts. Lab mode keeps the documented "lab" password; outside lab
+    # Password of the seeded accounts. Lab mode keeps the documented "lab" password; outside lab
     # mode SEED_PASSWORD must be set (at least 12 characters), it is hashed and never printed.
     password = os.environ.get("SEED_PASSWORD", "")
     if not password:
@@ -62,24 +98,11 @@ def main() -> None:
     elif not settings.lab_mode and len(password) < 12:
         raise SystemExit("seed: SEED_PASSWORD must be at least 12 characters outside lab mode")
     db = SessionLocal()
-    created = updated = 0
     try:
-        for username, display, role, key_attr in LAB_USERS:
-            pk = getattr(settings, key_attr)
-            address = Account.from_key(pk).address
-            action = upsert_lab_user(db, username, display, role, address, password)
-            if action == "created":
-                created += 1
-            else:
-                updated += 1
-        db.commit()
-        for username, _, _, _ in LAB_USERS:
-            count = db.query(User).filter(User.username == username).count()
-            if count != 1:
-                raise SystemExit(f"seed failed: expected 1 row for {username}, found {count}")
+        created, updated = seed_lab_users(db, settings, password)
         print(f"Seeded lab users (created={created} updated={updated}):")
         for u in db.query(User).order_by(User.id):
-            print(f"  {u.username:12} {u.role_label:12} {u.address}")
+            print(f"  {u.username:18} {u.role_label:16} {u.address}")
     finally:
         db.close()
 

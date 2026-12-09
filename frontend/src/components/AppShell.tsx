@@ -83,7 +83,7 @@ const NAV: Record<Role, NavGroup[]> = {
       title: "Tuân thủ",
       items: [
         { href: "/dashboard", label: "KYC & whitelist", icon: ShieldCheck },
-        { href: "/dashboard/review", label: "Duyệt hồ sơ tài sản", icon: ClipboardCheck },
+        { href: "/dashboard/review", label: "Duyệt hồ sơ & KYC", icon: ClipboardCheck },
         { href: "/dashboard/offerings", label: "Đợt chào bán", icon: Landmark },
         { href: "/dashboard/rules", label: "Luật tuân thủ", icon: Scale },
         { href: "/dashboard/freeze", label: "Đóng băng", icon: Snowflake },
@@ -129,6 +129,7 @@ const NAV: Record<Role, NavGroup[]> = {
       title: "Đầu tư",
       items: [
         { href: "/dashboard", label: "Danh mục", icon: Wallet },
+        { href: "/dashboard/kyc", label: "KYC & ví liên kết", icon: ShieldCheck },
         { href: "/dashboard/offerings", label: "Đợt chào bán", icon: Landmark },
         { href: "/dashboard/sale", label: "Sơ cấp (tài sản cũ)", icon: Store },
         { href: "/dashboard/market", label: "Thị trường", icon: ListChecks },
@@ -221,6 +222,8 @@ function currentLabel(role: Role, path: string): string {
   if (/^\/dashboard\/offerings\/\d+/.test(path)) return "Chi tiết đợt chào bán";
   if (/^\/dashboard\/dossiers\/new/.test(path)) return "Hồ sơ phát hành mới";
   if (/^\/dashboard\/dossiers\/\d+/.test(path)) return "Hồ sơ phát hành";
+  if (path.startsWith("/dashboard/dossiers")) return "Hồ sơ phát hành";
+  if (path.startsWith("/dashboard/kyc")) return "KYC & ví liên kết";
   for (const g of NAV[role] ?? NAV.investor) for (const item of g.items) if (isActive(path, item.href, role)) return item.label;
   for (const item of COMMON) if (isActive(path, item.href, role)) return item.label;
   return "Tổng quan";

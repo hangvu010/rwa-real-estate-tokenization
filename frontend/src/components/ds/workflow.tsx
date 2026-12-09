@@ -78,6 +78,9 @@ const ROLE_WORD: Record<string, string> = {
   compliance: "Compliance",
   admin: "Admin",
   investor: "Nhà đầu tư",
+  appraiser: "Thẩm định viên",
+  property_manager: "Quản lý vận hành",
+  auditor: "Kiểm toán",
   system: "Chain",
 };
 
@@ -146,15 +149,22 @@ export const n0 = (v: number | null | undefined) => (v == null ? "—" : nf.form
 export const musdc = (raw: string | number | null | undefined) => {
   if (raw == null || raw === "") return "—";
   const v = Number(raw) / 1e6;
+  if (!Number.isFinite(v)) return "—";
   return new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 2 }).format(v);
 };
 
 /** <input type="datetime-local"> value (local time) -> naive UTC ISO for the API. */
-export const localToUtcIso = (v: string) => new Date(v).toISOString().slice(0, 19);
+export function localToUtcIso(v: string): string {
+  if (!v || !v.trim()) return "";
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? "" : d.toISOString().slice(0, 19);
+}
 /** API ISO (UTC) -> datetime-local value in the user's zone. */
 export function utcToLocalInput(iso: string | null | undefined): string {
-  if (!iso) return "";
-  const d = new Date(/[zZ]$/.test(iso) ? iso : `${iso}Z`);
+  if (!iso || !iso.trim()) return "";
+  const norm = /[zZ]$|[+-]\d{2}:\d{2}$/.test(iso) ? iso : `${iso}Z`;
+  const d = new Date(norm);
+  if (Number.isNaN(d.getTime())) return "";
   const pad = (x: number) => String(x).padStart(2, "0");
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
@@ -271,6 +281,7 @@ export function issuerNext(d: Dossier): { label: string; who: string; href: stri
 
 /** What the signed-in role should do next with a dossier (list column). */
 export function nextStep(d: Dossier, role: string): string {
+  if (role === "auditor" || role === "appraiser") return "Xem hồ sơ";
   if (role === "issuer") {
     if (d.state === "draft") return "Hoàn thiện và nộp";
     if (d.state === "needs_info") return "Bổ sung theo yêu cầu";

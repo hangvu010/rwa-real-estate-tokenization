@@ -28,11 +28,14 @@ export default function LoginPage() {
   }, [user, router]);
 
   useEffect(() => {
+    api.config().then(setConfig).catch(() => setConfig(null));
     api
       .accounts()
       .then(setAccounts)
-      .catch((e: unknown) => setError(friendlyError(e)));
-    api.config().then(setConfig).catch(() => setConfig(null));
+      .catch(() => {
+        // Outside LAB_MODE, GET /auth/accounts intentionally returns 404.
+        setAccounts([]);
+      });
   }, []);
 
   async function pick(a: LabUser) {
@@ -54,6 +57,7 @@ export default function LoginPage() {
     e.preventDefault();
     const fd = new FormData(e.currentTarget);
     const username = String(fd.get("username") || "").trim();
+    if (!username) return;
     setBusy(username);
     setError("");
     try {
@@ -66,6 +70,8 @@ export default function LoginPage() {
 
   const lab = accounts.filter((a) => !a.self_registered);
   const registered = accounts.filter((a) => a.self_registered);
+  const labMode = config ? config.lab_mode : accounts.length > 0;
+  const showSelect = labMode && registered.length > 0;
 
   return (
     <AuthFrame
@@ -78,7 +84,9 @@ export default function LoginPage() {
     >
       <h1>Đăng nhập</h1>
       <p className="ds-muted" style={{ marginTop: 6 }}>
-        Tài khoản lab vào thẳng bằng một lần bấm; tài khoản nhà đầu tư tự đăng ký dùng mật khẩu.
+        {labMode
+          ? "Tài khoản lab vào thẳng bằng một lần bấm; tài khoản nhà đầu tư tự đăng ký dùng mật khẩu."
+          : "Đăng nhập bằng tên tài khoản và mật khẩu đã đăng ký."}
       </p>
 
       {error && (
@@ -87,30 +95,32 @@ export default function LoginPage() {
         </p>
       )}
 
-      <section className="ds-panel" style={{ marginTop: 24 }} aria-labelledby="lab-accounts">
-        <div className="ds-panel-head">
-          <h2 id="lab-accounts">Tài khoản lab</h2>
-          <span className="ds-faint">Khóa ví do backend lab giữ</span>
-        </div>
-        <ul className="ds-acct-list">
-          {lab.map((a) => (
-            <li key={a.id}>
-              <button type="button" disabled={!!busy} onClick={() => void pick(a)} className="ds-acct">
-                <span className="ds-avatar" aria-hidden="true">
-                  {a.display_name.slice(0, 1)}
-                </span>
-                <span className="ds-acct-who">
-                  <strong>{a.display_name}</strong>
-                  <span className="ds-hash ds-faint">{shortAddr(a.address)}</span>
-                </span>
-                <span className="ds-tag ds-tone-neutral">{busy === a.username ? "Đang vào…" : (ROLE_LABEL[a.role_label] ?? a.role_label)}</span>
-                <ArrowRight className="ds-acct-go" aria-hidden="true" strokeWidth={1.5} />
-              </button>
-            </li>
-          ))}
-          {lab.length === 0 && !error && <li className="ds-empty">Đang tải tài khoản…</li>}
-        </ul>
-      </section>
+      {(labMode && (lab.length > 0 || config == null)) && (
+        <section className="ds-panel" style={{ marginTop: 24 }} aria-labelledby="lab-accounts">
+          <div className="ds-panel-head">
+            <h2 id="lab-accounts">Tài khoản lab</h2>
+            <span className="ds-faint">Khóa ví do backend lab giữ</span>
+          </div>
+          <ul className="ds-acct-list">
+            {lab.map((a) => (
+              <li key={a.id}>
+                <button type="button" disabled={!!busy} onClick={() => void pick(a)} className="ds-acct">
+                  <span className="ds-avatar" aria-hidden="true">
+                    {a.display_name.slice(0, 1)}
+                  </span>
+                  <span className="ds-acct-who">
+                    <strong>{a.display_name}</strong>
+                    <span className="ds-hash ds-faint">{shortAddr(a.address)}</span>
+                  </span>
+                  <span className="ds-tag ds-tone-neutral">{busy === a.username ? "Đang vào…" : (ROLE_LABEL[a.role_label] ?? a.role_label)}</span>
+                  <ArrowRight className="ds-acct-go" aria-hidden="true" strokeWidth={1.5} />
+                </button>
+              </li>
+            ))}
+            {lab.length === 0 && !error && <li className="ds-empty">Đang tải tài khoản…</li>}
+          </ul>
+        </section>
+      )}
 
       <form className="ds-panel" style={{ marginTop: 16 }} onSubmit={onPassword} aria-labelledby="pw-login">
         <div className="ds-panel-head">
@@ -119,22 +129,36 @@ export default function LoginPage() {
         <div className="ds-panel-body ds-stack">
           <div className="ds-field">
             <label htmlFor="username">Tài khoản</label>
-            <select id="username" className="ds-input" name="username" value={needPassword ?? ""} onChange={(e) => setNeedPassword(e.target.value)} required>
-              <option value="" disabled>
-                {registered.length ? "Chọn tài khoản đã đăng ký" : "Chưa có tài khoản tự đăng ký"}
-              </option>
-              {registered.map((a) => (
-                <option key={a.id} value={a.username}>
-                  {a.display_name} ({a.username})
+            {showSelect ? (
+              <select id="username" className="ds-input" name="username" value={needPassword ?? ""} onChange={(e) => setNeedPassword(e.target.value)} required>
+                <option value="" disabled>
+                  Chọn tài khoản đã đăng ký
                 </option>
-              ))}
-            </select>
+                {registered.map((a) => (
+                  <option key={a.id} value={a.username}>
+                    {a.display_name} ({a.username})
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                id="username"
+                className="ds-input"
+                name="username"
+                type="text"
+                autoComplete="username"
+                placeholder="Tên đăng nhập…"
+                value={needPassword ?? ""}
+                onChange={(e) => setNeedPassword(e.target.value)}
+                required
+              />
+            )}
           </div>
           <div className="ds-field">
             <label htmlFor="password">Mật khẩu</label>
             <input id="password" className="ds-input" name="password" type="password" required autoComplete="current-password" />
           </div>
-          <button className="ds-btn ds-btn-primary ds-block" type="submit" disabled={!!busy || !needPassword}>
+          <button className="ds-btn ds-btn-primary ds-block" type="submit" disabled={!!busy || !(needPassword ?? "").trim()}>
             {busy && busy === needPassword ? "Đang đăng nhập…" : "Đăng nhập"}
           </button>
         </div>

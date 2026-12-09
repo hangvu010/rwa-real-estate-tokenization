@@ -15,7 +15,17 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from web3 import Web3
 
-from app.models.db import AuditSign, KycApplication, MarketListing, PrimarySaleRow, RealEstate, User, get_db
+from app.models.db import (
+    AssetDossier,
+    AuditSign,
+    KycApplication,
+    MarketListing,
+    Offering,
+    PrimarySaleRow,
+    RealEstate,
+    User,
+    get_db,
+)
 from app.services.auth import require_role
 from app.services.chain import asset_token, contract, get_web3, send_role_tx
 
@@ -83,14 +93,16 @@ def overview(_: User = Depends(require_role("admin", "auditor")), db: Session = 
                 "valuation": row.valuation or "",
             }
         )
+    open_offerings = db.query(Offering).filter(Offering.state.in_(("open", "paused"))).count()
     return {
         "chain": chain,
         "counts": {
             "users": db.query(User).count(),
             "assets": len(assets),
-            "open_sales": db.query(PrimarySaleRow).filter(PrimarySaleRow.open.is_(True)).count(),
+            "open_sales": db.query(PrimarySaleRow).filter(PrimarySaleRow.open.is_(True)).count() + open_offerings,
             "active_listings": db.query(MarketListing).filter(MarketListing.active.is_(True)).count(),
             "pending_kyc": db.query(KycApplication).filter(KycApplication.status == "pending").count(),
+            "pending_listing_review": db.query(AssetDossier).filter(AssetDossier.state == "listing_review").count(),
         },
         "assets": assets,
     }
@@ -262,7 +274,23 @@ def _change_role(body: RoleBody, admin: User, db: Session, grant: bool) -> dict:
                 db=db,
             )
         )
-    return {"user_id": target.id, "address": addr, "role": body.role, "granted": grant, "tx_hashes": txs, "roles": _roles_of(addr)}
+    new_roles = _roles_of(addr)
+    if grant:
+        if target.role_label != body.role:
+            target.role_label = body.role
+            db.commit()
+    elif target.role_label == body.role and not new_roles["issuer"] and not new_roles["compliance"]:
+        target.role_label = "investor"
+        db.commit()
+    return {
+        "user_id": target.id,
+        "address": addr,
+        "role": body.role,
+        "granted": grant,
+        "role_label": target.role_label,
+        "tx_hashes": txs,
+        "roles": new_roles,
+    }
 
 
 @router.post("/roles/grant")

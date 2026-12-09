@@ -15,6 +15,7 @@ import { useLanguage } from "@/context/LanguageContext";
 import { api, type OcrExtraction, type SignPurpose } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import {
+  ROLE_LABEL,
   TOKEN_DECIMALS,
   USDC_DECIMALS,
   friendlyError,
@@ -64,6 +65,7 @@ function AssetPage() {
       return res;
     },
     (err) => setLoadError(friendlyError(err)),
+    params.id,
   );
 
   const staffQ = useData(
@@ -80,6 +82,7 @@ function AssetPage() {
       };
     },
     () => undefined,
+    `${params.id}:${role}`,
   );
 
   useEffect(() => {
@@ -97,7 +100,7 @@ function AssetPage() {
   }, [assetId, canOcr]);
 
   const reloadAll = async () => {
-    await Promise.all([overviewQ.reload(), staffQ.reload(), refreshUsdc()]);
+    await Promise.all([overviewQ.reload(), staffQ.reload(), refreshUsdc().catch(() => undefined)]);
   };
 
   const runOcr = (documentId: number) =>
@@ -251,26 +254,27 @@ function AssetPage() {
   const signing = asset?.doc_signing;
   const saleBlocked = Boolean(signing?.gate && !signing.deed_signed);
 
+  const canExportHolders = isOwner || role === "compliance" || role === "auditor";
   const staffSlot =
     isStaff && asset ? (
       <section className="ds-panel" aria-labelledby="sec-staff-tools">
         <div className="ds-panel-head">
           <h2 id="sec-staff-tools">{t("asset.staff.tools")}</h2>
-          <Tag tone="review">{role}</Tag>
+          <Tag tone="review">{ROLE_LABEL[role] ?? role}</Tag>
         </div>
         <div className="ds-panel-body ds-stack">
           <div className="ds-row">
-            {linked && (
+            {linked && role !== "property_manager" && (
               <Link className="ds-btn ds-btn-secondary ds-btn-sm" href={`/dashboard/dossiers/${linked.dossier_id}`}>
                 Hồ sơ phát hành #{linked.dossier_id}
               </Link>
             )}
-            {linked?.offering_id && (
+            {linked?.offering_id && role !== "appraiser" && (
               <Link className="ds-btn ds-btn-secondary ds-btn-sm" href={`/dashboard/offerings/${linked.offering_id}`}>
                 Đợt chào bán #{linked.offering_id}
               </Link>
             )}
-            {!isDraft && isOwner && (
+            {!isDraft && canExportHolders && (
               <ExportCsvButton
                 path={`/export/holders/${assetId}.csv`}
                 filename={`holders-${asset.symbol}.csv`}
@@ -299,7 +303,7 @@ function AssetPage() {
           <div>
             <div className="mb-2 flex items-center justify-between gap-2">
               <h3>Hồ sơ pháp lý & OCR (điều hành)</h3>
-              {isOwner && !linked && (
+              {isOwner && (
                 <button
                   type="button"
                   className="ds-btn ds-btn-secondary ds-btn-sm"
@@ -457,9 +461,9 @@ function AssetPage() {
             </div>
           )}
 
-          {isOwner && !linked && (
+          {isOwner && (
             <form className="ds-stack border-t border-[var(--ds-line)] pt-4" onSubmit={onUpload}>
-              <h3>Cập nhật hồ sơ (tài sản cũ)</h3>
+              <h3>{linked ? "Tải lên tài liệu pháp lý bổ sung" : "Cập nhật hồ sơ (tài sản cũ)"}</h3>
               <Field id="staff-upload-files" label="Tệp (PDF, ảnh, .docx)">
                 <input id="staff-upload-files" className="ds-input" name="files" type="file" multiple />
               </Field>
@@ -486,6 +490,7 @@ function AssetPage() {
         key={overview.id}
         data={overview}
         mode="investor"
+        viewerRole={role}
         backHref={backHref}
         backLabel={backLabel}
         onRefresh={reloadAll}

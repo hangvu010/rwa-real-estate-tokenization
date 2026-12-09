@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session
 from web3 import Web3
 
 from app.api.units import fmt_tokens, fmt_usdc, parse_positive_int
-from app.models.db import DividendDistribution, DividendPayout, RealEstate, User, get_db
+from app.models.db import DividendDistribution, DividendPayout, LinkedWallet, RealEstate, User, get_db
 from app.services.auth import get_current_user, require_role
 from app.services.wallet import finalizer
 from app.services.chain import (
@@ -409,18 +409,44 @@ def create_merkle_distribution(
     return _dist_dict(dist, db, with_payouts=True)
 
 
+def _user_wallets(db: Session, user: User) -> list[str]:
+    """Primary wallet plus any approved linked wallets (checksummed, deduplicated)."""
+    addrs = [Web3.to_checksum_address(user.address)]
+    linked = (
+        db.query(LinkedWallet)
+        .filter(LinkedWallet.user_id == user.id, LinkedWallet.status == "approved")
+        .all()
+    )
+    for lw in linked:
+        cs = Web3.to_checksum_address(lw.address)
+        if cs not in addrs:
+            addrs.append(cs)
+    return addrs
+
+
 def _my_merkle_payout(dist_id: int, user: User, db: Session) -> tuple[DividendDistribution, DividendPayout]:
     d = db.get(DividendDistribution, dist_id)
     if d is None or d.mode != "merkle":
         raise HTTPException(status_code=404, detail="Không tìm thấy đợt chia cổ tức Merkle")
+    wallets = _user_wallets(db, user)
     p = (
         db.query(DividendPayout)
         .filter(
             DividendPayout.distribution_id == d.id,
-            DividendPayout.investor_address == Web3.to_checksum_address(user.address),
+            DividendPayout.investor_address == wallets[0],
         )
         .one_or_none()
     )
+    if p is None and len(wallets) > 1:
+        p = (
+            db.query(DividendPayout)
+            .filter(
+                DividendPayout.distribution_id == d.id,
+                DividendPayout.investor_address.in_(wallets[1:]),
+            )
+            .order_by(DividendPayout.id)
+            .first()
+        )
     if p is None:
         raise HTTPException(status_code=404, detail="Ví của bạn không có phần trong đợt chia này")
     return d, p
@@ -550,7 +576,10 @@ def reclaim(dist_id: int, issuer: User = Depends(require_role("issuer")), db: Se
 
 
 @router.post("/sync")
-def sync(_: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def sync(
+    _: User = Depends(require_role("admin", "compliance", "issuer", "investor")),
+    db: Session = Depends(get_db),
+):
     """Pull DividendDistributor events into chain_events and mark claims (also claims sent with cast)."""
     if not load_deployments().get("DividendDistributor"):
         return {"inserted": 0, "changed": 0}
@@ -635,9 +664,10 @@ def list_distributions(
 def my_payouts(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     if user.role_label != "auditor":
         _try_sync(db)
+    wallets = _user_wallets(db, user)
     rows = (
         db.query(DividendPayout)
-        .filter(DividendPayout.investor_address == Web3.to_checksum_address(user.address))
+        .filter(DividendPayout.investor_address.in_(wallets))
         .order_by(DividendPayout.id.desc())
         .all()
     )
@@ -662,6 +692,7 @@ def my_payouts(user: User = Depends(get_current_user), db: Session = Depends(get
                 "title": asset.title if asset else None,
                 "symbol": asset.symbol if asset else None,
                 "snapshot_block": d.snapshot_block if d else None,
+                "address": r.investor_address,
                 "balance": r.balance,
                 "share_bps": r.share_bps,
                 "amount": r.amount,
