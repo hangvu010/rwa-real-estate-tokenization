@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import { AppShell, useShell } from "@/components/AppShell";
 import { MultisigPanel } from "@/components/governance/Multisig";
@@ -238,6 +239,16 @@ function GovernancePage() {
       ) : (
         <div className="space-y-5">
           <Rules ov={ready} />
+          {canVote && (
+            <div className="flex flex-wrap items-center gap-3">
+              <Link className="ds-btn" href="/dashboard/governance/new">
+                Tạo đề xuất theo mẫu
+              </Link>
+              <span className="text-xs text-[var(--muted)]">
+                Bán tài sản, cải tạo, đổi quản lý, giá thuê, buyback, phát hành thêm
+              </span>
+            </div>
+          )}
           <div className="grid items-start gap-5 lg:grid-cols-3">
             <div className="lg:col-span-2">
               <ProposalList

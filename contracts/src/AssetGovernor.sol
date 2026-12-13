@@ -40,6 +40,15 @@ contract AssetGovernor is
 {
     bytes32 public constant ISSUER_ROLE = keccak256("ISSUER_ROLE");
 
+    /// @dev Business proposal templates (P2-07). `propose` leaves template at OTHER (0).
+    uint8 public constant TEMPLATE_OTHER = 0;
+    uint8 public constant TEMPLATE_SELL_ASSET = 1;
+    uint8 public constant TEMPLATE_MAJOR_RENOVATION = 2;
+    uint8 public constant TEMPLATE_CHANGE_MANAGER = 3;
+    uint8 public constant TEMPLATE_CHANGE_RENT = 4;
+    uint8 public constant TEMPLATE_ACCEPT_BUYBACK = 5;
+    uint8 public constant TEMPLATE_NEW_ISSUANCE = 6;
+
     AssetToken public immutable asset;
     IIdentityRegistry public immutable identityRegistry;
 
@@ -49,12 +58,20 @@ contract AssetGovernor is
     /// @notice AssetGovernanceFactory that deployed this governor (may call setMarketplace).
     address public immutable marketplaceSetter;
 
+    /// @notice Template recorded by `proposeTyped` (0 = OTHER / legacy `propose`).
+    mapping(uint256 proposalId => uint8 template) public proposalTemplate;
+    /// @notice True when an issuer-proposed ACCEPT_BUYBACK excludes ISSUER_ROLE votes (conflict of interest).
+    mapping(uint256 proposalId => bool excluded) public proposalIssuerVoteExcluded;
+
     error VoterNotVerified(address account);
     error VoterFrozen(address account);
     error NoVotingPower(address account, uint256 snapshot);
     error NotAssetAdmin(address account);
+    error UnknownProposalTemplate(uint8 template);
+    error IssuerVoteExcluded(address account);
 
     event MarketplaceUpdated(address indexed marketplace);
+    event ProposalTyped(uint256 indexed proposalId, uint8 template);
 
     constructor(
         string memory name_,
@@ -105,6 +122,24 @@ contract AssetGovernor is
         return super.propose(targets, values, calldatas, description);
     }
 
+    /// @notice Same as `propose`, but records a business template for threshold / COI rules.
+    /// @dev Template 0 (OTHER) is allowed; values above NEW_ISSUANCE revert.
+    function proposeTyped(
+        uint8 template,
+        address[] memory targets,
+        uint256[] memory values,
+        bytes[] memory calldatas,
+        string memory description
+    ) public returns (uint256 proposalId) {
+        if (template > TEMPLATE_NEW_ISSUANCE) revert UnknownProposalTemplate(template);
+        proposalId = propose(targets, values, calldatas, description);
+        proposalTemplate[proposalId] = template;
+        if (template == TEMPLATE_ACCEPT_BUYBACK && asset.hasRole(ISSUER_ROLE, _msgSender())) {
+            proposalIssuerVoteExcluded[proposalId] = true;
+        }
+        emit ProposalTyped(proposalId, template);
+    }
+
     /// @notice Wire the secondary Marketplace so escrowed tokens still vote for the seller.
     /// Callable by AssetToken DEFAULT_ADMIN_ROLE or the factory that deployed this governor.
     /// Unset (address(0)) keeps legacy behaviour (escrow does not add seller votes).
@@ -137,17 +172,38 @@ contract AssetGovernor is
 
     /// @dev Từ chối rõ ràng thay vì ghi một phiếu 0: ví chưa KYC, bị đóng băng, hoặc không có
     /// token tại snapshot (ví dụ nhận token sau khi đề xuất mở).
+    /// Issuer-proposed ACCEPT_BUYBACK: ví ISSUER_ROLE bị loại (xung đột lợi ích).
     function _castVote(uint256 proposalId, address account, uint8 support, string memory reason, bytes memory params)
         internal
         override
         returns (uint256)
     {
         _requireEligible(account);
+        if (proposalIssuerVoteExcluded[proposalId] && asset.hasRole(ISSUER_ROLE, account)) {
+            revert IssuerVoteExcluded(account);
+        }
         uint256 snapshot = proposalSnapshot(proposalId);
         if (state(proposalId) == ProposalState.Active && _getVotes(account, snapshot, params) == 0) {
             revert NoVotingPower(account, snapshot);
         }
         return super._castVote(proposalId, account, support, reason, params);
+    }
+
+    /// @dev SELL_ASSET: forVotes * 3 >= (forVotes + againstVotes) * 2 (≥ 66.7%, integer so 66.6% fails).
+    /// Other templates keep GovernorCountingSimple (forVotes > againstVotes).
+    function _voteSucceeded(uint256 proposalId)
+        internal
+        view
+        override(Governor, GovernorCountingSimple)
+        returns (bool)
+    {
+        (uint256 againstVotes, uint256 forVotes,) = proposalVotes(proposalId);
+        if (proposalTemplate[proposalId] == TEMPLATE_SELL_ASSET) {
+            uint256 total = forVotes + againstVotes;
+            if (total == 0) return false;
+            return forVotes * 3 >= total * 2;
+        }
+        return forVotes > againstVotes;
     }
 
     // ------------------------------------------------------------ required overrides

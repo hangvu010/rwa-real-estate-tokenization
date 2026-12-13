@@ -1786,6 +1786,71 @@ export type MultisigActionBody = {
 
 const post = (body: unknown) => ({ method: "POST", body: JSON.stringify(body ?? {}) });
 
+export type MotionTemplate =
+  | "sell_asset"
+  | "major_renovation"
+  | "change_manager"
+  | "change_rent"
+  | "accept_buyback"
+  | "new_issuance";
+
+export type MotionStage =
+  | "draft"
+  | "awaiting_second"
+  | "discussion"
+  | "voting"
+  | "passed"
+  | "rejected"
+  | "queued"
+  | "executed"
+  | "expired";
+
+export type GovernanceMotion = {
+  id: number;
+  asset_id: number;
+  symbol: string;
+  asset_title: string;
+  proposal_id: string;
+  template: MotionTemplate;
+  stage: MotionStage;
+  title: string;
+  body: string;
+  payload: Record<string, unknown>;
+  proposer: string;
+  proposer_name: string | null;
+  author_user_id: number | null;
+  seconded_by: string | null;
+  seconded_at: string | null;
+  second_deadline: string | null;
+  discussion_ends_at: string | null;
+  second_seconds_left: number | null;
+  discussion_seconds_left: number | null;
+  similarity_key: string | null;
+  actions: GovAction[];
+  threshold: { rule: string; label_vi: string; label_en: string };
+  issuer_votes_excluded: boolean;
+  create_tx: string | null;
+  governor: string;
+  on_chain: boolean;
+  state: string;
+  for_votes: string;
+  against_votes: string;
+  abstain_votes: string;
+  is_author?: boolean;
+  can_second?: boolean;
+  tx_hash?: string;
+};
+
+export type MotionComment = {
+  id: number;
+  proposal_row_id: number;
+  author_id: number;
+  author_name: string | null;
+  author_role: string | null;
+  body: string;
+  created_at: string | null;
+};
+
 export const governanceApi = {
   overview: () => request<GovOverview>("/governance/overview"),
   assets: () => request<GovAsset[]>("/governance/assets"),
@@ -1813,6 +1878,23 @@ export const governanceApi = {
       "/governance/admin/handover",
       post({})
     ),
+  // P2-07 business motions
+  motions: (assetId?: number) =>
+    request<GovernanceMotion[]>(`/governance/motions${assetId != null ? `?asset_id=${assetId}` : ""}`),
+  motion: (id: number) => request<GovernanceMotion>(`/governance/motions/${id}`),
+  createMotion: (body: {
+    asset_id: number;
+    template: MotionTemplate;
+    title: string;
+    body?: string;
+    payload?: Record<string, unknown>;
+  }) => request<GovernanceMotion>("/governance/motions", post(body)),
+  submitMotion: (id: number) => request<GovernanceMotion>(`/governance/motions/${id}/submit`, post({})),
+  secondMotion: (id: number) => request<GovernanceMotion>(`/governance/motions/${id}/second`, post({})),
+  motionComments: (id: number) => request<MotionComment[]>(`/governance/motions/${id}/comments`),
+  addMotionComment: (id: number, body: string) =>
+    request<MotionComment>(`/governance/motions/${id}/comments`, post({ body })),
+  openMotionVoting: (id: number) => request<GovernanceMotion>(`/governance/motions/${id}/open-voting`, post({})),
 };
 
 // ---------------------------------------------------------------- AI valuation + appraiser oracle

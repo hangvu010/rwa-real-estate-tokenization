@@ -311,14 +311,17 @@ class GovernanceAsset(Base):
 
 
 class GovernanceProposal(Base):
-    """Cache of a Governor proposal. The chain is the source: state and tallies are re-read live."""
+    """Cache of a Governor proposal. The chain is the source: state and tallies are re-read live.
+
+    P2-07 also stores off-chain motion workflow (draft → second → discussion → voting) on the same row.
+    """
 
     __tablename__ = "governance_proposals"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     real_estate_id: Mapped[int] = mapped_column(ForeignKey("real_estates.id"), index=True)
     governor_address: Mapped[str] = mapped_column(String(42), index=True)
-    proposal_id: Mapped[str] = mapped_column(String(80))  # uint256 as decimal string
+    proposal_id: Mapped[str] = mapped_column(String(80))  # uint256 as decimal string; motion:… before on-chain
     proposer: Mapped[str] = mapped_column(String(42))
     description: Mapped[str] = mapped_column(Text)
     targets_json: Mapped[str] = mapped_column(Text)
@@ -339,8 +342,44 @@ class GovernanceProposal(Base):
     cancel_tx: Mapped[str | None] = mapped_column(String(66), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    # P2-07 business templates / motion workflow
+    template: Mapped[str | None] = mapped_column(String(40), nullable=True, index=True)
+    stage: Mapped[str | None] = mapped_column(String(24), nullable=True, index=True)
+    author_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    seconded_by: Mapped[str | None] = mapped_column(String(42), nullable=True)
+    seconded_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    second_deadline: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    discussion_ends_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    payload_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    similarity_key: Mapped[str | None] = mapped_column(String(160), nullable=True, index=True)
 
     __table_args__ = (UniqueConstraint("governor_address", "proposal_id", name="uq_gov_proposal"),)
+
+
+class ProposalComment(Base):
+    """Public discussion comments on a governance motion (P2-07)."""
+
+    __tablename__ = "proposal_comments"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    proposal_row_id: Mapped[int] = mapped_column(ForeignKey("governance_proposals.id"), index=True)
+    author_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    body: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class ProposalSecond(Base):
+    """Token-holder seconds (ủng hộ) for a motion; first second advances the workflow."""
+
+    __tablename__ = "proposal_seconds"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    proposal_row_id: Mapped[int] = mapped_column(ForeignKey("governance_proposals.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    wallet: Mapped[str] = mapped_column(String(42))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+    __table_args__ = (UniqueConstraint("proposal_row_id", "user_id", name="uq_proposal_second"),)
 
 
 class GovernanceVote(Base):

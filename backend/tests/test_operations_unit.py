@@ -366,7 +366,9 @@ class OperationsUnitTest(unittest.TestCase):
         self.assertEqual(inc["title"], "Roi nuoc")
         self.assertIsNone(inc.get("proposal_ref"))
         self.assertIn("proposal_placeholder", inc)
-        self.assertTrue(inc["proposal_placeholder"].startswith("/dashboard/governance") or "P2-07" in inc["proposal_placeholder"])
+        self.assertIn("/dashboard/governance/new", inc["proposal_placeholder"])
+        self.assertIn("template=major_renovation", inc["proposal_placeholder"])
+        self.assertIn(f"asset_id={self.asset_id}", inc["proposal_placeholder"])
 
         upd = self.client.put(
             f"/operations/incidents/{inc['id']}",
