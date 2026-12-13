@@ -6,7 +6,7 @@ import { AppShell, useShell } from "@/components/AppShell";
 import { Badge, Card, Empty, Field, PageHeader, Stat, Who } from "@/components/ui";
 import { ExportCsvButton } from "@/components/ui/ExportCsvButton";
 import { useLanguage } from "@/context/LanguageContext";
-import { api, type DividendPlan, type Distribution, type PeriodReportItem } from "@/lib/api";
+import { api, downloadAuthed, type DividendPlan, type Distribution, type PeriodReportItem } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { USDC_DECIMALS, friendlyError, pct, isoTime, shortAddr, toRaw, tokens, usdc } from "@/lib/format";
 import { useBusy, useData } from "@/lib/useData";
@@ -36,6 +36,8 @@ const STATUS_I18N_KEY: Record<string, string> = {
   approved: "div.status.approved",
   distributed: "div.status.distributed",
   draft: "div.status.draft",
+  partial: "div.status.partial",
+  reclaimed: "div.status.reclaimed",
 };
 
 function statusLabel(status: string, t: (key: string, fallback?: string) => string) {
@@ -43,8 +45,45 @@ function statusLabel(status: string, t: (key: string, fallback?: string) => stri
   return key ? t(key, status) : status;
 }
 
-function deadlineText(ts: number | null | undefined) {
-  return ts ? new Date(ts * 1000).toLocaleString("vi-VN") : "—";
+function deadlineText(ts: number | null | undefined, lang: "vi" | "en") {
+  const locale = lang === "en" ? "en-US" : "vi-VN";
+  return ts ? new Date(ts * 1000).toLocaleString(locale) : "—";
+}
+
+function PeriodReportDownload({
+  reportId,
+  period,
+  hash,
+  t,
+  onError,
+}: {
+  reportId: number;
+  period: string;
+  hash: string;
+  t: (key: string, fallback?: string) => string;
+  onError: (msg: string) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <button
+      type="button"
+      className="ds-link text-left"
+      disabled={busy}
+      title={hash}
+      onClick={async () => {
+        setBusy(true);
+        try {
+          await downloadAuthed(`/operations/period-reports/${reportId}/file`, `period-report-${period}.docx`);
+        } catch (err) {
+          onError(friendlyError(err));
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      {busy ? t("div.downloadingReport", "Đang tải…") : `${period} · ${shortAddr(hash)}`}
+    </button>
+  );
 }
 
 function History({ onOpen, canReclaim = false }: { onOpen: (d: Distribution) => void; canReclaim?: boolean }) {
@@ -129,7 +168,7 @@ function History({ onOpen, canReclaim = false }: { onOpen: (d: Distribution) => 
 
 function DistributionDetail({ id, onClose }: { id: number; onClose: () => void }) {
   const { fail } = useShell();
-  const { t } = useLanguage();
+  const { t, lang } = useLanguage();
   const d = useData(() => api.distribution(id), fail).data;
   return (
     <Card title={d ? `Đợt #${d.id} · ${d.period_label}` : "Đang tải…"} actions={<button className="btn btn-ghost btn-sm" onClick={onClose}>Đóng</button>} flush>
@@ -140,7 +179,7 @@ function DistributionDetail({ id, onClose }: { id: number; onClose: () => void }
           {d.mode === "merkle" && d.onchain_id != null && (
             <div className="space-y-1 border-b border-[var(--line)] px-4 py-3 text-xs text-[var(--muted)]">
               <div>
-                Merkle · đợt on-chain #{d.onchain_id} · hạn nhận {deadlineText(d.deadline)} · đã nhận{" "}
+                Merkle · đợt on-chain #{d.onchain_id} · hạn nhận {deadlineText(d.deadline, lang)} · đã nhận{" "}
                 {usdc(d.claimed_amount ?? "0")} / {usdc(d.distributed_amount)}
                 {d.reclaimed_amount != null && ` · đã thu hồi ${usdc(d.reclaimed_amount)}`}
                 {d.tax_bps ? ` · thuế ${d.tax_bps} bps` : ""}
@@ -297,7 +336,7 @@ function PeriodReportsPanel({
   if (assetId == null) {
     return (
       <Card title={t("div.periodReports", "Báo cáo kỳ")}>
-        <Empty>{t("div.loading", "Đang tải…")}</Empty>
+        <Empty>{t("div.selectAsset", "Chọn tài sản để xem báo cáo kỳ.")}</Empty>
       </Card>
     );
   }
@@ -327,7 +366,7 @@ function PeriodReportsPanel({
             <input className="input" inputMode="numeric" value={taxBps} onChange={(e) => setTaxBps(e.target.value)} />
             <p className="mt-1 text-xs text-[var(--muted)]">{t("div.taxBps.hint", "")}</p>
           </Field>
-          <Field label="Claim days">
+          <Field label={t("div.claimDays", "Số ngày nhận")}>
             <input className="input" inputMode="numeric" value={days} onChange={(e) => setDays(e.target.value)} />
           </Field>
         </div>
@@ -335,14 +374,14 @@ function PeriodReportsPanel({
       {!reports.data ? (
         <Empty>{t("div.loading", "Đang tải…")}</Empty>
       ) : reports.data.length === 0 ? (
-        <Empty>{t("div.periodReports", "Báo cáo kỳ")}</Empty>
+        <Empty>{t("div.noPeriodReports", "Chưa có báo cáo kỳ")}</Empty>
       ) : (
         <table className="table">
           <thead>
             <tr>
               <th>{t("div.period", "Kỳ")}</th>
-              <th className="text-right">In</th>
-              <th className="text-right">Out</th>
+              <th className="text-right">{t("div.ledgerIn", "Thu")}</th>
+              <th className="text-right">{t("div.ledgerOut", "Chi")}</th>
               <th className="text-right">{t("nav.distribute", "Phân phối")}</th>
               <th>EIP-712</th>
               <th>{t("div.status", "Trạng thái")}</th>
@@ -397,6 +436,7 @@ function PeriodReportsPanel({
 function IssuerDividends() {
   const { user } = useAuth();
   const { notify, fail, refreshUsdc, usdcRaw } = useShell();
+  const { lang } = useLanguage();
   const holdings = useHoldings(fail);
   const { busy, run } = useBusy();
   const [plan, setPlan] = useState<DividendPlan | null>(null);
@@ -434,7 +474,7 @@ function IssuerDividends() {
         if (merkle) {
           const res = await api.createMerkleDividend({ ...body, claim_days: Number(form.days) || 30 });
           notify(
-            `Đã nạp ${usdc(res.distributed_amount)} vào DividendDistributor; ${res.recipients_count} nhà đầu tư tự nhận trước ${deadlineText(res.deadline)}`,
+            `Đã nạp ${usdc(res.distributed_amount)} vào DividendDistributor; ${res.recipients_count} nhà đầu tư tự nhận trước ${deadlineText(res.deadline, lang)}`,
             "ok"
           );
           setPlan(null);
@@ -632,7 +672,7 @@ function IssuerDividends() {
 
 function InvestorDividends() {
   const { notify, fail, refreshUsdc } = useShell();
-  const { t } = useLanguage();
+  const { t, lang } = useLanguage();
   const data = useData(api.myDividends, fail);
   const mine = data.data;
   const { busy, run } = useBusy();
@@ -690,14 +730,14 @@ function InvestorDividends() {
                   <td className="text-right tabular-nums">{usdc(p.tax_raw ?? "0")}</td>
                   <td className="text-right font-medium tabular-nums">{usdc(p.net_raw ?? p.amount)}</td>
                   <td className="text-xs text-[var(--muted)]">
-                    {p.period_report ? (
-                      <a
-                        className="ds-link"
-                        href={p.period_report.report_uri || "#"}
-                        title={p.period_report.report_sha256}
-                      >
-                        {p.period_report.period} · {shortAddr(p.period_report.report_sha256)}
-                      </a>
+                    {p.period_report?.id != null ? (
+                      <PeriodReportDownload
+                        reportId={p.period_report.id}
+                        period={p.period_report.period}
+                        hash={p.period_report.report_sha256}
+                        t={t}
+                        onError={(msg) => notify(msg, "err")}
+                      />
                     ) : (
                       "—"
                     )}
@@ -706,7 +746,8 @@ function InvestorDividends() {
                     <Badge tone={statusTone(p.status)}>{statusLabel(p.status, t)}</Badge>
                     {p.status === "claimable" && (
                       <div className="mt-1 text-xs text-[var(--muted)]">
-                        {p.claim_note ?? `Hạn ${deadlineText(p.deadline)}`}
+                        {p.claim_note ??
+                          `${t("div.deadlinePrefix", "Hạn")} ${deadlineText(p.deadline, lang)}`}
                       </div>
                     )}
                     {p.zero_reason && (
@@ -736,6 +777,7 @@ function InvestorDividends() {
 
 function OversightDividends() {
   const { role, fail } = useShell();
+  const { t } = useLanguage();
   const holdings = useHoldings(fail);
   const [openId, setOpenId] = useState<number | null>(null);
   const [assetId, setAssetId] = useState<number | null>(null);
@@ -748,7 +790,10 @@ function OversightDividends() {
         title={isAuditor ? "Báo cáo kỳ & cổ tức" : "Cổ tức"}
         subtitle={
           isAuditor
-            ? "Xem chứng từ sổ thu chi và ký EIP-712 báo cáo lãi lỗ kỳ (ngoại lệ hẹp so với chế độ chỉ đọc)."
+            ? t(
+                "roles.auditor.dividendsSubtitle",
+                "Xem chứng từ Sổ cái và ký EIP-712 báo cáo lãi lỗ kỳ (ngoại lệ hẹp so với chế độ chỉ đọc).",
+              )
             : "Theo dõi các đợt chia cổ tức của đơn vị phát hành (chỉ xem)."
         }
       />

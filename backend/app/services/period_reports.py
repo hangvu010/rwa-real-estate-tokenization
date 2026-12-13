@@ -281,8 +281,8 @@ def _generate_docx(asset: RealEstate, summary: dict) -> tuple[str, str]:
     filename = f"{asset.id}_{summary['period']}_{digest[:16]}.docx"
     path = REPORTS_DIR / filename
     path.write_bytes(raw)
-    # Relative API path (not file://) — avoids leaking server absolute paths on-chain.
-    return digest, f"/operations/period-reports/files/{filename}"
+    # Basename only — public report_uri is set after flush to /period-reports/{id}/file.
+    return digest, filename
 
 
 def report_dict(row: PeriodReport) -> dict:
@@ -390,14 +390,14 @@ def create_period_report(db: Session, asset_id: int, period: str, user: User) ->
         else:
             zero_reason = "Sau chi phí và quỹ dự phòng không còn số phân phối"
 
-    sha, uri = _generate_docx(asset, summary)
+    sha, filename = _generate_docx(asset, summary)
+    summary = {**summary, "docx_filename": filename}
     row = existing or PeriodReport(asset_id=asset_id, period=period, created_by=user.id)
     row.income_raw = summary["income_raw"]
     row.expense_raw = summary["expense_raw"]
     row.reserve_raw = str(reserve)
     row.distributable_raw = summary["distributable_raw"]  # always ≥ 0
     row.report_sha256 = sha
-    row.report_uri = uri
     row.status = ST_PENDING
     row.issuer_signature = None
     row.issuer_signed_at = None
@@ -408,6 +408,8 @@ def create_period_report(db: Session, asset_id: int, period: str, user: User) ->
     row.summary_json = json.dumps(summary, ensure_ascii=False, sort_keys=True)
     if existing is None:
         db.add(row)
+    db.flush()  # assign id before building the download URI
+    row.report_uri = f"/operations/period-reports/{row.id}/file"
     db.commit()
     db.refresh(row)
     return report_dict(row)
@@ -578,6 +580,77 @@ def assert_can_list_asset(db: Session, asset_id: int, user: User) -> None:
         raise PeriodReportError("Không tìm thấy tài sản", status=404)
 
 
+def report_file_basename(row: PeriodReport) -> str:
+    """Resolve on-disk DOCX name from summary_json or legacy report_uri shapes."""
+    try:
+        summary = json.loads(row.summary_json or "{}")
+    except ValueError:
+        summary = {}
+    name = (summary.get("docx_filename") or "").strip()
+    if not name:
+        uri = (row.report_uri or "").strip()
+        if "/period-reports/files/" in uri:
+            name = uri.split("/period-reports/files/")[-1]
+        elif uri.endswith(".docx"):
+            name = uri.rsplit("/", 1)[-1]
+    if not name or "/" in name or "\\" in name or ".." in name or not name.endswith(".docx"):
+        raise PeriodReportError("report_uri không hợp lệ", status=500)
+    return name
+
+
+def _investor_wallet_addrs(db: Session, user: User) -> set[str]:
+    """Primary + approved LinkedWallet addresses (lowercase), same idea as /dividends/mine."""
+    from app.models.db import LinkedWallet
+
+    addrs = {user.address.lower()}
+    for lw in (
+        db.query(LinkedWallet)
+        .filter(LinkedWallet.user_id == user.id, LinkedWallet.status == "approved")
+        .all()
+    ):
+        addrs.add(lw.address.lower())
+    return addrs
+
+
+def assert_can_download_report_file(db: Session, row: PeriodReport, user: User) -> None:
+    """Investors: only published reports they appear on (payout). Others: assert_can_read_report."""
+    from sqlalchemy import func, or_
+
+    from app.models.db import DividendDistribution, DividendPayout
+
+    if user.role_label == "investor":
+        if row.status not in (ST_APPROVED, ST_DISTRIBUTED):
+            raise PeriodReportError("Không tìm thấy báo cáo kỳ", status=404)
+        wallets = _investor_wallet_addrs(db, user)
+        has = (
+            db.query(DividendPayout.id)
+            .join(DividendDistribution, DividendPayout.distribution_id == DividendDistribution.id)
+            .filter(
+                DividendDistribution.period_report_id == row.id,
+                or_(
+                    DividendPayout.investor_id == user.id,
+                    func.lower(DividendPayout.investor_address).in_(wallets),
+                ),
+            )
+            .first()
+        )
+        if not has:
+            raise PeriodReportError("Không có quyền tải báo cáo kỳ này", status=403)
+        return
+    assert_can_read_report(db, row, user)
+
+
+def _finalize_approved(db: Session, row: PeriodReport, asset: RealEstate) -> None:
+    """Anchor then mark approved. Caller must already have both signatures in memory or on row."""
+    issuer = db.get(User, asset.issuer_id)
+    registry_tx: str | None = None
+    if issuer is not None:
+        registry_tx = anchor_report_hash(db, row, issuer)
+    row.status = ST_APPROVED
+    if registry_tx:
+        row.registry_tx = registry_tx
+
+
 def sign_report(db: Session, report_id: int, user: User, signature: str) -> dict:
     row = get_report(db, report_id)
     if row.status not in (ST_PENDING, ST_DRAFT):
@@ -586,6 +659,17 @@ def sign_report(db: Session, report_id: int, user: User, signature: str) -> dict
     asset = db.get(RealEstate, row.asset_id)
     if asset is None:
         raise PeriodReportError("Không tìm thấy tài sản", status=404)
+
+    # Retry: both signatures already present but still pending (e.g. prior send_address_tx committed mid-flight).
+    if row.issuer_signature and row.auditor_signature and row.status == ST_PENDING:
+        if user.role_label == "issuer" and asset.issuer_id != user.id:
+            raise PeriodReportError("Chỉ Issuer của tài sản được ký", status=403)
+        if user.role_label not in ("issuer", "auditor"):
+            raise PeriodReportError("Chỉ Issuer hoặc Auditor được ký báo cáo kỳ", status=403)
+        _finalize_approved(db, row, asset)
+        db.commit()
+        db.refresh(row)
+        return report_dict(row)
 
     payload = build_typed_data(db, report_id)
     td = payload["typed_data_int"]
@@ -601,29 +685,39 @@ def sign_report(db: Session, report_id: int, user: User, signature: str) -> dict
         )
 
     now = datetime.utcnow()
+    pending_issuer: tuple[str, datetime] | None = None
+    pending_auditor: tuple[str, datetime] | None = None
+
     if user.role_label == "issuer":
         if asset.issuer_id != user.id:
             raise PeriodReportError("Chỉ Issuer của tài sản được ký", status=403)
         if row.issuer_signature:
             raise PeriodReportError("Issuer đã ký báo cáo này")
-        row.issuer_signature = signature
-        row.issuer_signed_at = now
+        if row.auditor_signature:
+            # Completing pair — delay write until after successful anchor.
+            pending_issuer = (signature, now)
+        else:
+            row.issuer_signature = signature
+            row.issuer_signed_at = now
     elif user.role_label == "auditor":
         if row.auditor_signature:
             raise PeriodReportError("Auditor đã ký báo cáo này")
-        row.auditor_signature = signature
-        row.auditor_signed_at = now
+        if row.issuer_signature:
+            pending_auditor = (signature, now)
+        else:
+            row.auditor_signature = signature
+            row.auditor_signed_at = now
     else:
         raise PeriodReportError("Chỉ Issuer hoặc Auditor được ký báo cáo kỳ", status=403)
 
     row.status = ST_PENDING
-    if row.issuer_signature and row.auditor_signature:
-        row.status = ST_APPROVED
-        issuer = db.get(User, asset.issuer_id)
-        if issuer is not None:
-            tx = anchor_report_hash(db, row, issuer)
-            if tx:
-                row.registry_tx = tx
+    if pending_issuer or pending_auditor:
+        # Anchor before persisting the completing signature (avoids stuck "đã ký" if chain commit races).
+        _finalize_approved(db, row, asset)
+        if pending_issuer:
+            row.issuer_signature, row.issuer_signed_at = pending_issuer
+        if pending_auditor:
+            row.auditor_signature, row.auditor_signed_at = pending_auditor
 
     db.commit()
     db.refresh(row)

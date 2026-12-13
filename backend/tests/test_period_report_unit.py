@@ -12,6 +12,7 @@ from eth_account import Account
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, inspect as sa_inspect
 from sqlalchemy.orm import sessionmaker
+from web3 import Web3
 
 from app.main import app
 from app.models.db import (
@@ -20,6 +21,7 @@ from app.models.db import (
     DividendDistribution,
     DividendPayout,
     LedgerEntry,
+    PeriodReport,
     RealEstate,
     ReservePolicy,
     User,
@@ -268,7 +270,7 @@ class PeriodReportUnitTest(unittest.TestCase):
         self.assertEqual(body["status"], "pending_signatures")
         self.assertTrue(body["report_sha256"])
         self.assertEqual(len(body["report_sha256"]), 64)
-        self.assertTrue(body["report_uri"].startswith("/operations/period-reports/files/"))
+        self.assertEqual(body["report_uri"], f"/operations/period-reports/{body['id']}/file")
         self.assertFalse(body["report_uri"].startswith("file:"))
 
     def test_loss_period_clamps_distributable_for_eip712(self):
@@ -339,6 +341,147 @@ class PeriodReportUnitTest(unittest.TestCase):
         self.assertEqual(after_auditor["status"], "approved")
         self.assertTrue(after_auditor["auditor_signature"])
         self.assertEqual(after_auditor["registry_tx"], "0xabc")
+
+    def test_anchor_failure_blocks_approval(self):
+        report = self._create_report()
+        rid = report["id"]
+        self._sign(rid, "issuer")
+        with mock.patch(
+            "app.services.period_reports.anchor_report_hash",
+            side_effect=pr_svc.PeriodReportError("Neo DocumentRegistry thất bại", status=502),
+        ):
+            td = self.client.get(
+                f"/operations/period-reports/{rid}/typed-data",
+                headers=self.headers("auditor"),
+            ).json()["typed_data"]
+            msg = td["message"]
+            if isinstance(msg.get("distributable"), str):
+                msg["distributable"] = int(msg["distributable"])
+            sig = eip712.sign(td, self.auditor_key)
+            r = self.client.post(
+                f"/operations/period-reports/{rid}/sign",
+                json={"signature": sig},
+                headers=self.headers("auditor"),
+            )
+        self.assertEqual(r.status_code, 502, r.text)
+        got = self.client.get(
+            f"/operations/period-reports/{rid}",
+            headers=self.headers("issuer"),
+        ).json()
+        self.assertEqual(got["status"], "pending_signatures")
+        self.assertTrue(got["issuer_signature"])
+        self.assertFalse(got["auditor_signature"])
+
+    def test_anchor_report_hash_offline_skips_chain(self):
+        report = self._create_report()
+        row = self.db.get(PeriodReport, report["id"])
+        with mock.patch.object(pr_svc, "_registry_available", return_value=False):
+            self.assertIsNone(pr_svc.anchor_report_hash(self.db, row, self.users["issuer"]))
+
+    def _mock_anchor_chain_deps(self):
+        """Patch typed-data / key / registry so tests reach send_address_tx."""
+        fake_td = {
+            "types": {"EIP712Domain": [], "DocumentAttestation": []},
+            "primaryType": "DocumentAttestation",
+            "domain": {},
+            "message": {},
+        }
+        return mock.patch.multiple(
+            pr_svc,
+            _registry_available=mock.Mock(return_value=True),
+            build_anchor_typed_data=mock.Mock(return_value=fake_td),
+            _issuer_key=mock.Mock(return_value=self.issuer_key),
+        )
+
+    def test_anchor_report_hash_chain_failure_raises(self):
+        report = self._create_report()
+        row = self.db.get(PeriodReport, report["id"])
+        with self._mock_anchor_chain_deps():
+            with mock.patch.object(eip712, "sign", return_value="0x" + "ab" * 65):
+                with mock.patch.object(eip712, "tx_args_attestation", return_value=()):
+                    with mock.patch.object(eip712, "registry_contract") as reg:
+                        reg.return_value.functions.attest.return_value = object()
+                        with mock.patch(
+                            "app.services.chain.send_address_tx",
+                            side_effect=RuntimeError("revert"),
+                        ) as send:
+                            with self.assertRaises(pr_svc.PeriodReportError) as ctx:
+                                pr_svc.anchor_report_hash(self.db, row, self.users["issuer"])
+                        send.assert_called_once()
+        self.assertEqual(ctx.exception.status, 502)
+
+    def test_anchor_report_hash_chain_success(self):
+        report = self._create_report()
+        row = self.db.get(PeriodReport, report["id"])
+        with self._mock_anchor_chain_deps():
+            with mock.patch.object(eip712, "sign", return_value="0x" + "ab" * 65):
+                with mock.patch.object(eip712, "tx_args_attestation", return_value=()):
+                    with mock.patch.object(eip712, "registry_contract") as reg:
+                        reg.return_value.functions.attest.return_value = object()
+                        with mock.patch(
+                            "app.services.chain.send_address_tx",
+                            return_value="0x" + "cd" * 32,
+                        ) as send:
+                            tx = pr_svc.anchor_report_hash(self.db, row, self.users["issuer"])
+                        send.assert_called_once()
+        self.assertEqual(tx, "0x" + "cd" * 32)
+
+    def test_investor_downloads_period_report_with_payout(self):
+        report = self._create_report()
+        with mock.patch("app.services.period_reports.anchor_report_hash", return_value=None):
+            self._sign(report["id"], "issuer")
+            approved = self._sign(report["id"], "auditor")
+        self.assertEqual(approved["status"], "approved")
+        dist = DividendDistribution(
+            real_estate_id=self.asset_id,
+            token_address="0x" + "bb" * 20,
+            period_label=report["period"],
+            notes="",
+            total_amount="0",
+            distributed_amount="0",
+            snapshot_block=1,
+            eligible_supply="100",
+            recipients_count=1,
+            status="published",
+            distributed_by=self.users["issuer"].id,
+            mode="merkle",
+            period_report_id=report["id"],
+        )
+        self.db.add(dist)
+        self.db.commit()
+        self.db.refresh(dist)
+        self.db.add(
+            DividendPayout(
+                distribution_id=dist.id,
+                investor_id=self.users["investor"].id,
+                investor_address=self.users["investor"].address,
+                balance="100",
+                share_bps=10000,
+                amount="0",
+                status="published",
+                gross_raw="0",
+                tax_raw="0",
+                net_raw="0",
+            )
+        )
+        self.db.commit()
+        r = self.client.get(
+            f"/operations/period-reports/{report['id']}/file",
+            headers=self.headers("investor"),
+        )
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertIn("wordprocessingml", r.headers.get("content-type", ""))
+
+    def test_investor_cannot_download_report_without_payout(self):
+        report = self._create_report()
+        with mock.patch("app.services.period_reports.anchor_report_hash", return_value=None):
+            self._sign(report["id"], "issuer")
+            self._sign(report["id"], "auditor")
+        r = self.client.get(
+            f"/operations/period-reports/{report['id']}/file",
+            headers=self.headers("investor"),
+        )
+        self.assertEqual(r.status_code, 403, r.text)
 
     def test_typed_data_is_period_report_struct(self):
         report = self._create_report()
@@ -499,6 +642,89 @@ class PeriodReportUnitTest(unittest.TestCase):
         items = mine.json()["items"]
         self.assertTrue(any(i.get("zero_reason") or i.get("status") == "published" for i in items), items)
 
+    def test_merkle_plan_total_zero_keeps_zero_amount_holders(self):
+        """Real merkle_plan(total=0) must still emit payout rows with amount \"0\" (not drop holders)."""
+        from app.services.dividends_merkle import merkle_plan
+
+        asset = self.db.get(RealEstate, self.asset_id)
+        inv = self.users["investor"].address
+        balances = {Web3.to_checksum_address(inv): 100}
+
+        token = mock.MagicMock()
+        token.functions.ISSUER_ROLE.return_value.call.return_value = b"\x01" * 32
+        token.functions.hasRole.return_value.call.return_value = False
+        token.functions.isFrozen.return_value.call.return_value = False
+
+        registry = mock.MagicMock()
+        registry.functions.isVerified.return_value.call.return_value = True
+
+        w3 = mock.MagicMock()
+        w3.eth.block_number = 99
+        w3.eth.get_code.return_value = b""
+
+        with mock.patch("app.services.dividends_merkle.get_web3", return_value=w3):
+            with mock.patch("app.services.dividends_merkle.asset_token", return_value=token):
+                with mock.patch("app.services.dividends_merkle.contract", return_value=registry):
+                    with mock.patch("app.services.dividends_merkle.token_start_block", return_value=1):
+                        with mock.patch(
+                            "app.services.dividends_merkle.snapshot_balances",
+                            return_value=(balances, "events+eth_call"),
+                        ):
+                            with mock.patch(
+                                "app.services.dividends_merkle.with_escrow_owners",
+                                side_effect=lambda b, *_a, **_k: b,
+                            ):
+                                plan = merkle_plan(asset, 0, self.db, snapshot_block=42)
+
+        self.assertEqual(plan["total_amount"], "0")
+        self.assertGreaterEqual(len(plan["payouts"]), 1)
+        self.assertTrue(all(p["amount"] == "0" for p in plan["payouts"]))
+        self.assertIsNone(plan["merkle_root"])
+
+    def test_investor_download_matches_address_when_investor_id_null(self):
+        report = self._create_report()
+        with mock.patch("app.services.period_reports.anchor_report_hash", return_value=None):
+            self._sign(report["id"], "issuer")
+            self._sign(report["id"], "auditor")
+        dist = DividendDistribution(
+            real_estate_id=self.asset_id,
+            token_address="0x" + "bb" * 20,
+            period_label=report["period"],
+            notes="",
+            total_amount="0",
+            distributed_amount="0",
+            snapshot_block=1,
+            eligible_supply="100",
+            recipients_count=1,
+            status="published",
+            distributed_by=self.users["issuer"].id,
+            mode="merkle",
+            period_report_id=report["id"],
+        )
+        self.db.add(dist)
+        self.db.commit()
+        self.db.refresh(dist)
+        self.db.add(
+            DividendPayout(
+                distribution_id=dist.id,
+                investor_id=None,
+                investor_address=self.users["investor"].address,
+                balance="100",
+                share_bps=10000,
+                amount="0",
+                status="published",
+                gross_raw="0",
+                tax_raw="0",
+                net_raw="0",
+            )
+        )
+        self.db.commit()
+        r = self.client.get(
+            f"/operations/period-reports/{report['id']}/file",
+            headers=self.headers("investor"),
+        )
+        self.assertEqual(r.status_code, 200, r.text)
+
     def test_mine_includes_gross_tax_net_and_report_link(self):
         # Seed a payout row with tax fields
         dist = DividendDistribution(
@@ -563,7 +789,7 @@ class PeriodReportUnitTest(unittest.TestCase):
 
     def test_anchor_typed_data_uses_period_report_doc_type_and_nonce(self):
         report = self._create_report()
-        row = self.db.get(__import__("app.models.db", fromlist=["PeriodReport"]).PeriodReport, report["id"])
+        row = self.db.get(PeriodReport, report["id"])
         asset = self.db.get(RealEstate, self.asset_id)
         with mock.patch.object(pr_svc, "_registry_available", return_value=False):
             td = pr_svc.build_anchor_typed_data(row, asset, self.users["issuer"], nonce=7)

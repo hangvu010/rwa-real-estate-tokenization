@@ -296,18 +296,18 @@ def post_period_report_sign(
     return _pr_call(pr.sign_report, db, report_id, user, body.signature)
 
 
-@router.get("/period-reports/files/{filename}")
+@router.get("/period-reports/{report_id}/file")
 def get_period_report_file(
-    filename: str,
-    _user: User = Depends(require_role(*REPORT_READ_ROLES, "investor")),
+    report_id: int,
+    user: User = Depends(require_role(*REPORT_READ_ROLES, "investor")),
+    db: Session = Depends(get_db),
 ):
-    """Serve a generated period-report DOCX (relative path stored in report_uri)."""
+    """Download period-report DOCX (Bearer auth). Investors only for approved/distributed + payout."""
     from fastapi.responses import FileResponse
 
-    # Prevent path traversal: only the basename under REPORTS_DIR.
-    safe = filename.replace("\\", "/").split("/")[-1]
-    if not safe.endswith(".docx") or ".." in safe:
-        raise HTTPException(status_code=400, detail="Tên file không hợp lệ")
+    row = _pr_call(pr.get_report, db, report_id)
+    _pr_call(pr.assert_can_download_report_file, db, row, user)
+    safe = _pr_call(pr.report_file_basename, row)
     path = pr.REPORTS_DIR / safe
     if not path.is_file():
         raise HTTPException(status_code=404, detail="Không tìm thấy file báo cáo")

@@ -17,6 +17,7 @@ Two modes:
 from __future__ import annotations
 
 import json
+import logging
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -42,6 +43,8 @@ from app.services.holders import SnapshotError, holders_at, with_escrow_owners
 from app.services.notify import notify, user_by_address
 from app.services import period_reports as pr
 from app.services.merkle import build_tree
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/dividends", tags=["dividends"])
 
@@ -372,7 +375,13 @@ def _publish_zero_distribution(
         eligible_supply = plan["eligible_supply"]
         excluded = plan.get("excluded") or []
         payout_rows = plan.get("payouts") or []
-    except Exception:  # noqa: BLE001 — offline unit tests: still publish the period
+    except Exception as exc:  # noqa: BLE001 — chain/RPC down: still publish, but log
+        logger.warning(
+            "zero-distribution asset_id=%s period_report_id=%s: merkle_plan failed: %s",
+            row.id,
+            report.id if report else None,
+            exc,
+        )
         payout_rows = []
 
     dist = DividendDistribution(
@@ -465,11 +474,21 @@ def create_merkle_distribution(
 
     dd = _distributor()
     p = _merkle_plan_or_400(row, total, db, body.snapshot_block)
-    p, net_total, tax_total = _apply_tax_to_plan(p, tax_bps)
-    if not p["merkle_root"] or net_total <= 0:
+    if not p.get("payouts") or int(p.get("eligible_supply") or 0) <= 0:
         raise HTTPException(
             status_code=400,
             detail="Không có nhà đầu tư nào nắm giữ token tại khối snapshot (ngoài ví phát hành) để chia",
+        )
+    p, net_total, tax_total = _apply_tax_to_plan(p, tax_bps)
+    if net_total <= 0:
+        raise HTTPException(
+            status_code=400,
+            detail="Sau thuế khấu trừ không còn số tiền phân phối (kiểm tra tax_bps hoặc số tiền gộp)",
+        )
+    if not p["merkle_root"]:
+        raise HTTPException(
+            status_code=400,
+            detail="Không tạo được cây Merkle — không có khoản thực nhận dương sau thuế",
         )
     usdc = contract("MockUSDC")
     issuer_cs = Web3.to_checksum_address(issuer.address)

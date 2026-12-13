@@ -589,7 +589,8 @@ class TestAuditorReadOnly(_RoleTestBase):
             ("POST", "/auth/logout"),
             ("POST", "/auth/register"),
         }
-        # P2-06: auditor countersigns period reports (narrow exception to read-only).
+        # P2-06 exception (document in PR): P1 required auditor 403 on all POST writes;
+        # period-report countersign needs POST /operations/period-reports/{id}/sign.
         auditor_sign_allowlist = {
             ("POST", "/operations/period-reports/{report_id}/sign"),
         }
