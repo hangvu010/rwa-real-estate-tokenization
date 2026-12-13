@@ -263,7 +263,10 @@ class DividendDistribution(Base):
     reclaim_tx: Mapped[str | None] = mapped_column(String(66), nullable=True)
     tree_json: Mapped[str | None] = mapped_column(Text, nullable=True)  # OZ standard-v1 dump
     # P2-06: link to approved period report; withholding tax in bps (configurable, default 0).
-    period_report_id: Mapped[int | None] = mapped_column(ForeignKey("period_reports.id"), nullable=True, index=True)
+    # Unique when set — one Merkle distribution per period report.
+    period_report_id: Mapped[int | None] = mapped_column(
+        ForeignKey("period_reports.id"), nullable=True, unique=True, index=True
+    )
     tax_bps: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
 
@@ -993,6 +996,7 @@ class PeriodReport(Base):
     then Merkle distribution. Status: draft → pending_signatures → approved → distributed."""
 
     __tablename__ = "period_reports"
+    __table_args__ = (UniqueConstraint("asset_id", "period", name="uq_period_reports_asset_period"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     asset_id: Mapped[int] = mapped_column(ForeignKey("real_estates.id"), index=True)

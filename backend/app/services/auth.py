@@ -1,3 +1,4 @@
+import re
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
@@ -12,12 +13,18 @@ from app.models.db import User, get_db
 BASE_ROLES = ("admin", "issuer", "compliance", "investor")
 APP_ROLES = ("appraiser", "property_manager", "auditor")
 ALL_ROLES = (*BASE_ROLES, *APP_ROLES)
+
 READ_ONLY_ROLES = frozenset({"auditor"})
 READ_ONLY_HTTP_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+_PERIOD_REPORT_SIGN_RE = re.compile(r"^/operations/period-reports/\d+/sign$")
+
+
 def _is_read_only_write_allowed(request: Request) -> bool:
     """P2-06: auditor may POST /operations/period-reports/{id}/sign (EIP-712 countersign)."""
+    if request.method.upper() != "POST":
+        return False
     path = (request.url.path or "").rstrip("/")
-    return path.startswith("/operations/period-reports/") and path.endswith("/sign")
+    return bool(_PERIOD_REPORT_SIGN_RE.match(path))
 
 
 def _enforce_read_only(user: User, request: Request) -> None:

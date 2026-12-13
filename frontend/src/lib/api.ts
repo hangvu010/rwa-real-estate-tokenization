@@ -1443,7 +1443,7 @@ export type PeriodReportBrief = {
   report_sha256: string;
   report_uri: string;
   distributable_raw: string;
-} | null;
+} | null; // report_uri is a relative API path, not file://
 
 export type PeriodReportItem = {
   id: number;
@@ -1536,6 +1536,7 @@ export type MyPayout = {
   claimable?: string;
   period_report?: PeriodReportBrief;
   tax_bps?: number;
+  zero_reason?: string | null;
 };
 
 export type OtpTicket = {

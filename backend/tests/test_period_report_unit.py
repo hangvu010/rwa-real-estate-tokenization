@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from eth_account import Account
@@ -26,6 +27,7 @@ from app.models.db import (
 )
 from app.services import eip712
 from app.services.auth import create_access_token
+from app.services import period_reports as pr_svc
 from app.services.period_reports import PERIOD_REPORT_TYPE, apply_tax, period_report_typed_data
 
 
@@ -39,6 +41,12 @@ class PeriodReportUnitTest(unittest.TestCase):
         )
         self.addCleanup(self.engine.dispose)
         self.addCleanup(lambda: os.path.exists(self.tmp.name) and os.unlink(self.tmp.name))
+
+        self.reports_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.reports_dir.cleanup)
+        self._reports_dir_patch = mock.patch.object(pr_svc, "REPORTS_DIR", Path(self.reports_dir.name))
+        self._reports_dir_patch.start()
+        self.addCleanup(self._reports_dir_patch.stop)
 
         Base.metadata.create_all(self.engine)
         self.Session = sessionmaker(bind=self.engine, autoflush=False, autocommit=False)
@@ -260,7 +268,52 @@ class PeriodReportUnitTest(unittest.TestCase):
         self.assertEqual(body["status"], "pending_signatures")
         self.assertTrue(body["report_sha256"])
         self.assertEqual(len(body["report_sha256"]), 64)
-        self.assertTrue(body["report_uri"])
+        self.assertTrue(body["report_uri"].startswith("/operations/period-reports/files/"))
+        self.assertFalse(body["report_uri"].startswith("file:"))
+
+    def test_loss_period_clamps_distributable_for_eip712(self):
+        """expense > income → distributable_raw stored as 0; typed data uint256 still works."""
+        self.db.add(
+            LedgerEntry(
+                asset_id=self.asset_id,
+                period="2026-05",
+                kind="income",
+                category="rent",
+                amount_raw="1000000",
+                doc_sha256="c" * 64,
+                created_by=self.users["property_manager"].id,
+            )
+        )
+        self.db.add(
+            LedgerEntry(
+                asset_id=self.asset_id,
+                period="2026-05",
+                kind="expense",
+                category="maintenance",
+                amount_raw="5000000",
+                doc_sha256="d" * 64,
+                created_by=self.users["property_manager"].id,
+            )
+        )
+        self.db.commit()
+        body = self._create_report(period="2026-05")
+        self.assertEqual(body["distributable_raw"], "0")
+        self.assertIn("lỗ", (body.get("zero_reason") or "").lower())
+        signed = int(body["summary"]["signed_distributable_raw"])
+        self.assertLess(signed, 0)
+
+        td = self.client.get(
+            f"/operations/period-reports/{body['id']}/typed-data",
+            headers=self.headers("issuer"),
+        )
+        self.assertEqual(td.status_code, 200, td.text)
+        msg = td.json()["typed_data"]["message"]
+        self.assertEqual(int(msg["distributable"]), 0)
+
+        with mock.patch("app.services.period_reports.anchor_report_hash", return_value="0xloss"):
+            self._sign(body["id"], "issuer")
+            approved = self._sign(body["id"], "auditor")
+        self.assertEqual(approved["status"], "approved")
 
     def test_investor_cannot_create_report(self):
         r = self.client.post(
@@ -401,30 +454,50 @@ class PeriodReportUnitTest(unittest.TestCase):
             approved = self._sign(report["id"], "auditor")
         self.assertEqual(approved["status"], "approved")
 
-        r = self.client.post(
-            "/dividends/merkle",
-            json={
-                "asset_id": self.asset_id,
-                "total_amount": "0",
-                "period_label": "2026-04",
-                "period_report_id": report["id"],
-                "tax_bps": 0,
-            },
-            headers=self.headers("issuer"),
-        )
+        fake_plan = {
+            "snapshot_block": 42,
+            "eligible_supply": "100",
+            "excluded": [],
+            "payouts": [
+                {
+                    "address": self.users["investor"].address,
+                    "user_id": self.users["investor"].id,
+                    "balance": "100",
+                    "share_bps": 10000,
+                    "amount": "0",
+                }
+            ],
+        }
+        with mock.patch("app.api.dividends.merkle_plan", return_value=fake_plan):
+            r = self.client.post(
+                "/dividends/merkle",
+                json={
+                    "asset_id": self.asset_id,
+                    "total_amount": "0",
+                    "period_label": "2026-04",
+                    "period_report_id": report["id"],
+                    "tax_bps": 0,
+                },
+                headers=self.headers("issuer"),
+            )
         self.assertEqual(r.status_code, 200, r.text)
         body = r.json()
         self.assertEqual(body["total_amount"], "0")
-        self.assertIn(body["status"], ("published", "closed", "open"))
+        self.assertEqual(body["status"], "published")
         self.assertIsNone(body.get("onchain_id"))
         self.assertTrue(body.get("notes") or body.get("zero_reason"))
+        self.assertEqual(len(body.get("payouts") or []), 1)
 
-        # Mark report distributed
         got = self.client.get(
             f"/operations/period-reports/{report['id']}",
             headers=self.headers("issuer"),
         ).json()
         self.assertEqual(got["status"], "distributed")
+
+        mine = self.client.get("/dividends/mine", headers=self.headers("investor"))
+        self.assertEqual(mine.status_code, 200, mine.text)
+        items = mine.json()["items"]
+        self.assertTrue(any(i.get("zero_reason") or i.get("status") == "published" for i in items), items)
 
     def test_mine_includes_gross_tax_net_and_report_link(self):
         # Seed a payout row with tax fields
@@ -487,6 +560,59 @@ class PeriodReportUnitTest(unittest.TestCase):
             eip712.recover(td, sig).lower(),
             self.issuer_acct.address.lower(),
         )
+
+    def test_anchor_typed_data_uses_period_report_doc_type_and_nonce(self):
+        report = self._create_report()
+        row = self.db.get(__import__("app.models.db", fromlist=["PeriodReport"]).PeriodReport, report["id"])
+        asset = self.db.get(RealEstate, self.asset_id)
+        with mock.patch.object(pr_svc, "_registry_available", return_value=False):
+            td = pr_svc.build_anchor_typed_data(row, asset, self.users["issuer"], nonce=7)
+        self.assertEqual(td["primaryType"], "DocumentAttestation")
+        self.assertEqual(td["message"]["nonce"], 7)
+        self.assertEqual(td["message"]["docType"], eip712.tag("PERIOD_REPORT"))
+        self.assertEqual(td["message"]["purpose"], eip712.tag("ISSUER_ATTEST"))
+
+    def test_apply_tax_to_plan_nets_and_rebuilds_tree(self):
+        from app.api.dividends import _apply_tax_to_plan
+
+        plan = {
+            "payouts": [
+                {"address": self.users["investor"].address, "amount": "1000000", "user_id": 1, "balance": "10", "share_bps": 5000},
+                {"address": "0x" + "dd" * 20, "amount": "1000000", "user_id": 2, "balance": "10", "share_bps": 5000},
+            ],
+            "excluded": [],
+            "eligible_supply": "20",
+            "snapshot_block": 1,
+        }
+        out, net_total, tax_total = _apply_tax_to_plan(plan, 100)  # 1%
+        self.assertEqual(tax_total, 20_000)
+        self.assertEqual(net_total, 1_980_000)
+        self.assertEqual(out["merkle_root"] is not None, True)
+        for p in out["payouts"]:
+            self.assertEqual(p["gross_raw"], "1000000")
+            self.assertEqual(p["tax_raw"], "10000")
+            self.assertEqual(p["net_raw"], "990000")
+            self.assertEqual(p["amount"], "990000")
+            self.assertTrue(isinstance(p["proof"], list))
+
+    def test_issuer_cannot_read_other_issuer_report(self):
+        other = Account.create()
+        u = User(
+            username="issuer2",
+            display_name="issuer2",
+            role_label="issuer",
+            address=other.address,
+        )
+        self.db.add(u)
+        self.db.commit()
+        self.db.refresh(u)
+        token = create_access_token(u, self.db)
+        report = self._create_report()
+        r = self.client.get(
+            f"/operations/period-reports/{report['id']}",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        self.assertEqual(r.status_code, 404, r.text)
 
 
 if __name__ == "__main__":

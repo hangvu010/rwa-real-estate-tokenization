@@ -251,27 +251,33 @@ def post_period_report(
 @router.get("/assets/{asset_id}/period-reports")
 def get_period_reports(
     asset_id: int,
-    _user: User = Depends(require_role(*REPORT_READ_ROLES)),
+    user: User = Depends(require_role(*REPORT_READ_ROLES)),
     db: Session = Depends(get_db),
 ):
+    _pr_call(pr.assert_can_list_asset, db, asset_id, user)
     return _pr_call(pr.list_reports, db, asset_id)
 
 
 @router.get("/period-reports/{report_id}")
 def get_period_report(
     report_id: int,
-    _user: User = Depends(require_role(*REPORT_READ_ROLES)),
+    user: User = Depends(require_role(*REPORT_READ_ROLES)),
     db: Session = Depends(get_db),
 ):
-    return pr.report_dict(_pr_call(pr.get_report, db, report_id))
+    row = _pr_call(pr.get_report, db, report_id)
+    _pr_call(pr.assert_can_read_report, db, row, user)
+    return pr.report_dict(row)
 
 
 @router.get("/period-reports/{report_id}/typed-data")
 def get_period_report_typed_data(
     report_id: int,
-    _user: User = Depends(require_role(*REPORT_SIGN_ROLES, "admin")),
+    user: User = Depends(require_role(*REPORT_SIGN_ROLES, "admin")),
     db: Session = Depends(get_db),
 ):
+    row = _pr_call(pr.get_report, db, report_id)
+    if user.role_label == "issuer":
+        _pr_call(pr.assert_can_read_report, db, row, user)
     payload = _pr_call(pr.build_typed_data, db, report_id)
     return {
         "report": payload["report"],
@@ -288,3 +294,25 @@ def post_period_report_sign(
     db: Session = Depends(get_db),
 ):
     return _pr_call(pr.sign_report, db, report_id, user, body.signature)
+
+
+@router.get("/period-reports/files/{filename}")
+def get_period_report_file(
+    filename: str,
+    _user: User = Depends(require_role(*REPORT_READ_ROLES, "investor")),
+):
+    """Serve a generated period-report DOCX (relative path stored in report_uri)."""
+    from fastapi.responses import FileResponse
+
+    # Prevent path traversal: only the basename under REPORTS_DIR.
+    safe = filename.replace("\\", "/").split("/")[-1]
+    if not safe.endswith(".docx") or ".." in safe:
+        raise HTTPException(status_code=400, detail="Tên file không hợp lệ")
+    path = pr.REPORTS_DIR / safe
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Không tìm thấy file báo cáo")
+    return FileResponse(
+        path,
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        filename=safe,
+    )

@@ -22,23 +22,26 @@ function statusTone(s: string) {
         ? "bad"
         : "plain";
 }
-const STATUS_LABEL: Record<string, string> = {
-  done: "Hoàn tất",
-  partial: "Một phần",
-  failed: "Lỗi",
-  paid: "Đã trả",
-  pending: "Đang xử lý",
-  open: "Đang mở nhận",
-  closed: "Hết hạn nhận",
-  reclaimed: "Đã thu hồi",
-  claimable: "Chờ nhận",
-  claimed: "Đã nhận",
-  published: "Công bố 0 đồng",
-  pending_signatures: "Chờ chữ ký",
-  approved: "Đã duyệt",
-  distributed: "Đã phân phối",
-  draft: "Nháp",
+const STATUS_I18N_KEY: Record<string, string> = {
+  done: "div.status.done",
+  failed: "div.status.failed",
+  paid: "div.status.paid",
+  pending: "div.status.pending",
+  open: "div.status.open",
+  closed: "div.status.closed",
+  claimable: "div.status.claimable",
+  claimed: "div.status.claimed",
+  published: "div.status.published",
+  pending_signatures: "div.status.pending_signatures",
+  approved: "div.status.approved",
+  distributed: "div.status.distributed",
+  draft: "div.status.draft",
 };
+
+function statusLabel(status: string, t: (key: string, fallback?: string) => string) {
+  const key = STATUS_I18N_KEY[status];
+  return key ? t(key, status) : status;
+}
 
 function deadlineText(ts: number | null | undefined) {
   return ts ? new Date(ts * 1000).toLocaleString("vi-VN") : "—";
@@ -46,6 +49,7 @@ function deadlineText(ts: number | null | undefined) {
 
 function History({ onOpen, canReclaim = false }: { onOpen: (d: Distribution) => void; canReclaim?: boolean }) {
   const { notify, fail, refreshUsdc } = useShell();
+  const { t } = useLanguage();
   const list = useData(() => api.distributions(), fail);
   const { busy, run } = useBusy();
   const reclaim = (d: Distribution) =>
@@ -90,7 +94,7 @@ function History({ onOpen, canReclaim = false }: { onOpen: (d: Distribution) => 
                 <td className="text-right tabular-nums">{d.recipients_count}</td>
                 <td className="mono">#{d.snapshot_block}</td>
                 <td>
-                  <Badge tone={statusTone(d.status)}>{STATUS_LABEL[d.status] ?? d.status}</Badge>
+                  <Badge tone={statusTone(d.status)}>{statusLabel(d.status, t)}</Badge>
                   {d.mode === "merkle" && d.onchain_id != null && (
                     <div className="mt-1 text-xs text-[var(--muted)]">
                       Merkle · đã nhận {usdc(d.claimed_amount ?? "0")}
@@ -125,6 +129,7 @@ function History({ onOpen, canReclaim = false }: { onOpen: (d: Distribution) => 
 
 function DistributionDetail({ id, onClose }: { id: number; onClose: () => void }) {
   const { fail } = useShell();
+  const { t } = useLanguage();
   const d = useData(() => api.distribution(id), fail).data;
   return (
     <Card title={d ? `Đợt #${d.id} · ${d.period_label}` : "Đang tải…"} actions={<button className="btn btn-ghost btn-sm" onClick={onClose}>Đóng</button>} flush>
@@ -180,7 +185,7 @@ function DistributionDetail({ id, onClose }: { id: number; onClose: () => void }
                       </span>
                     ) : p.status === "claimable" ? (
                       <span title={p.error ?? undefined}>
-                        <Badge tone="warn">{STATUS_LABEL.claimable}</Badge>
+                        <Badge tone="warn">{statusLabel("claimable", t)}</Badge>
                       </span>
                     ) : (
                       <Badge tone="bad">{p.error || p.status}</Badge>
@@ -214,12 +219,14 @@ function PeriodReportsPanel({
   canSignIssuer,
   canSignAuditor,
   canDistribute,
+  onDistributed,
 }: {
   assetId: number | null;
   canCreate?: boolean;
   canSignIssuer?: boolean;
   canSignAuditor?: boolean;
   canDistribute?: boolean;
+  onDistributed?: () => void;
 }) {
   const { user } = useAuth();
   const { notify, fail, refreshUsdc } = useShell();
@@ -281,6 +288,7 @@ function PeriodReportsPanel({
         );
         await reports.reload();
         await refreshUsdc();
+        onDistributed?.();
       } catch (err) {
         notify(friendlyError(err), "err");
       }
@@ -289,7 +297,7 @@ function PeriodReportsPanel({
   if (assetId == null) {
     return (
       <Card title={t("div.periodReports", "Báo cáo kỳ")}>
-        <Empty>Chọn tài sản để xem báo cáo kỳ</Empty>
+        <Empty>{t("div.loading", "Đang tải…")}</Empty>
       </Card>
     );
   }
@@ -298,8 +306,8 @@ function PeriodReportsPanel({
     <Card title={t("div.periodReports", "Báo cáo kỳ")}>
       <p className="mb-3 text-sm text-[var(--muted)]">{t("div.periodReports.sub", "")}</p>
       {canCreate && (
-        <form className="mb-4 grid gap-3 sm:grid-cols-3" onSubmit={create}>
-          <Field label="Kỳ (YYYY-MM)">
+        <form className="mb-4 grid gap-3 sm:grid-cols-2" onSubmit={create}>
+          <Field label={`${t("div.period", "Kỳ")} (YYYY-MM)`}>
             <input
               className="input"
               required
@@ -308,32 +316,36 @@ function PeriodReportsPanel({
               onChange={(e) => setPeriod(e.target.value)}
             />
           </Field>
-          <Field label={t("div.taxBps", "Thuế khấu trừ (bps)")}>
-            <input className="input" inputMode="numeric" value={taxBps} onChange={(e) => setTaxBps(e.target.value)} />
-            <p className="mt-1 text-xs text-[var(--muted)]">{t("div.taxBps.hint", "")}</p>
-          </Field>
-          <Field label="Hạn nhận (ngày)">
-            <input className="input" inputMode="numeric" value={days} onChange={(e) => setDays(e.target.value)} />
-          </Field>
-          <button className="btn sm:col-span-3" type="submit" disabled={busy === "create-report"}>
+          <button className="btn self-end" type="submit" disabled={busy === "create-report"}>
             {busy === "create-report" ? "…" : t("div.createReport", "Tạo báo cáo kỳ")}
           </button>
         </form>
       )}
+      {canDistribute && (
+        <div className="mb-4 grid gap-3 sm:grid-cols-2">
+          <Field label={t("div.taxBps", "Thuế khấu trừ (bps)")}>
+            <input className="input" inputMode="numeric" value={taxBps} onChange={(e) => setTaxBps(e.target.value)} />
+            <p className="mt-1 text-xs text-[var(--muted)]">{t("div.taxBps.hint", "")}</p>
+          </Field>
+          <Field label="Claim days">
+            <input className="input" inputMode="numeric" value={days} onChange={(e) => setDays(e.target.value)} />
+          </Field>
+        </div>
+      )}
       {!reports.data ? (
-        <Empty>Đang tải…</Empty>
+        <Empty>{t("div.loading", "Đang tải…")}</Empty>
       ) : reports.data.length === 0 ? (
-        <Empty>Chưa có báo cáo kỳ</Empty>
+        <Empty>{t("div.periodReports", "Báo cáo kỳ")}</Empty>
       ) : (
         <table className="table">
           <thead>
             <tr>
-              <th>Kỳ</th>
-              <th className="text-right">Thu</th>
-              <th className="text-right">Chi</th>
-              <th className="text-right">Phân phối</th>
-              <th>Chữ ký</th>
-              <th>Trạng thái</th>
+              <th>{t("div.period", "Kỳ")}</th>
+              <th className="text-right">In</th>
+              <th className="text-right">Out</th>
+              <th className="text-right">{t("nav.distribute", "Phân phối")}</th>
+              <th>EIP-712</th>
+              <th>{t("div.status", "Trạng thái")}</th>
               <th />
             </tr>
           </thead>
@@ -353,8 +365,12 @@ function PeriodReportsPanel({
                     <div>{r.auditor_signature ? t("div.auditorSigned", "Kiểm toán đã ký") : "Auditor —"}</div>
                   </td>
                   <td>
-                    <Badge tone={statusTone(r.status)}>{STATUS_LABEL[r.status] ?? r.status}</Badge>
-                    {r.zero_reason && <div className="mt-1 text-xs text-[var(--muted)]">{r.zero_reason}</div>}
+                    <Badge tone={statusTone(r.status)}>{statusLabel(r.status, t)}</Badge>
+                    {r.zero_reason && (
+                      <div className="mt-1 text-xs text-[var(--muted)]">
+                        {t("div.zeroReason", "Lý do")}: {r.zero_reason}
+                      </div>
+                    )}
                   </td>
                   <td className="space-x-2 text-right whitespace-nowrap">
                     {(needIssuer || needAuditor) && (
@@ -431,7 +447,7 @@ function IssuerDividends() {
         notify(
           res.status === "done"
             ? `Đã chia ${usdc(res.distributed_amount)} cho ${res.recipients_count} nhà đầu tư`
-            : `Đợt chia ${STATUS_LABEL[res.status] ?? res.status}: kiểm tra chi tiết`,
+            : `Đợt chia ${res.status}: kiểm tra chi tiết`,
           res.status === "done" ? "ok" : "err"
         );
         setPlan(null);
@@ -455,6 +471,7 @@ function IssuerDividends() {
           canCreate
           canSignIssuer
           canDistribute
+          onDistributed={() => setHistoryKey((k) => k + 1)}
         />
       </div>
       <div className="grid items-start gap-5 lg:grid-cols-3">
@@ -634,30 +651,30 @@ function InvestorDividends() {
     <>
       <PageHeader
         title={t("div.incomeTitle", "Thu nhập")}
-        subtitle={t("div.incomeSub", "Cổ tức theo kỳ: số gộp, thuế khấu trừ, thực nhận và báo cáo kỳ.")}
+        subtitle={t("div.incomeSub", "")}
         actions={<ExportCsvButton path="/export/my-dividends.csv" filename="my-dividends.csv" onError={(m) => notify(m, "err")} />}
       />
       <div className="mb-5 grid gap-3 sm:grid-cols-3">
-        <Stat label="Tổng đã nhận" value={mine ? usdc(mine.total_received) : "…"} />
-        <Stat label="Chờ nhận" value={mine ? usdc(mine.total_claimable ?? "0") : "…"} />
-        <Stat label="Số lần nhận" value={mine ? mine.items.length : "…"} />
+        <Stat label={t("div.totalReceived", "Tổng đã nhận")} value={mine ? usdc(mine.total_received) : "…"} />
+        <Stat label={t("div.pendingClaim", "Chờ nhận")} value={mine ? usdc(mine.total_claimable ?? "0") : "…"} />
+        <Stat label={t("div.payoutCount", "Số lần nhận")} value={mine ? mine.items.length : "…"} />
       </div>
       <Card title={t("div.incomeTitle", "Thu nhập")} flush>
         {!mine ? (
-          <Empty>Đang tải…</Empty>
+          <Empty>{t("div.loading", "Đang tải…")}</Empty>
         ) : mine.items.length === 0 ? (
-          <Empty>Chưa nhận cổ tức nào</Empty>
+          <Empty>{t("div.emptyIncome", "Chưa nhận cổ tức nào")}</Empty>
         ) : (
           <table className="table">
             <thead>
               <tr>
-                <th>Kỳ</th>
-                <th>Tài sản</th>
+                <th>{t("div.period", "Kỳ")}</th>
+                <th>{t("div.asset", "Tài sản")}</th>
                 <th className="text-right">{t("div.gross", "Gộp")}</th>
                 <th className="text-right">{t("div.tax", "Thuế khấu trừ")}</th>
                 <th className="text-right">{t("div.net", "Thực nhận")}</th>
                 <th>{t("div.report", "Báo cáo kỳ")}</th>
-                <th>Trạng thái</th>
+                <th>{t("div.status", "Trạng thái")}</th>
                 <th />
               </tr>
             </thead>
@@ -674,25 +691,36 @@ function InvestorDividends() {
                   <td className="text-right font-medium tabular-nums">{usdc(p.net_raw ?? p.amount)}</td>
                   <td className="text-xs text-[var(--muted)]">
                     {p.period_report ? (
-                      <span title={p.period_report.report_sha256}>
+                      <a
+                        className="ds-link"
+                        href={p.period_report.report_uri || "#"}
+                        title={p.period_report.report_sha256}
+                      >
                         {p.period_report.period} · {shortAddr(p.period_report.report_sha256)}
-                      </span>
+                      </a>
                     ) : (
                       "—"
                     )}
                   </td>
                   <td>
-                    <Badge tone={statusTone(p.status)}>{STATUS_LABEL[p.status] ?? p.status}</Badge>
+                    <Badge tone={statusTone(p.status)}>{statusLabel(p.status, t)}</Badge>
                     {p.status === "claimable" && (
                       <div className="mt-1 text-xs text-[var(--muted)]">
                         {p.claim_note ?? `Hạn ${deadlineText(p.deadline)}`}
+                      </div>
+                    )}
+                    {p.zero_reason && (
+                      <div className="mt-1 text-xs text-[var(--muted)]">
+                        {t("div.zeroReason", "Lý do")}: {p.zero_reason}
                       </div>
                     )}
                   </td>
                   <td className="text-right whitespace-nowrap">
                     {p.status === "claimable" && p.dist_status === "open" && (
                       <button className="btn btn-sm" disabled={!!busy} onClick={() => void claim(p.distribution_id)}>
-                        {busy === `claim-${p.distribution_id}` ? "Đang nhận…" : t("div.claim", "Nhận")}
+                        {busy === `claim-${p.distribution_id}`
+                          ? t("div.claiming", "Đang nhận…")
+                          : t("div.claim", "Nhận")}
                       </button>
                     )}
                   </td>
@@ -707,8 +735,7 @@ function InvestorDividends() {
 }
 
 function OversightDividends() {
-  const { role } = useShell();
-  const { fail } = useShell();
+  const { role, fail } = useShell();
   const holdings = useHoldings(fail);
   const [openId, setOpenId] = useState<number | null>(null);
   const [assetId, setAssetId] = useState<number | null>(null);

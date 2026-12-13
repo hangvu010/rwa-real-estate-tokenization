@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 from datetime import datetime
 from pathlib import Path
@@ -20,6 +21,8 @@ from web3 import Web3
 from app.models.db import AssetDossier, PeriodReport, RealEstate, User
 from app.services import eip712
 from app.services import operations as ops
+
+logger = logging.getLogger(__name__)
 
 PERIOD_REPORT_DOMAIN_NAME = "TTCS-RWA-PeriodReport"
 PERIOD_REPORT_DOMAIN_VERSION = "1"
@@ -109,7 +112,9 @@ def summary_for_period(db: Session, asset_id: int, period: str) -> dict:
     maintenance_bps = maintenance_bps if maintenance_bps is not None else ops.DEFAULT_MAINTENANCE_BPS
     vacancy_reserve = (income * vacancy_bps) // 10_000
     maintenance_reserve = (income * maintenance_bps) // 10_000
-    distributable = income - expense - vacancy_reserve - maintenance_reserve
+    signed = income - expense - vacancy_reserve - maintenance_reserve
+    # EIP-712 PeriodReport.distributable is uint256 — never store a negative payout amount.
+    distributable = max(0, signed)
     return {
         "asset_id": asset_id,
         "period": period,
@@ -120,10 +125,20 @@ def summary_for_period(db: Session, asset_id: int, period: str) -> dict:
         "vacancy_reserve_raw": str(vacancy_reserve),
         "maintenance_reserve_raw": str(maintenance_reserve),
         "distributable_raw": str(distributable),
+        "signed_distributable_raw": str(signed),
         "vacant": income == 0,
         "by_category": by_category,
         "entry_count": entry_count,
     }
+
+
+def clamp_distributable(summary: dict) -> dict:
+    """Normalize a P2-05 month summary the same way as quarter aggregation."""
+    signed = int(summary["distributable_raw"])
+    out = dict(summary)
+    out["signed_distributable_raw"] = str(signed)
+    out["distributable_raw"] = str(max(0, signed))
+    return out
 
 
 def report_hash_bytes32(sha256_hex: str) -> str:
@@ -238,8 +253,9 @@ def _build_simple_docx(title: str, paragraphs: list[str]) -> bytes:
 
 
 def _generate_docx(asset: RealEstate, summary: dict) -> tuple[str, str]:
-    """Write a DOCX under data/period_reports/; return (sha256_hex, file URI)."""
+    """Write a DOCX under data/period_reports/; return (sha256_hex, relative API path)."""
     REPORTS_DIR.mkdir(parents=True, exist_ok=True)
+    signed = summary.get("signed_distributable_raw", summary["distributable_raw"])
     lines = [
         f"Tài sản: {asset.symbol} — {asset.title}",
         f"Token: {asset.token_address}",
@@ -248,19 +264,25 @@ def _generate_docx(asset: RealEstate, summary: dict) -> tuple[str, str]:
         f"Chi phí (expense): {summary['expense_raw']} raw mUSDC",
         f"Quỹ dự phòng trống: {summary['vacancy_reserve_raw']} ({summary['vacancy_bps']} bps)",
         f"Quỹ bảo trì: {summary['maintenance_reserve_raw']} ({summary['maintenance_bps']} bps)",
-        f"Có thể phân phối: {summary['distributable_raw']} raw mUSDC",
+        f"Có thể phân phối (clamp ≥0): {summary['distributable_raw']} raw mUSDC",
+        f"Số ký sổ (signed): {signed} raw mUSDC",
     ]
     if summary.get("vacant"):
         lines.append("")
-        lines.append("Lý do 0 đồng: kỳ trống (không có thu nhập trên sổ).")
+        lines.append("Lý do 0 đồng: kỳ trống (không có thu nhập trên Sổ cái).")
+    elif int(signed) < 0:
+        lines.append("")
+        lines.append("Lý do 0 đồng: kỳ lỗ — chi phí và quỹ dự phòng vượt thu nhập trên Sổ cái.")
     elif int(summary["distributable_raw"]) <= 0:
         lines.append("")
         lines.append("Lý do 0 đồng: sau chi phí và quỹ dự phòng không còn số phân phối.")
     raw = _build_simple_docx(title=f"Báo cáo kỳ {summary['period']}", paragraphs=lines)
     digest = hashlib.sha256(raw).hexdigest()
-    path = REPORTS_DIR / f"{asset.id}_{summary['period']}_{digest[:16]}.docx"
+    filename = f"{asset.id}_{summary['period']}_{digest[:16]}.docx"
+    path = REPORTS_DIR / filename
     path.write_bytes(raw)
-    return digest, path.as_uri()
+    # Relative API path (not file://) — avoids leaking server absolute paths on-chain.
+    return digest, f"/operations/period-reports/files/{filename}"
 
 
 def report_dict(row: PeriodReport) -> dict:
@@ -346,19 +368,25 @@ def create_period_report(db: Session, asset_id: int, period: str, user: User) ->
         .filter(PeriodReport.asset_id == asset_id, PeriodReport.period == period)
         .one_or_none()
     )
-    if existing and existing.status != ST_DRAFT:
+    # Allow recreate while unsigned / draft; lock once approved or distributed.
+    if existing and existing.status in (ST_APPROVED, ST_DISTRIBUTED):
         raise PeriodReportError(f"Đã có báo cáo kỳ {period} (status={existing.status})")
 
     try:
         summary = summary_for_period(db, asset_id, period)
+        if PERIOD_RE_MONTH.match(period):
+            summary = clamp_distributable(summary)
     except ops.OperationsError as exc:
         raise PeriodReportError(str(exc)) from exc
 
     reserve = int(summary["vacancy_reserve_raw"]) + int(summary["maintenance_reserve_raw"])
+    signed = int(summary.get("signed_distributable_raw", summary["distributable_raw"]))
     zero_reason = ""
     if int(summary["distributable_raw"]) <= 0:
         if summary.get("vacant"):
-            zero_reason = "Kỳ trống: không có thu nhập trên sổ vận hành"
+            zero_reason = "Kỳ trống: không có thu nhập trên Sổ cái"
+        elif signed < 0:
+            zero_reason = "Kỳ lỗ: chi phí và quỹ dự phòng vượt thu nhập trên Sổ cái"
         else:
             zero_reason = "Sau chi phí và quỹ dự phòng không còn số phân phối"
 
@@ -367,7 +395,7 @@ def create_period_report(db: Session, asset_id: int, period: str, user: User) ->
     row.income_raw = summary["income_raw"]
     row.expense_raw = summary["expense_raw"]
     row.reserve_raw = str(reserve)
-    row.distributable_raw = summary["distributable_raw"]
+    row.distributable_raw = summary["distributable_raw"]  # always ≥ 0
     row.report_sha256 = sha
     row.report_uri = uri
     row.status = ST_PENDING
@@ -407,11 +435,12 @@ def build_typed_data(db: Session, report_id: int) -> dict:
     asset = db.get(RealEstate, row.asset_id)
     if asset is None or not asset.token_address:
         raise PeriodReportError("Tài sản thiếu token_address", status=400)
+    distributable = max(0, int(row.distributable_raw))
     td = period_report_typed_data(
         period_report_domain(),
         asset_token=asset.token_address,
         period=row.period,
-        distributable=int(row.distributable_raw),
+        distributable=distributable,
         report_hash=row.report_sha256,
     )
     return {
@@ -422,37 +451,63 @@ def build_typed_data(db: Session, report_id: int) -> dict:
     }
 
 
+def _registry_available() -> bool:
+    try:
+        from app.services.chain import load_deployments
+
+        return bool(load_deployments().get("DocumentRegistry"))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _registry_nonce(signer: str) -> int:
+    reg = eip712.registry_contract()
+    return int(reg.functions.nonces(Web3.to_checksum_address(signer)).call())
+
+
+def build_anchor_typed_data(row: PeriodReport, asset: RealEstate, issuer: User, nonce: int | None = None) -> dict:
+    """DocumentAttestation typed data for anchoring a period report (unit-testable)."""
+    domain = eip712.domain() if _registry_available() else eip712.make_domain(31337, "0x" + "11" * 20)
+    if nonce is None:
+        nonce = _registry_nonce(issuer.address) if _registry_available() else int(row.id)
+    cid = (row.report_uri or f"period-report/{row.id}")[:200]
+    return eip712.attestation_typed_data(
+        domain,
+        asset_token=asset.token_address,
+        document_hash="0x" + row.report_sha256,
+        cid=cid,
+        doc_type=DOC_TYPE_PERIOD_REPORT,
+        purpose=eip712.PURPOSE_ISSUER,
+        nonce=int(nonce),
+        deadline=eip712.default_deadline(),
+    )
+
+
 def anchor_report_hash(db: Session, row: PeriodReport, issuer: User) -> str | None:
     """Attest report hash on DocumentRegistry (ISSUER_ATTEST, docType PERIOD_REPORT).
 
-    Best-effort: returns tx hash or None when chain/registry unavailable (unit tests).
+    Offline / no registry: return None and log (unit tests, lab without deploy).
+    Chain up: must succeed — raises PeriodReportError on failure (no silent approve).
     """
     asset = db.get(RealEstate, row.asset_id)
     if asset is None or not asset.token_address:
+        raise PeriodReportError("Tài sản thiếu token_address để neo DocumentRegistry", status=400)
+
+    if not _registry_available():
+        logger.warning(
+            "period_report id=%s: DocumentRegistry chưa deploy — bỏ qua neo hash (offline)",
+            row.id,
+        )
         return None
+
     try:
         from app.services.chain import send_address_tx
 
-        domain = eip712.domain()
-        # Use sha256 digest as documentHash (already 32 bytes).
-        doc_hash = "0x" + row.report_sha256
-        cid = row.report_uri or f"period-report/{row.id}"
-        # Extend DOC_TYPE via tag() directly for PERIOD_REPORT.
-        typed = eip712.attestation_typed_data(
-            domain,
-            asset_token=asset.token_address,
-            document_hash=doc_hash,
-            cid=cid[:200],
-            doc_type=DOC_TYPE_PERIOD_REPORT,
-            purpose=eip712.PURPOSE_ISSUER,
-            nonce=row.id,
-            deadline=eip712.default_deadline(),
-        )
-        # Force docType tag to PERIOD_REPORT (attestation_typed_data maps unknown → SUPPORTING).
-        typed["message"]["docType"] = eip712.tag("PERIOD_REPORT")
-        signature = eip712.sign(typed, _issuer_key(issuer))
+        typed = build_anchor_typed_data(row, asset, issuer)
+        key = _issuer_key(issuer)
+        signature = eip712.sign(typed, key)
         reg = eip712.registry_contract()
-        return send_address_tx(
+        tx = send_address_tx(
             address=issuer.address,
             role_label=issuer.role_label,
             user_id=issuer.id,
@@ -461,21 +516,30 @@ def anchor_report_hash(db: Session, row: PeriodReport, issuer: User) -> str | No
             fn=reg.functions.attest(eip712.tx_args_attestation(typed), bytes.fromhex(signature[2:])),
             db=db,
         )
-    except Exception:  # noqa: BLE001
-        return None
+        if not isinstance(tx, str) or not tx.startswith("0x"):
+            raise PeriodReportError(f"send_address_tx trả về không hợp lệ: {type(tx)!r}", status=502)
+        return tx
+    except PeriodReportError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("period_report id=%s: neo DocumentRegistry thất bại", row.id)
+        raise PeriodReportError(
+            f"Không neo được hash báo cáo lên DocumentRegistry: {exc}",
+            status=502,
+        ) from exc
 
 
 def _issuer_key(issuer: User) -> str:
     """Resolve a signing key for DocumentRegistry attest (lab custodial or stored key)."""
-    from app.core.config import get_settings
     from eth_account import Account
 
+    from app.core.config import get_settings
+    from app.services.chain import key_for_address
+
+    pk = key_for_address(issuer.address)
+    if pk:
+        return pk
     settings = get_settings()
-    for attr in ("issuer_private_key", "admin_private_key"):
-        key = getattr(settings, attr, "") or ""
-        if key and Account.from_key(key).address.lower() == issuer.address.lower():
-            return key
-    # Fallback: try matching any known lab key
     for attr in (
         "issuer_private_key",
         "admin_private_key",
@@ -484,16 +548,34 @@ def _issuer_key(issuer: User) -> str:
         "investor_b_private_key",
     ):
         key = getattr(settings, attr, "") or ""
-        if key:
-            try:
-                if Account.from_key(key).address.lower() == issuer.address.lower():
-                    return key
-            except Exception:  # noqa: BLE001
-                continue
+        if not key:
+            continue
+        try:
+            if Account.from_key(key).address.lower() == issuer.address.lower():
+                return key
+        except Exception:  # noqa: BLE001
+            continue
     raise PeriodReportError(
-        "Không có khóa ký DocumentRegistry cho Issuer (lab cần khớp địa chỉ)",
+        "Không có khóa ký DocumentRegistry cho Issuer (lab custodial / .env phải khớp địa chỉ)",
         status=400,
     )
+
+
+def assert_can_read_report(db: Session, row: PeriodReport, user: User) -> None:
+    """Issuers may only read their own asset reports; auditor/admin/pm/compliance may read all."""
+    if user.role_label != "issuer":
+        return
+    asset = db.get(RealEstate, row.asset_id)
+    if asset is None or asset.issuer_id != user.id:
+        raise PeriodReportError("Không tìm thấy báo cáo kỳ", status=404)
+
+
+def assert_can_list_asset(db: Session, asset_id: int, user: User) -> None:
+    if user.role_label != "issuer":
+        return
+    asset = db.get(RealEstate, asset_id)
+    if asset is None or asset.issuer_id != user.id:
+        raise PeriodReportError("Không tìm thấy tài sản", status=404)
 
 
 def sign_report(db: Session, report_id: int, user: User, signature: str) -> dict:
