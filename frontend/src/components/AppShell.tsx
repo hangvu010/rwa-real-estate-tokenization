@@ -30,6 +30,7 @@ import {
   Users,
   Vote,
   Wallet,
+  Wrench,
   type LucideIcon,
 } from "lucide-react";
 import { api, type PublicConfig } from "@/lib/api";
@@ -73,6 +74,7 @@ const NAV: Record<Role, NavGroup[]> = {
         { href: "/dashboard/audit", label: "Nhật ký kiểm toán", icon: FileText },
         { href: "/dashboard/network", label: "Mạng", icon: Network },
         { href: "/dashboard/dividends", label: "Cổ tức", icon: Coins },
+        { href: "/dashboard/operations", label: "Vận hành tài sản", icon: Wrench },
         { href: "/dashboard/governance", label: "Multisig & biểu quyết", icon: Vote },
         { href: "/dashboard/valuation", label: "Định giá", icon: Calculator },
       ],
@@ -112,6 +114,7 @@ const NAV: Record<Role, NavGroup[]> = {
         { href: "/dashboard/sale", label: "Bán sơ cấp (tài sản cũ)", icon: Store },
         { href: "/dashboard/transfer", label: "Chuyển token", icon: ArrowLeftRight },
         { href: "/dashboard/dividends", label: "Cổ tức", icon: Coins },
+        { href: "/dashboard/operations", label: "Vận hành tài sản", icon: Wrench },
         { href: "/dashboard/governance", label: "Biểu quyết", icon: Vote },
         { href: "/dashboard/valuation", label: "Định giá", icon: Calculator },
       ],
@@ -160,6 +163,7 @@ const NAV: Record<Role, NavGroup[]> = {
       title: "Vận hành (P2)",
       items: [
         { href: "/dashboard", label: "Tổng quan vận hành", icon: Building2 },
+        { href: "/dashboard/operations", label: "Vận hành tài sản", icon: Wrench },
         { href: "/dashboard/offerings", label: "Đợt chào bán", icon: Landmark },
       ],
     },
@@ -177,6 +181,7 @@ const NAV: Record<Role, NavGroup[]> = {
         { href: "/dashboard/sync", label: "Đồng bộ Chain–DB", icon: RefreshCcw },
         { href: "/dashboard/dossiers", label: "Hồ sơ phát hành", icon: ClipboardCheck },
         { href: "/dashboard/offerings", label: "Đợt chào bán", icon: Landmark },
+        { href: "/dashboard/operations", label: "Vận hành tài sản", icon: Wrench },
         { href: "/dashboard/dividends", label: "Cổ tức", icon: Coins },
         { href: "/dashboard/valuation", label: "Định giá", icon: Calculator },
         { href: "/dashboard/network", label: "Mạng", icon: Network },

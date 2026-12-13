@@ -1,6 +1,6 @@
-from datetime import datetime
+from datetime import date, datetime
 
-from sqlalchemy import JSON, BigInteger, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint, create_engine, false, text
+from sqlalchemy import JSON, BigInteger, Boolean, Date, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint, create_engine, false, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
 
 from app.core.config import get_settings
@@ -906,3 +906,76 @@ class AssetTradingHalt(Base):
     tx_hash: Mapped[str | None] = mapped_column(String(66), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class Lease(Base):
+    """Property lease contract tracked by the property manager (P2-05)."""
+
+    __tablename__ = "leases"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    asset_id: Mapped[int] = mapped_column(ForeignKey("real_estates.id"), index=True)
+    tenant_name: Mapped[str] = mapped_column(String(256))
+    tenant_tax_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    rent_raw: Mapped[str] = mapped_column(String(80))  # mUSDC, 6 decimals
+    deposit_raw: Mapped[str] = mapped_column(String(80), default="0")
+    start_date: Mapped[date] = mapped_column(Date)
+    end_date: Mapped[date] = mapped_column(Date)
+    payment_period: Mapped[str] = mapped_column(String(16))  # month|quarter
+    escalation_json: Mapped[str] = mapped_column(Text, default="")
+    file_sha256: Mapped[str] = mapped_column(String(64), default="")
+    file_uri: Mapped[str] = mapped_column(String(512), default="")
+    status: Mapped[str] = mapped_column(String(16), default="draft", index=True)  # draft|active|ended|terminated
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class LedgerEntry(Base):
+    """Operating income/expense line with supporting document hash (P2-05). Soft-void only."""
+
+    __tablename__ = "ledger_entries"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    asset_id: Mapped[int] = mapped_column(ForeignKey("real_estates.id"), index=True)
+    lease_id: Mapped[int | None] = mapped_column(ForeignKey("leases.id"), nullable=True, index=True)
+    period: Mapped[str] = mapped_column(String(7), index=True)  # YYYY-MM
+    kind: Mapped[str] = mapped_column(String(16))  # income|expense
+    category: Mapped[str] = mapped_column(String(32))  # rent|management_fee|maintenance|land_tax|insurance|spv_fee|other
+    amount_raw: Mapped[str] = mapped_column(String(80))  # mUSDC
+    currency_note: Mapped[str] = mapped_column(Text, default="")
+    doc_sha256: Mapped[str] = mapped_column(String(64), default="")
+    doc_uri: Mapped[str] = mapped_column(String(512), default="")
+    note: Mapped[str] = mapped_column(Text, default="")
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    voided: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    void_reason: Mapped[str] = mapped_column(Text, default="")
+
+
+class ReservePolicy(Base):
+    """Per-asset vacancy and maintenance reserve rates in basis points (P2-05)."""
+
+    __tablename__ = "reserve_policies"
+
+    asset_id: Mapped[int] = mapped_column(ForeignKey("real_estates.id"), primary_key=True)
+    vacancy_bps: Mapped[int] = mapped_column(Integer)  # 300–500 (3–5%)
+    maintenance_bps: Mapped[int] = mapped_column(Integer)  # 100–300 (1–3%)
+    updated_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class Incident(Base):
+    """Maintenance incident / work order; proposal_ref reserved for P2-07 governance."""
+
+    __tablename__ = "incidents"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    asset_id: Mapped[int] = mapped_column(ForeignKey("real_estates.id"), index=True)
+    title: Mapped[str] = mapped_column(String(256))
+    description: Mapped[str] = mapped_column(Text, default="")
+    photo_sha256_json: Mapped[str] = mapped_column(Text, default="[]")
+    quote_raw: Mapped[str] = mapped_column(String(80), default="0")
+    status: Mapped[str] = mapped_column(String(16), default="open", index=True)  # open|in_progress|resolved
+    proposal_ref: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
