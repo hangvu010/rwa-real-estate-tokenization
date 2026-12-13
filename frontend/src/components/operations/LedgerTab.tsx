@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useState } from "react";
 import { Tag } from "@/components/ds/primitives";
 import { useLanguage } from "@/context/LanguageContext";
 import { api, type LedgerEntryItem, type PeriodSummary } from "@/lib/api";
@@ -39,17 +39,25 @@ export function LedgerTab({
   const { t } = useLanguage();
   const [period, setPeriod] = useState(currentPeriod);
   const periodOk = PERIOD_RE.test(period);
+  const periodKey = periodOk ? period : "invalid";
 
   const entries = useData(
-    () => api.listLedger(assetId, periodOk ? period : undefined),
+    () => (periodOk ? api.listLedger(assetId, period) : Promise.resolve([] as LedgerEntryItem[])),
     onFail,
-    `${assetId}:${periodOk ? period : ""}`,
+    `${assetId}:${periodKey}`,
+  );
+  const summaryLoad = useData(
+    () => (periodOk ? api.periodSummary(assetId, period) : Promise.resolve(null as PeriodSummary | null)),
+    onFail,
+    `summary:${assetId}:${periodKey}:${entries.data?.length ?? 0}`,
   );
   const reserves = useData(() => api.getReserves(assetId), onFail, assetId);
   const leases = useData(() => api.listLeases(assetId), onFail, assetId);
   const { busy, run } = useBusy();
 
-  const [summary, setSummary] = useState<PeriodSummary | null>(null);
+  const summary =
+    periodOk && summaryLoad.data && summaryLoad.data.period === period ? summaryLoad.data : null;
+
   const [kind, setKind] = useState("income");
   const [category, setCategory] = useState("rent");
   const [amount, setAmount] = useState("");
@@ -58,45 +66,32 @@ export function LedgerTab({
   const [docSha, setDocSha] = useState("");
   const [docUri, setDocUri] = useState("");
   const [leaseId, setLeaseId] = useState<string>("");
-  const [vacancyBps, setVacancyBps] = useState("300");
-  const [maintBps, setMaintBps] = useState("100");
+  const [vacancyDraft, setVacancyDraft] = useState<string | null>(null);
+  const [maintDraft, setMaintDraft] = useState<string | null>(null);
   const [voidingId, setVoidingId] = useState<number | null>(null);
   const [voidReason, setVoidReason] = useState("");
 
-  useEffect(() => {
-    if (!periodOk) {
-      setSummary(null);
-      return;
-    }
-    let cancelled = false;
-    void (async () => {
-      try {
-        const s = await api.periodSummary(assetId, period);
-        if (!cancelled) setSummary(s);
-      } catch (err) {
-        if (!cancelled) onFail(err);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [assetId, period, periodOk, entries.data, onFail]);
-
-  useEffect(() => {
-    if (reserves.data) {
-      setVacancyBps(String(reserves.data.vacancy_bps));
-      setMaintBps(String(reserves.data.maintenance_bps));
-    }
-  }, [reserves.data]);
+  const vacancyBps = vacancyDraft ?? String(reserves.data?.vacancy_bps ?? 300);
+  const maintBps = maintDraft ?? String(reserves.data?.maintenance_bps ?? 100);
 
   const kindLabel = (k: string) => t(`ops.ledger.kind.${k}`, k);
   const catLabel = (c: string) => t(`ops.ledger.cat.${c}`, c);
 
   const reloadAll = async () => {
     await entries.reload();
+    await summaryLoad.reload();
     await reserves.reload();
     await leases.reload();
   };
+
+  let distributableNegative = false;
+  if (summary) {
+    try {
+      distributableNegative = BigInt(summary.distributable_raw) < BigInt(0);
+    } catch {
+      distributableNegative = summary.distributable_raw.startsWith("-");
+    }
+  }
 
   const submitEntry = (e: FormEvent) => {
     e.preventDefault();
@@ -152,6 +147,8 @@ export function LedgerTab({
           maintenance_bps: Number(maintBps),
         });
         onNotify(t("ops.reserve.saved", "Đã lưu chính sách dự phòng"), "ok");
+        setVacancyDraft(null);
+        setMaintDraft(null);
         await reloadAll();
       } catch (err) {
         onNotify(friendlyError(err), "err");
@@ -186,7 +183,7 @@ export function LedgerTab({
         </div>
       </section>
 
-      {summary && periodOk && (
+      {summary && (
         <section className="ds-panel" aria-labelledby="summary-h">
           <div className="ds-panel-head">
             <h2 id="summary-h">{t("ops.ledger.summaryTitle", "Tổng hợp kỳ")}</h2>
@@ -215,7 +212,11 @@ export function LedgerTab({
             </div>
             <div className="ds-sunken">
               <div className="ds-muted text-[12px]">{t("ops.ledger.distributable", "Lợi nhuận phân phối được")}</div>
-              <div className="tabular-nums text-[16px] font-semibold text-[var(--ds-jade)]">
+              <div
+                className={`tabular-nums text-[16px] font-semibold ${
+                  distributableNegative ? "text-[var(--ds-red)]" : "text-[var(--ds-jade)]"
+                }`}
+              >
                 {usdc(summary.distributable_raw)}
               </div>
             </div>
@@ -232,11 +233,25 @@ export function LedgerTab({
             <form className="ds-panel-body flex flex-wrap items-end gap-3" onSubmit={saveReserves}>
               <label className="ds-field">
                 <span>{t("ops.reserve.vacancy", "Trống phòng (bps, 300–500)")}</span>
-                <input className="ds-input" type="number" min={300} max={500} value={vacancyBps} onChange={(e) => setVacancyBps(e.target.value)} />
+                <input
+                  className="ds-input"
+                  type="number"
+                  min={300}
+                  max={500}
+                  value={vacancyBps}
+                  onChange={(e) => setVacancyDraft(e.target.value)}
+                />
               </label>
               <label className="ds-field">
                 <span>{t("ops.reserve.maintenance", "Bảo trì (bps, 100–300)")}</span>
-                <input className="ds-input" type="number" min={100} max={300} value={maintBps} onChange={(e) => setMaintBps(e.target.value)} />
+                <input
+                  className="ds-input"
+                  type="number"
+                  min={100}
+                  max={300}
+                  value={maintBps}
+                  onChange={(e) => setMaintDraft(e.target.value)}
+                />
               </label>
               <button type="submit" className="ds-btn ds-btn-secondary" disabled={!!busy}>
                 {busy === "reserves" ? t("common.saving", "Đang lưu…") : t("ops.reserve.save", "Lưu bps")}
@@ -288,7 +303,12 @@ export function LedgerTab({
                 </label>
                 <label className="ds-field">
                   <span>{t("ops.ledger.docUri", "URI chứng từ")}</span>
-                  <input className="ds-input" value={docUri} onChange={(e) => setDocUri(e.target.value)} placeholder="https://… hoặc ipfs://…" />
+                  <input
+                    className="ds-input"
+                    value={docUri}
+                    onChange={(e) => setDocUri(e.target.value)}
+                    placeholder={t("ops.uriPlaceholder", "https://… hoặc ipfs://…")}
+                  />
                 </label>
                 <label className="ds-field md:col-span-2">
                   <span>{t("ops.ledger.currencyNote", "Ghi chú quy đổi")}</span>
@@ -392,7 +412,7 @@ export function LedgerTab({
                                 className="ds-btn ds-btn-secondary ds-btn-sm"
                                 onClick={() => setVoidingId(null)}
                               >
-                                {t("ops.lease.cancelEdit", "Hủy")}
+                                {t("ops.common.cancel", "Hủy")}
                               </button>
                             </div>
                           </div>

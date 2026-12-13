@@ -764,6 +764,8 @@ export const UI_STRINGS: Record<string, { vi: string; en: string }> = {
   "ops.lease.submit": { vi: "Lưu hợp đồng", en: "Save lease" },
   "ops.lease.saveEdit": { vi: "Lưu thay đổi", en: "Save changes" },
   "ops.lease.cancelEdit": { vi: "Hủy sửa", en: "Cancel edit" },
+  "ops.common.cancel": { vi: "Hủy", en: "Cancel" },
+  "ops.uriPlaceholder": { vi: "https://… hoặc ipfs://…", en: "https://… or ipfs://…" },
   "ops.lease.edit": { vi: "Sửa", en: "Edit" },
   "ops.lease.created": { vi: "Đã tạo hợp đồng thuê", en: "Lease created" },
   "ops.lease.updated": { vi: "Đã cập nhật hợp đồng", en: "Lease updated" },

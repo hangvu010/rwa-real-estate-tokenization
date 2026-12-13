@@ -5,7 +5,7 @@ export function safeDocHref(uri: string | null | undefined): string | null {
   const lower = u.toLowerCase();
   if (lower.startsWith("https://") || lower.startsWith("http://")) return u;
   if (lower.startsWith("ipfs://")) {
-    const path = u.slice("ipfs://".length).replace(/^ipfs\//, "");
+    const path = u.slice("ipfs://".length).replace(/^ipfs\//i, "");
     return `https://ipfs.io/ipfs/${path}`;
   }
   return null;

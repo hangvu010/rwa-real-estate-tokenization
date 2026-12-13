@@ -186,7 +186,12 @@ export function LeasesTab({
               </label>
               <label className="ds-field">
                 <span>{t("ops.lease.fileUri", "URI tệp")}</span>
-                <input className="ds-input" value={form.uri} onChange={(e) => set("uri", e.target.value)} placeholder="https://… hoặc ipfs://…" />
+                <input
+                  className="ds-input"
+                  value={form.uri}
+                  onChange={(e) => set("uri", e.target.value)}
+                  placeholder={t("ops.uriPlaceholder", "https://… hoặc ipfs://…")}
+                />
               </label>
             </div>
             <div className="flex flex-wrap gap-2">

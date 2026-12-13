@@ -655,21 +655,29 @@ class TestOperationsMigration(unittest.TestCase):
                 )
 
             run("upgrade", "head")
-            insp = sa_inspect(sa.create_engine(url))
-            tables_up = set(insp.get_table_names())
-            for tbl in ("leases", "ledger_entries", "reserve_policies", "incidents"):
-                self.assertIn(tbl, tables_up)
-            lease_cols = {c["name"] for c in insp.get_columns("leases")}
-            for col in ("id", "asset_id", "tenant_name", "rent_raw", "file_sha256", "status"):
-                self.assertIn(col, lease_cols)
-            ledger_cols = {c["name"] for c in insp.get_columns("ledger_entries")}
-            for col in ("period", "kind", "category", "amount_raw", "doc_sha256", "voided", "void_reason"):
-                self.assertIn(col, ledger_cols)
+            eng_up = sa.create_engine(url)
+            try:
+                insp = sa_inspect(eng_up)
+                tables_up = set(insp.get_table_names())
+                for tbl in ("leases", "ledger_entries", "reserve_policies", "incidents"):
+                    self.assertIn(tbl, tables_up)
+                lease_cols = {c["name"] for c in insp.get_columns("leases")}
+                for col in ("id", "asset_id", "tenant_name", "rent_raw", "file_sha256", "status"):
+                    self.assertIn(col, lease_cols)
+                ledger_cols = {c["name"] for c in insp.get_columns("ledger_entries")}
+                for col in ("period", "kind", "category", "amount_raw", "doc_sha256", "voided", "void_reason"):
+                    self.assertIn(col, ledger_cols)
+            finally:
+                eng_up.dispose()
 
             run("downgrade", "0018")
-            tables_down = set(sa_inspect(sa.create_engine(url)).get_table_names())
-            for tbl in ("leases", "ledger_entries", "reserve_policies", "incidents"):
-                self.assertNotIn(tbl, tables_down)
+            eng_down = sa.create_engine(url)
+            try:
+                tables_down = set(sa_inspect(eng_down).get_table_names())
+                for tbl in ("leases", "ledger_entries", "reserve_policies", "incidents"):
+                    self.assertNotIn(tbl, tables_down)
+            finally:
+                eng_down.dispose()
 
 
 if __name__ == "__main__":

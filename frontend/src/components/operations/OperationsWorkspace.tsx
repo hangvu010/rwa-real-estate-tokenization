@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useShell } from "@/components/AppShell";
 import { PageHead } from "@/components/ds/workflow";
@@ -37,30 +37,28 @@ export function OperationsWorkspace() {
   const urlAssetId = Number.isInteger(urlAssetNum) && urlAssetNum > 0 ? urlAssetNum : null;
   const urlTab = parseTab(searchParams.get("tab"));
 
-  // Local picks win until URL catches up; URL is source of truth when present.
-  const [pickedAssetId, setPickedAssetId] = useState<number | null>(null);
-  const [pickedTab, setPickedTab] = useState<OpsTab | null>(null);
-
-  const assetId = pickedAssetId ?? urlAssetId ?? (tokenized[0]?.id ?? null);
-  const tab: OpsTab = pickedTab ?? urlTab ?? "leases";
+  // URL is the single source of truth (Back/Forward and deep links work).
+  const assetId = urlAssetId ?? tokenized[0]?.id ?? null;
+  const tab: OpsTab = urlTab ?? "leases";
 
   const replaceQuery = (next: { asset?: number | null; tab?: OpsTab }) => {
     const params = new URLSearchParams(searchParams.toString());
-    if (next.asset != null) params.set("asset", String(next.asset));
-    if (next.tab) params.set("tab", next.tab);
+    const nextAsset = next.asset !== undefined ? next.asset : assetId;
+    const nextTab = next.tab ?? tab;
+    if (nextAsset != null) params.set("asset", String(nextAsset));
+    else params.delete("asset");
+    params.set("tab", nextTab);
     const qs = params.toString();
     router.replace(qs ? `${pathname}?${qs}` : pathname);
   };
 
   const onSelectAsset = (id: number | null) => {
-    setPickedAssetId(id);
-    if (id != null) replaceQuery({ asset: id, tab });
+    if (id == null) return;
+    replaceQuery({ asset: id, tab });
   };
 
   const onSelectTab = (next: OpsTab) => {
-    setPickedTab(next);
-    if (assetId != null) replaceQuery({ asset: assetId, tab: next });
-    else replaceQuery({ tab: next });
+    replaceQuery({ asset: assetId, tab: next });
   };
 
   const selected: Asset | undefined = tokenized.find((a) => a.id === assetId);

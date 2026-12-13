@@ -160,8 +160,8 @@ export function IncidentsTab({
                       {hashes.length === 0 ? (
                         <span className="ds-muted">—</span>
                       ) : (
-                        hashes.map((h) => (
-                          <div key={h} className="ds-hash" title={h}>
+                        hashes.map((h, idx) => (
+                          <div key={`${h}-${idx}`} className="ds-hash" title={h}>
                             {shortHash(h)}
                           </div>
                         ))
