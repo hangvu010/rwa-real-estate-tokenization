@@ -944,6 +944,46 @@ export const api = {
     }),
   orderFills: (orderId: number) => request<OrderFillItem[]>(`/orderbook/orders/${orderId}/fills`),
   syncOrderbook: () => request<Record<string, number>>("/orderbook/sync", { method: "POST" }),
+
+  // ------------------------------------------------------------ P2-05 Operations (leases / ledger / incidents)
+  listLeases: (assetId: number) => request<LeaseItem[]>(`/operations/assets/${assetId}/leases`),
+  createLease: (assetId: number, body: LeaseCreateInput) =>
+    request<LeaseItem>(`/operations/assets/${assetId}/leases`, { method: "POST", body: JSON.stringify(body) }),
+  updateLease: (leaseId: number, body: Partial<LeaseCreateInput>) =>
+    request<LeaseItem>(`/operations/leases/${leaseId}`, { method: "PUT", body: JSON.stringify(body) }),
+  listLedger: (assetId: number, period?: string) =>
+    request<LedgerEntryItem[]>(
+      `/operations/assets/${assetId}/ledger${period ? `?period=${encodeURIComponent(period)}` : ""}`,
+    ),
+  createLedgerEntry: (assetId: number, body: LedgerCreateInput) =>
+    request<LedgerEntryItem>(`/operations/assets/${assetId}/ledger`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  voidLedgerEntry: (entryId: number, reason: string) =>
+    request<LedgerEntryItem>(`/operations/ledger/${entryId}/void`, {
+      method: "POST",
+      body: JSON.stringify({ reason }),
+    }),
+  getReserves: (assetId: number) => request<ReservePolicyItem>(`/operations/assets/${assetId}/reserves`),
+  putReserves: (assetId: number, body: { vacancy_bps: number; maintenance_bps: number }) =>
+    request<ReservePolicyItem>(`/operations/assets/${assetId}/reserves`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  periodSummary: (assetId: number, period: string) =>
+    request<PeriodSummary>(`/operations/assets/${assetId}/periods/${encodeURIComponent(period)}/summary`),
+  listIncidents: (assetId: number) => request<IncidentItem[]>(`/operations/assets/${assetId}/incidents`),
+  createIncident: (assetId: number, body: IncidentCreateInput) =>
+    request<IncidentItem>(`/operations/assets/${assetId}/incidents`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  updateIncident: (incidentId: number, body: Partial<IncidentCreateInput>) =>
+    request<IncidentItem>(`/operations/incidents/${incidentId}`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
 };
 
 export type ForcedTransferBody = {
@@ -2583,6 +2623,115 @@ export type OrderItem = {
   error_code: string | null;
   created_at: string | null;
   updated_at: string | null;
+};
+
+export type LeaseItem = {
+  id: number;
+  asset_id: number;
+  tenant_name: string;
+  tenant_tax_code: string | null;
+  rent_raw: string;
+  deposit_raw: string;
+  start_date: string | null;
+  end_date: string | null;
+  payment_period: string;
+  escalation_json: string;
+  file_sha256: string;
+  file_uri: string;
+  status: string;
+  created_by: number;
+  created_at: string | null;
+};
+
+export type LeaseCreateInput = {
+  tenant_name: string;
+  tenant_tax_code?: string | null;
+  rent_raw: string;
+  deposit_raw?: string;
+  start_date: string;
+  end_date: string;
+  payment_period: string;
+  escalation_json?: string;
+  file_sha256: string;
+  file_uri?: string;
+  status?: string;
+};
+
+export type LedgerEntryItem = {
+  id: number;
+  asset_id: number;
+  lease_id: number | null;
+  period: string;
+  kind: string;
+  category: string;
+  amount_raw: string;
+  currency_note: string;
+  doc_sha256: string;
+  doc_uri: string;
+  note: string;
+  created_by: number;
+  created_by_name?: string | null;
+  created_at: string | null;
+  voided: boolean;
+  void_reason: string;
+};
+
+export type LedgerCreateInput = {
+  lease_id?: number | null;
+  period: string;
+  kind: string;
+  category: string;
+  amount_raw: string;
+  currency_note?: string;
+  doc_sha256: string;
+  doc_uri?: string;
+  note?: string;
+};
+
+export type ReservePolicyItem = {
+  asset_id: number;
+  vacancy_bps: number;
+  maintenance_bps: number;
+  updated_by: number | null;
+  is_default?: boolean;
+  updated_at?: string | null;
+};
+
+export type PeriodSummary = {
+  asset_id: number;
+  period: string;
+  income_raw: string;
+  expense_raw: string;
+  vacancy_bps: number;
+  maintenance_bps: number;
+  vacancy_reserve_raw: string;
+  maintenance_reserve_raw: string;
+  distributable_raw: string;
+  vacant: boolean;
+  by_category: Record<string, { income_raw: string; expense_raw: string }>;
+  entry_count: number;
+};
+
+export type IncidentItem = {
+  id: number;
+  asset_id: number;
+  title: string;
+  description: string;
+  photo_sha256_json: string;
+  quote_raw: string;
+  status: string;
+  proposal_ref: string | null;
+  proposal_placeholder: string;
+  created_by: number;
+  created_at: string | null;
+};
+
+export type IncidentCreateInput = {
+  title: string;
+  description?: string;
+  photo_sha256_json?: string;
+  quote_raw?: string;
+  status?: string;
 };
 
 export type OrderFillItem = {

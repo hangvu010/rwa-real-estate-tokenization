@@ -509,6 +509,7 @@ export const EN_OURS_MAP: Array<[string, string]> = [
   ["Hồ sơ cần định giá", "Dossiers needing valuation"],
   ["Hồ sơ tài sản", "Asset dossiers"],
   ["Vận hành (P2)", "Operations (P2)"],
+  ["Vận hành tài sản", "Asset operations"],
   ["Quản lý vận hành", "Property manager"],
   ["Thẩm định viên", "Appraiser"],
   ["Lệch chain", "Chain drift"],

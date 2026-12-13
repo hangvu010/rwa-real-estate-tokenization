@@ -17,18 +17,22 @@ export function PropertyManagerHome() {
 
   const modules = [
     {
+      href: "/dashboard/operations?tab=leases",
       title: t("roles.pm.mod.lease.title", "Hợp đồng thuê"),
       desc: t("roles.pm.mod.lease.desc", "Theo dõi khách thuê, kỳ thanh toán tiền thuê và tỷ lệ lấp đầy cho từng tài sản."),
     },
     {
+      href: "/dashboard/operations?tab=ledger",
       title: t("roles.pm.mod.ledger.title", "Sổ thu chi vận hành"),
       desc: t("roles.pm.mod.ledger.desc", "Ghi nhận doanh thu cho thuê, chi phí bảo trì, phí quản lý và đối soát dòng tiền ròng."),
     },
     {
+      href: "/dashboard/operations?tab=ledger",
       title: t("roles.pm.mod.reserve.title", "Quỹ dự phòng bảo trì"),
       desc: t("roles.pm.mod.reserve.desc", "Theo dõi tỷ lệ trích lập quỹ dự phòng và các khoản giải ngân bảo trì định kỳ."),
     },
     {
+      href: "/dashboard/operations?tab=incidents",
       title: t("roles.pm.mod.incidents.title", "Sự cố & bảo trì"),
       desc: t("roles.pm.mod.incidents.desc", "Tiếp nhận yêu cầu sửa chữa, SLA xử lý và lưu hồ sơ nghiệm thu định kỳ."),
     },
@@ -40,26 +44,30 @@ export function PropertyManagerHome() {
         title={t("roles.pm.title", "Quản lý vận hành tài sản")}
         sub={t(
           "roles.pm.sub",
-          "Vai trò quản lý vận hành đã được kích hoạt ở giai đoạn P1; các phân hệ hợp đồng thuê và sổ thu chi chi tiết sẽ mở khóa ở giai đoạn P2.",
+          "Ghi hợp đồng thuê, sổ thu chi và sự cố bảo trì; mỗi đồng cổ tức sau này truy được về phiếu thu/chi đã duyệt.",
         )}
-        actions={<Tag tone="action">{t("roles.pm.badge", "Giữ chỗ P2")}</Tag>}
+        actions={
+          <Link href="/dashboard/operations" className="ds-btn ds-btn-primary ds-btn-sm">
+            {t("roles.pm.openOps", "Mở vận hành tài sản")}
+          </Link>
+        }
       />
 
-      <section className="ds-panel" aria-labelledby="pm-placeholder">
+      <section className="ds-panel" aria-labelledby="pm-modules">
         <div className="ds-panel-head">
-          <h2 id="pm-placeholder">{t("roles.pm.roadmapTitle", "Các phân hệ vận hành dự kiến (P2)")}</h2>
-          <Tag tone="neutral">{t("roles.pm.readOnlyNow", "Chưa ghi dữ liệu ở P1")}</Tag>
+          <h2 id="pm-modules">{t("roles.pm.roadmapTitle", "Phân hệ vận hành")}</h2>
+          <Tag tone="good">{t("roles.pm.badge", "P2-05")}</Tag>
         </div>
         <div className="ds-panel-body">
           <div className="grid gap-4 md:grid-cols-2">
             {modules.map((m) => (
-              <div key={m.title} className="ds-sunken flex flex-col gap-1.5">
+              <Link key={m.title} href={m.href} className="ds-sunken flex flex-col gap-1.5 no-underline hover:opacity-90">
                 <div className="flex items-center justify-between gap-2">
-                  <strong className="text-[14px]">{m.title}</strong>
+                  <strong className="text-[14px] text-[var(--ds-ink)]">{m.title}</strong>
                   <Tag tone="action">P2</Tag>
                 </div>
                 <p className="text-[13px] ds-muted">{m.desc}</p>
-              </div>
+              </Link>
             ))}
           </div>
         </div>
@@ -89,7 +97,7 @@ export function PropertyManagerHome() {
               {tokenized.map((a) => (
                 <tr key={a.id}>
                   <td>
-                    <Link className="ds-asset-name" href={`/dashboard/assets/${a.id}`}>
+                    <Link className="ds-asset-name" href={`/dashboard/operations?asset=${a.id}`}>
                       {a.title}
                     </Link>
                     <div className="ds-parcel">
@@ -104,8 +112,11 @@ export function PropertyManagerHome() {
                     <Tag tone="good">{t("roles.pm.operating", "Hoạt động")}</Tag>
                   </td>
                   <td className="r">
-                    <Link href={`/dashboard/assets/${a.id}`} className="ds-btn ds-btn-secondary ds-btn-sm">
-                      {t("roles.pm.viewAsset", "Xem chi tiết")}
+                    <Link
+                      href={`/dashboard/operations?asset=${a.id}`}
+                      className="ds-btn ds-btn-secondary ds-btn-sm"
+                    >
+                      {t("roles.pm.openOps", "Mở vận hành tài sản")}
                     </Link>
                   </td>
                 </tr>
