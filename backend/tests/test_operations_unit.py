@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
-from datetime import date, datetime
+from pathlib import Path
 
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, inspect as sa_inspect
@@ -13,6 +15,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app.main import app
 from app.models.db import Base, RealEstate, StateTransition, User, get_db
+from app.services import workflow as wf
 from app.services.auth import create_access_token
 
 
@@ -394,6 +397,279 @@ class OperationsUnitTest(unittest.TestCase):
             ).status_code,
             403,
         )
+
+        audits = self.db.query(StateTransition).filter(StateTransition.entity_type == "incident").all()
+        self.assertGreaterEqual(len(audits), 2)
+        ok, bad = wf.verify_chain(self.db)
+        self.assertTrue(ok, f"audit chain broken at {bad}")
+
+    def test_write_endpoints_forbid_non_pm_roles(self):
+        h_pm = self.headers("property_manager")
+        lease = self.client.post(
+            f"/operations/assets/{self.asset_id}/leases",
+            json={
+                "tenant_name": "T",
+                "rent_raw": "1000",
+                "deposit_raw": "0",
+                "start_date": "2026-01-01",
+                "end_date": "2026-12-31",
+                "payment_period": "month",
+                "file_sha256": "a" * 64,
+                "status": "active",
+            },
+            headers=h_pm,
+        ).json()
+        entry = self.client.post(
+            f"/operations/assets/{self.asset_id}/ledger",
+            json={
+                "period": "2026-06",
+                "kind": "income",
+                "category": "rent",
+                "amount_raw": "1000",
+                "doc_sha256": "b" * 64,
+            },
+            headers=h_pm,
+        ).json()
+        incident = self.client.post(
+            f"/operations/assets/{self.asset_id}/incidents",
+            json={"title": "I", "description": "d", "status": "open"},
+            headers=h_pm,
+        ).json()
+
+        writers = ("issuer", "auditor", "admin", "compliance", "investor")
+        for role in writers:
+            h = self.headers(role)
+            self.assertEqual(
+                self.client.put(
+                    f"/operations/leases/{lease['id']}",
+                    json={"rent_raw": "2000"},
+                    headers=h,
+                ).status_code,
+                403,
+                role,
+            )
+            self.assertEqual(
+                self.client.post(
+                    f"/operations/assets/{self.asset_id}/ledger",
+                    json={
+                        "period": "2026-06",
+                        "kind": "expense",
+                        "category": "other",
+                        "amount_raw": "1",
+                        "doc_sha256": "c" * 64,
+                    },
+                    headers=h,
+                ).status_code,
+                403,
+                role,
+            )
+            self.assertEqual(
+                self.client.post(
+                    f"/operations/ledger/{entry['id']}/void",
+                    json={"reason": "x"},
+                    headers=h,
+                ).status_code,
+                403,
+                role,
+            )
+            self.assertEqual(
+                self.client.put(
+                    f"/operations/assets/{self.asset_id}/reserves",
+                    json={"vacancy_bps": 300, "maintenance_bps": 100},
+                    headers=h,
+                ).status_code,
+                403,
+                role,
+            )
+            self.assertEqual(
+                self.client.put(
+                    f"/operations/incidents/{incident['id']}",
+                    json={"status": "resolved"},
+                    headers=h,
+                ).status_code,
+                403,
+                role,
+            )
+
+    def test_negative_distributable_when_expense_exceeds_income(self):
+        h = self.headers("property_manager")
+        self.client.put(
+            f"/operations/assets/{self.asset_id}/reserves",
+            json={"vacancy_bps": 300, "maintenance_bps": 100},
+            headers=h,
+        )
+        self.client.post(
+            f"/operations/assets/{self.asset_id}/ledger",
+            json={
+                "period": "2026-07",
+                "kind": "expense",
+                "category": "maintenance",
+                "amount_raw": "5000000",
+                "doc_sha256": "d" * 64,
+            },
+            headers=h,
+        )
+        s = self.client.get(
+            f"/operations/assets/{self.asset_id}/periods/2026-07/summary",
+            headers=h,
+        ).json()
+        self.assertTrue(s["vacant"])
+        self.assertEqual(s["income_raw"], "0")
+        self.assertEqual(s["expense_raw"], "5000000")
+        self.assertEqual(s["distributable_raw"], "-5000000")
+
+        self.client.post(
+            f"/operations/assets/{self.asset_id}/ledger",
+            json={
+                "period": "2026-08",
+                "kind": "income",
+                "category": "rent",
+                "amount_raw": "1000000",
+                "doc_sha256": "e" * 64,
+            },
+            headers=h,
+        )
+        self.client.post(
+            f"/operations/assets/{self.asset_id}/ledger",
+            json={
+                "period": "2026-08",
+                "kind": "expense",
+                "category": "land_tax",
+                "amount_raw": "2000000",
+                "doc_sha256": "f" * 64,
+            },
+            headers=h,
+        )
+        s2 = self.client.get(
+            f"/operations/assets/{self.asset_id}/periods/2026-08/summary",
+            headers=h,
+        ).json()
+        # income 1e6, expense 2e6, vacancy 3% = 30000, maint 1% = 10000 → -1040000
+        self.assertEqual(s2["distributable_raw"], "-1040000")
+        self.assertFalse(s2["vacant"])
+
+    def test_rejects_unsafe_uri_and_invalid_raw(self):
+        h = self.headers("property_manager")
+        bad_uri = self.client.post(
+            f"/operations/assets/{self.asset_id}/leases",
+            json={
+                "tenant_name": "T",
+                "rent_raw": "1000",
+                "deposit_raw": "0",
+                "start_date": "2026-01-01",
+                "end_date": "2026-12-31",
+                "payment_period": "month",
+                "file_sha256": "a" * 64,
+                "file_uri": "javascript:alert(1)",
+                "status": "draft",
+            },
+            headers=h,
+        )
+        self.assertEqual(bad_uri.status_code, 400, bad_uri.text)
+
+        bad_raw = self.client.post(
+            f"/operations/assets/{self.asset_id}/ledger",
+            json={
+                "period": "2026-09",
+                "kind": "income",
+                "category": "rent",
+                "amount_raw": "²",
+                "doc_sha256": "b" * 64,
+            },
+            headers=h,
+        )
+        self.assertEqual(bad_raw.status_code, 400, bad_raw.text)
+
+        zero_amt = self.client.post(
+            f"/operations/assets/{self.asset_id}/ledger",
+            json={
+                "period": "2026-09",
+                "kind": "income",
+                "category": "rent",
+                "amount_raw": "0",
+                "doc_sha256": "c" * 64,
+            },
+            headers=h,
+        )
+        self.assertEqual(zero_amt.status_code, 400, zero_amt.text)
+
+        bad_photos = self.client.post(
+            f"/operations/assets/{self.asset_id}/incidents",
+            json={
+                "title": "X",
+                "photo_sha256_json": '["not-a-hash"]',
+                "status": "open",
+            },
+            headers=h,
+        )
+        self.assertEqual(bad_photos.status_code, 400, bad_photos.text)
+
+        ok = self.client.post(
+            f"/operations/assets/{self.asset_id}/leases",
+            json={
+                "tenant_name": "T",
+                "rent_raw": "1000",
+                "deposit_raw": "0",
+                "start_date": "2026-01-01",
+                "end_date": "2026-12-31",
+                "payment_period": "month",
+                "file_sha256": "d" * 64,
+                "file_uri": "ipfs://bafytest",
+                "escalation_json": '{"annual_pct":5}',
+                "status": "draft",
+            },
+            headers=h,
+        )
+        self.assertEqual(ok.status_code, 200, ok.text)
+
+    def test_reserve_audit_and_chain(self):
+        h = self.headers("property_manager")
+        r = self.client.put(
+            f"/operations/assets/{self.asset_id}/reserves",
+            json={"vacancy_bps": 350, "maintenance_bps": 150},
+            headers=h,
+        )
+        self.assertEqual(r.status_code, 200, r.text)
+        audits = self.db.query(StateTransition).filter(StateTransition.entity_type == "reserve").all()
+        self.assertGreaterEqual(len(audits), 1)
+        ok, bad = wf.verify_chain(self.db)
+        self.assertTrue(ok, f"audit chain broken at {bad}")
+
+
+class TestOperationsMigration(unittest.TestCase):
+    def test_0019_upgrade_and_downgrade_on_scratch_db(self):
+        import sqlalchemy as sa
+
+        backend = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as d:
+            url = f"sqlite:///{d}/m.db"
+            env = {**os.environ, "DATABASE_URL": url, "PYTHONPATH": str(backend)}
+
+            def run(*a: str) -> None:
+                subprocess.run(
+                    [sys.executable, "-m", "alembic", *a],
+                    cwd=backend,
+                    env=env,
+                    check=True,
+                    capture_output=True,
+                )
+
+            run("upgrade", "head")
+            insp = sa_inspect(sa.create_engine(url))
+            tables_up = set(insp.get_table_names())
+            for tbl in ("leases", "ledger_entries", "reserve_policies", "incidents"):
+                self.assertIn(tbl, tables_up)
+            lease_cols = {c["name"] for c in insp.get_columns("leases")}
+            for col in ("id", "asset_id", "tenant_name", "rent_raw", "file_sha256", "status"):
+                self.assertIn(col, lease_cols)
+            ledger_cols = {c["name"] for c in insp.get_columns("ledger_entries")}
+            for col in ("period", "kind", "category", "amount_raw", "doc_sha256", "voided", "void_reason"):
+                self.assertIn(col, ledger_cols)
+
+            run("downgrade", "0018")
+            tables_down = set(sa_inspect(sa.create_engine(url)).get_table_names())
+            for tbl in ("leases", "ledger_entries", "reserve_policies", "incidents"):
+                self.assertNotIn(tbl, tables_down)
 
 
 if __name__ == "__main__":

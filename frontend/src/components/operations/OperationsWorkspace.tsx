@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { useSearchParams } from "next/navigation";
+import { useMemo, useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useShell } from "@/components/AppShell";
 import { PageHead } from "@/components/ds/workflow";
 import { useLanguage } from "@/context/LanguageContext";
@@ -13,9 +13,16 @@ import { LedgerTab } from "./LedgerTab";
 
 export type OpsTab = "leases" | "ledger" | "incidents";
 
+function parseTab(raw: string | null): OpsTab | null {
+  if (raw === "leases" || raw === "ledger" || raw === "incidents") return raw;
+  return null;
+}
+
 export function OperationsWorkspace() {
   const { fail, role, notify } = useShell();
   const { t } = useLanguage();
+  const router = useRouter();
+  const pathname = usePathname();
   const searchParams = useSearchParams();
   const canWrite = role === "property_manager";
 
@@ -25,30 +32,36 @@ export function OperationsWorkspace() {
     [assets.data],
   );
 
-  const assetParam = searchParams.get("asset");
-  const parsedAsset = assetParam ? Number(assetParam) : NaN;
-  const tabParam = searchParams.get("tab");
+  const urlAssetRaw = searchParams.get("asset");
+  const urlAssetNum = urlAssetRaw ? Number(urlAssetRaw) : NaN;
+  const urlAssetId = Number.isInteger(urlAssetNum) && urlAssetNum > 0 ? urlAssetNum : null;
+  const urlTab = parseTab(searchParams.get("tab"));
 
-  const [assetId, setAssetId] = useState<number | null>(null);
-  const [tab, setTab] = useState<OpsTab>(
-    tabParam === "ledger" || tabParam === "incidents" || tabParam === "leases" ? tabParam : "leases",
-  );
+  // Local picks win until URL catches up; URL is source of truth when present.
+  const [pickedAssetId, setPickedAssetId] = useState<number | null>(null);
+  const [pickedTab, setPickedTab] = useState<OpsTab | null>(null);
 
-  useEffect(() => {
-    if (Number.isInteger(parsedAsset) && parsedAsset > 0) {
-      setAssetId(parsedAsset);
-      return;
-    }
-    if (assetId == null && tokenized.length > 0) {
-      setAssetId(tokenized[0].id);
-    }
-  }, [parsedAsset, tokenized, assetId]);
+  const assetId = pickedAssetId ?? urlAssetId ?? (tokenized[0]?.id ?? null);
+  const tab: OpsTab = pickedTab ?? urlTab ?? "leases";
 
-  useEffect(() => {
-    if (tabParam === "ledger" || tabParam === "incidents" || tabParam === "leases") {
-      setTab(tabParam);
-    }
-  }, [tabParam]);
+  const replaceQuery = (next: { asset?: number | null; tab?: OpsTab }) => {
+    const params = new URLSearchParams(searchParams.toString());
+    if (next.asset != null) params.set("asset", String(next.asset));
+    if (next.tab) params.set("tab", next.tab);
+    const qs = params.toString();
+    router.replace(qs ? `${pathname}?${qs}` : pathname);
+  };
+
+  const onSelectAsset = (id: number | null) => {
+    setPickedAssetId(id);
+    if (id != null) replaceQuery({ asset: id, tab });
+  };
+
+  const onSelectTab = (next: OpsTab) => {
+    setPickedTab(next);
+    if (assetId != null) replaceQuery({ asset: assetId, tab: next });
+    else replaceQuery({ tab: next });
+  };
 
   const selected: Asset | undefined = tokenized.find((a) => a.id === assetId);
 
@@ -69,7 +82,7 @@ export function OperationsWorkspace() {
             <select
               className="ds-input"
               value={assetId ?? ""}
-              onChange={(e) => setAssetId(e.target.value ? Number(e.target.value) : null)}
+              onChange={(e) => onSelectAsset(e.target.value ? Number(e.target.value) : null)}
             >
               {tokenized.length === 0 ? (
                 <option value="">{t("ops.noAssets", "Chưa có tài sản token hóa")}</option>
@@ -104,7 +117,7 @@ export function OperationsWorkspace() {
               id={`tab-${id}`}
               aria-selected={tab === id}
               aria-controls={`panel-${id}`}
-              onClick={() => setTab(id)}
+              onClick={() => onSelectTab(id)}
             >
               {label}
             </button>
@@ -116,15 +129,15 @@ export function OperationsWorkspace() {
         <p className="ds-empty">{t("ops.pickAsset", "Chọn một tài sản để xem vận hành.")}</p>
       ) : tab === "leases" ? (
         <div id="panel-leases" role="tabpanel" aria-labelledby="tab-leases">
-          <LeasesTab assetId={assetId} canWrite={canWrite} onNotify={notify} onFail={fail} />
+          <LeasesTab key={assetId} assetId={assetId} canWrite={canWrite} onNotify={notify} onFail={fail} />
         </div>
       ) : tab === "ledger" ? (
         <div id="panel-ledger" role="tabpanel" aria-labelledby="tab-ledger">
-          <LedgerTab assetId={assetId} canWrite={canWrite} onNotify={notify} onFail={fail} />
+          <LedgerTab key={assetId} assetId={assetId} canWrite={canWrite} onNotify={notify} onFail={fail} />
         </div>
       ) : (
         <div id="panel-incidents" role="tabpanel" aria-labelledby="tab-incidents">
-          <IncidentsTab assetId={assetId} canWrite={canWrite} onNotify={notify} onFail={fail} />
+          <IncidentsTab key={assetId} assetId={assetId} canWrite={canWrite} onNotify={notify} onFail={fail} />
         </div>
       )}
     </div>

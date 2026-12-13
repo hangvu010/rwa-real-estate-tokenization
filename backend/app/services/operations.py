@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from datetime import date, datetime
 from typing import Any
@@ -27,6 +28,7 @@ DEFAULT_MAINTENANCE_BPS = 100
 
 PERIOD_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+ALLOWED_URI_PREFIXES = ("https://", "http://", "ipfs://")
 
 PROPOSAL_PLACEHOLDER = "/dashboard/governance?from=incident&hint=P2-07"
 
@@ -49,11 +51,14 @@ def _require_asset(db: Session, asset_id: int) -> RealEstate:
     return asset
 
 
-def _parse_raw(value: str, field: str) -> str:
+def _parse_raw(value: str, field: str, *, allow_zero: bool = True) -> str:
     raw = (value or "").strip()
-    if not raw or not raw.isdigit():
-        raise OperationsError(f"{field} phải là số nguyên không âm (mUSDC raw)")
-    return str(int(raw))
+    if not raw or not raw.isascii() or not raw.isdigit():
+        raise OperationsError(f"{field} phải là số nguyên không âm ASCII (mUSDC raw)")
+    n = int(raw)
+    if not allow_zero and n == 0:
+        raise OperationsError(f"{field} phải > 0")
+    return str(n)
 
 
 def _parse_date(value: str | date, field: str) -> date:
@@ -81,6 +86,45 @@ def _parse_sha256(value: str | None, field: str, *, required: bool = False) -> s
     if not SHA256_RE.match(v):
         raise OperationsError(f"{field} phải là sha256 hex 64 ký tự")
     return v.lower()
+
+
+def _parse_uri(value: str | None, field: str) -> str:
+    v = (value or "").strip()
+    if not v:
+        return ""
+    lower = v.lower()
+    if not any(lower.startswith(p) for p in ALLOWED_URI_PREFIXES):
+        raise OperationsError(f"{field} chỉ chấp nhận http://, https:// hoặc ipfs://")
+    return v
+
+
+def _parse_escalation_json(value: str | None) -> str:
+    v = (value or "").strip()
+    if not v:
+        return ""
+    try:
+        parsed = json.loads(v)
+    except json.JSONDecodeError as exc:
+        raise OperationsError("escalation_json phải là JSON hợp lệ") from exc
+    if not isinstance(parsed, (dict, list)):
+        raise OperationsError("escalation_json phải là object hoặc array JSON")
+    return json.dumps(parsed, ensure_ascii=False, separators=(",", ":"))
+
+
+def _parse_photo_sha256_json(value: str | None) -> str:
+    v = (value or "").strip() or "[]"
+    try:
+        parsed = json.loads(v)
+    except json.JSONDecodeError as exc:
+        raise OperationsError("photo_sha256_json phải là JSON array") from exc
+    if not isinstance(parsed, list):
+        raise OperationsError("photo_sha256_json phải là JSON array")
+    out: list[str] = []
+    for item in parsed:
+        if not isinstance(item, str) or not SHA256_RE.match(item.strip()):
+            raise OperationsError("mỗi phần tử photo_sha256_json phải là sha256 hex 64 ký tự")
+        out.append(item.strip().lower())
+    return json.dumps(out, separators=(",", ":"))
 
 
 def _audit(db: Session, entity_type: str, entity_id: int, from_state: str, to_state: str, actor: User, **extra: Any) -> None:
@@ -194,14 +238,14 @@ def create_lease(db: Session, asset_id: int, actor: User, data: dict) -> dict:
         asset_id=asset_id,
         tenant_name=tenant_name,
         tenant_tax_code=(data.get("tenant_tax_code") or None) or None,
-        rent_raw=_parse_raw(str(data.get("rent_raw", "")), "rent_raw"),
+        rent_raw=_parse_raw(str(data.get("rent_raw", "")), "rent_raw", allow_zero=False),
         deposit_raw=_parse_raw(str(data.get("deposit_raw", "0")), "deposit_raw"),
         start_date=start,
         end_date=end,
         payment_period=payment_period,
-        escalation_json=str(data.get("escalation_json") or ""),
+        escalation_json=_parse_escalation_json(data.get("escalation_json")),
         file_sha256=_parse_sha256(data.get("file_sha256"), "file_sha256", required=True),
-        file_uri=str(data.get("file_uri") or ""),
+        file_uri=_parse_uri(data.get("file_uri"), "file_uri"),
         status=status,
         created_by=actor.id,
         created_at=_now(),
@@ -227,7 +271,7 @@ def update_lease(db: Session, lease_id: int, actor: User, data: dict) -> dict:
     if "tenant_tax_code" in data:
         row.tenant_tax_code = data["tenant_tax_code"] or None
     if "rent_raw" in data and data["rent_raw"] is not None:
-        row.rent_raw = _parse_raw(str(data["rent_raw"]), "rent_raw")
+        row.rent_raw = _parse_raw(str(data["rent_raw"]), "rent_raw", allow_zero=False)
     if "deposit_raw" in data and data["deposit_raw"] is not None:
         row.deposit_raw = _parse_raw(str(data["deposit_raw"]), "deposit_raw")
     if "start_date" in data and data["start_date"] is not None:
@@ -242,11 +286,11 @@ def update_lease(db: Session, lease_id: int, actor: User, data: dict) -> dict:
             raise OperationsError("payment_period phải là month hoặc quarter")
         row.payment_period = pp
     if "escalation_json" in data and data["escalation_json"] is not None:
-        row.escalation_json = str(data["escalation_json"])
+        row.escalation_json = _parse_escalation_json(data["escalation_json"])
     if "file_sha256" in data and data["file_sha256"] is not None:
         row.file_sha256 = _parse_sha256(data["file_sha256"], "file_sha256", required=True)
     if "file_uri" in data and data["file_uri"] is not None:
-        row.file_uri = str(data["file_uri"])
+        row.file_uri = _parse_uri(data["file_uri"], "file_uri")
     if "status" in data and data["status"] is not None:
         st = str(data["status"]).strip()
         if st not in LEASE_STATUSES:
@@ -295,10 +339,10 @@ def create_ledger_entry(db: Session, asset_id: int, actor: User, data: dict) -> 
         period=period,
         kind=kind,
         category=category,
-        amount_raw=_parse_raw(str(data.get("amount_raw", "")), "amount_raw"),
+        amount_raw=_parse_raw(str(data.get("amount_raw", "")), "amount_raw", allow_zero=False),
         currency_note=str(data.get("currency_note") or ""),
         doc_sha256=_parse_sha256(data.get("doc_sha256"), "doc_sha256", required=True),
-        doc_uri=str(data.get("doc_uri") or ""),
+        doc_uri=_parse_uri(data.get("doc_uri"), "doc_uri"),
         note=str(data.get("note") or ""),
         created_by=actor.id,
         created_at=_now(),
@@ -338,7 +382,10 @@ def void_ledger_entry(db: Session, entry_id: int, actor: User, reason: str) -> d
     db.commit()
     db.refresh(row)
     creator = db.get(User, row.created_by)
-    return ledger_dict(row, creator_name=(creator.display_name if creator else None))
+    return ledger_dict(
+        row,
+        creator_name=(creator.display_name or creator.username) if creator else None,
+    )
 
 
 # ------------------------------------------------------------------ reserves + summary
@@ -461,7 +508,7 @@ def create_incident(db: Session, asset_id: int, actor: User, data: dict) -> dict
         asset_id=asset_id,
         title=title,
         description=str(data.get("description") or ""),
-        photo_sha256_json=str(data.get("photo_sha256_json") or "[]"),
+        photo_sha256_json=_parse_photo_sha256_json(data.get("photo_sha256_json")),
         quote_raw=_parse_raw(str(quote if quote is not None else "0"), "quote_raw"),
         status=status,
         proposal_ref=None,
@@ -489,7 +536,7 @@ def update_incident(db: Session, incident_id: int, actor: User, data: dict) -> d
     if "description" in data and data["description"] is not None:
         row.description = str(data["description"])
     if "photo_sha256_json" in data and data["photo_sha256_json"] is not None:
-        row.photo_sha256_json = str(data["photo_sha256_json"])
+        row.photo_sha256_json = _parse_photo_sha256_json(data["photo_sha256_json"])
     if "quote_raw" in data and data["quote_raw"] is not None:
         row.quote_raw = _parse_raw(str(data["quote_raw"]), "quote_raw")
     if "status" in data and data["status"] is not None:

@@ -7,6 +7,18 @@ import { useLanguage } from "@/context/LanguageContext";
 import { api, type IncidentItem } from "@/lib/api";
 import { friendlyError, toRaw, usdc, USDC_DECIMALS } from "@/lib/format";
 import { useBusy, useData } from "@/lib/useData";
+import { shortHash } from "./safeHref";
+
+const INCIDENT_STATUSES = ["open", "in_progress", "resolved"] as const;
+
+function parsePhotos(json: string): string[] {
+  try {
+    const v = JSON.parse(json || "[]");
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
 
 export function IncidentsTab({
   assetId,
@@ -20,7 +32,7 @@ export function IncidentsTab({
   onFail: (err: unknown) => void;
 }) {
   const { t } = useLanguage();
-  const incidents = useData(() => api.listIncidents(assetId), onFail);
+  const incidents = useData(() => api.listIncidents(assetId), onFail, assetId);
   const { busy, run } = useBusy();
 
   const [title, setTitle] = useState("");
@@ -28,6 +40,8 @@ export function IncidentsTab({
   const [photos, setPhotos] = useState("");
   const [quote, setQuote] = useState("0");
   const [status, setStatus] = useState("open");
+
+  const statusLabel = (s: string) => t(`ops.incident.status.${s}`, s);
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -96,11 +110,13 @@ export function IncidentsTab({
                 <input className="ds-input" value={quote} onChange={(e) => setQuote(e.target.value)} />
               </label>
               <label className="ds-field">
-                <span>{t("ops.incident.status", "Trạng thái")}</span>
+                <span>{t("ops.incident.statusLabel", "Trạng thái")}</span>
                 <select className="ds-input" value={status} onChange={(e) => setStatus(e.target.value)}>
-                  <option value="open">open</option>
-                  <option value="in_progress">in_progress</option>
-                  <option value="resolved">resolved</option>
+                  {INCIDENT_STATUSES.map((s) => (
+                    <option key={s} value={s}>
+                      {statusLabel(s)}
+                    </option>
+                  ))}
                 </select>
               </label>
             </div>
@@ -124,56 +140,71 @@ export function IncidentsTab({
             <thead>
               <tr>
                 <th>{t("ops.incident.titleField", "Tiêu đề")}</th>
-                <th className="r">{t("ops.incident.quote", "Báo giá")}</th>
-                <th>{t("ops.incident.status", "Trạng thái")}</th>
+                <th>{t("ops.incident.photosCol", "Ảnh (hash)")}</th>
+                <th className="r">{t("ops.incident.quoteCol", "Báo giá")}</th>
+                <th>{t("ops.incident.statusLabel", "Trạng thái")}</th>
                 <th>{t("ops.incident.proposal", "Đề xuất biểu quyết")}</th>
                 {canWrite && <th />}
               </tr>
             </thead>
             <tbody>
-              {incidents.data.map((row) => (
-                <tr key={row.id}>
-                  <td>
-                    <strong>{row.title}</strong>
-                    {row.description && <div className="ds-muted text-[13px]">{row.description}</div>}
-                  </td>
-                  <td className="r tabular-nums">{usdc(row.quote_raw)}</td>
-                  <td>
-                    <Tag tone={row.status === "resolved" ? "good" : row.status === "open" ? "neutral" : "action"}>
-                      {row.status}
-                    </Tag>
-                  </td>
-                  <td>
-                    <Link className="ds-link text-[13px]" href={row.proposal_placeholder}>
-                      {t("ops.incident.toProposal", "Chuyển thành đề xuất (P2-07)")}
-                    </Link>
-                  </td>
-                  {canWrite && (
-                    <td className="r whitespace-nowrap space-x-1">
-                      {row.status === "open" && (
-                        <button
-                          type="button"
-                          className="ds-btn ds-btn-secondary ds-btn-sm"
-                          disabled={!!busy}
-                          onClick={() => setStatusOf(row, "in_progress")}
-                        >
-                          in_progress
-                        </button>
-                      )}
-                      {row.status !== "resolved" && (
-                        <button
-                          type="button"
-                          className="ds-btn ds-btn-secondary ds-btn-sm"
-                          disabled={!!busy}
-                          onClick={() => setStatusOf(row, "resolved")}
-                        >
-                          resolved
-                        </button>
+              {incidents.data.map((row) => {
+                const hashes = parsePhotos(row.photo_sha256_json);
+                return (
+                  <tr key={row.id}>
+                    <td>
+                      <strong>{row.title}</strong>
+                      {row.description && <div className="ds-muted text-[13px]">{row.description}</div>}
+                    </td>
+                    <td className="text-[12px]">
+                      {hashes.length === 0 ? (
+                        <span className="ds-muted">—</span>
+                      ) : (
+                        hashes.map((h) => (
+                          <div key={h} className="ds-hash" title={h}>
+                            {shortHash(h)}
+                          </div>
+                        ))
                       )}
                     </td>
-                  )}
-                </tr>
-              ))}
+                    <td className="r tabular-nums">{usdc(row.quote_raw)}</td>
+                    <td>
+                      <Tag tone={row.status === "resolved" ? "good" : row.status === "open" ? "neutral" : "action"}>
+                        {statusLabel(row.status)}
+                      </Tag>
+                    </td>
+                    <td>
+                      <Link className="ds-link text-[13px]" href={row.proposal_placeholder}>
+                        {t("ops.incident.toProposal", "Chuyển thành đề xuất (P2-07)")}
+                      </Link>
+                    </td>
+                    {canWrite && (
+                      <td className="r whitespace-nowrap space-x-1">
+                        {row.status === "open" && (
+                          <button
+                            type="button"
+                            className="ds-btn ds-btn-secondary ds-btn-sm"
+                            disabled={!!busy}
+                            onClick={() => setStatusOf(row, "in_progress")}
+                          >
+                            {statusLabel("in_progress")}
+                          </button>
+                        )}
+                        {row.status !== "resolved" && (
+                          <button
+                            type="button"
+                            className="ds-btn ds-btn-secondary ds-btn-sm"
+                            disabled={!!busy}
+                            onClick={() => setStatusOf(row, "resolved")}
+                          >
+                            {statusLabel("resolved")}
+                          </button>
+                        )}
+                      </td>
+                    )}
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         )}

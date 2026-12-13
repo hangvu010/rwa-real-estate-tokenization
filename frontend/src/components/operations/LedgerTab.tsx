@@ -6,6 +6,7 @@ import { useLanguage } from "@/context/LanguageContext";
 import { api, type LedgerEntryItem, type PeriodSummary } from "@/lib/api";
 import { friendlyError, toRaw, usdc, USDC_DECIMALS } from "@/lib/format";
 import { useBusy, useData } from "@/lib/useData";
+import { safeDocHref, shortHash } from "./safeHref";
 
 const CATEGORIES = [
   "rent",
@@ -17,10 +18,7 @@ const CATEGORIES = [
   "other",
 ] as const;
 
-function shortHash(h: string) {
-  if (!h || h.length < 12) return h || "—";
-  return `${h.slice(0, 8)}…${h.slice(-4)}`;
-}
+const PERIOD_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 
 function currentPeriod() {
   const d = new Date();
@@ -40,8 +38,15 @@ export function LedgerTab({
 }) {
   const { t } = useLanguage();
   const [period, setPeriod] = useState(currentPeriod);
-  const entries = useData(() => api.listLedger(assetId, period), onFail);
-  const reserves = useData(() => api.getReserves(assetId), onFail);
+  const periodOk = PERIOD_RE.test(period);
+
+  const entries = useData(
+    () => api.listLedger(assetId, periodOk ? period : undefined),
+    onFail,
+    `${assetId}:${periodOk ? period : ""}`,
+  );
+  const reserves = useData(() => api.getReserves(assetId), onFail, assetId);
+  const leases = useData(() => api.listLeases(assetId), onFail, assetId);
   const { busy, run } = useBusy();
 
   const [summary, setSummary] = useState<PeriodSummary | null>(null);
@@ -52,10 +57,17 @@ export function LedgerTab({
   const [currencyNote, setCurrencyNote] = useState("");
   const [docSha, setDocSha] = useState("");
   const [docUri, setDocUri] = useState("");
+  const [leaseId, setLeaseId] = useState<string>("");
   const [vacancyBps, setVacancyBps] = useState("300");
   const [maintBps, setMaintBps] = useState("100");
+  const [voidingId, setVoidingId] = useState<number | null>(null);
+  const [voidReason, setVoidReason] = useState("");
 
   useEffect(() => {
+    if (!periodOk) {
+      setSummary(null);
+      return;
+    }
     let cancelled = false;
     void (async () => {
       try {
@@ -68,7 +80,7 @@ export function LedgerTab({
     return () => {
       cancelled = true;
     };
-  }, [assetId, period, entries.data, onFail]);
+  }, [assetId, period, periodOk, entries.data, onFail]);
 
   useEffect(() => {
     if (reserves.data) {
@@ -77,14 +89,18 @@ export function LedgerTab({
     }
   }, [reserves.data]);
 
+  const kindLabel = (k: string) => t(`ops.ledger.kind.${k}`, k);
+  const catLabel = (c: string) => t(`ops.ledger.cat.${c}`, c);
+
   const reloadAll = async () => {
     await entries.reload();
     await reserves.reload();
+    await leases.reload();
   };
 
   const submitEntry = (e: FormEvent) => {
     e.preventDefault();
-    if (!canWrite) return;
+    if (!canWrite || !periodOk) return;
     void run("entry", async () => {
       try {
         await api.createLedgerEntry(assetId, {
@@ -96,12 +112,14 @@ export function LedgerTab({
           doc_sha256: docSha.trim().toLowerCase(),
           doc_uri: docUri.trim(),
           note: note.trim(),
+          lease_id: leaseId ? Number(leaseId) : null,
         });
         onNotify(t("ops.ledger.created", "Đã ghi sổ"), "ok");
         setAmount("");
         setNote("");
         setDocSha("");
         setDocUri("");
+        setLeaseId("");
         await reloadAll();
       } catch (err) {
         onNotify(friendlyError(err), "err");
@@ -109,14 +127,14 @@ export function LedgerTab({
     });
   };
 
-  const voidEntry = (row: LedgerEntryItem) => {
-    if (!canWrite || row.voided) return;
-    const reason = window.prompt(t("ops.ledger.voidPrompt", "Lý do void dòng sổ:"));
-    if (!reason?.trim()) return;
-    void run(`void-${row.id}`, async () => {
+  const confirmVoid = (entryId: number) => {
+    if (!canWrite || !voidReason.trim()) return;
+    void run(`void-${entryId}`, async () => {
       try {
-        await api.voidLedgerEntry(row.id, reason.trim());
+        await api.voidLedgerEntry(entryId, voidReason.trim());
         onNotify(t("ops.ledger.voided", "Đã void dòng sổ"), "ok");
+        setVoidingId(null);
+        setVoidReason("");
         await reloadAll();
       } catch (err) {
         onNotify(friendlyError(err), "err");
@@ -155,12 +173,20 @@ export function LedgerTab({
         <div className="ds-panel-body flex flex-wrap items-end gap-3">
           <label className="ds-field">
             <span>{t("ops.ledger.period", "Kỳ (YYYY-MM)")}</span>
-            <input className="ds-input" value={period} onChange={(e) => setPeriod(e.target.value)} pattern="\d{4}-\d{2}" />
+            <input
+              className="ds-input"
+              type="month"
+              value={period}
+              onChange={(e) => setPeriod(e.target.value)}
+            />
           </label>
+          {!periodOk && (
+            <p className="ds-muted text-[13px]">{t("ops.ledger.periodInvalid", "Chọn kỳ hợp lệ YYYY-MM")}</p>
+          )}
         </div>
       </section>
 
-      {summary && (
+      {summary && periodOk && (
         <section className="ds-panel" aria-labelledby="summary-h">
           <div className="ds-panel-head">
             <h2 id="summary-h">{t("ops.ledger.summaryTitle", "Tổng hợp kỳ")}</h2>
@@ -168,11 +194,11 @@ export function LedgerTab({
           </div>
           <div className="ds-panel-body grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
             <div className="ds-sunken">
-              <div className="ds-muted text-[12px]">{t("ops.ledger.income", "Thu")}</div>
+              <div className="ds-muted text-[12px]">{kindLabel("income")}</div>
               <div className="tabular-nums text-[16px] font-semibold">{usdc(summary.income_raw)}</div>
             </div>
             <div className="ds-sunken">
-              <div className="ds-muted text-[12px]">{t("ops.ledger.expense", "Chi")}</div>
+              <div className="ds-muted text-[12px]">{kindLabel("expense")}</div>
               <div className="tabular-nums text-[16px] font-semibold">{usdc(summary.expense_raw)}</div>
             </div>
             <div className="ds-sunken">
@@ -225,25 +251,36 @@ export function LedgerTab({
             <form className="ds-panel-body ds-stack" onSubmit={submitEntry}>
               <div className="grid gap-3 md:grid-cols-3">
                 <label className="ds-field">
-                  <span>{t("ops.ledger.kind", "Loại")}</span>
+                  <span>{t("ops.ledger.kindLabel", "Loại")}</span>
                   <select className="ds-input" value={kind} onChange={(e) => setKind(e.target.value)}>
-                    <option value="income">{t("ops.ledger.income", "Thu")}</option>
-                    <option value="expense">{t("ops.ledger.expense", "Chi")}</option>
+                    <option value="income">{kindLabel("income")}</option>
+                    <option value="expense">{kindLabel("expense")}</option>
                   </select>
                 </label>
                 <label className="ds-field">
-                  <span>{t("ops.ledger.category", "Danh mục")}</span>
+                  <span>{t("ops.ledger.categoryLabel", "Danh mục")}</span>
                   <select className="ds-input" value={category} onChange={(e) => setCategory(e.target.value)}>
                     {CATEGORIES.map((c) => (
                       <option key={c} value={c}>
-                        {c}
+                        {catLabel(c)}
                       </option>
                     ))}
                   </select>
                 </label>
                 <label className="ds-field">
-                  <span>{t("ops.ledger.amount", "Số tiền (mUSDC)")}</span>
+                  <span>{t("ops.ledger.amountInput", "Số tiền (mUSDC)")}</span>
                   <input className="ds-input" required value={amount} onChange={(e) => setAmount(e.target.value)} />
+                </label>
+                <label className="ds-field">
+                  <span>{t("ops.ledger.leaseLink", "Hợp đồng thuê (tuỳ chọn)")}</span>
+                  <select className="ds-input" value={leaseId} onChange={(e) => setLeaseId(e.target.value)}>
+                    <option value="">{t("ops.ledger.noLease", "— Không gắn —")}</option>
+                    {(leases.data ?? []).map((l) => (
+                      <option key={l.id} value={l.id}>
+                        #{l.id} · {l.tenant_name}
+                      </option>
+                    ))}
+                  </select>
                 </label>
                 <label className="ds-field md:col-span-2">
                   <span>{t("ops.ledger.docHash", "Hash chứng từ (sha256)")}</span>
@@ -251,7 +288,7 @@ export function LedgerTab({
                 </label>
                 <label className="ds-field">
                   <span>{t("ops.ledger.docUri", "URI chứng từ")}</span>
-                  <input className="ds-input" value={docUri} onChange={(e) => setDocUri(e.target.value)} />
+                  <input className="ds-input" value={docUri} onChange={(e) => setDocUri(e.target.value)} placeholder="https://… hoặc ipfs://…" />
                 </label>
                 <label className="ds-field md:col-span-2">
                   <span>{t("ops.ledger.currencyNote", "Ghi chú quy đổi")}</span>
@@ -262,7 +299,7 @@ export function LedgerTab({
                   <input className="ds-input" value={note} onChange={(e) => setNote(e.target.value)} />
                 </label>
               </div>
-              <button type="submit" className="ds-btn ds-btn-primary" disabled={!!busy}>
+              <button type="submit" className="ds-btn ds-btn-primary" disabled={!!busy || !periodOk}>
                 {busy === "entry" ? t("common.saving", "Đang lưu…") : t("ops.ledger.submit", "Ghi sổ")}
               </button>
             </form>
@@ -283,58 +320,94 @@ export function LedgerTab({
             <thead>
               <tr>
                 <th>{t("ops.ledger.date", "Ngày")}</th>
-                <th>{t("ops.ledger.period", "Kỳ")}</th>
-                <th>{t("ops.ledger.kind", "Loại")}</th>
-                <th>{t("ops.ledger.category", "Danh mục")}</th>
-                <th className="r">{t("ops.ledger.amount", "Số tiền")}</th>
-                <th>{t("ops.ledger.docHash", "Chứng từ")}</th>
+                <th>{t("ops.ledger.periodCol", "Kỳ")}</th>
+                <th>{t("ops.ledger.kindLabel", "Loại")}</th>
+                <th>{t("ops.ledger.categoryLabel", "Danh mục")}</th>
+                <th className="r">{t("ops.ledger.amountCol", "Số tiền")}</th>
+                <th>{t("ops.lease.docCol", "Chứng từ")}</th>
                 <th>{t("ops.ledger.author", "Người ghi")}</th>
                 {canWrite && <th />}
               </tr>
             </thead>
             <tbody>
-              {entries.data.map((row) => (
-                <tr key={row.id} className={row.voided ? "opacity-50 line-through" : undefined}>
-                  <td className="text-[13px]">{row.created_at ? row.created_at.slice(0, 10) : "—"}</td>
-                  <td>{row.period}</td>
-                  <td>{row.kind}</td>
-                  <td>{row.category}</td>
-                  <td className="r tabular-nums">{usdc(row.amount_raw)}</td>
-                  <td>
-                    <span className="ds-hash" title={row.doc_sha256}>
-                      {shortHash(row.doc_sha256)}
-                    </span>
-                    {row.doc_uri && (
-                      <a className="ds-link ml-2 text-[12px]" href={row.doc_uri} target="_blank" rel="noreferrer">
-                        {t("ops.viewDoc", "Xem")}
-                      </a>
-                    )}
-                  </td>
-                  <td className="text-[13px]">{row.created_by_name ?? `#${row.created_by}`}</td>
-                  {canWrite && (
-                    <td className="r">
-                      {!row.voided && (
-                        <button
-                          type="button"
-                          className="ds-btn ds-btn-secondary ds-btn-sm"
-                          disabled={!!busy}
-                          onClick={() => voidEntry(row)}
-                        >
-                          {t("ops.ledger.void", "Void")}
-                        </button>
+              {entries.data.map((row: LedgerEntryItem) => {
+                const href = safeDocHref(row.doc_uri);
+                return (
+                  <tr key={row.id} className={row.voided ? "opacity-60" : undefined}>
+                    <td className="text-[13px]">{row.created_at ? row.created_at.slice(0, 10) : "—"}</td>
+                    <td>{row.period}</td>
+                    <td>{kindLabel(row.kind)}</td>
+                    <td>{catLabel(row.category)}</td>
+                    <td className={`r tabular-nums ${row.voided ? "line-through" : ""}`}>{usdc(row.amount_raw)}</td>
+                    <td>
+                      <span className="ds-hash" title={row.doc_sha256}>
+                        {shortHash(row.doc_sha256)}
+                      </span>
+                      {href && (
+                        <a className="ds-link ml-2 text-[12px]" href={href} target="_blank" rel="noreferrer">
+                          {t("ops.viewDoc", "Xem")}
+                        </a>
+                      )}
+                      {row.voided && (
+                        <div className="ds-muted text-[12px] mt-1">
+                          {t("ops.ledger.voidedTag", "Đã void")}: {row.void_reason || "—"}
+                        </div>
                       )}
                     </td>
-                  )}
-                </tr>
-              ))}
+                    <td className="text-[13px]">{row.created_by_name ?? `#${row.created_by}`}</td>
+                    {canWrite && (
+                      <td className="r align-top">
+                        {!row.voided && voidingId !== row.id && (
+                          <button
+                            type="button"
+                            className="ds-btn ds-btn-secondary ds-btn-sm"
+                            disabled={!!busy}
+                            onClick={() => {
+                              setVoidingId(row.id);
+                              setVoidReason("");
+                            }}
+                          >
+                            {t("ops.ledger.void", "Void")}
+                          </button>
+                        )}
+                        {!row.voided && voidingId === row.id && (
+                          <div className="ds-stack gap-1 min-w-[180px]">
+                            <input
+                              className="ds-input text-[13px]"
+                              placeholder={t("ops.ledger.voidReason", "Lý do void")}
+                              value={voidReason}
+                              onChange={(e) => setVoidReason(e.target.value)}
+                            />
+                            <div className="flex gap-1">
+                              <button
+                                type="button"
+                                className="ds-btn ds-btn-primary ds-btn-sm"
+                                disabled={!!busy || !voidReason.trim()}
+                                onClick={() => confirmVoid(row.id)}
+                              >
+                                {t("ops.ledger.voidConfirm", "Xác nhận")}
+                              </button>
+                              <button
+                                type="button"
+                                className="ds-btn ds-btn-secondary ds-btn-sm"
+                                onClick={() => setVoidingId(null)}
+                              >
+                                {t("ops.lease.cancelEdit", "Hủy")}
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </td>
+                    )}
+                  </tr>
+                );
+              })}
               <tr>
                 <td colSpan={4} className="font-semibold">
                   {t("ops.ledger.totals", "Tổng (không gồm void)")}
                 </td>
                 <td className="r tabular-nums font-semibold">
-                  <div>
-                    +{usdc(incomeSum.toString())}
-                  </div>
+                  <div>+{usdc(incomeSum.toString())}</div>
                   <div className="ds-muted">−{usdc(expenseSum.toString())}</div>
                 </td>
                 <td colSpan={canWrite ? 3 : 2} />
