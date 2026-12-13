@@ -107,7 +107,7 @@ function buildPayload(template: MotionTemplate, p: PayloadState): Record<string,
 }
 
 export function MotionWizard() {
-  const { t, lang } = useLanguage();
+  const { t } = useLanguage();
   const { notify, fail } = useShell();
   const router = useRouter();
   const params = useSearchParams();
@@ -361,9 +361,12 @@ export function MotionWizard() {
               "Bước ký sẽ lưu nháp rồi nộp → chờ ít nhất một người nắm token khác ủng hộ trong 7 ngày.",
             )}
           </p>
-          {lang === "en" && template === "new_issuance" && (
+          {template === "new_issuance" && (
             <p className="text-xs text-[var(--muted)]">
-              New issuance records an on-chain decision only (maxSupply is not raised via timelock yet).
+              {t(
+                "gov.motion.issuanceLimit",
+                "Phát hành thêm chỉ ghi biên bản on-chain (chưa tăng maxSupply qua timelock).",
+              )}
             </p>
           )}
         </div>

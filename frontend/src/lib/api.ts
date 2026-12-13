@@ -1838,6 +1838,7 @@ export type GovernanceMotion = {
   abstain_votes: string;
   is_author?: boolean;
   can_second?: boolean;
+  can_open_voting?: boolean;
   tx_hash?: string;
 };
 

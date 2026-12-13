@@ -89,7 +89,11 @@ contract GovernorTypedThresholdTest is GovernanceBase {
     }
 
     function test_otherTemplate_keepsSimpleMajority() public {
-        // A 600 for, B 300 against → simple majority succeeds (same as legacy propose)
+        // A 500 for, B 400 against → 55.6% passes simple majority but would fail 2/3 sell rule
+        vm.prank(A);
+        token.transfer(B, 100e18);
+        vm.roll(block.number + 1);
+
         uint256 id = _proposeTyped(A, governor.TEMPLATE_MAJOR_RENOVATION(), "Sua lon");
         _openVoting();
         vm.prank(A);
@@ -100,19 +104,16 @@ contract GovernorTypedThresholdTest is GovernanceBase {
         assertEq(uint8(governor.state(id)), uint8(IGovernor.ProposalState.Succeeded));
     }
 
-    function test_acceptBuyback_excludesIssuerVotes() public {
-        uint256 id = _proposeTyped(issuer, governor.TEMPLATE_ACCEPT_BUYBACK(), "Chap nhan buyback");
+    function test_acceptBuyback_excludesIssuerVotes_evenIfHolderProposes() public {
+        uint256 id = _proposeTyped(A, governor.TEMPLATE_ACCEPT_BUYBACK(), "Chap nhan buyback");
         assertTrue(governor.proposalIssuerVoteExcluded(id));
         _openVoting();
-        uint256 snap = governor.proposalSnapshot(id);
         vm.prank(issuer);
         vm.expectRevert(abi.encodeWithSelector(AssetGovernor.IssuerVoteExcluded.selector, issuer));
         governor.castVote(id, 1);
-        // Holders can still vote
         vm.prank(A);
         governor.castVote(id, 1);
         assertTrue(governor.hasVoted(id, A));
-        snap;
     }
 
     function test_proposeTyped_rejectsUnknownTemplate() public {

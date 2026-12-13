@@ -113,6 +113,20 @@ def similarity_key(asset_id: int, template: str, payload: dict) -> str:
 def assert_no_similar_cooldown(db: Session, asset_id: int, key: str, now: datetime | None = None) -> None:
     now = now or _now()
     since = now - timedelta(days=SIMILAR_COOLDOWN_DAYS)
+    # Lazy-sync awaiting_second / voting peers so expired/defeated rows count even if nobody opened them.
+    peers = (
+        db.query(GovernanceProposal)
+        .filter(
+            GovernanceProposal.real_estate_id == asset_id,
+            GovernanceProposal.similarity_key == key,
+            GovernanceProposal.stage.in_(("awaiting_second", "discussion", "voting", "rejected", "expired")),
+        )
+        .all()
+    )
+    for peer in peers:
+        _expire_if_needed(db, peer, None)
+        _sync_stage_from_chain(db, peer, None)
+    db.flush()
     row = (
         db.query(GovernanceProposal)
         .filter(
@@ -179,14 +193,19 @@ def _sync_stage_from_chain(db: Session, row: GovernanceProposal, actor: User | N
     """Map on-chain Governor state onto motion stage after voting opens."""
     if not row.stage or row.stage not in ("voting", "passed", "rejected", "queued", "executed"):
         return
-    if not row.proposal_id or row.proposal_id.startswith("motion:"):
+    if not gov.is_chain_proposal_id(row.proposal_id):
         return
     ga = db.query(GovernanceAsset).filter(GovernanceAsset.governor_address == row.governor_address).one_or_none()
     if ga is None:
         return
     try:
         g = gov.governor_of(ga)
-        state = gov.STATES[int(g.functions.state(int(row.proposal_id)).call())]
+        pid = int(row.proposal_id)
+        state = gov.STATES[int(g.functions.state(pid).call())]
+        against, for_, abstain = (int(x) for x in g.functions.proposalVotes(pid).call())
+        row.state = state
+        row.for_votes, row.against_votes, row.abstain_votes = str(for_), str(against), str(abstain)
+        row.updated_at = _now()
     except Exception:  # noqa: BLE001
         return
     mapping = {
@@ -269,6 +288,26 @@ def _decision_hash(seed: str) -> str:
     return hashlib.sha256(seed.encode()).hexdigest()
 
 
+def _normalize_payload(template: str, payload: dict) -> None:
+    """Checksum addresses / reject junk before the motion is stored."""
+    for key in ("manager", "recipient"):
+        raw = payload.get(key)
+        if not raw:
+            continue
+        text = str(raw).strip()
+        if not Web3.is_address(text):
+            raise MotionError(f"Địa chỉ ví không hợp lệ: {key}")
+        payload[key] = _cs(text)
+    if template == "change_manager" and not payload.get("manager"):
+        raise MotionError("Thiếu ví đơn vị quản lý mới")
+    doc = payload.get("document_hash")
+    if doc:
+        raw = str(doc).removeprefix("0x")
+        if len(raw) != 64 or any(c not in "0123456789abcdefABCDEF" for c in raw):
+            raise MotionError("Mã băm tài liệu phải là 32 byte hex (sha256)")
+        payload["document_hash"] = raw
+
+
 def create_motion(
     db: Session,
     *,
@@ -293,6 +332,9 @@ def create_motion(
         raise MotionError("Tài khoản chưa gắn ví", status=400)
     _require_proposer(db, ga, asset, user)
     payload = dict(payload or {})
+    _normalize_payload(template, payload)
+    # Validate template fields early (before second/discussion), not only at open_voting.
+    actions_for_template(template, payload, title.strip())
     key = similarity_key(asset_id, template, payload)
     assert_no_similar_cooldown(db, asset_id, key)
 
@@ -407,7 +449,7 @@ def add_comment(db: Session, row_id: int, user: User, body: str) -> ProposalComm
     row = db.get(GovernanceProposal, row_id)
     if not row or not row.template:
         raise MotionError("Không tìm thấy đề xuất nghiệp vụ", status=404)
-    if row.stage not in ("discussion", "voting", "awaiting_second", "passed", "rejected", "queued", "executed"):
+    if row.stage in ("draft", "expired") or not row.stage:
         raise MotionError("Chỉ bình luận được khi đề xuất đã công khai", status=409)
     text = (body or "").strip()
     if len(text) < 2:
@@ -435,7 +477,10 @@ def open_voting(
     send_tx,
     apply_receipt,
 ) -> tuple[GovernanceProposal, str | None]:
-    """Advance discussion → on-chain proposeTyped. `send_tx` / `apply_receipt` injected for tests."""
+    """Advance discussion → on-chain proposeTyped. Keep the same row id (no delete).
+
+    Only the author may send `proposeTyped` so the on-chain proposer matches the motion author.
+    """
     row = db.get(GovernanceProposal, row_id)
     if not row or not row.template:
         raise MotionError("Không tìm thấy đề xuất nghiệp vụ", status=404)
@@ -443,8 +488,10 @@ def open_voting(
         raise MotionError(f"Chỉ mở bỏ phiếu sau thảo luận (hiện tại: {row.stage})", status=409)
     if row.discussion_ends_at and _now() < row.discussion_ends_at:
         raise MotionError("Chưa hết 48 giờ thảo luận", status=409)
-    if row.author_user_id != user.id and user.role_label not in ("admin", "issuer"):
-        raise MotionError("Chỉ người tạo đề xuất hoặc Issuer mới mở bỏ phiếu được", status=403)
+    if not user.address:
+        raise MotionError("Tài khoản chưa gắn ví", status=400)
+    if row.author_user_id != user.id:
+        raise MotionError("Chỉ người tạo đề xuất mới mở bỏ phiếu được (ví ký phải khớp tác giả)", status=403)
 
     ga = db.query(GovernanceAsset).filter(GovernanceAsset.governor_address == row.governor_address).one()
     payload = _payload(row)
@@ -456,66 +503,23 @@ def open_voting(
     template_id = TEMPLATE_ONCHAIN[row.template]
     pid = int(g.functions.hashProposal(targets, values, calldatas, Web3.keccak(text=description)).call())
 
-    # Drop draft placeholder id so ProposalCreated can insert (or we re-bind below).
-    meta = {
-        "template": row.template,
-        "stage": row.stage,
-        "author_user_id": row.author_user_id,
-        "seconded_by": row.seconded_by,
-        "seconded_at": row.seconded_at,
-        "second_deadline": row.second_deadline,
-        "discussion_ends_at": row.discussion_ends_at,
-        "payload_json": row.payload_json,
-        "similarity_key": row.similarity_key,
-        "description": row.description,
-        "old_id": row.id,
-    }
-    comments = list(db.query(ProposalComment).filter(ProposalComment.proposal_row_id == row.id).all())
-    seconds = list(db.query(ProposalSecond).filter(ProposalSecond.proposal_row_id == row.id).all())
+    # Bind on-chain id onto THIS row before the tx so ProposalCreated updates it in place.
+    row.proposal_id = str(pid)
+    row.targets_json = json.dumps([_cs(t) if isinstance(t, str) else t for t in targets])
+    row.values_json = json.dumps([str(v) for v in values])
+    row.calldatas_json = json.dumps([_hex_calldata(c) for c in calldatas])
+    row.actions_json = json.dumps(summary)
+    db.flush()
 
     fn = g.functions.proposeTyped(template_id, targets, values, calldatas, description)
     tx = send_tx(fn)
     apply_receipt(tx)
 
-    new_row = gov._proposal_row(db, ga, pid)
-    if new_row is None:
-        # Offline / mocked: keep updating the draft row in place.
-        row.proposal_id = str(pid)
-        row.targets_json = json.dumps([_cs(t) if isinstance(t, str) else t for t in targets])
-        row.values_json = json.dumps([str(v) for v in values])
-        row.calldatas_json = json.dumps([_hex_calldata(c) for c in calldatas])
-        row.actions_json = json.dumps(summary)
-        _set_stage(db, row, "voting", user, "open_voting")
-        db.commit()
-        db.refresh(row)
-        return row, tx
-
-    # Re-link comments/seconds from draft onto the on-chain row, then remove draft.
-    new_row.template = meta["template"]
-    new_row.author_user_id = meta["author_user_id"]
-    new_row.seconded_by = meta["seconded_by"]
-    new_row.seconded_at = meta["seconded_at"]
-    new_row.second_deadline = meta["second_deadline"]
-    new_row.discussion_ends_at = meta["discussion_ends_at"]
-    new_row.payload_json = meta["payload_json"]
-    new_row.similarity_key = meta["similarity_key"]
-    new_row.actions_json = json.dumps(summary)
-    if not new_row.description:
-        new_row.description = meta["description"]
-    for c in comments:
-        c.proposal_row_id = new_row.id
-    for s in seconds:
-        s.proposal_row_id = new_row.id
-    old_id = meta["old_id"]
-    if new_row.id != old_id:
-        db.delete(row)
-        db.flush()
-        _set_stage(db, new_row, "voting", user, "open_voting")
-    else:
-        _set_stage(db, new_row, "voting", user, "open_voting")
+    db.refresh(row)
+    _set_stage(db, row, "voting", user, "open_voting")
     db.commit()
-    db.refresh(new_row)
-    return new_row, tx
+    db.refresh(row)
+    return row, tx
 
 
 def _hex_calldata(c: Any) -> str:
@@ -553,16 +557,17 @@ def motion_out(db: Session, row: GovernanceProposal, user: User | None = None) -
     payload = _payload(row)
     title, _, rest = row.description.partition("\n")
     threshold = TEMPLATE_THRESHOLD.get(row.template or "", TEMPLATE_THRESHOLD["major_renovation"])
-    issuer_excluded = row.template == "accept_buyback" and (
-        # Prefer on-chain flag when proposal is live; otherwise document backend policy.
-        True  # issuer votes excluded for issuer-proposed buyback (enforced on-chain when voting)
-    )
-    # Only mark COI when author is issuer of the asset
-    is_issuer_author = False
-    if asset and row.author_user_id:
-        author = db.get(User, row.author_user_id)
-        if author and author.role_label == "issuer" and asset.issuer_id == author.id:
-            is_issuer_author = True
+    on_chain = gov.is_chain_proposal_id(row.proposal_id)
+    # All ACCEPT_BUYBACK proposals exclude ISSUER_ROLE votes on-chain.
+    issuer_excluded = row.template == "accept_buyback"
+    if on_chain and issuer_excluded:
+        ga = db.query(GovernanceAsset).filter(GovernanceAsset.governor_address == row.governor_address).one_or_none()
+        if ga is not None:
+            try:
+                g = gov.governor_of(ga)
+                issuer_excluded = bool(g.functions.proposalIssuerVoteExcluded(int(row.proposal_id)).call())
+            except Exception:  # noqa: BLE001
+                pass
     second_left = None
     discussion_left = None
     now = _now()
@@ -594,10 +599,10 @@ def motion_out(db: Session, row: GovernanceProposal, user: User | None = None) -
         "similarity_key": row.similarity_key,
         "actions": json.loads(row.actions_json or "[]"),
         "threshold": threshold,
-        "issuer_votes_excluded": bool(issuer_excluded and is_issuer_author),
+        "issuer_votes_excluded": bool(issuer_excluded),
         "create_tx": row.create_tx,
         "governor": row.governor_address,
-        "on_chain": bool(row.proposal_id and not str(row.proposal_id).startswith("motion:")),
+        "on_chain": on_chain,
         "state": row.state,
         "for_votes": row.for_votes,
         "against_votes": row.against_votes,
@@ -605,11 +610,17 @@ def motion_out(db: Session, row: GovernanceProposal, user: User | None = None) -
     }
     if user:
         out["is_author"] = row.author_user_id == user.id
+        out["can_open_voting"] = (
+            row.stage == "discussion" and row.author_user_id == user.id and discussion_left == 0
+        )
+        ga = db.query(GovernanceAsset).filter(GovernanceAsset.governor_address == row.governor_address).one_or_none()
+        holder = bool(ga and is_token_holder(ga, user.address))
         out["can_second"] = (
             row.stage == "awaiting_second"
             and row.author_user_id != user.id
             and bool(user.address)
             and (row.proposer or "").lower() != (user.address or "").lower()
+            and holder
         )
     return out
 

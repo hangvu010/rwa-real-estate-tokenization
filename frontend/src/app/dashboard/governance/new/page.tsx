@@ -10,7 +10,7 @@ function WizardBody() {
 
 export default function Page() {
   return (
-    <AppShell allow={["admin", "compliance", "issuer", "investor"]}>
+    <AppShell allow={["issuer", "investor"]}>
       <Suspense fallback={<p className="ds-muted text-sm">…</p>}>
         <WizardBody />
       </Suspense>

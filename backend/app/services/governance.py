@@ -402,6 +402,20 @@ def upsert_governance_asset(
     return row
 
 
+def is_chain_proposal_id(proposal_id: str | None) -> bool:
+    """True for on-chain Governor ids; false for P2-07 off-chain placeholders (`motion:…`)."""
+    if not proposal_id:
+        return False
+    text = str(proposal_id)
+    if text.startswith("motion:"):
+        return False
+    try:
+        int(text)
+    except ValueError:
+        return False
+    return True
+
+
 def _proposal_row(db: Session, ga: GovernanceAsset, proposal_id: int) -> GovernanceProposal | None:
     return (
         db.query(GovernanceProposal)
@@ -416,10 +430,26 @@ def apply_governor_event(db: Session, ga: GovernanceAsset, name: str, ev) -> Non
     block = int(ev["blockNumber"])
     if name == "ProposalCreated":
         pid = int(args["proposalId"])
-        if _proposal_row(db, ga, pid):
-            return
+        existing = _proposal_row(db, ga, pid)
         targets = [cs(t) for t in args["targets"]]
         calldatas = ["0x" + bytes(c).hex() for c in args["calldatas"]]
+        if existing is not None:
+            # Pre-bound motion row (open_voting set proposal_id before the tx): fill chain fields.
+            if not existing.create_tx:
+                existing.create_tx = tx
+                existing.create_block = block
+                existing.vote_start = int(args["voteStart"])
+                existing.vote_end = int(args["voteEnd"])
+                existing.proposer = cs(args["proposer"])
+                existing.description = args["description"] or existing.description
+                if not existing.targets_json or existing.targets_json == "[]":
+                    existing.targets_json = json.dumps(targets)
+                    existing.values_json = json.dumps([str(v) for v in args["values"]])
+                    existing.calldatas_json = json.dumps(calldatas)
+                    existing.actions_json = json.dumps(decode_actions(ga, targets, calldatas))
+                existing.updated_at = datetime.utcnow()
+                db.flush()
+            return
         db.add(
             GovernanceProposal(
                 real_estate_id=ga.real_estate_id,
@@ -569,6 +599,24 @@ def record_multisig_submitted(db: Session, ev, action: str = "custom", action_js
 
 
 def proposal_live(ga: GovernanceAsset, row: GovernanceProposal, voter: str | None) -> dict:
+    if not is_chain_proposal_id(row.proposal_id):
+        # Off-chain motion placeholder — never call the Governor with `motion:…`.
+        return {
+            "state": row.state or "Pending",
+            "for_votes": row.for_votes or "0",
+            "against_votes": row.against_votes or "0",
+            "abstain_votes": row.abstain_votes or "0",
+            "quorum": "0",
+            "votable_supply_at_snapshot": "0",
+            "quorum_reached": False,
+            "snapshot_block": int(row.vote_start or 0),
+            "deadline_block": int(row.vote_end or 0),
+            "current_block": 0,
+            "blocks_until_start": 0,
+            "blocks_until_end": 0,
+            "eta": row.eta,
+            "now": int(datetime.utcnow().timestamp()),
+        }
     w3 = get_web3()
     g = governor_of(ga)
     pid = int(row.proposal_id)

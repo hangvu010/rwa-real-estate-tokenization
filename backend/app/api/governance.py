@@ -416,6 +416,8 @@ def list_proposals(asset_id: int | None = None, user: User = Depends(get_current
     q = db.query(GovernanceProposal)
     if asset_id is not None:
         q = q.filter(GovernanceProposal.real_estate_id == asset_id)
+    # Exclude P2-07 off-chain motion placeholders (`motion:…`) from the on-chain list.
+    q = q.filter(~GovernanceProposal.proposal_id.like("motion:%"))
     rows = q.order_by(GovernanceProposal.id.desc()).limit(100).all()
     out = [_proposal_out(db, r, user) for r in rows]
     if user.role_label != "auditor":
@@ -637,9 +639,11 @@ def post_motion_comment(
 @router.post("/motions/{row_id}/open-voting")
 def open_motion_voting(
     row_id: int,
-    user: User = Depends(require_role("investor", "issuer", "admin")),
+    user: User = Depends(require_role("investor", "issuer")),
     db: Session = Depends(get_db),
 ):
+    if not user.address:
+        raise HTTPException(status_code=400, detail="Tài khoản chưa gắn ví")
     row = db.get(GovernanceProposal, row_id)
     if not row or not row.template:
         raise HTTPException(status_code=404, detail="Không tìm thấy đề xuất nghiệp vụ")

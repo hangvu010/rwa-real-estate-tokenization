@@ -5,7 +5,6 @@ from __future__ import annotations
 import os
 import tempfile
 import unittest
-import unittest.mock
 from datetime import datetime, timedelta
 from unittest.mock import MagicMock, patch
 
@@ -122,6 +121,14 @@ class GovernanceMotionsUnitTest(unittest.TestCase):
 
     def test_create_six_templates_as_draft(self):
         h = self.headers("investor_a")
+        payloads = {
+            "sell_asset": {"note": "sell"},
+            "major_renovation": {"note": "reno", "budget_raw": "1000"},
+            "change_manager": {"manager": "0x" + "11" * 20, "manager_name": "ABC"},
+            "change_rent": {"new_rent_raw": "20000000"},
+            "accept_buyback": {"buyback_price_raw": "1000000"},
+            "new_issuance": {"additional_supply": "500"},
+        }
         for tmpl in motions.TEMPLATES:
             r = self.client.post(
                 "/governance/motions",
@@ -130,7 +137,7 @@ class GovernanceMotionsUnitTest(unittest.TestCase):
                     "template": tmpl,
                     "title": f"De xuat {tmpl}",
                     "body": "Mo ta",
-                    "payload": {"note": tmpl},
+                    "payload": payloads[tmpl],
                 },
                 headers=h,
             )
@@ -139,6 +146,63 @@ class GovernanceMotionsUnitTest(unittest.TestCase):
             self.assertEqual(body["template"], tmpl)
             self.assertEqual(body["stage"], "draft")
             self.assertIn("threshold", body)
+
+    def test_change_manager_requires_manager_at_create(self):
+        h = self.headers("investor_a")
+        r = self.client.post(
+            "/governance/motions",
+            json={
+                "asset_id": self.asset_id,
+                "template": "change_manager",
+                "title": "Doi quan ly thieu vi",
+                "payload": {},
+            },
+            headers=h,
+        )
+        self.assertEqual(r.status_code, 400, r.text)
+
+    def test_non_holder_cannot_second(self):
+        h_a = self.headers("investor_a")
+        h_iss = self.headers("issuer")
+        # Issuer is not a token holder under our patch
+        created = self.client.post(
+            "/governance/motions",
+            json={
+                "asset_id": self.asset_id,
+                "template": "sell_asset",
+                "title": "Ban de second",
+                "payload": {},
+            },
+            headers=h_a,
+        )
+        mid = created.json()["id"]
+        self.client.post(f"/governance/motions/{mid}/submit", headers=h_a)
+        denied = self.client.post(f"/governance/motions/{mid}/second", headers=h_iss)
+        self.assertEqual(denied.status_code, 403, denied.text)
+
+    def test_onchain_proposal_list_ignores_motion_placeholders(self):
+        h = self.headers("investor_a")
+        created = self.client.post(
+            "/governance/motions",
+            json={
+                "asset_id": self.asset_id,
+                "template": "sell_asset",
+                "title": "Draft khong duoc lot proposals",
+                "payload": {},
+            },
+            headers=h,
+        )
+        self.assertEqual(created.status_code, 200, created.text)
+        with patch("app.api.governance.gov.require_available"), patch(
+            "app.api.governance._sync", return_value=None
+        ), patch(
+            "app.api.governance._proposal_out",
+            side_effect=AssertionError("motion placeholder must not reach _proposal_out"),
+        ):
+            # Empty on-chain list is fine; must not crash / must not call _proposal_out for motion:
+            listed = self.client.get("/governance/proposals", headers=h)
+        self.assertEqual(listed.status_code, 200, listed.text)
+        self.assertEqual(listed.json(), [])
 
     def test_submit_second_discussion_comments_and_expire(self):
         h_a = self.headers("investor_a")
@@ -305,14 +369,24 @@ class GovernanceMotionsUnitTest(unittest.TestCase):
             ),
             patch("app.api.governance.send_address_tx", return_value="0x" + "ab" * 32),
             patch("app.api.governance._apply_governor_receipt", return_value=[]),
-            patch("app.services.governance_motions.gov._proposal_row", return_value=None),
         ):
             opened = self.client.post(f"/governance/motions/{mid}/open-voting", headers=h_a)
         self.assertEqual(opened.status_code, 200, opened.text)
         body = opened.json()
+        self.assertEqual(body["id"], mid)  # same row id — no delete/recreate
         self.assertEqual(body["stage"], "voting")
+        self.assertEqual(body["proposal_id"], "4242")
         self.assertEqual(body["threshold"]["rule"], "supermajority_2_3")
         self.assertTrue(body.get("tx_hash"))
+
+        # Non-author cannot open voting
+        row = self.db.get(GovernanceProposal, mid)
+        row.stage = "discussion"
+        row.discussion_ends_at = datetime.utcnow() - timedelta(minutes=1)
+        row.proposal_id = f"motion:{mid}"
+        self.db.commit()
+        denied = self.client.post(f"/governance/motions/{mid}/open-voting", headers=h_b)
+        self.assertEqual(denied.status_code, 403, denied.text)
 
     def test_incident_link_points_to_renovation_wizard(self):
         from app.services.operations import proposal_link_for_incident

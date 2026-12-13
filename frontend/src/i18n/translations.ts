@@ -903,6 +903,20 @@ export const UI_STRINGS: Record<string, { vi: string; en: string }> = {
   "ops.incident.toProposal": { vi: "Chuyển thành đề xuất cải tạo", en: "Turn into renovation proposal" },
 
   // P2-07 governance business motions
+  "gov.motion.createCta": { vi: "Tạo đề xuất theo mẫu", en: "Create templated proposal" },
+  "gov.motion.createHint": {
+    vi: "Bán tài sản, cải tạo, đổi quản lý, giá thuê, buyback, phát hành thêm",
+    en: "Sell asset, renovation, change manager, rent, buyback, new issuance",
+  },
+  "gov.motion.listTitle": { vi: "Đề xuất nghiệp vụ theo mẫu", en: "Templated business proposals" },
+  "gov.motion.listEmpty": { vi: "Chưa có đề xuất theo mẫu.", en: "No templated proposals yet." },
+  "gov.motion.open": { vi: "Xem", en: "Open" },
+  "gov.motion.submit": { vi: "Nộp đề xuất", en: "Submit proposal" },
+  "gov.motion.submitted": { vi: "Đã nộp đề xuất", en: "Proposal submitted" },
+  "gov.motion.issuanceLimit": {
+    vi: "Phát hành thêm chỉ ghi biên bản on-chain (chưa tăng maxSupply qua timelock).",
+    en: "New issuance records an on-chain decision only (maxSupply is not raised via timelock yet).",
+  },
   "gov.motion.wizard.eyebrow": { vi: "Biểu quyết nghiệp vụ", en: "Business governance" },
   "gov.motion.wizard.title": { vi: "Wizard đề xuất theo mẫu", en: "Template proposal wizard" },
   "gov.motion.back": { vi: "← Quản trị", en: "← Governance" },

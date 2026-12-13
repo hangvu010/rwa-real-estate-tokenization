@@ -43,7 +43,7 @@ export function MotionDetail({ motionId }: { motionId: number }) {
   const { busy, run } = useBusy();
   const [comment, setComment] = useState("");
 
-  const m = motion.data;
+  const m = motion.data as (GovernanceMotion & { can_open_voting?: boolean }) | null;
 
   const act = (key: string, fn: () => Promise<GovernanceMotion>, ok: string) =>
     void run(key, async () => {
@@ -77,6 +77,7 @@ export function MotionDetail({ motionId }: { motionId: number }) {
 
   const idx = stageIndex(m.stage);
   const thresholdLabel = lang === "en" ? m.threshold.label_en : m.threshold.label_vi;
+  const canComment = !["draft", "expired"].includes(m.stage);
 
   return (
     <div className="space-y-5">
@@ -156,6 +157,18 @@ export function MotionDetail({ motionId }: { motionId: number }) {
       </div>
 
       <div className="flex flex-wrap gap-2">
+        {m.stage === "draft" && m.is_author && (
+          <button
+            type="button"
+            className="ds-btn"
+            disabled={!!busy}
+            onClick={() =>
+              act("submit", () => governanceApi.submitMotion(m.id), t("gov.motion.submitted", "Đã nộp đề xuất"))
+            }
+          >
+            {busy === "submit" ? "…" : t("gov.motion.submit", "Nộp đề xuất")}
+          </button>
+        )}
         {m.can_second && (
           <button
             type="button"
@@ -168,7 +181,7 @@ export function MotionDetail({ motionId }: { motionId: number }) {
             {busy === "second" ? "…" : t("gov.motion.second", "Ủng hộ")}
           </button>
         )}
-        {m.stage === "discussion" && m.discussion_seconds_left === 0 && (
+        {m.can_open_voting && (
           <button
             type="button"
             className="ds-btn"
@@ -189,36 +202,38 @@ export function MotionDetail({ motionId }: { motionId: number }) {
         </button>
       </div>
 
-      <section className="ds-panel space-y-3">
-        <h2 className="text-sm font-semibold">{t("gov.motion.comments", "Thảo luận công khai")}</h2>
-        <ul className="space-y-2">
-          {(comments.data ?? []).length === 0 ? (
-            <li className="text-sm text-[var(--muted)]">{t("gov.motion.noComments", "Chưa có bình luận.")}</li>
-          ) : (
-            (comments.data ?? []).map((c) => (
-              <li key={c.id} className="border-b border-[var(--ds-line)] pb-2 text-sm">
-                <div className="text-xs text-[var(--muted)]">
-                  {c.author_name ?? `#${c.author_id}`}
-                  {c.author_role ? ` · ${c.author_role}` : ""}
-                </div>
-                <p className="mt-0.5 whitespace-pre-wrap">{c.body}</p>
-              </li>
-            ))
-          )}
-        </ul>
-        <form className="flex flex-col gap-2 sm:flex-row" onSubmit={sendComment}>
-          <input
-            className="ds-input flex-1"
-            value={comment}
-            onChange={(e) => setComment(e.target.value)}
-            placeholder={t("gov.motion.commentPh", "Viết bình luận…")}
-            aria-label={t("gov.motion.comments", "Thảo luận công khai")}
-          />
-          <button type="submit" className="ds-btn ds-btn-secondary" disabled={!!busy || !comment.trim()}>
-            {t("gov.motion.commentSend", "Gửi")}
-          </button>
-        </form>
-      </section>
+      {canComment && (
+        <section className="ds-panel space-y-3">
+          <h2 className="text-sm font-semibold">{t("gov.motion.comments", "Thảo luận công khai")}</h2>
+          <ul className="space-y-2">
+            {(comments.data ?? []).length === 0 ? (
+              <li className="text-sm text-[var(--muted)]">{t("gov.motion.noComments", "Chưa có bình luận.")}</li>
+            ) : (
+              (comments.data ?? []).map((c) => (
+                <li key={c.id} className="border-b border-[var(--ds-line)] pb-2 text-sm">
+                  <div className="text-xs text-[var(--muted)]">
+                    {c.author_name ?? `#${c.author_id}`}
+                    {c.author_role ? ` · ${c.author_role}` : ""}
+                  </div>
+                  <p className="mt-0.5 whitespace-pre-wrap">{c.body}</p>
+                </li>
+              ))
+            )}
+          </ul>
+          <form className="flex flex-col gap-2 sm:flex-row" onSubmit={sendComment}>
+            <input
+              className="ds-input flex-1"
+              value={comment}
+              onChange={(e) => setComment(e.target.value)}
+              placeholder={t("gov.motion.commentPh", "Viết bình luận…")}
+              aria-label={t("gov.motion.comments", "Thảo luận công khai")}
+            />
+            <button type="submit" className="ds-btn ds-btn-secondary" disabled={!!busy || !comment.trim()}>
+              {t("gov.motion.commentSend", "Gửi")}
+            </button>
+          </form>
+        </section>
+      )}
     </div>
   );
 }

@@ -134,7 +134,8 @@ contract AssetGovernor is
         if (template > TEMPLATE_NEW_ISSUANCE) revert UnknownProposalTemplate(template);
         proposalId = propose(targets, values, calldatas, description);
         proposalTemplate[proposalId] = template;
-        if (template == TEMPLATE_ACCEPT_BUYBACK && asset.hasRole(ISSUER_ROLE, _msgSender())) {
+        // Any ACCEPT_BUYBACK excludes ISSUER_ROLE votes (conflict of interest with issuer inventory).
+        if (template == TEMPLATE_ACCEPT_BUYBACK) {
             proposalIssuerVoteExcluded[proposalId] = true;
         }
         emit ProposalTyped(proposalId, template);
