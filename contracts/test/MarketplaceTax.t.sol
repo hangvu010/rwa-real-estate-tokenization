@@ -70,7 +70,7 @@ contract MarketplaceTaxTest is Test {
         uint256 tax = cost * 10 / 10_000; // 5e6
 
         vm.expectEmit(true, true, false, true, address(market));
-        emit Marketplace.TaxWithheld(id, investorA, tax);
+        emit Marketplace.TaxWithheld(id, investorA, taxWallet, tax);
 
         vm.prank(investorB);
         market.buy(id, 100 ether);

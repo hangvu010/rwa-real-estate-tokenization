@@ -4,6 +4,7 @@
  * Chuyển token. Question: what can I move right now, and to whom? The left pane is the wallet ledger
  * (balance, transferable, locked); picking a row fills the transfer form on the right.
  */
+import Link from "next/link";
 import { FormEvent, useState } from "react";
 import { AppShell, useShell } from "@/components/AppShell";
 import { Field } from "@/components/ds/primitives";
@@ -16,7 +17,7 @@ import { useHoldings } from "@/lib/useHoldings";
 
 function TransferPage() {
   const { user } = useAuth();
-  const { notify, fail } = useShell();
+  const { notify, fail, config } = useShell();
   const holdings = useHoldings(fail);
   const accounts = useData(api.accounts, fail);
   const { busy, run } = useBusy();
@@ -28,9 +29,11 @@ function TransferPage() {
       a.address.toLowerCase() !== user?.address.toLowerCase()
   );
   const picked = owned.find((a) => String(a.id) === assetId);
+  const p2pOn = config?.p2p_transfer_enabled === true;
 
   function onSend(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (!p2pOn) return;
     const form = e.currentTarget;
     const fd = new FormData(form);
     const qty = String(fd.get("amount") || "");
@@ -45,6 +48,25 @@ function TransferPage() {
         fail(err);
       }
     });
+  }
+
+  if (config != null && !p2pOn) {
+    return (
+      <>
+        <PageHead
+          title="Chuyển token"
+          sub="Chuyển P2P ngoài sàn đang tắt. Dùng kênh Giao dịch (sổ lệnh / Marketplace)."
+        />
+        <section className="ds-panel" style={{ padding: 20 }}>
+          <p className="ds-empty" style={{ marginBottom: 16 }}>
+            Chuyển token P2P đã tắt mặc định (P2P_TRANSFER_ENABLED). Mở lại bằng cấu hình backend khi cần.
+          </p>
+          <Link href="/dashboard/trading" className="ds-btn ds-btn-primary">
+            Đến Giao dịch
+          </Link>
+        </section>
+      </>
+    );
   }
 
   return (

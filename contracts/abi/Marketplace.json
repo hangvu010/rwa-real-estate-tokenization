@@ -824,6 +824,12 @@
         "internalType": "address"
       },
       {
+        "name": "taxWallet",
+        "type": "address",
+        "indexed": false,
+        "internalType": "address"
+      },
+      {
         "name": "amount",
         "type": "uint256",
         "indexed": false,

@@ -46,6 +46,8 @@ contract AssetGovernor is
     /// @notice Optional Marketplace whose escrowed balances still count for the seller's votes.
     /// Zero = legacy behaviour (escrowed tokens do not add seller votes).
     address public marketplace;
+    /// @notice AssetGovernanceFactory that deployed this governor (may call setMarketplace).
+    address public immutable marketplaceSetter;
 
     error VoterNotVerified(address account);
     error VoterFrozen(address account);
@@ -61,7 +63,8 @@ contract AssetGovernor is
         uint48 votingDelay_,
         uint32 votingPeriod_,
         uint256 proposalThreshold_,
-        uint256 quorumPercent_
+        uint256 quorumPercent_,
+        address marketplaceSetter_
     )
         Governor(name_)
         GovernorSettings(votingDelay_, votingPeriod_, proposalThreshold_)
@@ -71,6 +74,8 @@ contract AssetGovernor is
     {
         asset = asset_;
         identityRegistry = asset_.identityRegistry();
+        require(marketplaceSetter_ != address(0), "setter=0");
+        marketplaceSetter = marketplaceSetter_;
     }
 
     /// @notice Ví có đủ điều kiện tuân thủ để tham gia biểu quyết lúc này không.
@@ -101,9 +106,12 @@ contract AssetGovernor is
     }
 
     /// @notice Wire the secondary Marketplace so escrowed tokens still vote for the seller.
-    /// Only the AssetToken DEFAULT_ADMIN_ROLE may set this; unset (address(0)) keeps old behaviour.
+    /// Callable by AssetToken DEFAULT_ADMIN_ROLE or the factory that deployed this governor.
+    /// Unset (address(0)) keeps legacy behaviour (escrow does not add seller votes).
     function setMarketplace(address marketplace_) external {
-        if (!asset.hasRole(asset.DEFAULT_ADMIN_ROLE(), msg.sender)) revert NotAssetAdmin(msg.sender);
+        if (msg.sender != marketplaceSetter && !asset.hasRole(asset.DEFAULT_ADMIN_ROLE(), msg.sender)) {
+            revert NotAssetAdmin(msg.sender);
+        }
         // slither-disable-next-line missing-zero-check (address(0) intentionally clears escrow vote wiring)
         marketplace = marketplace_;
         emit MarketplaceUpdated(marketplace_);
@@ -111,6 +119,7 @@ contract AssetGovernor is
 
     /// @dev Ví không đủ điều kiện tuân thủ có 0 phiếu (cả khi tính ngưỡng đề xuất).
     /// Phiếu = số dư token tại snapshot + token đang escrow trên Marketplace (nếu đã cấu hình).
+    /// Escrow votes are attributed to the seller wallet (AssetToken is self-delegation only).
     function _getVotes(address account, uint256 timepoint, bytes memory params)
         internal
         view

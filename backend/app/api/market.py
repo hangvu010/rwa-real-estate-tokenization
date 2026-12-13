@@ -341,7 +341,13 @@ def _fee_info(market) -> dict:
         info["tax_bps"] = int(market.functions.taxBps().call())
         info["max_tax_bps"] = int(market.functions.MAX_TAX_BPS().call())
         info["tax_wallet"] = market.functions.taxWallet().call()
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001 — ABI mismatch / missing selector on old Marketplace
+        msg = str(exc).lower()
+        if any(s in msg for s in ("connection", "timeout", "refused", "502", "503")):
+            raise
+        import logging
+
+        logging.getLogger("rwa.market").warning("Marketplace tax fields unavailable: %s", exc)
         info["tax_bps"] = 0
         info["max_tax_bps"] = 100
         info["tax_wallet"] = None

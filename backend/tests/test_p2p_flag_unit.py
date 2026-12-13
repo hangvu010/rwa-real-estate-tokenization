@@ -13,7 +13,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from web3 import Web3
 
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
 from app.main import app
 from app.models.db import Base, RealEstate, User, get_db
 from app.services.auth import get_current_user
@@ -114,8 +114,9 @@ class P2PFlagUnit(unittest.TestCase):
         get_settings.cache_clear()
 
     def test_p2p_disabled_by_default(self):
-        self._set_p2p(None)
-        self.assertFalse(get_settings().p2p_transfer_enabled)
+        # Ignore local .env that might set P2P_TRANSFER_ENABLED=true.
+        settings = Settings(_env_file=None, lab_mode=True)
+        self.assertFalse(settings.p2p_transfer_enabled)
 
     def test_config_exposes_p2p_flag(self):
         self._set_p2p(False)
@@ -134,14 +135,24 @@ class P2PFlagUnit(unittest.TestCase):
             patch("app.api.assets._token_for_asset") as tok,
             patch("app.api.assets.send_address_tx") as send_tx,
         ):
-            tok.return_value = (SimpleNamespace(token_address=TOKEN), MagicMock())
             res = self.client.post(
                 "/assets/1/transfer",
                 json={"to": "0x" + "02" * 20, "amount": str(E)},
             )
         self.assertEqual(res.status_code, 403, res.text)
         self.assertEqual(res.json()["detail"], "p2p_disabled")
+        tok.assert_not_called()
         send_tx.assert_not_called()
+
+    def test_bad_amount_still_400_when_p2p_disabled(self):
+        self._set_p2p(False)
+        with patch("app.api.assets._token_for_asset") as tok:
+            res = self.client.post(
+                "/assets/1/transfer",
+                json={"to": "0x" + "02" * 20, "amount": "0"},
+            )
+        self.assertEqual(res.status_code, 400, res.text)
+        tok.assert_not_called()
 
     def test_transfer_allowed_when_enabled(self):
         self._set_p2p(True)
@@ -150,8 +161,6 @@ class P2PFlagUnit(unittest.TestCase):
         with (
             patch("app.api.assets._token_for_asset", return_value=(SimpleNamespace(token_address=TOKEN), token_mock)),
             patch("app.api.assets.send_address_tx", return_value="0xabc") as send_tx,
-            patch("app.api.assets.parse_address", side_effect=lambda a: Web3.to_checksum_address(a)),
-            patch("app.api.assets.parse_positive_int", side_effect=lambda v, _n: int(v)),
         ):
             res = self.client.post(
                 "/assets/1/transfer",
@@ -181,6 +190,38 @@ class DividendEscrowConfirm(unittest.TestCase):
             out = with_escrow_owners(balances, TOKEN, block=42)
         esc.assert_called_once()
         self.assertEqual(out, {ck(SELLER): 4 * E})
+
+    def test_dividend_plan_calls_with_escrow_owners(self):
+        """Business path: dividends.plan credits escrow via with_escrow_owners."""
+        from app.api import dividends as dividends_api
+
+        row = SimpleNamespace(id=1, token_address=TOKEN, symbol="ESC", create_tx_hash=None)
+        balances = {ck(MARKET): 3 * E, ck(SELLER): E}
+        credited = {ck(SELLER): 4 * E}
+        token = MagicMock()
+        token.functions.ISSUER_ROLE.return_value.call.return_value = b"\x00" * 32
+        token.functions.hasRole.return_value.call.return_value = False
+        token.functions.isFrozen.return_value.call.return_value = False
+        token.functions.totalSupply.return_value.call.return_value = 4 * E
+        registry = MagicMock()
+        registry.functions.isVerified.return_value.call.return_value = True
+        w3 = MagicMock()
+        w3.eth.block_number = 99
+
+        with (
+            patch("app.api.dividends.get_web3", return_value=w3),
+            patch("app.api.dividends.asset_token", return_value=token),
+            patch("app.api.dividends.contract", return_value=registry),
+            patch("app.api.dividends.holders_at", return_value=balances),
+            patch("app.api.dividends.with_escrow_owners", return_value=credited) as weo,
+            patch("app.api.dividends.user_by_address", return_value=None),
+        ):
+            out = dividends_api.plan(row, total=1000, db=MagicMock())
+
+        weo.assert_called_once_with(balances, TOKEN, 99)
+        self.assertEqual(len(out["payouts"]), 1)
+        self.assertEqual(out["payouts"][0]["address"], ck(SELLER))
+        self.assertEqual(out["payouts"][0]["balance"], str(4 * E))
 
 
 if __name__ == "__main__":

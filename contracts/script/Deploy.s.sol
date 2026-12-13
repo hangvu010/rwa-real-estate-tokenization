@@ -179,14 +179,15 @@ contract Deploy is Script {
     }
 
     /// Secondary market with escrow; fee (bps, capped at 5 %) goes to the admin wallet by default.
-    /// TNCN tax defaults to 10 bps (0.1%) to MARKET_TAX_WALLET (or admin).
+    /// TNCN tax: constructor leaves taxBps=0 (legacy test compat); production must call setTax here.
+    /// Caller must be ADMIN (DEFAULT_ADMIN_ROLE) — this runs inside the deployerKey=ADMIN broadcast.
     function _deployMarket(address usdc, address registry) internal returns (Marketplace) {
         uint256 feeBps = vm.envOr("MARKET_FEE_BPS", uint256(50));
         address feeRecipient = vm.envOr("MARKET_FEE_RECIPIENT", ADMIN);
         Marketplace market = new Marketplace(usdc, registry, ADMIN, feeRecipient, uint16(feeBps));
-        uint256 taxBps = vm.envOr("MARKET_TAX_BPS", uint256(10));
+        uint16 taxBps = uint16(vm.envOr("MARKET_TAX_BPS", uint256(market.DEFAULT_TAX_BPS())));
         address taxWallet = vm.envOr("MARKET_TAX_WALLET", ADMIN);
-        market.setTax(uint16(taxBps), taxWallet);
+        market.setTax(taxBps, taxWallet);
         return market;
     }
 

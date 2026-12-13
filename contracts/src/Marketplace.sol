@@ -84,7 +84,7 @@ contract Marketplace is AccessControl, ReentrancyGuard {
     event Cancelled(uint256 indexed listingId, address indexed seller, uint256 remaining);
     event FeeCharged(uint256 indexed listingId, address indexed recipient, uint256 fee);
     event FeeUpdated(address indexed recipient, uint16 feeBps);
-    event TaxWithheld(uint256 indexed listingId, address indexed seller, uint256 amount);
+    event TaxWithheld(uint256 indexed listingId, address indexed seller, address taxWallet, uint256 amount);
     event TaxUpdated(address indexed taxWallet, uint16 taxBps);
 
     error NotVerified(address account);
@@ -111,11 +111,10 @@ contract Marketplace is AccessControl, ReentrancyGuard {
         identityRegistry = IdentityRegistry(identityRegistry_);
         _grantRole(DEFAULT_ADMIN_ROLE, admin_);
         _setFee(feeBps_, feeRecipient_);
-        // Keep tax at 0 until admin/deploy calls setTax(DEFAULT_TAX_BPS, …) so legacy tests that
-        // expect fee-only settlement stay green; production deploy sets 10 bps.
+        // taxBps stays 0 (storage default) until admin/deploy calls setTax(DEFAULT_TAX_BPS, …)
+        // so legacy tests that expect fee-only settlement stay green; Deploy.s.sol sets 10 bps.
         // slither-disable-next-line missing-zero-check (feeRecipient_ already validated in _setFee)
         taxWallet = feeRecipient_;
-        taxBps = 0;
     }
 
     // ---------------------------------------------------------------- fee / tax
@@ -168,8 +167,15 @@ contract Marketplace is AccessControl, ReentrancyGuard {
             uint16 feeBps_
         )
     {
-        Listing storage L = _listings[id];
-        return (L.seller, L.assetToken, L.amountRemaining, L.pricePerToken, L.active, L.feeBps);
+        Listing storage listing = _listings[id];
+        return (
+            listing.seller,
+            listing.assetToken,
+            listing.amountRemaining,
+            listing.pricePerToken,
+            listing.active,
+            listing.feeBps
+        );
     }
 
     function listingTaxBps(uint256 id) external view returns (uint16) {
@@ -256,7 +262,7 @@ contract Marketplace is AccessControl, ReentrancyGuard {
         }
         if (tax > 0) {
             paymentToken.safeTransferFrom(msg.sender, taxTo, tax);
-            emit TaxWithheld(id, seller, tax);
+            emit TaxWithheld(id, seller, taxTo, tax);
         }
         IERC20(asset).safeTransfer(msg.sender, amount);
 
@@ -283,6 +289,7 @@ contract Marketplace is AccessControl, ReentrancyGuard {
         Checkpoints.Trace208 storage ckpt = _escrowVotes[asset][seller];
         uint256 oldVotes = ckpt.latest();
         uint256 newVotes = add ? oldVotes + amount : oldVotes - amount;
+        // Return value unused (same as AssetToken._writeVotes); unused-return is excluded in slither.config.json.
         ckpt.push(SafeCast.toUint48(block.number), SafeCast.toUint208(newVotes));
     }
 }

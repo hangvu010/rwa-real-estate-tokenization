@@ -6,6 +6,7 @@ import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IER
 import {TimelockController} from "@openzeppelin/contracts/governance/TimelockController.sol";
 import {SeparatedAccessControl} from "./SeparatedAccessControl.sol";
 import {AssetFactory} from "./AssetFactory.sol";
+import {AssetGovernor} from "./AssetGovernor.sol";
 import {AssetToken} from "./AssetToken.sol";
 import {GovernorDeployer, TimelockDeployer} from "./GovernanceDeployers.sol";
 
@@ -42,6 +43,9 @@ contract AssetGovernanceFactory is SeparatedAccessControl {
 
     Config public config;
     address public guardian;
+    /// @notice Secondary Marketplace wired into every new AssetGovernor (escrow votes for sellers).
+    /// Zero = governors keep legacy behaviour until admin calls AssetGovernor.setMarketplace.
+    address public marketplace;
     mapping(address => Governance) public governanceOf;
     address[] public governedAssets;
 
@@ -52,6 +56,7 @@ contract AssetGovernanceFactory is SeparatedAccessControl {
         uint48 votingDelay, uint32 votingPeriod, uint256 proposalThreshold, uint256 quorumPercent, uint256 timelockDelay
     );
     event GuardianUpdated(address guardian);
+    event MarketplaceUpdated(address marketplace);
 
     error NotAnAsset(address asset);
     error NotAssetIssuer(address caller, address asset);
@@ -96,6 +101,13 @@ contract AssetGovernanceFactory is SeparatedAccessControl {
         emit GuardianUpdated(guardian_);
     }
 
+    /// @notice Marketplace address copied onto each new governor at createGovernance time.
+    // slither-disable-next-line missing-zero-check (address(0) disables auto-wiring)
+    function setMarketplace(address marketplace_) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        marketplace = marketplace_;
+        emit MarketplaceUpdated(marketplace_);
+    }
+
     function _setConfig(Config memory c) internal {
         if (
             c.votingPeriod == 0 || c.quorumPercent == 0 || c.quorumPercent > 100 || c.timelockDelay < MIN_TIMELOCK_DELAY
@@ -137,6 +149,11 @@ contract AssetGovernanceFactory is SeparatedAccessControl {
         tl.grantRole(tl.CANCELLER_ROLE(), governor);
         if (guardian != address(0)) tl.grantRole(tl.CANCELLER_ROLE(), guardian);
         tl.renounceRole(tl.DEFAULT_ADMIN_ROLE(), address(this));
+
+        // P2-04: wire escrow votes so listed tokens still count for the seller.
+        if (marketplace != address(0)) {
+            AssetGovernor(payable(governor)).setMarketplace(marketplace);
+        }
 
         governanceOf[asset] = Governance(governor, timelock, record);
         governedAssets.push(asset);

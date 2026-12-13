@@ -308,6 +308,7 @@ export function AppShell({ allow, children }: { allow?: Role[]; children: ReactN
   const networkLabel = config
     ? `${config.network_name}${config.chain_id != null ? `, chainId ${config.chain_id}` : ""}`
     : "Đang kết nối…";
+  const p2pOn = config?.p2p_transfer_enabled === true;
 
   return (
     <Ctx.Provider value={{ role, notify, fail, usdcRaw, refreshUsdc, config }}>
@@ -342,7 +343,6 @@ export function AppShell({ allow, children }: { allow?: Role[]; children: ReactN
 
             <nav className="flex-1 space-y-4 overflow-y-auto py-4" aria-label="Chức năng">
               {(NAV[role] ?? NAV.investor).map((group) => {
-                const p2pOn = config?.p2p_transfer_enabled === true;
                 const items = group.items.filter(
                   (item) => p2pOn || item.href !== "/dashboard/transfer",
                 );
