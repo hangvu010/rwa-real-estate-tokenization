@@ -171,6 +171,61 @@ class P2PFlagUnit(unittest.TestCase):
         self.assertEqual(res.json()["tx_hash"], "0xabc")
 
 
+class WireGovernorMarketplace(unittest.TestCase):
+    """P2-04 fallback: admin setMarketplace when factory did not auto-wire."""
+
+    def setUp(self):
+        self.ga = SimpleNamespace(governor_address="0x" + "g0" * 20)
+        self.user = SimpleNamespace(id=1, role_label="admin")
+        self.db = MagicMock()
+        self.market = "0x" + "33" * 20
+
+    def test_skips_when_already_wired(self):
+        from app.api import governance as gov_api
+
+        gov_c = MagicMock()
+        gov_c.functions.marketplace.return_value.call.return_value = self.market
+        with (
+            patch("app.api.governance.load_deployments", return_value={"Marketplace": self.market}),
+            patch("app.api.governance.contract", return_value=gov_c),
+            patch("app.api.governance.send_role_tx") as send_tx,
+        ):
+            out = gov_api._wire_governor_marketplace(self.ga, user=self.user, db=self.db)
+        self.assertIsNone(out)
+        send_tx.assert_not_called()
+
+    def test_calls_set_marketplace_when_unwired(self):
+        from app.api import governance as gov_api
+
+        gov_c = MagicMock()
+        gov_c.functions.marketplace.return_value.call.return_value = "0x" + "00" * 20
+        gov_c.functions.setMarketplace.return_value = "SET_FN"
+        with (
+            patch("app.api.governance.load_deployments", return_value={"Marketplace": self.market}),
+            patch("app.api.governance.contract", return_value=gov_c),
+            patch("app.api.governance.send_role_tx", return_value="0xwire") as send_tx,
+        ):
+            out = gov_api._wire_governor_marketplace(self.ga, user=self.user, db=self.db)
+        self.assertEqual(out, "0xwire")
+        send_tx.assert_called_once()
+        self.assertEqual(send_tx.call_args.kwargs["action"], "governance:setMarketplace")
+        gov_c.functions.setMarketplace.assert_called_once_with(Web3.to_checksum_address(self.market))
+
+    def test_returns_none_when_marketplace_view_missing(self):
+        from app.api import governance as gov_api
+
+        gov_c = MagicMock()
+        gov_c.functions.marketplace.return_value.call.side_effect = ValueError("no marketplace()")
+        with (
+            patch("app.api.governance.load_deployments", return_value={"Marketplace": self.market}),
+            patch("app.api.governance.contract", return_value=gov_c),
+            patch("app.api.governance.send_role_tx") as send_tx,
+        ):
+            out = gov_api._wire_governor_marketplace(self.ga, user=self.user, db=self.db)
+        self.assertIsNone(out)
+        send_tx.assert_not_called()
+
+
 class DividendEscrowConfirm(unittest.TestCase):
     """Confirm escrowed Marketplace tokens still credit the seller (dividends path)."""
 

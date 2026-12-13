@@ -102,8 +102,8 @@ contract AssetGovernanceFactory is SeparatedAccessControl {
     }
 
     /// @notice Marketplace address copied onto each new governor at createGovernance time.
-    // slither-disable-next-line missing-zero-check (address(0) disables auto-wiring)
     function setMarketplace(address marketplace_) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        // slither-disable-next-line missing-zero-check (address(0) disables auto-wiring)
         marketplace = marketplace_;
         emit MarketplaceUpdated(marketplace_);
     }
@@ -150,13 +150,15 @@ contract AssetGovernanceFactory is SeparatedAccessControl {
         if (guardian != address(0)) tl.grantRole(tl.CANCELLER_ROLE(), guardian);
         tl.renounceRole(tl.DEFAULT_ADMIN_ROLE(), address(this));
 
+        // Effects before external call (CEI): record governance mapping, then wire marketplace.
+        governanceOf[asset] = Governance(governor, timelock, record);
+        governedAssets.push(asset);
+
         // P2-04: wire escrow votes so listed tokens still count for the seller.
         if (marketplace != address(0)) {
             AssetGovernor(payable(governor)).setMarketplace(marketplace);
         }
 
-        governanceOf[asset] = Governance(governor, timelock, record);
-        governedAssets.push(asset);
         emit GovernanceCreated(asset, governor, timelock, record, msg.sender);
     }
 }

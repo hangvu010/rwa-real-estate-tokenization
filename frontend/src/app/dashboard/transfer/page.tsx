@@ -50,7 +50,16 @@ function TransferPage() {
     });
   }
 
-  if (config != null && !p2pOn) {
+  if (config == null) {
+    return (
+      <>
+        <PageHead title="Chuyển token" sub="Đang tải cấu hình…" />
+        <p className="ds-empty">Đang tải…</p>
+      </>
+    );
+  }
+
+  if (!p2pOn) {
     return (
       <>
         <PageHead

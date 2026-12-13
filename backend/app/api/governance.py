@@ -71,9 +71,13 @@ def _ga(asset_id: int, db: Session) -> GovernanceAsset:
 
 
 def _wire_governor_marketplace(ga: GovernanceAsset, *, user: User, db: Session) -> str | None:
-    """Admin setMarketplace when factory did not auto-wire. Soft-skip if chain/ABI unavailable."""
+    """Admin setMarketplace when factory did not auto-wire. Soft-skip if chain/ABI unavailable.
+
+    `send_role_tx` → `record_tx` already commits the AuditSign row.
+    """
     import logging
 
+    log = logging.getLogger("rwa.governance")
     try:
         market_addr = load_deployments().get("Marketplace")
         if not market_addr:
@@ -81,8 +85,9 @@ def _wire_governor_marketplace(ga: GovernanceAsset, *, user: User, db: Session) 
         gov_c = contract("AssetGovernor", address=ga.governor_address)
         try:
             current = gov_c.functions.marketplace().call()
-        except Exception:  # noqa: BLE001 — old ABI without marketplace()
-            current = None
+        except Exception as exc:  # noqa: BLE001 — old ABI without marketplace()/setMarketplace
+            log.warning("Marketplace wire skipped (no marketplace() on governor): %s", exc)
+            return None
         if current and int(current, 16) != 0:
             return None
         return send_role_tx(
@@ -94,7 +99,7 @@ def _wire_governor_marketplace(ga: GovernanceAsset, *, user: User, db: Session) 
             db=db,
         )
     except Exception as exc:  # noqa: BLE001 — unit tests / offline lab must not 500 on enable
-        logging.getLogger("rwa.governance").warning("Marketplace wire skipped: %s", exc)
+        log.warning("Marketplace wire skipped: %s", exc)
         return None
 
 
