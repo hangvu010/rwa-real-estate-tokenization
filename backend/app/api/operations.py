@@ -1,4 +1,6 @@
-"""P2-05: Property operations API — leases, ledger, reserves, incidents."""
+"""P2-05: Property operations API — leases, ledger, reserves, incidents.
+P2-06: Period reports (dual EIP-712 → DocumentRegistry) for dividend distribution.
+"""
 
 from __future__ import annotations
 
@@ -8,12 +10,16 @@ from sqlalchemy.orm import Session
 
 from app.models.db import User, get_db
 from app.services import operations as svc
+from app.services import period_reports as pr
 from app.services.auth import require_role
 
 router = APIRouter(prefix="/operations", tags=["operations"])
 
 READ_ROLES = ("property_manager", "issuer", "auditor", "admin")
 WRITE_ROLES = ("property_manager",)
+REPORT_CREATE_ROLES = ("issuer", "admin")
+REPORT_READ_ROLES = ("issuer", "auditor", "admin", "property_manager", "compliance")
+REPORT_SIGN_ROLES = ("issuer", "auditor")
 
 
 def _call(fn, *args, **kwargs):
@@ -213,3 +219,72 @@ def put_incident(
     db: Session = Depends(get_db),
 ):
     return _call(svc.update_incident, db, incident_id, user, body.model_dump(exclude_unset=True))
+
+
+# ------------------------------------------------------------------ period reports (P2-06)
+
+class PeriodReportCreateBody(BaseModel):
+    period: str = Field(..., min_length=6, max_length=16)
+
+
+class PeriodReportSignBody(BaseModel):
+    signature: str = Field(pattern=r"^0x[0-9a-fA-F]+$")
+
+
+def _pr_call(fn, *args, **kwargs):
+    try:
+        return fn(*args, **kwargs)
+    except pr.PeriodReportError as exc:
+        pr.raise_http(exc)
+
+
+@router.post("/assets/{asset_id}/period-reports")
+def post_period_report(
+    asset_id: int,
+    body: PeriodReportCreateBody,
+    user: User = Depends(require_role(*REPORT_CREATE_ROLES)),
+    db: Session = Depends(get_db),
+):
+    return _pr_call(pr.create_period_report, db, asset_id, body.period, user)
+
+
+@router.get("/assets/{asset_id}/period-reports")
+def get_period_reports(
+    asset_id: int,
+    _user: User = Depends(require_role(*REPORT_READ_ROLES)),
+    db: Session = Depends(get_db),
+):
+    return _pr_call(pr.list_reports, db, asset_id)
+
+
+@router.get("/period-reports/{report_id}")
+def get_period_report(
+    report_id: int,
+    _user: User = Depends(require_role(*REPORT_READ_ROLES)),
+    db: Session = Depends(get_db),
+):
+    return pr.report_dict(_pr_call(pr.get_report, db, report_id))
+
+
+@router.get("/period-reports/{report_id}/typed-data")
+def get_period_report_typed_data(
+    report_id: int,
+    _user: User = Depends(require_role(*REPORT_SIGN_ROLES, "admin")),
+    db: Session = Depends(get_db),
+):
+    payload = _pr_call(pr.build_typed_data, db, report_id)
+    return {
+        "report": payload["report"],
+        "typed_data": payload["typed_data"],
+        "digest": payload["digest"],
+    }
+
+
+@router.post("/period-reports/{report_id}/sign")
+def post_period_report_sign(
+    report_id: int,
+    body: PeriodReportSignBody,
+    user: User = Depends(require_role(*REPORT_SIGN_ROLES)),
+    db: Session = Depends(get_db),
+):
+    return _pr_call(pr.sign_report, db, report_id, user, body.signature)

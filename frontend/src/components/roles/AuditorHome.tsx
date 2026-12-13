@@ -53,6 +53,9 @@ export function AuditorHome() {
             <Link href="/dashboard/sync" className="ds-btn ds-btn-secondary ds-btn-sm">
               {t("roles.auditor.openSync", "Đối chiếu Chain–DB")}
             </Link>
+            <Link href="/dashboard/dividends" className="ds-btn ds-btn-secondary ds-btn-sm">
+              {t("roles.auditor.openPeriodReports", "Báo cáo kỳ")}
+            </Link>
           </div>
         }
       />

@@ -14,15 +14,27 @@ APP_ROLES = ("appraiser", "property_manager", "auditor")
 ALL_ROLES = (*BASE_ROLES, *APP_ROLES)
 READ_ONLY_ROLES = frozenset({"auditor"})
 READ_ONLY_HTTP_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+def _is_read_only_write_allowed(request: Request) -> bool:
+    """P2-06: auditor may POST /operations/period-reports/{id}/sign (EIP-712 countersign)."""
+    path = (request.url.path or "").rstrip("/")
+    return path.startswith("/operations/period-reports/") and path.endswith("/sign")
 
 
 def _enforce_read_only(user: User, request: Request) -> None:
-    """Block any non-read-only HTTP method for read-only roles (except /auth/logout, which does not depend on get_current_user)."""
-    if user.role_label in READ_ONLY_ROLES and request.method.upper() not in READ_ONLY_HTTP_METHODS:
-        raise HTTPException(
-            status_code=403,
-            detail="Vai trò kiểm toán chỉ có quyền đọc, không được phép thay đổi dữ liệu",
-        )
+    """Block any non-read-only HTTP method for read-only roles (except /auth/logout, which does not depend on get_current_user).
+
+    P2-06 allows POST .../operations/period-reports/{id}/sign so the auditor can countersign.
+    """
+    if user.role_label not in READ_ONLY_ROLES:
+        return
+    if request.method.upper() in READ_ONLY_HTTP_METHODS:
+        return
+    if _is_read_only_write_allowed(request):
+        return
+    raise HTTPException(
+        status_code=403,
+        detail="Vai trò kiểm toán chỉ có quyền đọc, không được phép thay đổi dữ liệu",
+    )
 
 
 def create_access_token(user: User, db: OrmSession) -> str:

@@ -262,6 +262,9 @@ class DividendDistribution(Base):
     reclaimed_amount: Mapped[str | None] = mapped_column(String(80), nullable=True)
     reclaim_tx: Mapped[str | None] = mapped_column(String(66), nullable=True)
     tree_json: Mapped[str | None] = mapped_column(Text, nullable=True)  # OZ standard-v1 dump
+    # P2-06: link to approved period report; withholding tax in bps (configurable, default 0).
+    period_report_id: Mapped[int | None] = mapped_column(ForeignKey("period_reports.id"), nullable=True, index=True)
+    tax_bps: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
 
 class DividendPayout(Base):
@@ -273,7 +276,7 @@ class DividendPayout(Base):
     investor_address: Mapped[str] = mapped_column(String(42), index=True)
     balance: Mapped[str] = mapped_column(String(80))  # raw token units at the snapshot block
     share_bps: Mapped[int] = mapped_column(Integer, default=0)  # share of eligible supply, 1/10000
-    amount: Mapped[str] = mapped_column(String(80))  # raw mUSDC
+    amount: Mapped[str] = mapped_column(String(80))  # raw mUSDC (net for Merkle claim)
     tx_hash: Mapped[str | None] = mapped_column(String(66), nullable=True)
     # push: pending|paid|failed. merkle: claimable|claimed (tx_hash = claim tx)
     status: Mapped[str] = mapped_column(String(20), default="pending")
@@ -281,6 +284,10 @@ class DividendPayout(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     proof_json: Mapped[str | None] = mapped_column(Text, nullable=True)  # merkle: ["0x..", ...]
     claimed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # P2-06 withholding breakdown (gross - tax = net); amount mirrors net_raw for Merkle.
+    gross_raw: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    tax_raw: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    net_raw: Mapped[str | None] = mapped_column(String(80), nullable=True)
 
 
 class GovernanceAsset(Base):
@@ -977,5 +984,32 @@ class Incident(Base):
     quote_raw: Mapped[str] = mapped_column(String(80), default="0")
     status: Mapped[str] = mapped_column(String(16), default="open", index=True)  # open|in_progress|resolved
     proposal_ref: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class PeriodReport(Base):
+    """P2-06 period P&L report: numbers from the operations ledger, dual EIP-712 signatures,
+    then Merkle distribution. Status: draft → pending_signatures → approved → distributed."""
+
+    __tablename__ = "period_reports"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    asset_id: Mapped[int] = mapped_column(ForeignKey("real_estates.id"), index=True)
+    period: Mapped[str] = mapped_column(String(16), index=True)  # YYYY-MM or YYYY-Qn
+    income_raw: Mapped[str] = mapped_column(String(80))
+    expense_raw: Mapped[str] = mapped_column(String(80))
+    reserve_raw: Mapped[str] = mapped_column(String(80))
+    distributable_raw: Mapped[str] = mapped_column(String(80))
+    report_sha256: Mapped[str] = mapped_column(String(64), default="")
+    report_uri: Mapped[str] = mapped_column(String(512), default="")
+    status: Mapped[str] = mapped_column(String(32), default="draft", index=True)
+    issuer_signature: Mapped[str | None] = mapped_column(Text, nullable=True)
+    issuer_signed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    auditor_signature: Mapped[str | None] = mapped_column(Text, nullable=True)
+    auditor_signed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    registry_tx: Mapped[str | None] = mapped_column(String(66), nullable=True)
+    zero_reason: Mapped[str] = mapped_column(Text, default="")
+    summary_json: Mapped[str] = mapped_column(Text, default="{}")
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)

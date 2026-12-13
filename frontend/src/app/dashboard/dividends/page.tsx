@@ -5,16 +5,18 @@ import { Coins } from "lucide-react";
 import { AppShell, useShell } from "@/components/AppShell";
 import { Badge, Card, Empty, Field, PageHeader, Stat, Who } from "@/components/ui";
 import { ExportCsvButton } from "@/components/ui/ExportCsvButton";
-import { api, type DividendPlan, type Distribution } from "@/lib/api";
+import { useLanguage } from "@/context/LanguageContext";
+import { api, type DividendPlan, type Distribution, type PeriodReportItem } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { USDC_DECIMALS, friendlyError, pct, isoTime, shortAddr, toRaw, tokens, usdc } from "@/lib/format";
 import { useBusy, useData } from "@/lib/useData";
 import { useHoldings } from "@/lib/useHoldings";
+import { signTypedData } from "@/lib/wallet";
 
 function statusTone(s: string) {
-  return s === "done" || s === "paid" || s === "claimed"
+  return s === "done" || s === "paid" || s === "claimed" || s === "approved" || s === "distributed"
     ? "ok"
-    : s === "partial" || s === "claimable" || s === "closed"
+    : s === "partial" || s === "claimable" || s === "closed" || s === "pending_signatures" || s === "published"
       ? "warn"
       : s === "failed"
         ? "bad"
@@ -26,12 +28,16 @@ const STATUS_LABEL: Record<string, string> = {
   failed: "Lỗi",
   paid: "Đã trả",
   pending: "Đang xử lý",
-  // Merkle (pull): DividendDistributor giữ tiền, nhà đầu tư tự nhận bằng proof
   open: "Đang mở nhận",
   closed: "Hết hạn nhận",
   reclaimed: "Đã thu hồi",
   claimable: "Chờ nhận",
   claimed: "Đã nhận",
+  published: "Công bố 0 đồng",
+  pending_signatures: "Chờ chữ ký",
+  approved: "Đã duyệt",
+  distributed: "Đã phân phối",
+  draft: "Nháp",
 };
 
 function deadlineText(ts: number | null | undefined) {
@@ -85,9 +91,10 @@ function History({ onOpen, canReclaim = false }: { onOpen: (d: Distribution) => 
                 <td className="mono">#{d.snapshot_block}</td>
                 <td>
                   <Badge tone={statusTone(d.status)}>{STATUS_LABEL[d.status] ?? d.status}</Badge>
-                  {d.mode === "merkle" && (
+                  {d.mode === "merkle" && d.onchain_id != null && (
                     <div className="mt-1 text-xs text-[var(--muted)]">
                       Merkle · đã nhận {usdc(d.claimed_amount ?? "0")}
+                      {d.tax_bps ? ` · thuế ${d.tax_bps} bps` : ""}
                     </div>
                   )}
                 </td>
@@ -125,16 +132,22 @@ function DistributionDetail({ id, onClose }: { id: number; onClose: () => void }
         <Empty>Đang tải…</Empty>
       ) : (
         <>
-          {d.mode === "merkle" && (
+          {d.mode === "merkle" && d.onchain_id != null && (
             <div className="space-y-1 border-b border-[var(--line)] px-4 py-3 text-xs text-[var(--muted)]">
               <div>
                 Merkle · đợt on-chain #{d.onchain_id} · hạn nhận {deadlineText(d.deadline)} · đã nhận{" "}
                 {usdc(d.claimed_amount ?? "0")} / {usdc(d.distributed_amount)}
                 {d.reclaimed_amount != null && ` · đã thu hồi ${usdc(d.reclaimed_amount)}`}
+                {d.tax_bps ? ` · thuế ${d.tax_bps} bps` : ""}
               </div>
               <div className="mono break-all" title="Merkle root lưu trên DividendDistributor">
                 root {d.merkle_root}
               </div>
+            </div>
+          )}
+          {d.period_report && (
+            <div className="border-b border-[var(--line)] px-4 py-2 text-xs text-[var(--muted)]">
+              Báo cáo kỳ {d.period_report.period} · sha256 {shortAddr(d.period_report.report_sha256)}
             </div>
           )}
           <table className="table">
@@ -143,7 +156,9 @@ function DistributionDetail({ id, onClose }: { id: number; onClose: () => void }
                 <th>Nhà đầu tư</th>
                 <th className="text-right">Số dư snapshot</th>
                 <th className="text-right">Tỷ lệ</th>
-                <th className="text-right">Nhận</th>
+                <th className="text-right">Gộp</th>
+                <th className="text-right">Thuế</th>
+                <th className="text-right">Thực nhận</th>
                 <th>Tx</th>
               </tr>
             </thead>
@@ -155,7 +170,9 @@ function DistributionDetail({ id, onClose }: { id: number; onClose: () => void }
                   </td>
                   <td className="text-right tabular-nums">{tokens(p.balance)}</td>
                   <td className="text-right tabular-nums">{pct(p.share_bps)}</td>
-                  <td className="text-right font-medium tabular-nums">{usdc(p.amount)}</td>
+                  <td className="text-right tabular-nums">{usdc(p.gross_raw ?? p.amount)}</td>
+                  <td className="text-right tabular-nums">{usdc(p.tax_raw ?? "0")}</td>
+                  <td className="text-right font-medium tabular-nums">{usdc(p.net_raw ?? p.amount)}</td>
                   <td>
                     {p.tx_hash ? (
                       <span className="mono" title={p.tx_hash}>
@@ -185,6 +202,182 @@ function DistributionDetail({ id, onClose }: { id: number; onClose: () => void }
   );
 }
 
+async function signPeriodReport(reportId: number, signerAddress: string): Promise<PeriodReportItem> {
+  const prep = await api.periodReportTypedData(reportId);
+  const signature = await signTypedData(signerAddress, prep.typed_data);
+  return api.signPeriodReport(reportId, signature);
+}
+
+function PeriodReportsPanel({
+  assetId,
+  canCreate,
+  canSignIssuer,
+  canSignAuditor,
+  canDistribute,
+}: {
+  assetId: number | null;
+  canCreate?: boolean;
+  canSignIssuer?: boolean;
+  canSignAuditor?: boolean;
+  canDistribute?: boolean;
+}) {
+  const { user } = useAuth();
+  const { notify, fail, refreshUsdc } = useShell();
+  const { t } = useLanguage();
+  const { busy, run } = useBusy();
+  const [period, setPeriod] = useState("");
+  const [taxBps, setTaxBps] = useState("0");
+  const [days, setDays] = useState("30");
+  const reports = useData(
+    () => (assetId == null ? Promise.resolve([] as PeriodReportItem[]) : api.listPeriodReports(assetId)),
+    fail,
+    assetId ?? 0,
+  );
+
+  const create = (e: FormEvent) => {
+    e.preventDefault();
+    if (assetId == null) return;
+    void run("create-report", async () => {
+      try {
+        await api.createPeriodReport(assetId, period.trim());
+        notify(t("div.createReport", "Tạo báo cáo kỳ"), "ok");
+        setPeriod("");
+        await reports.reload();
+      } catch (err) {
+        notify(friendlyError(err), "err");
+      }
+    });
+  };
+
+  const sign = (r: PeriodReportItem) =>
+    run(`sign-${r.id}`, async () => {
+      try {
+        if (!user?.address) throw new Error("Chưa có địa chỉ ví");
+        await signPeriodReport(r.id, user.address);
+        notify(t("div.signReport", "Ký báo cáo"), "ok");
+        await reports.reload();
+      } catch (err) {
+        notify(friendlyError(err), "err");
+      }
+    });
+
+  const distribute = (r: PeriodReportItem) =>
+    run(`dist-${r.id}`, async () => {
+      try {
+        if (assetId == null) return;
+        const res = await api.createMerkleDividend({
+          asset_id: assetId,
+          total_amount: r.distributable_raw,
+          period_label: r.period,
+          period_report_id: r.id,
+          tax_bps: Number(taxBps) || 0,
+          claim_days: Number(days) || 30,
+        });
+        notify(
+          res.status === "published"
+            ? `${t("div.zeroPublished", "Công bố 0 đồng")}: ${res.zero_reason ?? res.notes}`
+            : `Đã nạp ${usdc(res.distributed_amount)} · ${res.recipients_count} NĐT`,
+          "ok",
+        );
+        await reports.reload();
+        await refreshUsdc();
+      } catch (err) {
+        notify(friendlyError(err), "err");
+      }
+    });
+
+  if (assetId == null) {
+    return (
+      <Card title={t("div.periodReports", "Báo cáo kỳ")}>
+        <Empty>Chọn tài sản để xem báo cáo kỳ</Empty>
+      </Card>
+    );
+  }
+
+  return (
+    <Card title={t("div.periodReports", "Báo cáo kỳ")}>
+      <p className="mb-3 text-sm text-[var(--muted)]">{t("div.periodReports.sub", "")}</p>
+      {canCreate && (
+        <form className="mb-4 grid gap-3 sm:grid-cols-3" onSubmit={create}>
+          <Field label="Kỳ (YYYY-MM)">
+            <input
+              className="input"
+              required
+              placeholder="2026-03"
+              value={period}
+              onChange={(e) => setPeriod(e.target.value)}
+            />
+          </Field>
+          <Field label={t("div.taxBps", "Thuế khấu trừ (bps)")}>
+            <input className="input" inputMode="numeric" value={taxBps} onChange={(e) => setTaxBps(e.target.value)} />
+            <p className="mt-1 text-xs text-[var(--muted)]">{t("div.taxBps.hint", "")}</p>
+          </Field>
+          <Field label="Hạn nhận (ngày)">
+            <input className="input" inputMode="numeric" value={days} onChange={(e) => setDays(e.target.value)} />
+          </Field>
+          <button className="btn sm:col-span-3" type="submit" disabled={busy === "create-report"}>
+            {busy === "create-report" ? "…" : t("div.createReport", "Tạo báo cáo kỳ")}
+          </button>
+        </form>
+      )}
+      {!reports.data ? (
+        <Empty>Đang tải…</Empty>
+      ) : reports.data.length === 0 ? (
+        <Empty>Chưa có báo cáo kỳ</Empty>
+      ) : (
+        <table className="table">
+          <thead>
+            <tr>
+              <th>Kỳ</th>
+              <th className="text-right">Thu</th>
+              <th className="text-right">Chi</th>
+              <th className="text-right">Phân phối</th>
+              <th>Chữ ký</th>
+              <th>Trạng thái</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {reports.data.map((r) => {
+              const needIssuer = canSignIssuer && !r.issuer_signature && r.status === "pending_signatures";
+              const needAuditor = canSignAuditor && !r.auditor_signature && r.status === "pending_signatures";
+              const canDist = canDistribute && r.status === "approved";
+              return (
+                <tr key={r.id}>
+                  <td className="font-medium">{r.period}</td>
+                  <td className="text-right tabular-nums">{usdc(r.income_raw)}</td>
+                  <td className="text-right tabular-nums">{usdc(r.expense_raw)}</td>
+                  <td className="text-right tabular-nums">{usdc(r.distributable_raw)}</td>
+                  <td className="text-xs text-[var(--muted)]">
+                    <div>{r.issuer_signature ? t("div.issuerSigned", "Issuer đã ký") : "Issuer —"}</div>
+                    <div>{r.auditor_signature ? t("div.auditorSigned", "Kiểm toán đã ký") : "Auditor —"}</div>
+                  </td>
+                  <td>
+                    <Badge tone={statusTone(r.status)}>{STATUS_LABEL[r.status] ?? r.status}</Badge>
+                    {r.zero_reason && <div className="mt-1 text-xs text-[var(--muted)]">{r.zero_reason}</div>}
+                  </td>
+                  <td className="space-x-2 text-right whitespace-nowrap">
+                    {(needIssuer || needAuditor) && (
+                      <button className="btn btn-sm" disabled={!!busy} onClick={() => void sign(r)}>
+                        {busy === `sign-${r.id}` ? "…" : t("div.signReport", "Ký báo cáo")}
+                      </button>
+                    )}
+                    {canDist && (
+                      <button className="btn btn-sm" disabled={!!busy} onClick={() => void distribute(r)}>
+                        {busy === `dist-${r.id}` ? "…" : t("div.distributeFromReport", "Tạo phân phối từ báo cáo")}
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+    </Card>
+  );
+}
+
 function IssuerDividends() {
   const { user } = useAuth();
   const { notify, fail, refreshUsdc, usdcRaw } = useShell();
@@ -196,6 +389,7 @@ function IssuerDividends() {
   const [openId, setOpenId] = useState<number | null>(null);
   const [historyKey, setHistoryKey] = useState(0);
   const mine = (holdings.data ?? []).filter((a) => a.issuer_id == null || a.issuer_id === user?.id);
+  const assetId = form.asset_id ? Number(form.asset_id) : null;
 
   const preview = (e: FormEvent) => {
     e.preventDefault();
@@ -253,13 +447,21 @@ function IssuerDividends() {
     <>
       <PageHeader
         title="Phân phối cổ tức"
-        subtitle="Chia mUSDC theo tỷ lệ số dư token tại block snapshot. Merkle: nạp một lần, nhà đầu tư tự nhận bằng proof; ví bị đóng băng hoặc mất KYC chỉ nhận được sau khi được gỡ chặn."
+        subtitle="Chia mUSDC theo tỷ lệ số dư token tại block snapshot. Tài sản theo hồ sơ: tạo báo cáo kỳ → ký EIP-712 → phân phối Merkle."
       />
+      <div className="mb-5">
+        <PeriodReportsPanel
+          assetId={assetId}
+          canCreate
+          canSignIssuer
+          canDistribute
+        />
+      </div>
       <div className="grid items-start gap-5 lg:grid-cols-3">
         <Card
           title={
             <span className="inline-flex items-center gap-2">
-              <Coins className="h-4 w-4 text-[#0D6A5B]" strokeWidth={1.75} /> Đợt chia mới
+              <Coins className="h-4 w-4 text-[#0D6A5B]" strokeWidth={1.75} /> Đợt chia mới (legacy)
             </span>
           }
         >
@@ -340,7 +542,7 @@ function IssuerDividends() {
                   ? "Đang nạp mUSDC + root…"
                   : "Đang chuyển mUSDC…"
                 : merkle
-                  ? "Tạo đợt chia Merkle"
+                  ? "Tạo đợt chia Merkle (legacy)"
                   : "Xác nhận chia cổ tức"}
             </button>
           </form>
@@ -413,6 +615,7 @@ function IssuerDividends() {
 
 function InvestorDividends() {
   const { notify, fail, refreshUsdc } = useShell();
+  const { t } = useLanguage();
   const data = useData(api.myDividends, fail);
   const mine = data.data;
   const { busy, run } = useBusy();
@@ -430,8 +633,8 @@ function InvestorDividends() {
   return (
     <>
       <PageHeader
-        title="Cổ tức của tôi"
-        subtitle="mUSDC theo tỷ lệ token nắm giữ tại block snapshot. Đợt Merkle: bấm «Nhận cổ tức» trước hạn để rút phần của bạn."
+        title={t("div.incomeTitle", "Thu nhập")}
+        subtitle={t("div.incomeSub", "Cổ tức theo kỳ: số gộp, thuế khấu trừ, thực nhận và báo cáo kỳ.")}
         actions={<ExportCsvButton path="/export/my-dividends.csv" filename="my-dividends.csv" onError={(m) => notify(m, "err")} />}
       />
       <div className="mb-5 grid gap-3 sm:grid-cols-3">
@@ -439,7 +642,7 @@ function InvestorDividends() {
         <Stat label="Chờ nhận" value={mine ? usdc(mine.total_claimable ?? "0") : "…"} />
         <Stat label="Số lần nhận" value={mine ? mine.items.length : "…"} />
       </div>
-      <Card title="Lịch sử nhận cổ tức" flush>
+      <Card title={t("div.incomeTitle", "Thu nhập")} flush>
         {!mine ? (
           <Empty>Đang tải…</Empty>
         ) : mine.items.length === 0 ? (
@@ -450,9 +653,10 @@ function InvestorDividends() {
               <tr>
                 <th>Kỳ</th>
                 <th>Tài sản</th>
-                <th className="text-right">Số dư snapshot</th>
-                <th className="text-right">Tỷ lệ</th>
-                <th className="text-right">Nhận</th>
+                <th className="text-right">{t("div.gross", "Gộp")}</th>
+                <th className="text-right">{t("div.tax", "Thuế khấu trừ")}</th>
+                <th className="text-right">{t("div.net", "Thực nhận")}</th>
+                <th>{t("div.report", "Báo cáo kỳ")}</th>
                 <th>Trạng thái</th>
                 <th />
               </tr>
@@ -465,9 +669,18 @@ function InvestorDividends() {
                     <div className="text-xs text-[var(--muted)]">{isoTime(p.created_at)}</div>
                   </td>
                   <td className="mono">{p.symbol}</td>
-                  <td className="text-right tabular-nums">{tokens(p.balance)}</td>
-                  <td className="text-right tabular-nums">{pct(p.share_bps)}</td>
-                  <td className="text-right font-medium tabular-nums">{usdc(p.amount)}</td>
+                  <td className="text-right tabular-nums">{usdc(p.gross_raw ?? p.amount)}</td>
+                  <td className="text-right tabular-nums">{usdc(p.tax_raw ?? "0")}</td>
+                  <td className="text-right font-medium tabular-nums">{usdc(p.net_raw ?? p.amount)}</td>
+                  <td className="text-xs text-[var(--muted)]">
+                    {p.period_report ? (
+                      <span title={p.period_report.report_sha256}>
+                        {p.period_report.period} · {shortAddr(p.period_report.report_sha256)}
+                      </span>
+                    ) : (
+                      "—"
+                    )}
+                  </td>
                   <td>
                     <Badge tone={statusTone(p.status)}>{STATUS_LABEL[p.status] ?? p.status}</Badge>
                     {p.status === "claimable" && (
@@ -479,7 +692,7 @@ function InvestorDividends() {
                   <td className="text-right whitespace-nowrap">
                     {p.status === "claimable" && p.dist_status === "open" && (
                       <button className="btn btn-sm" disabled={!!busy} onClick={() => void claim(p.distribution_id)}>
-                        {busy === `claim-${p.distribution_id}` ? "Đang nhận…" : "Nhận cổ tức"}
+                        {busy === `claim-${p.distribution_id}` ? "Đang nhận…" : t("div.claim", "Nhận")}
                       </button>
                     )}
                   </td>
@@ -494,10 +707,43 @@ function InvestorDividends() {
 }
 
 function OversightDividends() {
+  const { role } = useShell();
+  const { fail } = useShell();
+  const holdings = useHoldings(fail);
   const [openId, setOpenId] = useState<number | null>(null);
+  const [assetId, setAssetId] = useState<number | null>(null);
+  const assets = holdings.data ?? [];
+  const isAuditor = role === "auditor";
+
   return (
     <>
-      <PageHeader title="Cổ tức" subtitle="Theo dõi các đợt chia cổ tức của đơn vị phát hành (chỉ xem)." />
+      <PageHeader
+        title={isAuditor ? "Báo cáo kỳ & cổ tức" : "Cổ tức"}
+        subtitle={
+          isAuditor
+            ? "Xem chứng từ sổ thu chi và ký EIP-712 báo cáo lãi lỗ kỳ (ngoại lệ hẹp so với chế độ chỉ đọc)."
+            : "Theo dõi các đợt chia cổ tức của đơn vị phát hành (chỉ xem)."
+        }
+      />
+      {isAuditor && (
+        <div className="mb-5 space-y-3">
+          <Field label="Tài sản">
+            <select
+              className="input max-w-md"
+              value={assetId ?? ""}
+              onChange={(e) => setAssetId(e.target.value ? Number(e.target.value) : null)}
+            >
+              <option value="">Chọn tài sản</option>
+              {assets.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.symbol} · {a.title}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <PeriodReportsPanel assetId={assetId} canSignAuditor />
+        </div>
+      )}
       <div className="space-y-5">
         {openId != null && <DistributionDetail key={openId} id={openId} onClose={() => setOpenId(null)} />}
         <History onOpen={(d) => setOpenId(d.id)} />
