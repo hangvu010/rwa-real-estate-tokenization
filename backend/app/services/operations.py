@@ -30,7 +30,12 @@ PERIOD_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 ALLOWED_URI_PREFIXES = ("https://", "http://", "ipfs://")
 
-PROPOSAL_PLACEHOLDER = "/dashboard/governance?from=incident&hint=P2-07"
+def proposal_link_for_incident(asset_id: int, incident_id: int | None = None) -> str:
+    """Deep-link into the P2-07 motion wizard with the major-renovation template."""
+    q = f"/dashboard/governance/new?template=major_renovation&asset_id={asset_id}"
+    if incident_id is not None:
+        q += f"&incident_id={incident_id}"
+    return q
 
 
 class OperationsError(Exception):
@@ -204,7 +209,7 @@ def incident_dict(row: Incident) -> dict:
         "quote_raw": row.quote_raw or "0",
         "status": row.status,
         "proposal_ref": row.proposal_ref,
-        "proposal_placeholder": PROPOSAL_PLACEHOLDER,
+        "proposal_placeholder": proposal_link_for_incident(row.asset_id, row.id),
         "created_by": row.created_by,
         "created_at": row.created_at.isoformat() + "Z" if row.created_at else None,
     }

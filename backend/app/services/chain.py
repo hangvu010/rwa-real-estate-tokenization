@@ -63,6 +63,8 @@ REVERT_MESSAGES: dict[str, str] = {
     "VoterNotVerified(address)": "Ví chưa KYC nên không được đề xuất / bỏ phiếu",
     "VoterFrozen(address)": "Ví đang bị đóng băng với tài sản này nên không được đề xuất / bỏ phiếu",
     "NoVotingPower(address,uint256)": "Ví không giữ token tại khối snapshot của đề xuất nên không có phiếu",
+    "IssuerVoteExcluded(address)": "Ví Issuer không được tính phiếu ở đề xuất buyback có xung đột lợi ích",
+    "UnknownProposalTemplate(uint8)": "Mẫu đề xuất không hợp lệ",
     "GovernorAlreadyCastVote(address)": "Ví này đã bỏ phiếu cho đề xuất này rồi",
     "GovernorInsufficientProposerVotes(address,uint256,uint256)": "Chưa đủ số token tối thiểu để tạo đề xuất",
     "GovernorUnexpectedProposalState(uint256,uint8,bytes32)": "Đề xuất không ở trạng thái cho phép thao tác này",

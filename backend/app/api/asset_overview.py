@@ -765,6 +765,8 @@ def _governance_block(db: Session, row: RealEstate) -> dict[str, Any]:
     open_list: list[dict[str, Any]] = []
     executed_list: list[dict[str, Any]] = []
     for p in proposals:
+        if str(p.proposal_id or "").startswith("motion:"):
+            continue
         try:
             actions = json.loads(p.actions_json or "[]")
         except ValueError:

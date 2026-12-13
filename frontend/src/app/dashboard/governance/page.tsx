@@ -1,10 +1,13 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import { AppShell, useShell } from "@/components/AppShell";
+import { MotionsList } from "@/components/governance/MotionsList";
 import { MultisigPanel } from "@/components/governance/Multisig";
 import { NewProposal, ProposalList } from "@/components/governance/Proposals";
 import { Badge, Card, Empty, PageHeader, Stat } from "@/components/ui";
+import { useLanguage } from "@/context/LanguageContext";
 import { api, governanceApi, type GovAsset, type GovOverview } from "@/lib/api";
 import { USDC_DECIMALS, duration, friendlyError, toRaw, tokens, usdc } from "@/lib/format";
 import { useBusy, useData } from "@/lib/useData";
@@ -144,6 +147,7 @@ function Rules({ ov }: { ov: Ready }) {
 
 function GovernancePage() {
   const { role, fail, notify } = useShell();
+  const { t } = useLanguage();
   const [tab, setTab] = useState<"proposals" | "multisig">(role === "admin" ? "multisig" : "proposals");
   const [key, setKey] = useState(0);
   const ov = useData(() => governanceApi.overview(), fail);
@@ -238,6 +242,20 @@ function GovernancePage() {
       ) : (
         <div className="space-y-5">
           <Rules ov={ready} />
+          {canVote && (
+            <div className="flex flex-wrap items-center gap-3">
+              <Link className="ds-btn" href="/dashboard/governance/new">
+                {t("gov.motion.createCta", "Tạo đề xuất theo mẫu")}
+              </Link>
+              <span className="text-xs text-[var(--muted)]">
+                {t(
+                  "gov.motion.createHint",
+                  "Bán tài sản, cải tạo, đổi quản lý, giá thuê, buyback, phát hành thêm",
+                )}
+              </span>
+            </div>
+          )}
+          <MotionsList refreshKey={key} />
           <div className="grid items-start gap-5 lg:grid-cols-3">
             <div className="lg:col-span-2">
               <ProposalList

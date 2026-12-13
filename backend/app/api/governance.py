@@ -31,6 +31,7 @@ from app.models.db import (
     get_db,
 )
 from app.services import governance as gov
+from app.services import governance_motions as motions
 from app.services.auth import get_current_user, require_role
 from app.services.chain import (
     asset_token,
@@ -415,6 +416,8 @@ def list_proposals(asset_id: int | None = None, user: User = Depends(get_current
     q = db.query(GovernanceProposal)
     if asset_id is not None:
         q = q.filter(GovernanceProposal.real_estate_id == asset_id)
+    # Exclude P2-07 off-chain motion placeholders (`motion:…`) from the on-chain list.
+    q = q.filter(~GovernanceProposal.proposal_id.like("motion:%"))
     rows = q.order_by(GovernanceProposal.id.desc()).limit(100).all()
     out = [_proposal_out(db, r, user) for r in rows]
     if user.role_label != "auditor":
@@ -538,6 +541,134 @@ def sync(
     db: Session = Depends(get_db),
 ):
     return _guard(lambda: gov.sync_governance(db))
+
+
+# =========================================================================== P2-07 business motions
+
+
+def _motion_guard(fn):
+    try:
+        return fn()
+    except motions.MotionError as exc:
+        detail: dict | str
+        if exc.code:
+            detail = {"code": exc.code, "message": str(exc)}
+        else:
+            detail = str(exc)
+        raise HTTPException(status_code=exc.status, detail=detail) from exc
+    except gov.GovernanceError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+
+
+class MotionCreateBody(BaseModel):
+    asset_id: int
+    template: Literal[
+        "sell_asset",
+        "major_renovation",
+        "change_manager",
+        "change_rent",
+        "accept_buyback",
+        "new_issuance",
+    ]
+    title: str = Field(min_length=4, max_length=160)
+    body: str = Field(default="", max_length=4000)
+    payload: dict = Field(default_factory=dict)
+
+
+class MotionCommentBody(BaseModel):
+    body: str = Field(min_length=2, max_length=4000)
+
+
+@router.post("/motions")
+def create_motion(body: MotionCreateBody, user: User = Depends(require_role("investor", "issuer")), db: Session = Depends(get_db)):
+    row = _motion_guard(
+        lambda: motions.create_motion(
+            db,
+            asset_id=body.asset_id,
+            user=user,
+            template=body.template,
+            title=body.title,
+            body=body.body,
+            payload=body.payload,
+        )
+    )
+    return motions.motion_out(db, row, user)
+
+
+@router.get("/motions")
+def list_motions(asset_id: int | None = None, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    rows = _motion_guard(lambda: motions.list_motions(db, asset_id=asset_id, actor=user))
+    return [motions.motion_out(db, r, user) for r in rows]
+
+
+@router.get("/motions/{row_id}")
+def get_motion(row_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    row = _motion_guard(lambda: motions.get_motion(db, row_id, actor=user))
+    return motions.motion_out(db, row, user)
+
+
+@router.post("/motions/{row_id}/submit")
+def submit_motion(row_id: int, user: User = Depends(require_role("investor", "issuer")), db: Session = Depends(get_db)):
+    row = _motion_guard(lambda: motions.submit_motion(db, row_id, user))
+    return motions.motion_out(db, row, user)
+
+
+@router.post("/motions/{row_id}/second")
+def second_motion(row_id: int, user: User = Depends(require_role("investor", "issuer")), db: Session = Depends(get_db)):
+    row = _motion_guard(lambda: motions.second_motion(db, row_id, user))
+    return motions.motion_out(db, row, user)
+
+
+@router.get("/motions/{row_id}/comments")
+def get_motion_comments(row_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    rows = _motion_guard(lambda: motions.list_comments(db, row_id))
+    return [motions.comment_out(db, c) for c in rows]
+
+
+@router.post("/motions/{row_id}/comments")
+def post_motion_comment(
+    row_id: int,
+    body: MotionCommentBody,
+    user: User = Depends(require_role("investor", "issuer", "admin", "compliance")),
+    db: Session = Depends(get_db),
+):
+    c = _motion_guard(lambda: motions.add_comment(db, row_id, user, body.body))
+    return motions.comment_out(db, c)
+
+
+@router.post("/motions/{row_id}/open-voting")
+def open_motion_voting(
+    row_id: int,
+    user: User = Depends(require_role("investor", "issuer")),
+    db: Session = Depends(get_db),
+):
+    if not user.address:
+        raise HTTPException(status_code=400, detail="Tài khoản chưa gắn ví")
+    row = db.get(GovernanceProposal, row_id)
+    if not row or not row.template:
+        raise HTTPException(status_code=404, detail="Không tìm thấy đề xuất nghiệp vụ")
+    ga = db.query(GovernanceAsset).filter(GovernanceAsset.governor_address == row.governor_address).one()
+
+    def send_tx(fn):
+        return send_address_tx(
+            address=user.address,
+            role_label=user.role_label,
+            user_id=user.id,
+            action="governance:proposeTyped",
+            contract_name="AssetGovernor",
+            fn=fn,
+            db=db,
+        )
+
+    def apply_receipt(tx: str):
+        _apply_governor_receipt(db, ga, tx)
+
+    result_row, tx = _motion_guard(
+        lambda: motions.open_voting(db, row_id, user, send_tx=send_tx, apply_receipt=apply_receipt)
+    )
+    out = motions.motion_out(db, result_row, user)
+    out["tx_hash"] = tx
+    return out
 
 
 # =========================================================================== lab time travel
