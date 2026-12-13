@@ -341,10 +341,16 @@ export function AppShell({ allow, children }: { allow?: Role[]; children: ReactN
             </div>
 
             <nav className="flex-1 space-y-4 overflow-y-auto py-4" aria-label="Chức năng">
-              {(NAV[role] ?? NAV.investor).map((group) => (
+              {(NAV[role] ?? NAV.investor).map((group) => {
+                const p2pOn = config?.p2p_transfer_enabled === true;
+                const items = group.items.filter(
+                  (item) => p2pOn || item.href !== "/dashboard/transfer",
+                );
+                if (items.length === 0) return null;
+                return (
                 <div key={group.title} className="space-y-0.5">
                   {!collapsed && <div className="ds-nav-title">{group.title}</div>}
-                  {group.items.map((item) => {
+                  {items.map((item) => {
                     const active = isActive(path, item.href, role);
                     return (
                       <Link
@@ -360,7 +366,8 @@ export function AppShell({ allow, children }: { allow?: Role[]; children: ReactN
                     );
                   })}
                 </div>
-              ))}
+                );
+              })}
               <div className="ds-nav-sep space-y-0.5">
                 {COMMON.map((item) => {
                   const active = isActive(path, item.href, role);

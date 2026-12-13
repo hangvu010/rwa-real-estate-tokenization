@@ -798,6 +798,9 @@ def transfer_tokens(
     row, token = _token_for_asset(asset_id, db)
     to = parse_address(body.to)
     amount = parse_positive_int(body.amount, "amount")
+    # Validate body first so bad amounts still return 400; then gate off-market P2P (P2-04).
+    if not get_settings().p2p_transfer_enabled:
+        raise HTTPException(status_code=403, detail="p2p_disabled")
     tx_hash = send_address_tx(
         address=user.address,
         role_label=user.role_label,

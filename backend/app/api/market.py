@@ -329,13 +329,23 @@ class FeeBody(BaseModel):
 
 
 def _fee_info(market) -> dict:
-    return {
+    info = {
         "fee_bps": int(market.functions.feeBps().call()),
         "max_fee_bps": int(market.functions.MAX_FEE_BPS().call()),
         "fee_recipient": market.functions.feeRecipient().call(),
         "marketplace": market.address,
         "escrowed_by_marketplace": True,
     }
+    # P2-04 tax fields (older ABIs without taxBps are tolerated for lab drift).
+    try:
+        info["tax_bps"] = int(market.functions.taxBps().call())
+        info["max_tax_bps"] = int(market.functions.MAX_TAX_BPS().call())
+        info["tax_wallet"] = market.functions.taxWallet().call()
+    except Exception:  # noqa: BLE001
+        info["tax_bps"] = 0
+        info["max_tax_bps"] = 100
+        info["tax_wallet"] = None
+    return info
 
 
 @router.get("/fee")

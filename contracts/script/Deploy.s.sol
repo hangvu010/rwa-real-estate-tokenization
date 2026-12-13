@@ -179,10 +179,15 @@ contract Deploy is Script {
     }
 
     /// Secondary market with escrow; fee (bps, capped at 5 %) goes to the admin wallet by default.
+    /// TNCN tax defaults to 10 bps (0.1%) to MARKET_TAX_WALLET (or admin).
     function _deployMarket(address usdc, address registry) internal returns (Marketplace) {
         uint256 feeBps = vm.envOr("MARKET_FEE_BPS", uint256(50));
         address feeRecipient = vm.envOr("MARKET_FEE_RECIPIENT", ADMIN);
-        return new Marketplace(usdc, registry, ADMIN, feeRecipient, uint16(feeBps));
+        Marketplace market = new Marketplace(usdc, registry, ADMIN, feeRecipient, uint16(feeBps));
+        uint256 taxBps = vm.envOr("MARKET_TAX_BPS", uint256(10));
+        address taxWallet = vm.envOr("MARKET_TAX_WALLET", ADMIN);
+        market.setTax(uint16(taxBps), taxWallet);
+        return market;
     }
 
     /// The marketplace holds listed tokens in escrow, so AssetToken's KYC check must accept it:

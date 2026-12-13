@@ -121,6 +121,10 @@ class Settings(BaseSettings):
     order_settlement_address: str = ""
     order_settlement_operator_key: str = ""
 
+    # P2-04: off-market P2P AssetToken transfers (POST /assets/{id}/transfer). Default off — use the
+    # order book / Marketplace instead; when on, still goes through AssetToken._update compliance.
+    p2p_transfer_enabled: bool = False
+
     # AES-256-GCM key for CCCD numbers: 32 bytes as 64 hex chars or base64. Empty = derived from
     # JWT_SECRET (HKDF-SHA256), fine for the lab, never for production.
     pii_enc_key: str = ""

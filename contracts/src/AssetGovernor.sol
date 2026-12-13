@@ -14,6 +14,11 @@ import {IVotes} from "@openzeppelin/contracts/governance/utils/IVotes.sol";
 import {AssetToken} from "./AssetToken.sol";
 import {IIdentityRegistry} from "./IIdentityRegistry.sol";
 
+/// @dev Minimal surface so AssetGovernor does not depend on the full Marketplace ABI.
+interface IMarketplaceEscrowVotes {
+    function escrowedVotesOf(address asset, address seller, uint256 timepoint) external view returns (uint256);
+}
+
 /// @title AssetGovernor — biểu quyết của người giữ token cho MỘT bất động sản
 /// @notice OpenZeppelin Governor, mỗi tài sản một bộ (governor + timelock + PropertyRecord):
 /// - Phiếu bầu = số dư token tại khối snapshot của đề xuất (AssetToken là nguồn phiếu IERC5805,
@@ -24,6 +29,7 @@ import {IIdentityRegistry} from "./IIdentityRegistry.sol";
 ///   hành / quản lý trình phương án để người giữ token quyết), không cần đạt ngưỡng phiếu.
 /// - Quorum = phần trăm của "nguồn cung có quyền biểu quyết" (không tính token issuer giữ).
 /// - Đề xuất thông qua phải xếp hàng (queue) vào TimelockController và chỉ thực thi sau minDelay.
+/// - Token đang escrow trên Marketplace (nếu `marketplace` đã cấu hình) vẫn tính phiếu cho người bán.
 contract AssetGovernor is
     Governor,
     GovernorSettings,
@@ -37,9 +43,16 @@ contract AssetGovernor is
     AssetToken public immutable asset;
     IIdentityRegistry public immutable identityRegistry;
 
+    /// @notice Optional Marketplace whose escrowed balances still count for the seller's votes.
+    /// Zero = legacy behaviour (escrowed tokens do not add seller votes).
+    address public marketplace;
+
     error VoterNotVerified(address account);
     error VoterFrozen(address account);
     error NoVotingPower(address account, uint256 snapshot);
+    error NotAssetAdmin(address account);
+
+    event MarketplaceUpdated(address indexed marketplace);
 
     constructor(
         string memory name_,
@@ -87,7 +100,17 @@ contract AssetGovernor is
         return super.propose(targets, values, calldatas, description);
     }
 
+    /// @notice Wire the secondary Marketplace so escrowed tokens still vote for the seller.
+    /// Only the AssetToken DEFAULT_ADMIN_ROLE may set this; unset (address(0)) keeps old behaviour.
+    function setMarketplace(address marketplace_) external {
+        if (!asset.hasRole(asset.DEFAULT_ADMIN_ROLE(), msg.sender)) revert NotAssetAdmin(msg.sender);
+        // slither-disable-next-line missing-zero-check (address(0) intentionally clears escrow vote wiring)
+        marketplace = marketplace_;
+        emit MarketplaceUpdated(marketplace_);
+    }
+
     /// @dev Ví không đủ điều kiện tuân thủ có 0 phiếu (cả khi tính ngưỡng đề xuất).
+    /// Phiếu = số dư token tại snapshot + token đang escrow trên Marketplace (nếu đã cấu hình).
     function _getVotes(address account, uint256 timepoint, bytes memory params)
         internal
         view
@@ -95,7 +118,12 @@ contract AssetGovernor is
         returns (uint256)
     {
         if (!isEligible(account)) return 0;
-        return super._getVotes(account, timepoint, params);
+        uint256 votes = super._getVotes(account, timepoint, params);
+        address market = marketplace;
+        if (market != address(0)) {
+            votes += IMarketplaceEscrowVotes(market).escrowedVotesOf(address(asset), account, timepoint);
+        }
+        return votes;
     }
 
     /// @dev Từ chối rõ ràng thay vì ghi một phiếu 0: ví chưa KYC, bị đóng băng, hoặc không có
