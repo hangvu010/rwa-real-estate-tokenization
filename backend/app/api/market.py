@@ -329,13 +329,37 @@ class FeeBody(BaseModel):
 
 
 def _fee_info(market) -> dict:
-    return {
+    info = {
         "fee_bps": int(market.functions.feeBps().call()),
         "max_fee_bps": int(market.functions.MAX_FEE_BPS().call()),
         "fee_recipient": market.functions.feeRecipient().call(),
         "marketplace": market.address,
         "escrowed_by_marketplace": True,
     }
+    # P2-04 tax fields (older ABIs without taxBps are tolerated for lab drift).
+    try:
+        info["tax_bps"] = int(market.functions.taxBps().call())
+        info["max_tax_bps"] = int(market.functions.MAX_TAX_BPS().call())
+        info["tax_wallet"] = market.functions.taxWallet().call()
+    except Exception as exc:  # noqa: BLE001
+        import logging
+
+        from web3.exceptions import BadFunctionCallOutput, ContractLogicError
+
+        abi_errors: tuple[type[BaseException], ...] = (BadFunctionCallOutput, ContractLogicError, ValueError, AttributeError)
+        try:
+            from web3.exceptions import ABIFunctionNotFound  # type: ignore[attr-defined]
+
+            abi_errors = (*abi_errors, ABIFunctionNotFound)
+        except ImportError:
+            pass
+        if not isinstance(exc, abi_errors):
+            raise
+        logging.getLogger("rwa.market").warning("Marketplace tax fields unavailable: %s", exc)
+        info["tax_bps"] = 0
+        info["max_tax_bps"] = 100
+        info["tax_wallet"] = None
+    return info
 
 
 @router.get("/fee")

@@ -144,4 +144,5 @@ def public_config():
         "smtp": smtp_configured(),
         "ipfs": is_up(),
         "lab_mode": bool(current.lab_mode),
+        "p2p_transfer_enabled": bool(current.p2p_transfer_enabled),
     }

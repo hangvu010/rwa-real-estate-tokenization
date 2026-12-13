@@ -795,9 +795,12 @@ def transfer_tokens(
     db: Session = Depends(get_db),
 ):
     """Server-side transfer bằng lab key của user đang đăng nhập (cần KYC on-chain)."""
-    row, token = _token_for_asset(asset_id, db)
+    # Validate body first (keep 400 for bad amount/address), then P2P gate, then resolve asset.
     to = parse_address(body.to)
     amount = parse_positive_int(body.amount, "amount")
+    if not get_settings().p2p_transfer_enabled:
+        raise HTTPException(status_code=403, detail="p2p_disabled")
+    row, token = _token_for_asset(asset_id, db)
     tx_hash = send_address_tx(
         address=user.address,
         role_label=user.role_label,

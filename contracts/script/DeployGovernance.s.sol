@@ -100,6 +100,14 @@ contract DeployGovernance is Script {
             );
             AssetFactory(d.offeringFactory).setAssetRoles(ADMIN, d.multisig);
         }
+        // P2-04: wire Marketplace so createGovernance auto-sets escrow votes on each governor.
+        address market = vm.envOr("MARKETPLACE", address(0));
+        if (market != address(0)) {
+            AssetGovernanceFactory(d.govFactory).setMarketplace(market);
+            if (d.offeringGovFactory != address(0)) {
+                AssetGovernanceFactory(d.offeringGovFactory).setMarketplace(market);
+            }
+        }
         vm.stopBroadcast();
         _write(d);
     }
@@ -179,6 +187,10 @@ contract DeployOfferingGovernance is Script {
             )
         );
         AssetFactory(offeringFactory).setAssetRoles(ADMIN, multisig);
+        address market = vm.envOr("MARKETPLACE", address(0));
+        if (market != address(0)) {
+            AssetGovernanceFactory(offeringGovFactory).setMarketplace(market);
+        }
         vm.stopBroadcast();
 
         string memory k = "offeringGov";

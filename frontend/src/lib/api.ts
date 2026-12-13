@@ -1180,6 +1180,8 @@ export type PublicConfig = {
   smtp: boolean;
   ipfs: boolean;
   lab_mode: boolean;
+  /** Off-market P2P transfers; default false (P2-04). */
+  p2p_transfer_enabled?: boolean;
 };
 
 export type NotificationItem = {

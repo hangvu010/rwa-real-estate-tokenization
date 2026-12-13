@@ -378,8 +378,10 @@ if [[ "$govf_rc" -ne 0 ]]; then
   extra=()
   [[ "$CHAIN" == besu ]] && extra+=(--slow)
   gov_out="$ROOT/deployments/.governance-$CHAIN.json"
+  market="$(json_addr "$DEPLOY_JSON" Marketplace || true)"
   env_args=(IDENTITY_REGISTRY="$registry" ASSET_FACTORY="$factory" GOVERNANCE_OUT="$gov_out")
   [[ -n "$offering_factory" ]] && env_args+=(OFFERING_ASSET_FACTORY="$offering_factory")
+  [[ -n "$market" ]] && env_args+=(MARKETPLACE="$market")
   env "${env_args[@]}" forge script script/DeployGovernance.s.sol:DeployGovernance \
     --rpc-url "$ANVIL_RPC" --broadcast --non-interactive "${extra[@]}" -vv
   cd "$ROOT"
@@ -413,12 +415,16 @@ if [[ "$offering_govf_rc" -ne 0 && -n "$offering_factory" ]]; then
   extra=()
   [[ "$CHAIN" == besu ]] && extra+=(--slow)
   gov_out="$ROOT/deployments/.offering-governance-$CHAIN.json"
-  OFFERING_ASSET_FACTORY="$offering_factory" \
-  GOVERNOR_DEPLOYER="$(json_addr "$DEPLOY_JSON" GovernorDeployer)" \
-  TIMELOCK_DEPLOYER="$(json_addr "$DEPLOY_JSON" TimelockDeployer)" \
-  ADMIN_MULTISIG="$(json_addr "$DEPLOY_JSON" AdminMultisig)" \
-  GOVERNANCE_OUT="$gov_out" \
-    forge script script/DeployGovernance.s.sol:DeployOfferingGovernance \
+  market="$(json_addr "$DEPLOY_JSON" Marketplace || true)"
+  env_args=(
+    OFFERING_ASSET_FACTORY="$offering_factory"
+    GOVERNOR_DEPLOYER="$(json_addr "$DEPLOY_JSON" GovernorDeployer)"
+    TIMELOCK_DEPLOYER="$(json_addr "$DEPLOY_JSON" TimelockDeployer)"
+    ADMIN_MULTISIG="$(json_addr "$DEPLOY_JSON" AdminMultisig)"
+    GOVERNANCE_OUT="$gov_out"
+  )
+  [[ -n "$market" ]] && env_args+=(MARKETPLACE="$market")
+  env "${env_args[@]}" forge script script/DeployGovernance.s.sol:DeployOfferingGovernance \
     --rpc-url "$ANVIL_RPC" --broadcast --non-interactive "${extra[@]}" -vv
   cd "$ROOT"
   "$PY" -c 'import json, sys

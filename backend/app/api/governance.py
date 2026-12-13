@@ -70,6 +70,39 @@ def _ga(asset_id: int, db: Session) -> GovernanceAsset:
     return ga
 
 
+def _wire_governor_marketplace(ga: GovernanceAsset, *, user: User, db: Session) -> str | None:
+    """Admin setMarketplace when factory did not auto-wire. Soft-skip if chain/ABI unavailable.
+
+    `send_role_tx` → `record_tx` already commits the AuditSign row.
+    """
+    import logging
+
+    log = logging.getLogger("rwa.governance")
+    try:
+        market_addr = load_deployments().get("Marketplace")
+        if not market_addr:
+            return None
+        gov_c = contract("AssetGovernor", address=ga.governor_address)
+        try:
+            current = gov_c.functions.marketplace().call()
+        except Exception as exc:  # noqa: BLE001 — old ABI without marketplace()/setMarketplace
+            log.warning("Marketplace wire skipped (no marketplace() on governor): %s", exc)
+            return None
+        if current and int(current, 16) != 0:
+            return None
+        return send_role_tx(
+            role="admin",
+            user_id=user.id if user.role_label == "admin" else None,
+            action="governance:setMarketplace",
+            contract_name="AssetGovernor",
+            fn=gov_c.functions.setMarketplace(Web3.to_checksum_address(market_addr)),
+            db=db,
+        )
+    except Exception as exc:  # noqa: BLE001 — unit tests / offline lab must not 500 on enable
+        log.warning("Marketplace wire skipped: %s", exc)
+        return None
+
+
 def _receipt(tx_hash: str):
     return get_web3().eth.get_transaction_receipt(tx_hash)
 
@@ -198,7 +231,15 @@ def enable_governance(asset_id: int, user: User = Depends(require_role("issuer",
     db.commit()
     if ga is None:
         raise HTTPException(status_code=500, detail="Không đọc được sự kiện GovernanceCreated")
-    return {"asset_id": row.id, "tx_hash": tx, "gas_used": int(rcpt["gasUsed"]), **gov.asset_live(ga)}
+
+    # P2-04: ensure escrow votes are wired (factory auto-wires when marketplace was set at deploy;
+    # labs that enabled governance before that still get an admin setMarketplace here).
+    wire_tx = _wire_governor_marketplace(ga, user=user, db=db)
+
+    out = {"asset_id": row.id, "tx_hash": tx, "gas_used": int(rcpt["gasUsed"]), **gov.asset_live(ga)}
+    if wire_tx:
+        out["marketplace_tx_hash"] = wire_tx
+    return out
 
 
 class AmountBody(BaseModel):

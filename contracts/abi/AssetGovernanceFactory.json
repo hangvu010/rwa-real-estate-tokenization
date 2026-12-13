@@ -370,6 +370,19 @@
   },
   {
     "type": "function",
+    "name": "marketplace",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "renounceRole",
     "inputs": [
       {
@@ -450,6 +463,19 @@
     "inputs": [
       {
         "name": "guardian_",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "setMarketplace",
+    "inputs": [
+      {
+        "name": "marketplace_",
         "type": "address",
         "internalType": "address"
       }
@@ -594,6 +620,19 @@
     "inputs": [
       {
         "name": "guardian",
+        "type": "address",
+        "indexed": false,
+        "internalType": "address"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "MarketplaceUpdated",
+    "inputs": [
+      {
+        "name": "marketplace",
         "type": "address",
         "indexed": false,
         "internalType": "address"
