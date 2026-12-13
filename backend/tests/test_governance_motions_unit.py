@@ -315,6 +315,81 @@ class GovernanceMotionsUnitTest(unittest.TestCase):
         else:
             self.assertIn("90", str(detail))
 
+    def test_cooldown_after_lazy_expire_without_opening(self):
+        """Awaiting-second past 7 days → expire on create of similar → 409 even if nobody GET the old one."""
+        h = self.headers("investor_a")
+        payload = {"new_rent_raw": "15000000"}
+        first = self.client.post(
+            "/governance/motions",
+            json={
+                "asset_id": self.asset_id,
+                "template": "change_rent",
+                "title": "Tang gia thue A",
+                "payload": payload,
+            },
+            headers=h,
+        )
+        mid = first.json()["id"]
+        self.client.post(f"/governance/motions/{mid}/submit", headers=h)
+        row = self.db.get(GovernanceProposal, mid)
+        row.second_deadline = datetime.utcnow() - timedelta(days=1)
+        # Keep stage awaiting_second — expire only when assert_no_similar_cooldown runs.
+        self.db.commit()
+
+        again = self.client.post(
+            "/governance/motions",
+            json={
+                "asset_id": self.asset_id,
+                "template": "change_rent",
+                "title": "Tang gia thue B",
+                "payload": payload,
+            },
+            headers=h,
+        )
+        self.assertEqual(again.status_code, 409, again.text)
+        self.db.refresh(row)
+        self.assertEqual(row.stage, "expired")
+
+    def test_cooldown_allows_recreate_after_91_days(self):
+        """Rejected > 90 days ago must not be refreshed by sync; recreate is allowed."""
+        h = self.headers("investor_a")
+        payload = {"manager": "0x" + "22" * 20, "manager_name": "XYZ"}
+        first = self.client.post(
+            "/governance/motions",
+            json={
+                "asset_id": self.asset_id,
+                "template": "change_manager",
+                "title": "Doi quan ly cu",
+                "payload": payload,
+            },
+            headers=h,
+        )
+        mid = first.json()["id"]
+        row = self.db.get(GovernanceProposal, mid)
+        row.stage = "rejected"
+        row.proposal_id = "999001"  # looks on-chain
+        row.updated_at = datetime.utcnow() - timedelta(days=91)
+        frozen = row.updated_at
+        self.db.commit()
+
+        # Listing/get must not bump updated_at on terminal rejected.
+        listed = self.client.get("/governance/motions", headers=h)
+        self.assertEqual(listed.status_code, 200, listed.text)
+        self.db.refresh(row)
+        self.assertEqual(row.updated_at, frozen)
+
+        again = self.client.post(
+            "/governance/motions",
+            json={
+                "asset_id": self.asset_id,
+                "template": "change_manager",
+                "title": "Doi quan ly moi sau 91 ngay",
+                "payload": payload,
+            },
+            headers=h,
+        )
+        self.assertEqual(again.status_code, 200, again.text)
+
     def test_actions_for_templates(self):
         sell = motions.actions_for_template("sell_asset", {}, "Ban")
         self.assertEqual(sell[0]["type"], "set_status")

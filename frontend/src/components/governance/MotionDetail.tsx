@@ -43,7 +43,7 @@ export function MotionDetail({ motionId }: { motionId: number }) {
   const { busy, run } = useBusy();
   const [comment, setComment] = useState("");
 
-  const m = motion.data as (GovernanceMotion & { can_open_voting?: boolean }) | null;
+  const m = motion.data;
 
   const act = (key: string, fn: () => Promise<GovernanceMotion>, ok: string) =>
     void run(key, async () => {

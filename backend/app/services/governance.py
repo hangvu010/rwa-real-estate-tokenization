@@ -434,7 +434,7 @@ def apply_governor_event(db: Session, ga: GovernanceAsset, name: str, ev) -> Non
         targets = [cs(t) for t in args["targets"]]
         calldatas = ["0x" + bytes(c).hex() for c in args["calldatas"]]
         if existing is not None:
-            # Pre-bound motion row (open_voting set proposal_id before the tx): fill chain fields.
+            # Motion row rebound after a successful proposeTyped (same id kept): fill chain fields.
             if not existing.create_tx:
                 existing.create_tx = tx
                 existing.create_block = block

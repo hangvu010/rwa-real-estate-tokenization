@@ -113,19 +113,23 @@ def similarity_key(asset_id: int, template: str, payload: dict) -> str:
 def assert_no_similar_cooldown(db: Session, asset_id: int, key: str, now: datetime | None = None) -> None:
     now = now or _now()
     since = now - timedelta(days=SIMILAR_COOLDOWN_DAYS)
-    # Lazy-sync awaiting_second / voting peers so expired/defeated rows count even if nobody opened them.
+    # Lazy-sync only live peers (not terminal rejected/expired — those must keep their updated_at).
     peers = (
         db.query(GovernanceProposal)
         .filter(
             GovernanceProposal.real_estate_id == asset_id,
             GovernanceProposal.similarity_key == key,
-            GovernanceProposal.stage.in_(("awaiting_second", "discussion", "voting", "rejected", "expired")),
+            GovernanceProposal.stage.in_(("awaiting_second", "discussion", "voting")),
         )
         .all()
     )
+    staged = False
     for peer in peers:
+        prev = peer.stage
         _expire_if_needed(db, peer, None)
         _sync_stage_from_chain(db, peer, None)
+        if peer.stage != prev:
+            staged = True
     db.flush()
     row = (
         db.query(GovernanceProposal)
@@ -139,6 +143,9 @@ def assert_no_similar_cooldown(db: Session, asset_id: int, key: str, now: dateti
         .first()
     )
     if row is not None:
+        # Persist lazy expire/defeat before refusing — otherwise the HTTP 409 path rolls back.
+        if staged:
+            db.commit()
         raise MotionError(
             "Đề xuất tương tự đã bị bác bỏ hoặc hết hạn trong 90 ngày gần đây",
             status=409,
@@ -190,8 +197,12 @@ def _expire_if_needed(db: Session, row: GovernanceProposal, actor: User | None =
 
 
 def _sync_stage_from_chain(db: Session, row: GovernanceProposal, actor: User | None = None) -> None:
-    """Map on-chain Governor state onto motion stage after voting opens."""
-    if not row.stage or row.stage not in ("voting", "passed", "rejected", "queued", "executed"):
+    """Map on-chain Governor state onto motion stage after voting opens.
+
+    Terminal stages (rejected / expired / executed) are not re-synced so `updated_at`
+    stays as the cooldown clock (90-day similar-proposal window).
+    """
+    if not row.stage or row.stage not in ("voting", "passed", "queued"):
         return
     if not gov.is_chain_proposal_id(row.proposal_id):
         return
@@ -203,11 +214,11 @@ def _sync_stage_from_chain(db: Session, row: GovernanceProposal, actor: User | N
         pid = int(row.proposal_id)
         state = gov.STATES[int(g.functions.state(pid).call())]
         against, for_, abstain = (int(x) for x in g.functions.proposalVotes(pid).call())
-        row.state = state
-        row.for_votes, row.against_votes, row.abstain_votes = str(for_), str(against), str(abstain)
-        row.updated_at = _now()
     except Exception:  # noqa: BLE001
         return
+    # Refresh tallies without bumping updated_at (cooldown uses that timestamp).
+    row.state = state
+    row.for_votes, row.against_votes, row.abstain_votes = str(for_), str(against), str(abstain)
     mapping = {
         "Succeeded": "passed",
         "Defeated": "rejected",
@@ -300,6 +311,14 @@ def _normalize_payload(template: str, payload: dict) -> None:
         payload[key] = _cs(text)
     if template == "change_manager" and not payload.get("manager"):
         raise MotionError("Thiếu ví đơn vị quản lý mới")
+    for key in ("budget_raw", "quote_raw", "new_rent_raw", "buyback_price_raw", "additional_supply"):
+        raw = payload.get(key)
+        if raw is None or raw == "":
+            continue
+        text = str(raw).strip()
+        if not text.isdigit():
+            raise MotionError(f"Giá trị số không hợp lệ: {key}")
+        payload[key] = text
     doc = payload.get("document_hash")
     if doc:
         raw = str(doc).removeprefix("0x")
@@ -456,10 +475,8 @@ def add_comment(db: Session, row_id: int, user: User, body: str) -> ProposalComm
         raise MotionError("Nội dung bình luận quá ngắn")
     if len(text) > 4000:
         raise MotionError("Nội dung bình luận quá dài")
-    # Issuer may always reply; holders / author may comment during discussion
-    asset = db.get(RealEstate, row.real_estate_id)
-    is_issuer = user.role_label == "issuer" and asset and asset.issuer_id == user.id
-    if not is_issuer and user.role_label not in ("investor", "issuer", "admin", "compliance", "auditor"):
+    # Roles aligned with POST /motions/{id}/comments router.
+    if user.role_label not in ("investor", "issuer", "admin", "compliance"):
         raise MotionError("Không có quyền bình luận", status=403)
     c = ProposalComment(proposal_row_id=row.id, author_id=user.id, body=text)
     db.add(c)
@@ -503,16 +520,16 @@ def open_voting(
     template_id = TEMPLATE_ONCHAIN[row.template]
     pid = int(g.functions.hashProposal(targets, values, calldatas, Web3.keccak(text=description)).call())
 
-    # Bind on-chain id onto THIS row before the tx so ProposalCreated updates it in place.
+    fn = g.functions.proposeTyped(template_id, targets, values, calldatas, description)
+    # Send first — only bind on-chain id after the tx succeeds so a revert cannot orphan the row.
+    tx = send_tx(fn)
+
     row.proposal_id = str(pid)
     row.targets_json = json.dumps([_cs(t) if isinstance(t, str) else t for t in targets])
     row.values_json = json.dumps([str(v) for v in values])
     row.calldatas_json = json.dumps([_hex_calldata(c) for c in calldatas])
     row.actions_json = json.dumps(summary)
     db.flush()
-
-    fn = g.functions.proposeTyped(template_id, targets, values, calldatas, description)
-    tx = send_tx(fn)
     apply_receipt(tx)
 
     db.refresh(row)
@@ -613,15 +630,16 @@ def motion_out(db: Session, row: GovernanceProposal, user: User | None = None) -
         out["can_open_voting"] = (
             row.stage == "discussion" and row.author_user_id == user.id and discussion_left == 0
         )
-        ga = db.query(GovernanceAsset).filter(GovernanceAsset.governor_address == row.governor_address).one_or_none()
-        holder = bool(ga and is_token_holder(ga, user.address))
-        out["can_second"] = (
+        can_second = False
+        if (
             row.stage == "awaiting_second"
             and row.author_user_id != user.id
             and bool(user.address)
             and (row.proposer or "").lower() != (user.address or "").lower()
-            and holder
-        )
+        ):
+            ga = db.query(GovernanceAsset).filter(GovernanceAsset.governor_address == row.governor_address).one_or_none()
+            can_second = bool(ga and is_token_holder(ga, user.address))
+        out["can_second"] = can_second
     return out
 
 

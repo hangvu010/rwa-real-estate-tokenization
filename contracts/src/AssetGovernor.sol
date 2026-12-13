@@ -60,7 +60,8 @@ contract AssetGovernor is
 
     /// @notice Template recorded by `proposeTyped` (0 = OTHER / legacy `propose`).
     mapping(uint256 proposalId => uint8 template) public proposalTemplate;
-    /// @notice True when an issuer-proposed ACCEPT_BUYBACK excludes ISSUER_ROLE votes (conflict of interest).
+    /// @notice True for ACCEPT_BUYBACK proposals: any address with ISSUER_ROLE cannot vote (COI).
+    /// @dev Does not cover secondary wallets that lack ISSUER_ROLE.
     mapping(uint256 proposalId => bool excluded) public proposalIssuerVoteExcluded;
 
     error VoterNotVerified(address account);
@@ -173,7 +174,7 @@ contract AssetGovernor is
 
     /// @dev Từ chối rõ ràng thay vì ghi một phiếu 0: ví chưa KYC, bị đóng băng, hoặc không có
     /// token tại snapshot (ví dụ nhận token sau khi đề xuất mở).
-    /// Issuer-proposed ACCEPT_BUYBACK: ví ISSUER_ROLE bị loại (xung đột lợi ích).
+    /// ACCEPT_BUYBACK: mọi ví giữ ISSUER_ROLE bị loại (xung đột lợi ích với hàng tồn issuer).
     function _castVote(uint256 proposalId, address account, uint8 support, string memory reason, bytes memory params)
         internal
         override
