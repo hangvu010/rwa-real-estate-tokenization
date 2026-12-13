@@ -28,7 +28,11 @@ PURPOSE_TAGS = {
     PURPOSE_ISSUER: "ISSUER_ATTEST",
     PURPOSE_COMPLIANCE: "COMPLIANCE_REVIEW",
 }
-DOC_TYPE_TAGS = {"legal_deed": "LEGAL_DEED", "supporting": "SUPPORTING"}
+DOC_TYPE_TAGS = {
+    "legal_deed": "LEGAL_DEED",
+    "supporting": "SUPPORTING",
+    "period_report": "PERIOD_REPORT",  # P2-06 period P&L report (DocumentRegistry attest)
+}
 
 DEFAULT_TTL_SECONDS = 15 * 60
 

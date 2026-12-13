@@ -565,6 +565,8 @@ export const api = {
     period_label: string;
     notes?: string;
     claim_days?: number;
+    period_report_id?: number;
+    tax_bps?: number;
   }) => request<Distribution>("/dividends/merkle", { method: "POST", body: JSON.stringify(body) }),
   claimDividend: (id: number) =>
     request<{ tx_hash: string; status: string; amount: string; distribution_id: number }>(`/dividends/${id}/claim`, {
@@ -983,6 +985,25 @@ export const api = {
     request<IncidentItem>(`/operations/incidents/${incidentId}`, {
       method: "PUT",
       body: JSON.stringify(body),
+    }),
+
+  // ------------------------------------------------------------ P2-06 Period reports
+  listPeriodReports: (assetId: number) =>
+    request<PeriodReportItem[]>(`/operations/assets/${assetId}/period-reports`),
+  createPeriodReport: (assetId: number, period: string) =>
+    request<PeriodReportItem>(`/operations/assets/${assetId}/period-reports`, {
+      method: "POST",
+      body: JSON.stringify({ period }),
+    }),
+  periodReport: (id: number) => request<PeriodReportItem>(`/operations/period-reports/${id}`),
+  periodReportTypedData: (id: number) =>
+    request<{ report: PeriodReportItem; typed_data: Eip712TypedData; digest: string }>(
+      `/operations/period-reports/${id}/typed-data`,
+    ),
+  signPeriodReport: (id: number, signature: string) =>
+    request<PeriodReportItem>(`/operations/period-reports/${id}/sign`, {
+      method: "POST",
+      body: JSON.stringify({ signature }),
     }),
 };
 
@@ -1415,6 +1436,36 @@ export type DividendPlan = {
   excluded: { address: string; user_id: number | null; display_name: string | null; balance: string; reason: string }[];
 };
 
+export type PeriodReportBrief = {
+  id: number;
+  period: string;
+  status: string;
+  report_sha256: string;
+  report_uri: string;
+  distributable_raw: string;
+} | null; // report_uri is a relative API path, not file://
+
+export type PeriodReportItem = {
+  id: number;
+  asset_id: number;
+  period: string;
+  income_raw: string;
+  expense_raw: string;
+  reserve_raw: string;
+  distributable_raw: string;
+  report_sha256: string;
+  report_uri: string;
+  status: string;
+  issuer_signature: string | null;
+  issuer_signed_at: string | null;
+  auditor_signature: string | null;
+  auditor_signed_at: string | null;
+  registry_tx: string | null;
+  zero_reason: string | null;
+  vacant?: boolean;
+  created_at: string | null;
+};
+
 export type Distribution = {
   id: number;
   asset_id: number;
@@ -1440,6 +1491,10 @@ export type Distribution = {
   claimed_amount?: string;
   reclaimed_amount?: string | null;
   reclaim_tx?: string | null;
+  period_report_id?: number | null;
+  period_report?: PeriodReportBrief;
+  tax_bps?: number;
+  zero_reason?: string;
   payouts?: {
     id: number;
     investor_id: number | null;
@@ -1448,6 +1503,9 @@ export type Distribution = {
     balance: string;
     share_bps: number;
     amount: string;
+    gross_raw?: string | null;
+    tax_raw?: string | null;
+    net_raw?: string | null;
     tx_hash: string | null;
     status: string;
     error: string | null;
@@ -1465,6 +1523,9 @@ export type MyPayout = {
   balance: string;
   share_bps: number;
   amount: string;
+  gross_raw?: string;
+  tax_raw?: string;
+  net_raw?: string;
   tx_hash: string | null;
   status: string;
   created_at: string | null;
@@ -1473,6 +1534,9 @@ export type MyPayout = {
   dist_status?: string | null;
   claim_note?: string | null;
   claimable?: string;
+  period_report?: PeriodReportBrief;
+  tax_bps?: number;
+  zero_reason?: string | null;
 };
 
 export type OtpTicket = {

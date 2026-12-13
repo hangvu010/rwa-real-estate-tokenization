@@ -17,6 +17,7 @@ Two modes:
 from __future__ import annotations
 
 import json
+import logging
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -40,6 +41,10 @@ from app.services.chain import (
 from app.services.dividends_merkle import mark_claimed, merkle_plan, sync_dividends
 from app.services.holders import SnapshotError, holders_at, with_escrow_owners
 from app.services.notify import notify, user_by_address
+from app.services import period_reports as pr
+from app.services.merkle import build_tree
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/dividends", tags=["dividends"])
 
@@ -59,6 +64,10 @@ class MerkleBody(DistributeBody):
     claim_days: int = Field(default=30, ge=1, le=3650)
     # Lab demo only: a shorter window in seconds (>= 1 hour, the contract minimum).
     claim_seconds: int | None = Field(default=None, ge=3600, le=3650 * 86400)
+    # P2-06: dossier assets must pass an approved period_report_id; legacy may omit.
+    period_report_id: int | None = None
+    # Withholding tax in basis points (configurable; default 0 — rate not finalized in spec).
+    tax_bps: int = Field(default=0, ge=0, le=10_000)
 
 
 def pro_rata(total: int, balances: dict[str, int]) -> dict[str, tuple[int, int]]:
@@ -284,6 +293,149 @@ def merkle_preview(
     return _public_plan(_merkle_plan_or_400(_asset(asset_id, db), total, db, snapshot_block))
 
 
+def _apply_tax_to_plan(p: dict, tax_bps: int) -> tuple[dict, int, int]:
+    """Rewrite merkle plan payouts to net amounts; rebuild tree. Returns (plan, net_total, tax_total).
+
+    On-chain DividendDistributor is funded with net_total only. Tax is recorded off-chain
+    (and optionally transferred to Marketplace.taxWallet elsewhere).
+    """
+    tax_total = 0
+    net_leaves: dict[str, int] = {}
+    new_payouts = []
+    for item in p["payouts"]:
+        gross = int(item["amount"])
+        _, tax, net = pr.apply_tax(gross, tax_bps)
+        tax_total += tax
+        entry = {
+            **item,
+            "gross_raw": str(gross),
+            "tax_raw": str(tax),
+            "net_raw": str(net),
+            "amount": str(net),
+        }
+        if net > 0:
+            net_leaves[item["address"]] = net
+        entry["proof"] = []
+        new_payouts.append(entry)
+    tree = build_tree(net_leaves) if net_leaves else None
+    if tree:
+        for entry in new_payouts:
+            amt = int(entry["amount"])
+            entry["proof"] = tree.proof(entry["address"]) if amt > 0 else []
+    net_total = sum(net_leaves.values())
+    p = {
+        **p,
+        "payouts": new_payouts,
+        "merkle_root": tree.root if tree else None,
+        "leaves": len(net_leaves),
+        "distributed_amount": str(net_total),
+        "total_amount": str(net_total),
+        "tax_total": str(tax_total),
+        "tax_bps": tax_bps,
+        "_tree": tree,
+    }
+    return p, net_total, tax_total
+
+
+def _publish_zero_distribution(
+    *,
+    db: Session,
+    row: RealEstate,
+    issuer: User,
+    body: MerkleBody,
+    report,
+) -> dict:
+    """Zero-amount period: publish off-chain with reason; no DividendDistributor tx.
+
+    Creates per-holder DividendPayout rows (amount 0, status published) when a snapshot
+    is available so GET /dividends/mine surfaces the period + zero_reason for NĐT.
+    """
+    if report is not None:
+        dup = (
+            db.query(DividendDistribution)
+            .filter(DividendDistribution.period_report_id == report.id)
+            .one_or_none()
+        )
+        if dup is not None:
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "period_report_already_distributed", "message": "Báo cáo kỳ đã có phân phối"},
+            )
+
+    reason = (report.zero_reason if report else "") or "Kỳ phân phối 0 đồng"
+    notes = (body.notes.strip() + " | " if body.notes.strip() else "") + reason
+
+    payout_rows: list[dict] = []
+    snapshot_block = 0
+    eligible_supply = "0"
+    excluded: list = []
+    try:
+        plan = merkle_plan(row, 0, db, body.snapshot_block)
+        snapshot_block = int(plan["snapshot_block"])
+        eligible_supply = plan["eligible_supply"]
+        excluded = plan.get("excluded") or []
+        payout_rows = plan.get("payouts") or []
+    except Exception as exc:  # noqa: BLE001 — chain/RPC down: still publish, but log
+        logger.warning(
+            "zero-distribution asset_id=%s period_report_id=%s: merkle_plan failed: %s",
+            row.id,
+            report.id if report else None,
+            exc,
+        )
+        payout_rows = []
+
+    dist = DividendDistribution(
+        real_estate_id=row.id,
+        token_address=row.token_address,
+        period_label=body.period_label.strip() or (report.period if report else "0"),
+        notes=notes,
+        total_amount="0",
+        distributed_amount="0",
+        snapshot_block=snapshot_block,
+        eligible_supply=eligible_supply,
+        recipients_count=len(payout_rows),
+        excluded_json=json.dumps(excluded, ensure_ascii=False),
+        status="published",
+        distributed_by=issuer.id,
+        mode="merkle",
+        onchain_id=None,
+        distributor_address=None,
+        merkle_root=None,
+        deadline=None,
+        create_tx=None,
+        create_block=None,
+        claimed_amount="0",
+        tree_json=None,
+        period_report_id=report.id if report else None,
+        tax_bps=int(body.tax_bps or 0),
+    )
+    db.add(dist)
+    db.commit()
+    db.refresh(dist)
+    for item in payout_rows:
+        db.add(
+            DividendPayout(
+                distribution_id=dist.id,
+                investor_id=item.get("user_id"),
+                investor_address=item["address"],
+                balance=item["balance"],
+                share_bps=item.get("share_bps") or 0,
+                amount="0",
+                status="published",
+                error=reason,
+                gross_raw="0",
+                tax_raw="0",
+                net_raw="0",
+            )
+        )
+    db.commit()
+    if report is not None:
+        pr.mark_distributed(db, report)
+    out = _dist_dict(dist, db, with_payouts=True)
+    out["zero_reason"] = reason
+    return out
+
+
 @router.post("/merkle")
 def create_merkle_distribution(
     body: MerkleBody,
@@ -293,21 +445,58 @@ def create_merkle_distribution(
     row = _asset(body.asset_id, db)
     if row.issuer_id != issuer.id:
         raise HTTPException(status_code=403, detail="Chỉ nhà phát hành của tài sản mới được chia cổ tức")
-    total = parse_positive_int(body.total_amount, "total_amount")
+
+    try:
+        report = pr.require_period_report_for_dossier(db, row.id, body.period_report_id)
+    except pr.PeriodReportError as exc:
+        pr.raise_http(exc)
+
+    tax_bps = int(body.tax_bps or 0)
+    if report is not None:
+        dup = (
+            db.query(DividendDistribution)
+            .filter(DividendDistribution.period_report_id == report.id)
+            .one_or_none()
+        )
+        if dup is not None:
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "period_report_already_distributed", "message": "Báo cáo kỳ đã có phân phối"},
+            )
+        # Totals come from the approved report — never trust a hand-typed amount for dossier assets.
+        total = int(report.distributable_raw)
+        if body.period_label.strip() == "":
+            body.period_label = report.period
+        if total <= 0:
+            return _publish_zero_distribution(db=db, row=row, issuer=issuer, body=body, report=report)
+    else:
+        total = parse_positive_int(body.total_amount, "total_amount")
+
     dd = _distributor()
     p = _merkle_plan_or_400(row, total, db, body.snapshot_block)
-    if not p["merkle_root"]:
+    if not p.get("payouts") or int(p.get("eligible_supply") or 0) <= 0:
         raise HTTPException(
             status_code=400,
             detail="Không có nhà đầu tư nào nắm giữ token tại khối snapshot (ngoài ví phát hành) để chia",
         )
+    p, net_total, tax_total = _apply_tax_to_plan(p, tax_bps)
+    if net_total <= 0:
+        raise HTTPException(
+            status_code=400,
+            detail="Sau thuế khấu trừ không còn số tiền phân phối (kiểm tra tax_bps hoặc số tiền gộp)",
+        )
+    if not p["merkle_root"]:
+        raise HTTPException(
+            status_code=400,
+            detail="Không tạo được cây Merkle — không có khoản thực nhận dương sau thuế",
+        )
     usdc = contract("MockUSDC")
     issuer_cs = Web3.to_checksum_address(issuer.address)
     balance = int(usdc.functions.balanceOf(issuer_cs).call())
-    if balance < total:
+    if balance < net_total:
         raise HTTPException(
             status_code=400,
-            detail=f"Ví phát hành có {fmt_usdc(balance)}, cần {fmt_usdc(total)}. Hãy nhận thêm mUSDC trước.",
+            detail=f"Ví phát hành có {fmt_usdc(balance)}, cần {fmt_usdc(net_total)} (sau thuế). Hãy nhận thêm mUSDC trước.",
         )
     w3 = get_web3()
     _wait_past_block(w3, int(p["snapshot_block"]))
@@ -319,7 +508,7 @@ def create_merkle_distribution(
             token=usdc,
             owner=issuer_cs,
             spender=dd.address,
-            amount=total,
+            amount=net_total,
             role_label=issuer.role_label,
             user_id=issuer.id,
             action="approveDividendDistributor",
@@ -335,7 +524,7 @@ def create_merkle_distribution(
             fn=dd.functions.createDistribution(
                 Web3.to_checksum_address(row.token_address),
                 bytes.fromhex(p["merkle_root"].removeprefix("0x")),
-                total,
+                net_total,
                 int(p["snapshot_block"]),
                 deadline,
             ),
@@ -349,12 +538,18 @@ def create_merkle_distribution(
         raise HTTPException(status_code=500, detail="Không đọc được sự kiện DistributionCreated")
     onchain_id = int(created[0]["args"]["distributionId"])
 
+    tax_note = ""
+    if tax_total > 0:
+        tax_note = (
+            f" Thuế khấu trừ {tax_bps} bps = {fmt_usdc(tax_total)} ghi nhận off-chain "
+            "(DividendDistributor không đổi; phần thuế giữ tại ví phát hành / taxWallet)."
+        )
     dist = DividendDistribution(
         real_estate_id=row.id,
         token_address=row.token_address,
         period_label=body.period_label.strip(),
-        notes=body.notes.strip(),
-        total_amount=str(total),
+        notes=(body.notes.strip() + tax_note).strip(),
+        total_amount=str(net_total),
         distributed_amount=p["distributed_amount"],
         snapshot_block=p["snapshot_block"],
         eligible_supply=p["eligible_supply"],
@@ -371,6 +566,8 @@ def create_merkle_distribution(
         create_block=int(receipt["blockNumber"]),
         claimed_amount="0",
         tree_json=json.dumps(p["_tree"].dump()),
+        period_report_id=report.id if report else None,
+        tax_bps=tax_bps,
     )
     db.add(dist)
     db.commit()
@@ -389,9 +586,14 @@ def create_merkle_distribution(
                 status="claimable",
                 error=item["claim_blocked"],
                 proof_json=json.dumps(item["proof"]),
+                gross_raw=item.get("gross_raw"),
+                tax_raw=item.get("tax_raw"),
+                net_raw=item.get("net_raw"),
             )
         )
     db.commit()
+    if report is not None:
+        pr.mark_distributed(db, report)
     for item in p["payouts"]:
         if int(item["amount"]) <= 0:
             continue
@@ -594,6 +796,24 @@ def _try_sync(db: Session) -> None:
         db.rollback()
 
 
+def _period_report_brief(db: Session, report_id: int | None) -> dict | None:
+    if not report_id:
+        return None
+    from app.models.db import PeriodReport
+
+    r = db.get(PeriodReport, report_id)
+    if r is None:
+        return None
+    return {
+        "id": r.id,
+        "period": r.period,
+        "status": r.status,
+        "report_sha256": r.report_sha256,
+        "report_uri": r.report_uri,
+        "distributable_raw": r.distributable_raw,
+    }
+
+
 def _dist_dict(d: DividendDistribution, db: Session, with_payouts: bool = False) -> dict:
     asset = db.get(RealEstate, d.real_estate_id)
     out = {
@@ -621,6 +841,9 @@ def _dist_dict(d: DividendDistribution, db: Session, with_payouts: bool = False)
         "claimed_amount": d.claimed_amount or "0",
         "reclaimed_amount": d.reclaimed_amount,
         "reclaim_tx": d.reclaim_tx,
+        "period_report_id": getattr(d, "period_report_id", None),
+        "period_report": _period_report_brief(db, getattr(d, "period_report_id", None)),
+        "tax_bps": int(getattr(d, "tax_bps", 0) or 0),
     }
     if with_payouts:
         rows = db.query(DividendPayout).filter(DividendPayout.distribution_id == d.id).order_by(DividendPayout.id).all()
@@ -634,6 +857,9 @@ def _dist_dict(d: DividendDistribution, db: Session, with_payouts: bool = False)
                 "balance": r.balance,
                 "share_bps": r.share_bps,
                 "amount": r.amount,
+                "gross_raw": r.gross_raw,
+                "tax_raw": r.tax_raw,
+                "net_raw": r.net_raw,
                 "tx_hash": r.tx_hash,
                 "status": r.status,
                 "error": r.error,
@@ -683,6 +909,12 @@ def my_payouts(user: User = Depends(get_current_user), db: Session = Depends(get
         if r.status == "claimable":
             claimable = int(r.amount)
             pending += claimable
+        gross = r.gross_raw if r.gross_raw is not None else r.amount
+        tax = r.tax_raw if r.tax_raw is not None else "0"
+        net = r.net_raw if r.net_raw is not None else r.amount
+        zero_reason = None
+        if d and d.status == "published":
+            zero_reason = r.error or (d.notes.split(" | ")[-1] if d.notes else "Kỳ phân phối 0 đồng")
         out.append(
             {
                 "id": r.id,
@@ -696,6 +928,9 @@ def my_payouts(user: User = Depends(get_current_user), db: Session = Depends(get
                 "balance": r.balance,
                 "share_bps": r.share_bps,
                 "amount": r.amount,
+                "gross_raw": gross,
+                "tax_raw": tax,
+                "net_raw": net,
                 "tx_hash": r.tx_hash,
                 "status": r.status,
                 "created_at": r.created_at.isoformat() + "Z" if r.created_at else None,
@@ -704,6 +939,9 @@ def my_payouts(user: User = Depends(get_current_user), db: Session = Depends(get
                 "dist_status": d.status if d else None,
                 "claim_note": r.error if r.status == "claimable" else None,
                 "claimable": str(claimable),
+                "period_report": _period_report_brief(db, getattr(d, "period_report_id", None) if d else None),
+                "tax_bps": int(getattr(d, "tax_bps", 0) or 0) if d else 0,
+                "zero_reason": zero_reason,
             }
         )
     return {"total_received": str(total), "total_claimable": str(pending), "items": out}

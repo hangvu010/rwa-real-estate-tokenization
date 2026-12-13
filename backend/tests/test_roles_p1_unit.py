@@ -589,6 +589,11 @@ class TestAuditorReadOnly(_RoleTestBase):
             ("POST", "/auth/logout"),
             ("POST", "/auth/register"),
         }
+        # P2-06 exception (document in PR): P1 required auditor 403 on all POST writes;
+        # period-report countersign needs POST /operations/period-reports/{id}/sign.
+        auditor_sign_allowlist = {
+            ("POST", "/operations/period-reports/{report_id}/sign"),
+        }
 
         def _fill_path(path: str) -> str:
             def _sub(match):
@@ -615,7 +620,7 @@ class TestAuditorReadOnly(_RoleTestBase):
                     m = method_name.upper()
                     if m in {"POST", "PUT", "PATCH", "DELETE"}:
                         found.add((m, route_path))
-            return found - public_auth_writes
+            return found - public_auth_writes - auditor_sign_allowlist
 
         mutating = sorted(_collect_mutating_routes())
         self.assertGreaterEqual(len(mutating), 70)
