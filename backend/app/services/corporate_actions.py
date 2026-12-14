@@ -21,6 +21,7 @@ from app.models.db import (
     GovernanceAsset,
     GovernanceProposal,
     RealEstate,
+    StateTransition,
     User,
 )
 from app.services import workflow as wf
@@ -47,16 +48,15 @@ BUYBACK_EVENTS = (
     "Tendered",
     "BuybackFinalized",
     "BuybackClaimed",
-    "BuybackSurplusReclaimed",
 )
 LIQUIDATION_EVENTS = (
     "LiquidationOpened",
     "LiquidationFunded",
     "Redeemed",
     "LiquidationSwept",
-    "PropertyRecordRegistered",
 )
 PASSED_PROPOSAL_STATES = frozenset({"Succeeded", "Queued", "Executed"})
+SECOND_VOTE_TEMPLATES = frozenset({"sell_asset", "accept_buyback"})
 
 
 class CorporateActionError(Exception):
@@ -100,6 +100,38 @@ def _require_asset(db: Session, asset_id: int) -> RealEstate:
     return asset
 
 
+def _assert_asset_issuer(user: User, asset: RealEstate) -> None:
+    """Admin may act on any asset; issuer only on assets they own (IDOR guard)."""
+    if user.role_label == "admin":
+        return
+    if user.role_label != "issuer" or asset.issuer_id != user.id:
+        raise CorporateActionError("Bạn không phải issuer của tài sản này", 403, "not_issuer")
+
+
+def _checksum_addr(value: str, field: str) -> str:
+    raw = (value or "").strip()
+    if not raw:
+        raise CorporateActionError(f"{field} bắt buộc", 400, "invalid_address")
+    try:
+        return Web3.to_checksum_address(raw)
+    except (ValueError, TypeError) as exc:
+        raise CorporateActionError(f"{field} không phải địa chỉ hex hợp lệ", 400, "invalid_address") from exc
+
+
+def _required_buyback_funding(price_raw: int, max_amount_raw: int) -> int:
+    """Ceil(max * price / 1e18) — same as RedemptionVault.quote."""
+    if price_raw <= 0 or max_amount_raw <= 0:
+        return 0
+    return (max_amount_raw * price_raw + ASSET_UNIT - 1) // ASSET_UNIT
+
+
+def _buyback_fully_funded(row: CorporateAction) -> bool:
+    return int(row.funded_raw or "0") >= _required_buyback_funding(
+        int(row.price_per_token_raw or "0"),
+        int(row.max_amount_raw or "0"),
+    )
+
+
 def _parse_raw(value: str, field: str, *, allow_zero: bool = False) -> str:
     raw = (value or "").strip()
     if not raw or not raw.isascii() or not raw.isdigit():
@@ -130,11 +162,18 @@ def _to_unix(dt: datetime | None) -> int:
 
 
 def discount_exceeds_band(sale_price_raw: int, valuation_raw: int, band: float | None = None) -> bool:
-    """True when sale is more than `band` below valuation (F8 second-vote gate)."""
-    if valuation_raw <= 0 or sale_price_raw <= 0:
+    """True when sale is more than `band` below valuation (F8 second-vote gate).
+
+    Uses integer basis points to avoid float rounding on large raw amounts.
+    sale_price_raw <= 0 with a positive valuation is treated as exceeding (must not skip the gate).
+    """
+    if valuation_raw <= 0:
         return False
+    if sale_price_raw <= 0:
+        return True
     b = get_settings().valuation_sale_band if band is None else band
-    floor = int(valuation_raw * (1.0 - float(b)))
+    band_bps = max(0, min(10_000, int(round(float(b) * 10_000))))
+    floor = valuation_raw * (10_000 - band_bps) // 10_000
     return sale_price_raw < floor
 
 
@@ -163,9 +202,9 @@ def assert_second_vote_if_needed(
     sale_price_raw: str,
     proposal_row_id: int | None,
 ) -> dict:
-    """If sale price is below valuation beyond the band, require a passed second governance vote."""
+    """If sale price is below valuation beyond the band, require a passed *second* governance vote."""
     asset = _require_asset(db, asset_id)
-    sale = int(_parse_raw(sale_price_raw, "sale_price_raw", allow_zero=True))
+    sale = int(_parse_raw(sale_price_raw, "sale_price_raw"))  # must be > 0
     valuation = _valuation_raw(db, asset)
     band = float(get_settings().valuation_sale_band)
     needs = discount_exceeds_band(sale, valuation, band)
@@ -186,38 +225,35 @@ def assert_second_vote_if_needed(
     row = db.get(GovernanceProposal, proposal_row_id)
     if row is None or row.real_estate_id != asset_id:
         raise CorporateActionError("Đề xuất biểu quyết không thuộc tài sản này", 400, "invalid_proposal")
+    if (row.template or "") not in SECOND_VOTE_TEMPLATES:
+        raise CorporateActionError(
+            "Đề xuất liên kết phải là mẫu bán tài sản hoặc chấp nhận buyback",
+            409,
+            "second_vote_required",
+        )
     if (row.state or "") not in PASSED_PROPOSAL_STATES:
         raise CorporateActionError(
             f"Đề xuất #{proposal_row_id} chưa thông qua (state={row.state})",
             409,
             "proposal_not_passed",
         )
-    # Second vote: at least one earlier passed sell_asset / accept_buyback besides this row.
+    # True second vote: at least one earlier passed sell/buyback motion (smaller id = earlier).
     prior = (
         db.query(GovernanceProposal)
         .filter(
             GovernanceProposal.real_estate_id == asset_id,
-            GovernanceProposal.id != row.id,
+            GovernanceProposal.id < row.id,
             GovernanceProposal.state.in_(tuple(PASSED_PROPOSAL_STATES)),
-            GovernanceProposal.template.in_(("sell_asset", "accept_buyback")),
+            GovernanceProposal.template.in_(tuple(SECOND_VOTE_TEMPLATES)),
         )
         .count()
     )
-    if prior < 1 and (row.template or "") not in ("sell_asset", "accept_buyback"):
+    if prior < 1:
         raise CorporateActionError(
-            "Cần đề xuất biểu quyết lần hai (mẫu bán tài sản / chấp nhận buyback) đã thông qua",
+            "Cần biểu quyết lần hai: phải có ít nhất một đề xuất bán tài sản/buyback đã thông qua trước đó",
             409,
             "second_vote_required",
         )
-    if prior < 1:
-        # Linked row itself is the second vote only if another sell motion already passed — warn soft path:
-        # allow when linked proposal is Executed sell_asset (issuer explicitly links the confirming vote).
-        if (row.template or "") not in ("sell_asset", "accept_buyback") or row.state != "Executed":
-            raise CorporateActionError(
-                "Cần đề xuất biểu quyết lần hai đã Executed khi giá thấp hơn định giá quá ngưỡng",
-                409,
-                "second_vote_required",
-            )
     out["proposal_row_id"] = row.id
     return out
 
@@ -257,7 +293,28 @@ def serialize_action(row: CorporateAction, positions: list[CorporateActionPositi
     }
 
 
-def list_for_asset(db: Session, asset_id: int) -> list[dict]:
+def _my_position_payload(db: Session, action_id: int, holder: str | None) -> dict | None:
+    if not holder:
+        return None
+    row = (
+        db.query(CorporateActionPosition)
+        .filter(
+            CorporateActionPosition.corporate_action_id == action_id,
+            func.lower(CorporateActionPosition.holder) == holder.lower(),
+        )
+        .one_or_none()
+    )
+    if row is None:
+        return None
+    return {
+        "tendered_raw": row.tendered_raw,
+        "accepted_raw": row.accepted_raw,
+        "paid_raw": row.paid_raw,
+        "claimed": bool(row.claimed),
+    }
+
+
+def list_for_asset(db: Session, asset_id: int, user: User | None = None) -> list[dict]:
     _require_asset(db, asset_id)
     rows = (
         db.query(CorporateAction)
@@ -265,10 +322,16 @@ def list_for_asset(db: Session, asset_id: int) -> list[dict]:
         .order_by(CorporateAction.id.desc())
         .all()
     )
-    return [serialize_action(r) for r in rows]
+    holder = (user.address if user else None) or None
+    out = []
+    for r in rows:
+        item = serialize_action(r)
+        item["my_position"] = _my_position_payload(db, r.id, holder)
+        out.append(item)
+    return out
 
 
-def get_action(db: Session, action_id: int) -> dict:
+def get_action(db: Session, action_id: int, user: User | None = None) -> dict:
     row = db.get(CorporateAction, action_id)
     if row is None:
         raise CorporateActionError("Không tìm thấy sự kiện doanh nghiệp", 404, "not_found")
@@ -277,32 +340,50 @@ def get_action(db: Session, action_id: int) -> dict:
         .filter(CorporateActionPosition.corporate_action_id == action_id)
         .all()
     )
-    return serialize_action(row, positions)
+    item = serialize_action(row, positions)
+    item["my_position"] = _my_position_payload(db, row.id, user.address if user else None)
+    return item
 
 
 def list_mine(db: Session, user: User) -> list[dict]:
+    """Open/active actions across assets, plus any with this holder's position (for claim history)."""
     holder = (user.address or "").lower()
-    if not holder:
-        return []
-    pos = (
-        db.query(CorporateActionPosition)
-        .filter(func.lower(CorporateActionPosition.holder) == holder)
-        .order_by(CorporateActionPosition.id.desc())
+    open_statuses = ("pending", "funding", "open", "finalized")
+    rows = (
+        db.query(CorporateAction)
+        .filter(CorporateAction.status.in_(open_statuses))
+        .order_by(CorporateAction.id.desc())
         .all()
     )
-    out = []
-    for p in pos:
-        action = db.get(CorporateAction, p.corporate_action_id)
-        if action is None:
-            continue
-        item = serialize_action(action, [p])
-        item["my_position"] = {
-            "tendered_raw": p.tendered_raw,
-            "accepted_raw": p.accepted_raw,
-            "paid_raw": p.paid_raw,
-            "claimed": bool(p.claimed),
-        }
+    seen: set[int] = set()
+    out: list[dict] = []
+    for action in rows:
+        seen.add(action.id)
+        item = serialize_action(action)
+        item["my_position"] = _my_position_payload(db, action.id, holder or None)
         out.append(item)
+    if holder:
+        pos_rows = (
+            db.query(CorporateActionPosition)
+            .filter(func.lower(CorporateActionPosition.holder) == holder)
+            .order_by(CorporateActionPosition.id.desc())
+            .all()
+        )
+        for p in pos_rows:
+            if p.corporate_action_id in seen:
+                continue
+            action = db.get(CorporateAction, p.corporate_action_id)
+            if action is None:
+                continue
+            seen.add(action.id)
+            item = serialize_action(action, [p])
+            item["my_position"] = {
+                "tendered_raw": p.tendered_raw,
+                "accepted_raw": p.accepted_raw,
+                "paid_raw": p.paid_raw,
+                "claimed": bool(p.claimed),
+            }
+            out.append(item)
     return out
 
 
@@ -342,10 +423,7 @@ def create_buyback(
     proposal_row_id: int | None = None,
 ) -> dict:
     asset = _require_asset(db, asset_id)
-    if user.role_label != "issuer" and user.role_label != "admin":
-        raise CorporateActionError("Chỉ Issuer/Admin được tạo đề nghị mua lại", 403, "forbidden")
-    if user.role_label == "issuer" and asset.issuer_id != user.id:
-        raise CorporateActionError("Bạn không phải issuer của tài sản này", 403, "not_issuer")
+    _assert_asset_issuer(user, asset)
 
     price = _parse_raw(price_per_token_raw, "price_per_token_raw")
     max_amt = _parse_raw(max_amount_raw, "max_amount_raw")
@@ -386,16 +464,25 @@ def create_buyback(
         _to_unix(end_dt),
     )
     ctx = {"corporate_action_id": row.id, "asset_id": asset.id, "kind": "buyback"}
-    tx_hash = send_address_tx(
-        address=user.address,
-        role_label=user.role_label,
-        user_id=user.id,
-        action="createBuyback",
-        contract_name="RedemptionVault",
-        fn=fn,
-        db=db,
-        wallet_action=("corporate_actions.create_buyback", ctx),
-    )
+    try:
+        from app.services.wallet import WalletActionRequired
+
+        tx_hash = send_address_tx(
+            address=user.address,
+            role_label=user.role_label,
+            user_id=user.id,
+            action="createBuyback",
+            contract_name="RedemptionVault",
+            fn=fn,
+            db=db,
+            wallet_action=("corporate_actions.create_buyback", ctx),
+        )
+    except WalletActionRequired:
+        raise
+    except Exception:
+        row.status = "failed"
+        db.commit()
+        raise
     return _finalize_create_buyback(db, user, tx_hash, ctx)
 
 
@@ -431,8 +518,7 @@ def fund_action(db: Session, user: User, action_id: int, amount_raw: str) -> dic
     if row is None:
         raise CorporateActionError("Không tìm thấy sự kiện", 404, "not_found")
     asset = _require_asset(db, row.asset_id)
-    if user.role_label not in ("issuer", "admin"):
-        raise CorporateActionError("Chỉ Issuer/Admin được nạp quỹ", 403, "forbidden")
+    _assert_asset_issuer(user, asset)
     amount = _parse_raw(amount_raw, "amount_raw")
     vault = vault_contract()
     usdc = contract("MockUSDC")
@@ -476,8 +562,62 @@ def _finalize_fund(db: Session, user: User, tx_hash: str, ctx: dict) -> dict:
         raise CorporateActionError("Không tìm thấy sự kiện", 404)
     amount = str(ctx["amount_raw"])
     row.funded_raw = str(int(row.funded_raw or "0") + int(amount))
-    if row.kind == "buyback" and row.status in ("pending", "funding"):
-        row.status = "open"
+    if row.kind == "buyback":
+        if _buyback_fully_funded(row):
+            row.status = "open"
+        elif row.status in ("pending", "funding"):
+            row.status = "funding"
+    db.commit()
+    db.refresh(row)
+    out = serialize_action(row)
+    out["tx_hash"] = tx_hash
+    return out
+
+
+def finalize_buyback(db: Session, user: User, action_id: int) -> dict:
+    """After the tender window ends: lock the pro-rata accept ratio on-chain."""
+    row = db.get(CorporateAction, action_id)
+    if row is None or row.kind != "buyback":
+        raise CorporateActionError("Không tìm thấy đợt mua lại", 404, "not_found")
+    asset = _require_asset(db, row.asset_id)
+    _assert_asset_issuer(user, asset)
+    if row.onchain_id is None:
+        raise CorporateActionError("Buyback chưa có onchain_id", 409, "no_onchain_id")
+    vault = vault_contract()
+    fn = vault.functions.finalizeBuyback(int(row.onchain_id))
+    ctx = {"corporate_action_id": row.id}
+    tx_hash = send_address_tx(
+        address=user.address,
+        role_label=user.role_label,
+        user_id=user.id,
+        action="finalizeBuyback",
+        contract_name="RedemptionVault",
+        fn=fn,
+        db=db,
+        wallet_action=("corporate_actions.finalize", ctx),
+    )
+    return _finalize_finalize_buyback(db, user, tx_hash, ctx)
+
+
+def _finalize_finalize_buyback(db: Session, user: User, tx_hash: str, ctx: dict) -> dict:
+    row = db.get(CorporateAction, int(ctx["corporate_action_id"]))
+    if row is None:
+        raise CorporateActionError("Không tìm thấy sự kiện", 404)
+    try:
+        vault = vault_contract()
+        receipt = get_web3().eth.get_transaction_receipt(tx_hash)
+        finalized = list(vault.events.BuybackFinalized().process_receipt(receipt))
+        if finalized:
+            args = finalized[0]["args"]
+            row.total_tendered_raw = str(int(args["totalTendered"]))
+            row.accepted_ratio_x18 = str(int(args["acceptedRatioX18"]))
+        elif row.onchain_id is not None:
+            status = vault.functions.buybackStatus(int(row.onchain_id)).call()
+            row.total_tendered_raw = str(int(status[0]))
+            row.accepted_ratio_x18 = str(int(status[2]))
+    except Exception as exc:  # noqa: BLE001
+        log.warning("finalize receipt parse failed: %s", exc)
+    row.status = "finalized"
     db.commit()
     db.refresh(row)
     out = serialize_action(row)
@@ -525,14 +665,50 @@ def tender(db: Session, user: User, action_id: int, amount_raw: str) -> dict:
     return _finalize_tender(db, user, tx_hash, ctx)
 
 
+def _refresh_buyback_position_from_chain(db: Session, row: CorporateAction, holder: str) -> CorporateActionPosition:
+    """Set absolute tendered totals from RedemptionVault (avoids double-counting with sync)."""
+    pos = _position(db, row.id, holder)
+    if row.onchain_id is None:
+        return pos
+    try:
+        vault = vault_contract()
+        held = int(vault.functions.tendered(int(row.onchain_id), Web3.to_checksum_address(holder)).call())
+        pos.tendered_raw = str(held)
+        status = vault.functions.buybackStatus(int(row.onchain_id)).call()
+        row.total_tendered_raw = str(int(status[0]))
+        if status[5]:  # finalized
+            row.accepted_ratio_x18 = str(int(status[2]))
+            row.status = "finalized"
+        funds = vault.functions.buybackFunds(int(row.onchain_id)).call()
+        row.funded_raw = str(int(funds[4]))
+        if row.status != "finalized" and _buyback_fully_funded(row):
+            row.status = "open"
+        elif row.status not in ("finalized", "open") and int(row.funded_raw or "0") > 0:
+            row.status = "funding"
+    except Exception as exc:  # noqa: BLE001
+        log.warning("refresh buyback from chain failed: %s", exc)
+    return pos
+
+
 def _finalize_tender(db: Session, user: User, tx_hash: str, ctx: dict) -> dict:
     row = db.get(CorporateAction, int(ctx["corporate_action_id"]))
     if row is None:
         raise CorporateActionError("Không tìm thấy sự kiện", 404)
-    amount = str(ctx["amount_raw"])
-    pos = _position(db, row.id, ctx.get("holder") or user.address)
-    pos.tendered_raw = str(int(pos.tendered_raw or "0") + int(amount))
-    row.total_tendered_raw = str(int(row.total_tendered_raw or "0") + int(amount))
+    holder = ctx.get("holder") or user.address
+    pos = _refresh_buyback_position_from_chain(db, row, holder)
+    # Fallback if chain read unavailable: use receipt Tendered absolute sum via refresh only
+    if int(pos.tendered_raw or "0") == 0 and ctx.get("amount_raw"):
+        try:
+            vault = vault_contract()
+            receipt = get_web3().eth.get_transaction_receipt(tx_hash)
+            for ev in vault.events.Tendered().process_receipt(receipt):
+                if int(ev["args"]["id"]) == int(row.onchain_id or -1):
+                    pos = _refresh_buyback_position_from_chain(db, row, holder)
+                    break
+        except Exception as exc:  # noqa: BLE001
+            log.warning("tender receipt fallback failed: %s", exc)
+            pos.tendered_raw = str(int(pos.tendered_raw or "0") + int(ctx["amount_raw"]))
+            row.total_tendered_raw = str(int(row.total_tendered_raw or "0") + int(ctx["amount_raw"]))
     db.commit()
     out = serialize_action(row, [pos])
     out["tx_hash"] = tx_hash
@@ -594,15 +770,14 @@ def create_liquidation(
     spv_wallet: str,
     deadline: int | str | datetime,
     proceeds_raw: str,
-    sale_price_raw: str = "0",
+    sale_price_raw: str,
     proposal_row_id: int | None = None,
     skip_discount_check: bool = False,
 ) -> dict:
     asset = _require_asset(db, asset_id)
-    if user.role_label not in ("issuer", "admin"):
-        raise CorporateActionError("Chỉ Issuer/Admin được mở thanh lý", 403, "forbidden")
+    _assert_asset_issuer(user, asset)
     proceeds = _parse_raw(proceeds_raw, "proceeds_raw")
-    sale = _parse_raw(sale_price_raw or "0", "sale_price_raw", allow_zero=True)
+    sale = _parse_raw(sale_price_raw, "sale_price_raw")  # required > 0 (F8)
     deadline_dt = _parse_ts(deadline, "deadline")
     if not skip_discount_check:
         assert_second_vote_if_needed(
@@ -614,8 +789,9 @@ def create_liquidation(
         .filter(GovernanceAsset.real_estate_id == asset_id)
         .one_or_none()
     )
-    record = Web3.to_checksum_address(property_record or (ga.record_address if ga else "0x" + "00" * 20))
-    spv = Web3.to_checksum_address(spv_wallet)
+    record_src = property_record or (ga.record_address if ga else "")
+    record = _checksum_addr(record_src, "property_record")
+    spv = _checksum_addr(spv_wallet, "spv_wallet")
 
     row = CorporateAction(
         asset_id=asset.id,
@@ -663,16 +839,25 @@ def create_liquidation(
         "proceeds_raw": proceeds,
         "kind": "liquidation",
     }
-    tx_hash = send_address_tx(
-        address=user.address,
-        role_label=user.role_label,
-        user_id=user.id,
-        action="openLiquidation",
-        contract_name="RedemptionVault",
-        fn=fn,
-        db=db,
-        wallet_action=("corporate_actions.open_liquidation", ctx),
-    )
+    try:
+        from app.services.wallet import WalletActionRequired
+
+        tx_hash = send_address_tx(
+            address=user.address,
+            role_label=user.role_label,
+            user_id=user.id,
+            action="openLiquidation",
+            contract_name="RedemptionVault",
+            fn=fn,
+            db=db,
+            wallet_action=("corporate_actions.open_liquidation", ctx),
+        )
+    except WalletActionRequired:
+        raise
+    except Exception:
+        row.status = "failed"
+        db.commit()
+        raise
     return _finalize_open_liquidation(db, user, tx_hash, ctx)
 
 
@@ -731,20 +916,46 @@ def _finalize_redeem(db: Session, user: User, tx_hash: str, ctx: dict) -> dict:
     row = db.get(CorporateAction, int(ctx["corporate_action_id"]))
     if row is None:
         raise CorporateActionError("Không tìm thấy sự kiện", 404)
-    amount = str(ctx["amount_raw"])
-    pos = _position(db, row.id, ctx.get("holder") or user.address)
-    pos.tendered_raw = str(int(pos.tendered_raw or "0") + int(amount))
-    try:
-        vault = vault_contract()
-        receipt = get_web3().eth.get_transaction_receipt(tx_hash)
-        redeemed = list(vault.events.Redeemed().process_receipt(receipt))
-        if redeemed:
-            pos.paid_raw = str(int(pos.paid_raw or "0") + int(redeemed[0]["args"]["paid"]))
-            pos.accepted_raw = str(int(pos.accepted_raw or "0") + int(redeemed[0]["args"]["amount"]))
+    holder = ctx.get("holder") or user.address
+    pos = _position(db, row.id, holder)
+    marker = f"redeem:{tx_hash.lower()}"
+    already = (
+        db.query(StateTransition)
+        .filter(
+            StateTransition.entity_type == "corporate_action",
+            StateTransition.entity_id == row.id,
+            StateTransition.tx_hash == tx_hash,
+            StateTransition.reason == marker,
+        )
+        .first()
+    )
+    if already is None:
+        try:
+            vault = vault_contract()
+            receipt = get_web3().eth.get_transaction_receipt(tx_hash)
+            redeemed = list(vault.events.Redeemed().process_receipt(receipt))
+            if redeemed:
+                pos.paid_raw = str(int(pos.paid_raw or "0") + int(redeemed[0]["args"]["paid"]))
+                pos.accepted_raw = str(int(pos.accepted_raw or "0") + int(redeemed[0]["args"]["amount"]))
+                pos.tendered_raw = str(int(pos.tendered_raw or "0") + int(redeemed[0]["args"]["amount"]))
+                pos.claimed = True
+            elif ctx.get("amount_raw"):
+                pos.tendered_raw = str(int(pos.tendered_raw or "0") + int(ctx["amount_raw"]))
+                pos.claimed = True
+        except Exception as exc:  # noqa: BLE001
+            log.warning("redeem receipt parse failed: %s", exc)
+            if ctx.get("amount_raw"):
+                pos.tendered_raw = str(int(pos.tendered_raw or "0") + int(ctx["amount_raw"]))
             pos.claimed = True
-    except Exception as exc:  # noqa: BLE001
-        log.warning("redeem receipt parse failed: %s", exc)
-        pos.claimed = True
+        wf.append_audit(
+            db,
+            "corporate_action",
+            row.id,
+            row.status,
+            row.status,
+            user,
+            {"now": _now(), "reason": marker, "tx_hash": tx_hash},
+        )
     db.commit()
     out = serialize_action(row, [pos])
     out["tx_hash"] = tx_hash
@@ -755,9 +966,8 @@ def sweep(db: Session, user: User, action_id: int) -> dict:
     row = db.get(CorporateAction, action_id)
     if row is None or row.kind != "liquidation":
         raise CorporateActionError("Không tìm thấy đợt thanh lý", 404, "not_found")
-    if user.role_label not in ("issuer", "admin"):
-        raise CorporateActionError("Chỉ Issuer/Admin được sweep", 403, "forbidden")
     asset = _require_asset(db, row.asset_id)
+    _assert_asset_issuer(user, asset)
     vault = vault_contract()
     fn = vault.functions.sweepLiquidation(Web3.to_checksum_address(asset.token_address))
     ctx = {"corporate_action_id": row.id}
@@ -797,8 +1007,8 @@ def attach_sale_contract(
     row = db.get(CorporateAction, action_id)
     if row is None:
         raise CorporateActionError("Không tìm thấy sự kiện", 404, "not_found")
-    if user.role_label not in ("issuer", "admin"):
-        raise CorporateActionError("Chỉ Issuer/Admin được gắn hợp đồng mua bán", 403, "forbidden")
+    asset = _require_asset(db, row.asset_id)
+    _assert_asset_issuer(user, asset)
     h = (file_sha256 or "").strip().lower()
     if not SHA256_RE.match(h):
         raise CorporateActionError("file_sha256 phải là hex 64 ký tự", 400, "invalid_hash")
@@ -820,38 +1030,37 @@ def attach_sale_contract(
 
 
 def halt_secondary_trading(db: Session, asset: RealEstate, *, reason: str, tx_hash: str = "") -> None:
-    """Stop secondary order-book trading for the asset (P2-02 halt), best-effort on chain."""
+    """Stop secondary order-book trading. Off-chain halt must succeed; on-chain pause is best-effort."""
     from app.services import orderbook as ob
 
-    try:
-        # Prefer compliance key for setTradingPaused when settlement is deployed.
-        if ob.order_settlement_address():
-            try:
-                s_contract = ob.settlement_contract()
-                token_cs = Web3.to_checksum_address(asset.token_address)
-                if not bool(s_contract.functions.tradingPaused(token_cs).call()):
-                    send_role_tx(
-                        "compliance",
-                        None,
-                        "setTradingPaused",
-                        "OrderSettlement",
-                        s_contract.functions.setTradingPaused(token_cs, True),
-                        db,
-                        note=reason,
-                    )
-            except Exception as exc:  # noqa: BLE001
-                log.warning("chain halt skipped for asset %s: %s", asset.id, exc)
-        ob._apply_halt_state(  # noqa: SLF001 — shared halt writer
-            db,
-            asset=asset,
-            halted=True,
-            reason=reason,
-            actor_label="system",
-            actor_user=None,
-            tx_hash=tx_hash or None,
-        )
-    except Exception as exc:  # noqa: BLE001
-        log.warning("halt_secondary_trading failed for asset %s: %s", asset.id, exc)
+    chain_tx: str | None = tx_hash or None
+    if ob.order_settlement_address():
+        try:
+            s_contract = ob.settlement_contract()
+            token_cs = Web3.to_checksum_address(asset.token_address)
+            if not bool(s_contract.functions.tradingPaused(token_cs).call()):
+                chain_tx = send_role_tx(
+                    "compliance",
+                    None,
+                    "setTradingPaused",
+                    "OrderSettlement",
+                    s_contract.functions.setTradingPaused(token_cs, True),
+                    db,
+                    note=reason,
+                )
+        except Exception as exc:  # noqa: BLE001
+            log.warning("chain halt skipped for asset %s (will still halt off-chain): %s", asset.id, exc)
+
+    # Off-chain halt must not be swallowed — secondary book must stop when liquidating.
+    ob._apply_halt_state(  # noqa: SLF001 — shared halt writer
+        db,
+        asset=asset,
+        halted=True,
+        reason=reason,
+        actor_label="system",
+        actor_user=None,
+        tx_hash=chain_tx,
+    )
 
 
 def on_property_for_sale(db: Session, asset_id: int, *, tx_hash: str = "", note: str = "") -> bool:
@@ -886,7 +1095,25 @@ def close_asset_after_settlement(
     dossier = _dossier_for_asset(db, asset_id)
     if dossier is None:
         raise CorporateActionError("Không tìm thấy hồ sơ tài sản", 404, "dossier_not_found")
-    wf.transition(db, dossier, "closed", user, reason=reason.strip())
+    swept = (
+        db.query(CorporateAction)
+        .filter(
+            CorporateAction.asset_id == asset_id,
+            CorporateAction.kind == "liquidation",
+            CorporateAction.status == "swept",
+        )
+        .first()
+    )
+    if swept is None:
+        raise CorporateActionError(
+            "Chưa tất toán thanh lý (cần sweep xong) trước khi đóng tài sản",
+            409,
+            "not_settled",
+        )
+    try:
+        wf.transition(db, dossier, "closed", user, reason=reason.strip())
+    except wf.TransitionError as exc:
+        raise CorporateActionError(exc.message, 409, exc.code) from exc
     return {"asset_id": asset_id, "state": dossier.state, "reason": reason.strip()}
 
 
@@ -939,6 +1166,32 @@ def _liq_row(db: Session, asset_id: int) -> CorporateAction | None:
     )
 
 
+def _sync_event_seen(db: Session, *, action_id: int, tx_hash: str, log_index: int, ev_name: str) -> bool:
+    """Return True if this (tx, log) was already applied; otherwise mark it seen."""
+    marker = f"sync:{ev_name}:{tx_hash.lower()}:{log_index}"
+    exists = (
+        db.query(StateTransition)
+        .filter(
+            StateTransition.entity_type == "corporate_action",
+            StateTransition.entity_id == action_id,
+            StateTransition.reason == marker,
+        )
+        .first()
+    )
+    if exists is not None:
+        return True
+    wf.append_audit(
+        db,
+        "corporate_action",
+        action_id,
+        "sync",
+        "sync",
+        None,
+        {"now": _now(), "reason": marker, "tx_hash": tx_hash},
+    )
+    return False
+
+
 def sync_vault_events(db: Session) -> dict:
     """Read RedemptionVault (+ PropertyRecord StatusChanged) events via ChainSyncCursor."""
     counts = {
@@ -966,13 +1219,16 @@ def sync_vault_events(db: Session) -> dict:
     head = int(w3.eth.block_number)
     lo = int(cur.last_block) + 1
     raw_events: list[tuple[int, int, int, str, dict]] = []
+    scan_ok_through = int(cur.last_block)
     while lo <= head:
         hi = min(head, lo + LOG_CHUNK - 1)
+        chunk_ok = True
+        chunk_events: list[tuple[int, int, int, str, dict]] = []
         for ev_name in (*BUYBACK_EVENTS, *LIQUIDATION_EVENTS):
             try:
                 ev_obj = getattr(vault.events, ev_name)()
                 for ev in ev_obj.get_logs(from_block=lo, to_block=hi):
-                    raw_events.append(
+                    chunk_events.append(
                         (
                             int(ev["blockNumber"]),
                             int(ev.get("transactionIndex", 0)),
@@ -982,11 +1238,17 @@ def sync_vault_events(db: Session) -> dict:
                         )
                     )
             except Exception as exc:  # noqa: BLE001
-                log.debug("event %s chunk %s-%s: %s", ev_name, lo, hi, exc)
+                log.warning("event %s chunk %s-%s failed: %s", ev_name, lo, hi, exc)
+                chunk_ok = False
+                break
+        if not chunk_ok:
+            break
+        raw_events.extend(chunk_events)
+        scan_ok_through = hi
         lo = hi + 1
 
     raw_events.sort(key=lambda item: (item[0], item[1], item[2]))
-    for _blk, _txi, _li, ev_name, ev in raw_events:
+    for _blk, _txi, log_index, ev_name, ev in raw_events:
         args = ev["args"]
         tx_hash = _hx(ev["transactionHash"])
         try:
@@ -995,23 +1257,43 @@ def sync_vault_events(db: Session) -> dict:
                 oid = int(args["id"])
                 existing = _buyback_row(db, oid)
                 if existing is None and asset is not None:
-                    row = CorporateAction(
-                        asset_id=asset.id,
-                        kind="buyback",
-                        onchain_id=oid,
-                        price_per_token_raw=str(int(args["pricePerToken"])),
-                        max_amount_raw=str(int(args["maxAmount"])),
-                        funded_raw="0",
-                        start=datetime.utcfromtimestamp(int(args["start"])),
-                        end=datetime.utcfromtimestamp(int(args["end"])),
-                        status="funding",
-                        created_by=asset.issuer_id or 1,
-                        created_at=_now(),
+                    pending = (
+                        db.query(CorporateAction)
+                        .filter(
+                            CorporateAction.asset_id == asset.id,
+                            CorporateAction.kind == "buyback",
+                            CorporateAction.onchain_id.is_(None),
+                            CorporateAction.status.in_(("pending", "funding")),
+                        )
+                        .order_by(CorporateAction.id.desc())
+                        .first()
                     )
-                    db.add(row)
+                    if pending is not None:
+                        pending.onchain_id = oid
+                        pending.price_per_token_raw = str(int(args["pricePerToken"]))
+                        pending.max_amount_raw = str(int(args["maxAmount"]))
+                        pending.start = datetime.utcfromtimestamp(int(args["start"]))
+                        pending.end = datetime.utcfromtimestamp(int(args["end"]))
+                        pending.status = "funding"
+                        existing = pending
+                    else:
+                        existing = CorporateAction(
+                            asset_id=asset.id,
+                            kind="buyback",
+                            onchain_id=oid,
+                            price_per_token_raw=str(int(args["pricePerToken"])),
+                            max_amount_raw=str(int(args["maxAmount"])),
+                            funded_raw="0",
+                            start=datetime.utcfromtimestamp(int(args["start"])),
+                            end=datetime.utcfromtimestamp(int(args["end"])),
+                            status="funding",
+                            created_by=asset.issuer_id or 1,
+                            created_at=_now(),
+                        )
+                        db.add(existing)
+                        db.flush()
                     counts["buybacks"] += 1
                 elif existing is not None:
-                    existing.onchain_id = oid
                     if existing.status == "pending":
                         existing.status = "funding"
                     counts["buybacks"] += 1
@@ -1019,21 +1301,15 @@ def sync_vault_events(db: Session) -> dict:
                 row = _buyback_row(db, int(args["id"]))
                 if row is not None:
                     row.funded_raw = str(int(args["totalFunded"]))
-                    if row.status in ("pending", "funding"):
-                        row.status = "open"
+                    row.status = "open" if _buyback_fully_funded(row) else "funding"
                     counts["funded"] += 1
             elif ev_name == "Tendered":
                 row = _buyback_row(db, int(args["id"]))
                 if row is not None:
                     holder = Web3.to_checksum_address(args["holder"])
-                    amt = str(int(args["amount"]))
-                    pos = _position(db, row.id, holder)
-                    # Idempotent-ish: set absolute from chain sum is hard; accumulate once per sync via max
-                    if int(pos.tendered_raw or "0") < int(amt):
-                        # event is per tender; add delta when event amount looks like this transfer
-                        pos.tendered_raw = str(int(pos.tendered_raw or "0") + int(amt))
-                    row.total_tendered_raw = str(int(row.total_tendered_raw or "0") + int(amt))
-                    counts["tenders"] += 1
+                    if not _sync_event_seen(db, action_id=row.id, tx_hash=tx_hash, log_index=log_index, ev_name=ev_name):
+                        _refresh_buyback_position_from_chain(db, row, holder)
+                        counts["tenders"] += 1
             elif ev_name == "BuybackFinalized":
                 row = _buyback_row(db, int(args["id"]))
                 if row is not None:
@@ -1045,16 +1321,17 @@ def sync_vault_events(db: Session) -> dict:
                 row = _buyback_row(db, int(args["id"]))
                 if row is not None:
                     holder = Web3.to_checksum_address(args["holder"])
-                    pos = _position(db, row.id, holder)
-                    pos.accepted_raw = str(int(args["accepted"]))
-                    pos.paid_raw = str(int(args["paid"]))
-                    pos.claimed = True
-                    counts["claims"] += 1
+                    if not _sync_event_seen(db, action_id=row.id, tx_hash=tx_hash, log_index=log_index, ev_name=ev_name):
+                        pos = _position(db, row.id, holder)
+                        pos.accepted_raw = str(int(args["accepted"]))
+                        pos.paid_raw = str(int(args["paid"]))
+                        pos.claimed = True
+                        counts["claims"] += 1
             elif ev_name == "LiquidationOpened":
                 asset = _asset_by_token(db, args["assetToken"])
                 if asset is not None:
                     row = _liq_row(db, asset.id)
-                    if row is None:
+                    if row is None or row.status == "failed":
                         row = CorporateAction(
                             asset_id=asset.id,
                             kind="liquidation",
@@ -1086,11 +1363,14 @@ def sync_vault_events(db: Session) -> dict:
                 asset = _asset_by_token(db, args["assetToken"])
                 if asset is not None:
                     row = _liq_row(db, asset.id)
-                    if row is not None:
+                    if row is not None and not _sync_event_seen(
+                        db, action_id=row.id, tx_hash=tx_hash, log_index=log_index, ev_name=ev_name
+                    ):
                         holder = Web3.to_checksum_address(args["holder"])
                         pos = _position(db, row.id, holder)
                         pos.accepted_raw = str(int(pos.accepted_raw or "0") + int(args["amount"]))
                         pos.paid_raw = str(int(pos.paid_raw or "0") + int(args["paid"]))
+                        pos.tendered_raw = str(int(pos.tendered_raw or "0") + int(args["amount"]))
                         pos.claimed = True
                         counts["redeems"] += 1
             elif ev_name == "LiquidationSwept":
@@ -1103,7 +1383,7 @@ def sync_vault_events(db: Session) -> dict:
         except Exception as exc:  # noqa: BLE001
             log.warning("sync event %s failed: %s", ev_name, exc)
 
-    cur.last_block = head
+    cur.last_block = scan_ok_through
     cur.updated_at = _now()
     db.commit()
 
@@ -1113,30 +1393,33 @@ def sync_vault_events(db: Session) -> dict:
             record = contract("PropertyRecord", address=ga.record_address)
             pcur = _cursor(db, f"{PROPERTY_CURSOR_PREFIX}{ga.record_address.lower()}", ga.record_address)
             plo = int(pcur.last_block) + 1
-            phead = head
-            while plo <= phead:
-                phi = min(phead, plo + LOG_CHUNK - 1)
-                for ev in record.events.StatusChanged().get_logs(from_block=plo, to_block=phi):
-                    current = int(ev["args"]["current"])
-                    # ForSale = 1
-                    if current == 1:
-                        if on_property_for_sale(
-                            db,
-                            ga.real_estate_id,
-                            tx_hash=_hx(ev["transactionHash"]),
-                            note=str(ev["args"].get("note") or "ForSale"),
-                        ):
-                            counts["for_sale"] += 1
+            p_ok = int(pcur.last_block)
+            while plo <= head:
+                phi = min(head, plo + LOG_CHUNK - 1)
+                try:
+                    for ev in record.events.StatusChanged().get_logs(from_block=plo, to_block=phi):
+                        current = int(ev["args"]["current"])
+                        if current == 1:  # ForSale
+                            if on_property_for_sale(
+                                db,
+                                ga.real_estate_id,
+                                tx_hash=_hx(ev["transactionHash"]),
+                                note=str(ev["args"].get("note") or "ForSale"),
+                            ):
+                                counts["for_sale"] += 1
+                    p_ok = phi
+                except Exception as exc:  # noqa: BLE001
+                    log.warning("property sync chunk %s-%s: %s", plo, phi, exc)
+                    break
                 plo = phi + 1
-            pcur.last_block = phead
+            pcur.last_block = p_ok
             pcur.updated_at = _now()
         except Exception as exc:  # noqa: BLE001
-            log.debug("property sync %s: %s", ga.record_address, exc)
+            log.warning("property sync %s: %s", ga.record_address, exc)
     db.commit()
     return counts
 
 
-# Wallet finalizers (registered when wallet module loads them via import side-effect in api).
 def register_finalizers() -> None:
     from app.services.wallet import finalizer
 
@@ -1147,6 +1430,10 @@ def register_finalizers() -> None:
     @finalizer("corporate_actions.fund")
     def _ff(db: Session, user: User, tx_hash: str, ctx: dict) -> dict:
         return _finalize_fund(db, user, tx_hash, ctx)
+
+    @finalizer("corporate_actions.finalize")
+    def _fz(db: Session, user: User, tx_hash: str, ctx: dict) -> dict:
+        return _finalize_finalize_buyback(db, user, tx_hash, ctx)
 
     @finalizer("corporate_actions.tender")
     def _ft(db: Session, user: User, tx_hash: str, ctx: dict) -> dict:

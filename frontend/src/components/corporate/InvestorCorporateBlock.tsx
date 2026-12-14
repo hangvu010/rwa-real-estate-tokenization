@@ -6,6 +6,11 @@ import { api, type CorporateActionItem } from "@/lib/api";
 import { TOKEN_DECIMALS, friendlyError, toRaw, tokens, usdc } from "@/lib/format";
 import { useBusy, useData } from "@/lib/useData";
 
+function canClaim(a: CorporateActionItem) {
+  const tendered = Number(a.my_position?.tendered_raw || "0");
+  return a.status === "finalized" && tendered > 0 && !a.my_position?.claimed;
+}
+
 export function InvestorCorporateBlock({ assetId }: { assetId?: number }) {
   const { t } = useLanguage();
   const { busy, run } = useBusy();
@@ -25,7 +30,8 @@ export function InvestorCorporateBlock({ assetId }: { assetId?: number }) {
 
   async function onTender(e: FormEvent<HTMLFormElement>, id: number) {
     e.preventDefault();
-    const fd = new FormData(e.currentTarget);
+    const form = e.currentTarget;
+    const fd = new FormData(form);
     const amountRaw = toRaw(String(fd.get("amount") || "0"), TOKEN_DECIMALS);
     setErr("");
     setMsg("");
@@ -33,6 +39,7 @@ export function InvestorCorporateBlock({ assetId }: { assetId?: number }) {
       try {
         await api.tenderBuyback(id, amountRaw);
         setMsg(t("ca.tenderedOk", "Đã chào bán token vào đợt mua lại"));
+        form.reset();
         await Promise.all([mineQ.reload(), assetQ.reload()]);
       } catch (ex) {
         setErr(friendlyError(ex));
@@ -55,7 +62,8 @@ export function InvestorCorporateBlock({ assetId }: { assetId?: number }) {
 
   async function onRedeem(e: FormEvent<HTMLFormElement>, id: number) {
     e.preventDefault();
-    const fd = new FormData(e.currentTarget);
+    const form = e.currentTarget;
+    const fd = new FormData(form);
     const amountRaw = toRaw(String(fd.get("amount") || "0"), TOKEN_DECIMALS);
     setErr("");
     setMsg("");
@@ -63,6 +71,7 @@ export function InvestorCorporateBlock({ assetId }: { assetId?: number }) {
       try {
         await api.redeemLiquidation(id, amountRaw);
         setMsg(t("ca.redeemedOk", "Đã đổi token lấy tiền thanh lý"));
+        form.reset();
         await Promise.all([mineQ.reload(), assetQ.reload()]);
       } catch (ex) {
         setErr(friendlyError(ex));
@@ -81,7 +90,7 @@ export function InvestorCorporateBlock({ assetId }: { assetId?: number }) {
         <p className="ds-muted text-sm">
           {t(
             "ca.investorHint",
-            "Chào bán token cho đề nghị mua lại của Issuer, hoặc đổi token lấy mUSDC khi tài sản thanh lý.",
+            "Chào bán token cho đề nghị mua lại của Issuer trên sổ cái, hoặc đổi token lấy mUSDC khi tài sản thanh lý.",
           )}
         </p>
         {msg ? <p className="ds-ok text-sm">{msg}</p> : null}
@@ -96,7 +105,8 @@ export function InvestorCorporateBlock({ assetId }: { assetId?: number }) {
               {buybacks.map((a) => (
                 <li key={a.id} className="ds-stack rounded border border-[var(--ds-line)] p-3" style={{ gap: 8 }}>
                   <div className="text-sm">
-                    #{a.id} · {usdc(a.price_per_token_raw)}/token · {t("ca.status", "Trạng thái")}: {a.status}
+                    #{a.id} · {usdc(a.price_per_token_raw)}/token · {t("ca.status", "Trạng thái")}:{" "}
+                    {t(`ca.status.${a.status}`, a.status)}
                     {a.my_position ? (
                       <>
                         {" "}
@@ -105,18 +115,18 @@ export function InvestorCorporateBlock({ assetId }: { assetId?: number }) {
                       </>
                     ) : null}
                   </div>
-                  {a.status === "open" || a.status === "funding" ? (
+                  {a.status === "open" ? (
                     <form className="flex flex-wrap items-end gap-2" onSubmit={(e) => void onTender(e, a.id)}>
                       <label className="ds-field">
                         <span>{t("ca.amountTokens", "Số token")}</span>
-                        <input className="ds-input num" name="amount" required inputMode="decimal" min={1} />
+                        <input className="ds-input num" name="amount" required type="number" step={1} min={1} />
                       </label>
                       <button type="submit" className="ds-btn ds-btn-primary ds-btn-sm" disabled={!!busy}>
                         {t("ca.tenderBtn", "Chào bán")}
                       </button>
                     </form>
                   ) : null}
-                  {a.status === "finalized" && !a.my_position?.claimed ? (
+                  {canClaim(a) ? (
                     <button type="button" className="ds-btn ds-btn-secondary ds-btn-sm" disabled={!!busy} onClick={() => void onClaim(a.id)}>
                       {t("ca.claimBtn", "Nhận mUSDC")}
                     </button>
@@ -147,10 +157,10 @@ export function InvestorCorporateBlock({ assetId }: { assetId?: number }) {
                   <form className="flex flex-wrap items-end gap-2" onSubmit={(e) => void onRedeem(e, a.id)}>
                     <label className="ds-field">
                       <span>{t("ca.amountTokens", "Số token")}</span>
-                      <input className="ds-input num" name="amount" required inputMode="decimal" min={1} />
+                      <input className="ds-input num" name="amount" required type="number" step={1} min={1} />
                     </label>
                     <button type="submit" className="ds-btn ds-btn-primary ds-btn-sm" disabled={!!busy}>
-                      {t("ca.redeemBtn", "Redeem")}
+                      {t("ca.redeemBtn", "Đổi lấy tiền thanh lý")}
                     </button>
                   </form>
                 </li>

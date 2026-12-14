@@ -1030,6 +1030,8 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ amount_raw }),
     }),
+  finalizeBuyback: (id: number) =>
+    request<CorporateActionItem>(`/corporate-actions/${id}/finalize`, { method: "POST" }),
   tenderBuyback: (id: number, amount_raw: string) =>
     request<CorporateActionItem>(`/corporate-actions/${id}/tender`, {
       method: "POST",

@@ -53,7 +53,7 @@ export type Role =
   | "property_manager"
   | "auditor";
 
-type NavItem = { href: string; label: string; icon: LucideIcon };
+type NavItem = { href: string; label: string; icon: LucideIcon; labelKey?: string };
 type NavGroup = { title: string; items: NavItem[] };
 
 /** Sidebar per role. The roles stay separated: only compliance sees freeze / forced transfer. */
@@ -76,7 +76,7 @@ const NAV: Record<Role, NavGroup[]> = {
         { href: "/dashboard/network", label: "Mạng", icon: Network },
         { href: "/dashboard/dividends", label: "Cổ tức", icon: Coins },
         { href: "/dashboard/operations", label: "Vận hành tài sản", icon: Wrench },
-        { href: "/dashboard/corporate-actions", label: "Mua lại / thanh lý", icon: Banknote },
+        { href: "/dashboard/corporate-actions", labelKey: "nav.corporateActions", label: "Mua lại / thanh lý", icon: Banknote },
         { href: "/dashboard/governance", label: "Multisig & biểu quyết", icon: Vote },
         { href: "/dashboard/valuation", label: "Định giá", icon: Calculator },
       ],
@@ -117,7 +117,7 @@ const NAV: Record<Role, NavGroup[]> = {
         { href: "/dashboard/transfer", label: "Chuyển token", icon: ArrowLeftRight },
         { href: "/dashboard/dividends", label: "Phân phối", icon: Coins },
         { href: "/dashboard/operations", label: "Vận hành tài sản", icon: Wrench },
-        { href: "/dashboard/corporate-actions", label: "Mua lại / thanh lý", icon: Banknote },
+        { href: "/dashboard/corporate-actions", labelKey: "nav.corporateActions", label: "Mua lại / thanh lý", icon: Banknote },
         { href: "/dashboard/governance", label: "Biểu quyết", icon: Vote },
         { href: "/dashboard/valuation", label: "Định giá", icon: Calculator },
       ],
@@ -141,7 +141,7 @@ const NAV: Record<Role, NavGroup[]> = {
         { href: "/dashboard/trading", label: "Giao dịch", icon: ListChecks },
         { href: "/dashboard/transfer", label: "Chuyển token", icon: ArrowLeftRight },
         { href: "/dashboard/dividends", label: "Thu nhập", icon: Coins },
-        { href: "/dashboard/corporate-actions", label: "Mua lại / thanh lý", icon: Banknote },
+        { href: "/dashboard/corporate-actions", labelKey: "nav.corporateActions", label: "Mua lại / thanh lý", icon: Banknote },
         { href: "/dashboard/governance", label: "Biểu quyết", icon: Vote },
         { href: "/dashboard/valuation", label: "Định giá", icon: Calculator },
         { href: "/dashboard/network", label: "Mạng", icon: Network },
@@ -361,16 +361,17 @@ export function AppShell({ allow, children }: { allow?: Role[]; children: ReactN
                   {!collapsed && <div className="ds-nav-title">{group.title}</div>}
                   {items.map((item) => {
                     const active = isActive(path, item.href, role);
+                    const label = item.labelKey ? t(item.labelKey, item.label) : item.label;
                     return (
                       <Link
                         key={item.href}
                         href={item.href}
-                        title={collapsed ? item.label : undefined}
+                        title={collapsed ? label : undefined}
                         aria-current={active ? "page" : undefined}
                         className={navItemClass(active)}
                       >
                         <item.icon className="h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                        {!collapsed ? <span className="truncate">{item.label}</span> : <span className="sr-only">{item.label}</span>}
+                        {!collapsed ? <span className="truncate">{label}</span> : <span className="sr-only">{label}</span>}
                       </Link>
                     );
                   })}

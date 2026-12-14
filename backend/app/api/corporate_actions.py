@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.models.db import User, get_db
 from app.services import corporate_actions as svc
+from app.services import workflow as wf
 from app.services.auth import require_role
 
 router = APIRouter(prefix="/corporate-actions", tags=["corporate-actions"])
@@ -18,6 +19,8 @@ def _call(fn, *args, **kwargs):
         return fn(*args, **kwargs)
     except svc.CorporateActionError as exc:
         svc.raise_http(exc)
+    except wf.TransitionError as exc:
+        raise HTTPException(status_code=409, detail=exc.as_detail()) from exc
 
 
 # ------------------------------------------------------------------ bodies
@@ -43,7 +46,7 @@ class LiquidationCreateBody(BaseModel):
     spv_wallet: str
     deadline: int | str
     proceeds_raw: str
-    sale_price_raw: str = "0"
+    sale_price_raw: str = Field(..., min_length=1)  # required — F8 gate must not be skipped with "0"
     proposal_row_id: int | None = None
 
 
@@ -65,10 +68,10 @@ class CloseAssetBody(BaseModel):
 @router.get("/assets/{asset_id}")
 def get_asset_actions(
     asset_id: int,
-    _user: User = Depends(require_role("issuer", "admin", "investor", "compliance", "auditor")),
+    user: User = Depends(require_role("issuer", "admin", "investor", "compliance", "auditor")),
     db: Session = Depends(get_db),
 ):
-    return _call(svc.list_for_asset, db, asset_id)
+    return _call(svc.list_for_asset, db, asset_id, user)
 
 
 @router.get("/mine")
@@ -82,10 +85,10 @@ def get_mine(
 @router.get("/{action_id}")
 def get_one(
     action_id: int,
-    _user: User = Depends(require_role("issuer", "admin", "investor", "compliance", "auditor")),
+    user: User = Depends(require_role("issuer", "admin", "investor", "compliance", "auditor")),
     db: Session = Depends(get_db),
 ):
-    return _call(svc.get_action, db, action_id)
+    return _call(svc.get_action, db, action_id, user)
 
 
 # ------------------------------------------------------------------ buyback
@@ -118,6 +121,15 @@ def post_fund(
     db: Session = Depends(get_db),
 ):
     return _call(svc.fund_action, db, user, action_id, body.amount_raw)
+
+
+@router.post("/{action_id}/finalize")
+def post_finalize(
+    action_id: int,
+    user: User = Depends(require_role("issuer", "admin")),
+    db: Session = Depends(get_db),
+):
+    return _call(svc.finalize_buyback, db, user, action_id)
 
 
 @router.post("/{action_id}/tender")

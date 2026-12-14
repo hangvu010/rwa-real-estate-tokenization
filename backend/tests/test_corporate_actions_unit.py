@@ -9,7 +9,6 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
@@ -138,7 +137,8 @@ class CorporateActionsUnitTest(unittest.TestCase):
         # valuation 100, band 20% → floor 80; sale 70 exceeds
         self.assertTrue(ca.discount_exceeds_band(70, 100, 0.20))
         self.assertFalse(ca.discount_exceeds_band(85, 100, 0.20))
-        self.assertFalse(ca.discount_exceeds_band(0, 100, 0.20))
+        # sale_price <= 0 must NOT skip the gate when valuation is known
+        self.assertTrue(ca.discount_exceeds_band(0, 100, 0.20))
 
     def test_second_vote_required_when_sale_below_valuation(self):
         with self.assertRaises(ca.CorporateActionError) as cm:
@@ -150,13 +150,13 @@ class CorporateActionsUnitTest(unittest.TestCase):
             )
         self.assertEqual(cm.exception.code, "second_vote_required")
 
-    def test_second_vote_accepts_executed_proposal(self):
+    def test_single_executed_proposal_is_not_enough_for_second_vote(self):
         prop = GovernanceProposal(
             real_estate_id=self.asset_id,
             governor_address="0x" + "bb" * 20,
             proposal_id="1",
             proposer="0x" + "cc" * 20,
-            description="Ban tai san lan 2",
+            description="Ban tai san lan 1",
             targets_json="[]",
             values_json="[]",
             calldatas_json="[]",
@@ -168,14 +168,55 @@ class CorporateActionsUnitTest(unittest.TestCase):
         self.db.add(prop)
         self.db.commit()
         self.db.refresh(prop)
+        with self.assertRaises(ca.CorporateActionError) as cm:
+            ca.assert_second_vote_if_needed(
+                self.db,
+                asset_id=self.asset_id,
+                sale_price_raw="50000000000",
+                proposal_row_id=prop.id,
+            )
+        self.assertEqual(cm.exception.code, "second_vote_required")
+
+    def test_second_vote_accepts_executed_proposal_with_prior(self):
+        first = GovernanceProposal(
+            real_estate_id=self.asset_id,
+            governor_address="0x" + "bb" * 20,
+            proposal_id="1",
+            proposer="0x" + "cc" * 20,
+            description="Ban lan 1",
+            targets_json="[]",
+            values_json="[]",
+            calldatas_json="[]",
+            vote_start=1,
+            vote_end=2,
+            state="Executed",
+            template="sell_asset",
+        )
+        second = GovernanceProposal(
+            real_estate_id=self.asset_id,
+            governor_address="0x" + "bb" * 20,
+            proposal_id="2",
+            proposer="0x" + "cc" * 20,
+            description="Ban lan 2 (gia thap)",
+            targets_json="[]",
+            values_json="[]",
+            calldatas_json="[]",
+            vote_start=3,
+            vote_end=4,
+            state="Executed",
+            template="sell_asset",
+        )
+        self.db.add_all([first, second])
+        self.db.commit()
+        self.db.refresh(second)
         out = ca.assert_second_vote_if_needed(
             self.db,
             asset_id=self.asset_id,
             sale_price_raw="50000000000",
-            proposal_row_id=prop.id,
+            proposal_row_id=second.id,
         )
         self.assertTrue(out["needs_second_vote"])
-        self.assertEqual(out["proposal_row_id"], prop.id)
+        self.assertEqual(out["proposal_row_id"], second.id)
 
     def test_no_second_vote_when_price_within_band(self):
         out = ca.assert_second_vote_if_needed(
@@ -228,17 +269,57 @@ class CorporateActionsUnitTest(unittest.TestCase):
         self.db.refresh(self.dossier)
         self.assertEqual(self.dossier.state, "closed")
 
-    def test_close_asset_requires_admin_reason(self):
+    def test_close_asset_requires_admin_reason_and_swept(self):
         self.dossier.state = "liquidating"
         self.db.commit()
         with self.assertRaises(ca.CorporateActionError):
             ca.close_asset_after_settlement(
                 self.db, self.users["issuer"], self.asset_id, reason="x"
             )
+        with self.assertRaises(ca.CorporateActionError) as cm:
+            ca.close_asset_after_settlement(
+                self.db, self.users["admin"], self.asset_id, reason="Chua sweep"
+            )
+        self.assertEqual(cm.exception.code, "not_settled")
+
+        self.db.add(
+            CorporateAction(
+                asset_id=self.asset_id,
+                kind="liquidation",
+                status="swept",
+                created_by=self.users["issuer"].id,
+                sale_price_raw="90000000000",
+            )
+        )
+        self.db.commit()
         out = ca.close_asset_after_settlement(
             self.db, self.users["admin"], self.asset_id, reason="Tat toan vault + giai the SPV"
         )
         self.assertEqual(out["state"], "closed")
+
+    def test_idor_attach_sale_contract_blocked_for_other_issuer(self):
+        other = User(
+            username="issuer2",
+            display_name="issuer2",
+            role_label="issuer",
+            address="0x" + "99" * 20,
+        )
+        self.db.add(other)
+        self.db.commit()
+        self.db.refresh(other)
+        row = CorporateAction(
+            asset_id=self.asset_id,
+            kind="liquidation",
+            status="open",
+            created_by=self.users["issuer"].id,
+            sale_price_raw="90000000000",
+        )
+        self.db.add(row)
+        self.db.commit()
+        self.db.refresh(row)
+        with self.assertRaises(ca.CorporateActionError) as cm:
+            ca.attach_sale_contract(self.db, other, row.id, file_sha256="ab" * 32)
+        self.assertEqual(cm.exception.code, "not_issuer")
 
     # ------------------------------------------------------------------ API CRUD without chain (DB rows)
 
@@ -356,6 +437,21 @@ class CorporateActionsUnitTest(unittest.TestCase):
         self.assertEqual(r.status_code, 409, r.text)
         detail = r.json()["detail"]
         self.assertEqual(detail["code"], "second_vote_required")
+
+    def test_liquidation_rejects_zero_sale_price(self):
+        with patch.object(ca, "vault_contract", side_effect=AssertionError("should not hit chain")):
+            r = self.client.post(
+                f"/corporate-actions/assets/{self.asset_id}/liquidations",
+                json={
+                    "property_record": "0x" + "dd" * 20,
+                    "spv_wallet": "0x" + "ee" * 20,
+                    "deadline": int((NOW + timedelta(days=30)).timestamp()),
+                    "proceeds_raw": "1000000",
+                    "sale_price_raw": "0",
+                },
+                headers=self.headers("issuer"),
+            )
+        self.assertIn(r.status_code, (400, 409, 422), r.text)
 
     def test_sync_endpoint_reachable(self):
         with patch.object(ca, "sync_vault_events", return_value={"buybacks": 0, "for_sale": 0}):

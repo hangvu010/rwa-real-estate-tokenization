@@ -19,6 +19,16 @@ function ratioPct(x18: string | undefined) {
   }
 }
 
+const STATUS_KEYS: Record<string, string> = {
+  pending: "ca.status.pending",
+  funding: "ca.status.funding",
+  open: "ca.status.open",
+  finalized: "ca.status.finalized",
+  swept: "ca.status.swept",
+  failed: "ca.status.failed",
+  closed: "ca.status.closed",
+};
+
 export function CorporateActionsWorkspace() {
   const { t } = useLanguage();
   const { user } = useAuth();
@@ -26,6 +36,7 @@ export function CorporateActionsWorkspace() {
   const { busy, run } = useBusy();
   const [assetId, setAssetId] = useState<number | null>(null);
   const [err, setErr] = useState("");
+  const [closeReason, setCloseReason] = useState("");
 
   const assetsQ = useData(
     () => api.listAssets().then((rows) => rows.filter((a) => a.token_address)),
@@ -43,15 +54,23 @@ export function CorporateActionsWorkspace() {
   );
 
   const isStaff = user?.role_label === "issuer" || user?.role_label === "admin";
+  const isAdmin = user?.role_label === "admin";
+  const hasSwept = (listQ.data ?? []).some((a) => a.kind === "liquidation" && a.status === "swept");
+
+  function statusLabel(status: string) {
+    const key = STATUS_KEYS[status];
+    return key ? t(key, status) : status;
+  }
 
   async function onCreateBuyback(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (assetId == null) return;
-    const fd = new FormData(e.currentTarget);
+    const form = e.currentTarget;
+    const fd = new FormData(form);
     const price = toRaw(String(fd.get("price") || "0"), USDC_DECIMALS);
     const maxRaw = toRaw(String(fd.get("max_tokens") || "0"), TOKEN_DECIMALS);
     const days = Number(fd.get("days") || "7");
-    const start = Math.floor(Date.now() / 1000) + 60;
+    const start = Math.floor(Date.now() / 1000) + 300; // 5 phút buffer khi ký ví
     const end = start + Math.max(1, days) * 86400;
     setErr("");
     await run("create-bb", async () => {
@@ -63,7 +82,7 @@ export function CorporateActionsWorkspace() {
           end,
         });
         notify(t("ca.createdBuyback", "Đã tạo đề nghị mua lại"));
-        e.currentTarget.reset();
+        form.reset();
         await listQ.reload();
       } catch (ex) {
         setErr(friendlyError(ex));
@@ -74,9 +93,15 @@ export function CorporateActionsWorkspace() {
   async function onCreateLiquidation(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (assetId == null) return;
-    const fd = new FormData(e.currentTarget);
+    const form = e.currentTarget;
+    const fd = new FormData(form);
     const proceeds = toRaw(String(fd.get("proceeds") || "0"), USDC_DECIMALS);
-    const sale = toRaw(String(fd.get("sale_price") || "0"), USDC_DECIMALS);
+    const saleHuman = String(fd.get("sale_price") || "").trim();
+    if (!saleHuman || Number(saleHuman) <= 0) {
+      setErr(t("ca.salePriceRequired", "Giá bán tài sản bắt buộc và phải > 0"));
+      return;
+    }
+    const sale = toRaw(saleHuman, USDC_DECIMALS);
     const days = Number(fd.get("liq_days") || "30");
     const deadline = Math.floor(Date.now() / 1000) + Math.max(1, days) * 86400;
     const proposalRaw = String(fd.get("proposal_row_id") || "").trim();
@@ -92,7 +117,7 @@ export function CorporateActionsWorkspace() {
           proposal_row_id: proposalRaw ? Number(proposalRaw) : null,
         });
         notify(t("ca.createdLiq", "Đã mở thanh lý"));
-        e.currentTarget.reset();
+        form.reset();
         await listQ.reload();
       } catch (ex) {
         setErr(friendlyError(ex));
@@ -105,7 +130,20 @@ export function CorporateActionsWorkspace() {
     await run("fund", async () => {
       try {
         await api.fundCorporateAction(id, toRaw(amountHuman, USDC_DECIMALS));
-        notify(t("ca.funded", "Đã nạp"));
+        notify(t("ca.fundedOk", "Đã nạp mUSDC vào sổ cái"));
+        await listQ.reload();
+      } catch (ex) {
+        setErr(friendlyError(ex));
+      }
+    });
+  }
+
+  async function finalize(id: number) {
+    setErr("");
+    await run("finalize", async () => {
+      try {
+        await api.finalizeBuyback(id);
+        notify(t("ca.finalizedOk", "Đã chốt tỷ lệ phân bổ mua lại"));
         await listQ.reload();
       } catch (ex) {
         setErr(friendlyError(ex));
@@ -118,7 +156,7 @@ export function CorporateActionsWorkspace() {
     await run("sweep", async () => {
       try {
         await api.sweepLiquidation(id);
-        notify(t("ca.swept", "Đã sweep phần dư về SPV"));
+        notify(t("ca.swept", "Đã thu hồi phần dư về SPV"));
         await listQ.reload();
       } catch (ex) {
         setErr(friendlyError(ex));
@@ -144,7 +182,32 @@ export function CorporateActionsWorkspace() {
     await run("sync", async () => {
       try {
         const r = await api.syncCorporateActions();
-        notify(`${t("ca.synced", "Đã đồng bộ")}: ${JSON.stringify(r)}`);
+        const summary = [
+          r.buybacks != null ? `${t("ca.kindBuyback", "Mua lại")}: ${r.buybacks}` : null,
+          r.tenders != null ? `${t("ca.tendered", "Đã chào")}: ${r.tenders}` : null,
+          r.for_sale != null ? `ForSale: ${r.for_sale}` : null,
+        ]
+          .filter(Boolean)
+          .join(" · ");
+        notify(`${t("ca.synced", "Đã đồng bộ sổ cái")}${summary ? ` — ${summary}` : ""}`);
+        await listQ.reload();
+      } catch (ex) {
+        setErr(friendlyError(ex));
+      }
+    });
+  }
+
+  async function closeAsset() {
+    if (assetId == null || !closeReason.trim()) {
+      setErr(t("ca.closeReasonRequired", "Cần ghi lý do đóng tài sản"));
+      return;
+    }
+    setErr("");
+    await run("close", async () => {
+      try {
+        await api.closeAssetAfterSettlement(assetId, closeReason.trim());
+        notify(t("ca.closedOk", "Đã đóng tài sản trên sổ cái"));
+        setCloseReason("");
         await listQ.reload();
       } catch (ex) {
         setErr(friendlyError(ex));
@@ -159,11 +222,13 @@ export function CorporateActionsWorkspace() {
           <h1 className="text-lg font-semibold">{t("ca.title", "Mua lại / thanh lý")}</h1>
           <button type="button" className="ds-btn ds-btn-secondary ds-btn-sm" disabled={!!busy} onClick={() => void sync()}>
             <RefreshCcw className="h-3.5 w-3.5" aria-hidden />
-            {t("ca.sync", "Đồng bộ vault")}
+            {t("ca.sync", "Đồng bộ sổ cái")}
           </button>
         </div>
         <div className="ds-panel-body ds-stack">
-          <p className="ds-muted text-sm">{t("ca.subtitle", "Quản lý đề nghị mua lại token và thanh lý sau khi tài sản được bán.")}</p>
+          <p className="ds-muted text-sm">
+            {t("ca.subtitle", "Quản lý đề nghị mua lại token và thanh lý trên sổ cái sau khi tài sản được bán.")}
+          </p>
           <label className="ds-field">
             <span>{t("ca.pickAsset", "Tài sản")}</span>
             <select
@@ -192,15 +257,15 @@ export function CorporateActionsWorkspace() {
             <div className="ds-panel-body ds-stack">
               <label className="ds-field">
                 <span>{t("ca.price", "Giá (mUSDC / token)")}</span>
-                <input className="ds-input num" name="price" required inputMode="decimal" placeholder="50" />
+                <input className="ds-input num" name="price" required type="number" step="any" min={0} placeholder="50" />
               </label>
               <label className="ds-field">
                 <span>{t("ca.maxTokens", "Số lượng tối đa (token)")}</span>
-                <input className="ds-input num" name="max_tokens" required inputMode="decimal" placeholder="100" />
+                <input className="ds-input num" name="max_tokens" required type="number" step={1} min={1} placeholder="100" />
               </label>
               <label className="ds-field">
                 <span>{t("ca.windowDays", "Cửa sổ (ngày)")}</span>
-                <input className="ds-input num" name="days" defaultValue={7} min={1} />
+                <input className="ds-input num" name="days" type="number" step={1} min={1} defaultValue={7} />
               </label>
               <button type="submit" className="ds-btn ds-btn-primary" disabled={!!busy}>
                 {t("ca.createBuyback", "Tạo mua lại")}
@@ -214,7 +279,7 @@ export function CorporateActionsWorkspace() {
             </div>
             <div className="ds-panel-body ds-stack">
               <label className="ds-field">
-                <span>{t("ca.propertyRecord", "PropertyRecord")}</span>
+                <span>{t("ca.propertyRecord", "Địa chỉ sổ địa chính (PropertyRecord)")}</span>
                 <input className="ds-input" name="property_record" required placeholder="0x…" />
               </label>
               <label className="ds-field">
@@ -223,19 +288,19 @@ export function CorporateActionsWorkspace() {
               </label>
               <label className="ds-field">
                 <span>{t("ca.proceeds", "Tiền thanh lý (mUSDC)")}</span>
-                <input className="ds-input num" name="proceeds" required inputMode="decimal" />
+                <input className="ds-input num" name="proceeds" required type="number" step="any" min={0} />
               </label>
               <label className="ds-field">
                 <span>{t("ca.salePrice", "Giá bán tài sản (mUSDC)")}</span>
-                <input className="ds-input num" name="sale_price" inputMode="decimal" placeholder="0" />
+                <input className="ds-input num" name="sale_price" required type="number" step="any" min={0.000001} placeholder="100000" />
               </label>
               <label className="ds-field">
                 <span>{t("ca.proposalId", "Đề xuất biểu quyết lần 2 (nếu giá thấp)")}</span>
-                <input className="ds-input num" name="proposal_row_id" inputMode="numeric" placeholder="id" />
+                <input className="ds-input num" name="proposal_row_id" type="number" step={1} min={1} placeholder="id" />
               </label>
               <label className="ds-field">
-                <span>{t("ca.liqDays", "Hạn redeem (ngày)")}</span>
-                <input className="ds-input num" name="liq_days" defaultValue={30} min={1} />
+                <span>{t("ca.liqDays", "Hạn đổi lấy tiền (ngày)")}</span>
+                <input className="ds-input num" name="liq_days" type="number" step={1} min={1} defaultValue={30} />
               </label>
               <button type="submit" className="ds-btn ds-btn-primary" disabled={!!busy}>
                 {t("ca.openLiq", "Mở thanh lý")}
@@ -245,9 +310,26 @@ export function CorporateActionsWorkspace() {
         </div>
       ) : null}
 
+      {isAdmin && assetId != null && hasSwept ? (
+        <section className="ds-panel">
+          <div className="ds-panel-head">
+            <h2 className="text-base font-medium">{t("ca.closeTitle", "Đóng tài sản trên sổ cái")}</h2>
+          </div>
+          <div className="ds-panel-body ds-stack">
+            <label className="ds-field">
+              <span>{t("ca.closeReason", "Lý do (bắt buộc)")}</span>
+              <input className="ds-input" value={closeReason} onChange={(e) => setCloseReason(e.target.value)} />
+            </label>
+            <button type="button" className="ds-btn ds-btn-primary" disabled={!!busy} onClick={() => void closeAsset()}>
+              {t("ca.closeBtn", "Đóng tài sản (liquidating → closed)")}
+            </button>
+          </div>
+        </section>
+      ) : null}
+
       <section className="ds-panel">
         <div className="ds-panel-head">
-          <h2 className="text-base font-medium">{t("ca.listTitle", "Sự kiện doanh nghiệp")}</h2>
+          <h2 className="text-base font-medium">{t("ca.listTitle", "Sự kiện trên sổ cái")}</h2>
         </div>
         <div className="ds-panel-body">
           {(listQ.data ?? []).length === 0 ? (
@@ -261,11 +343,11 @@ export function CorporateActionsWorkspace() {
                       <strong>
                         #{a.id} · {a.kind === "buyback" ? t("ca.kindBuyback", "Mua lại") : t("ca.kindLiq", "Thanh lý")}
                       </strong>
-                      <span className="ds-chip">{a.status}</span>
+                      <span className="ds-chip">{statusLabel(a.status)}</span>
                     </div>
                     <dl className="grid gap-1 text-sm sm:grid-cols-2">
                       <div>
-                        <dt className="ds-faint">{t("ca.onchainId", "On-chain id")}</dt>
+                        <dt className="ds-faint">{t("ca.onchainId", "Mã sổ cái")}</dt>
                         <dd>{a.onchain_id ?? "—"}</dd>
                       </div>
                       {a.kind === "buyback" ? (
@@ -290,7 +372,7 @@ export function CorporateActionsWorkspace() {
                       ) : (
                         <>
                           <div>
-                            <dt className="ds-faint">{t("ca.contractHash", "Hash HĐ")}</dt>
+                            <dt className="ds-faint">{t("ca.contractHash", "Hash hợp đồng")}</dt>
                             <dd title={a.contract_hash || undefined}>{a.contract_hash ? shortAddr(a.contract_hash) : "—"}</dd>
                           </div>
                           <div>
@@ -317,6 +399,11 @@ export function CorporateActionsWorkspace() {
                         >
                           {t("ca.fundBtn", "Nạp mUSDC")}
                         </button>
+                        {a.kind === "buyback" && a.status !== "finalized" ? (
+                          <button type="button" className="ds-btn ds-btn-secondary ds-btn-sm" disabled={!!busy} onClick={() => void finalize(a.id)}>
+                            {t("ca.finalizeBtn", "Chốt phân bổ")}
+                          </button>
+                        ) : null}
                         {a.kind === "liquidation" ? (
                           <>
                             <button
@@ -333,7 +420,7 @@ export function CorporateActionsWorkspace() {
                               {t("ca.attachHash", "Gắn hash HĐ")}
                             </button>
                             <button type="button" className="ds-btn ds-btn-secondary ds-btn-sm" disabled={!!busy} onClick={() => void sweep(a.id)}>
-                              {t("ca.sweepBtn", "Sweep")}
+                              {t("ca.sweepBtn", "Thu hồi phần dư")}
                             </button>
                           </>
                         ) : null}
