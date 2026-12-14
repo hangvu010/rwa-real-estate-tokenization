@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from web3 import Web3
 
 from app.core.config import get_settings
-from app.models.db import KycApplication, LinkedWallet, LinkedWalletChallenge, RealEstate, User, get_db
+from app.models.db import InvestorProfile, KycApplication, LinkedWallet, LinkedWalletChallenge, RealEstate, User, get_db
 from app.services.auth import get_current_user, require_role
 from app.services.chain import asset_token, contract, send_role_tx
 from app.services.crypto import decrypt_bytes, decrypt_pii, encrypt_bytes, encrypt_pii, mask_tail
