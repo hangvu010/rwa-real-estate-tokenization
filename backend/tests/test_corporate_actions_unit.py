@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, inspect as sa_inspect
@@ -23,6 +23,7 @@ from app.models.db import (
     ChainSyncCursor,
     CorporateAction,
     CorporateActionPosition,
+    GovernanceAsset,
     GovernanceProposal,
     RealEstate,
     StateTransition,
@@ -751,6 +752,136 @@ class CorporateActionsUnitTest(unittest.TestCase):
         self.assertTrue(ca._buyback_fully_funded(row))
         row.funded_raw = "99999999"
         self.assertFalse(ca._buyback_fully_funded(row))
+
+    def test_ensure_vault_burner_and_property_record_helpers(self):
+        burner_role = b"\x01" * 32
+        tok = MagicMock()
+        tok.functions.BURNER_ROLE.return_value.call.return_value = burner_role
+        tok.functions.hasRole.return_value.call.side_effect = [False, True]
+        vault = MagicMock()
+        vault.address = "0x" + "aa" * 20
+        vault.functions.propertyRecordOf.return_value.call.side_effect = [
+            "0x0000000000000000000000000000000000000000",
+            "0x" + "bb" * 20,
+        ]
+        record_addr = "0x" + "bb" * 20
+
+        with (
+            patch.object(ca, "asset_token", return_value=tok),
+            patch.object(ca, "send_role_tx", return_value="0x" + "11" * 32) as send_mock,
+        ):
+            ca._ensure_vault_burner(self.db, self.users["issuer"], self.asset, vault)
+            ca._ensure_vault_burner(self.db, self.users["issuer"], self.asset, vault)
+            ca._ensure_vault_property_record(
+                self.db, self.users["issuer"], self.asset.token_address, record_addr, vault
+            )
+            ca._ensure_vault_property_record(
+                self.db, self.users["issuer"], self.asset.token_address, record_addr, vault
+            )
+
+        self.assertEqual(send_mock.call_count, 2)
+        self.assertEqual(send_mock.call_args_list[0].args[2], "grantBurnerRole")
+        self.assertEqual(send_mock.call_args_list[1].args[2], "registerPropertyRecord")
+        tok.functions.grantRole.assert_called_once_with(burner_role, vault.address)
+        vault.functions.registerPropertyRecord.assert_called_once()
+
+        from app.services.chain import load_abi
+
+        fn_names = {item["name"] for item in load_abi("AssetToken") if item.get("type") == "function"}
+        self.assertIn("BURNER_ROLE", fn_names)
+        self.assertIn("burnFromVault", fn_names)
+
+    def test_liquidation_requires_governance_asset(self):
+        with (
+            patch.object(ca, "vault_contract", side_effect=AssertionError("should not hit vault")),
+            patch.object(ca, "_ensure_vault_property_record", side_effect=AssertionError("should not register")),
+        ):
+            r = self.client.post(
+                f"/corporate-actions/assets/{self.asset_id}/liquidations",
+                json={
+                    "property_record": "0x" + "dd" * 20,
+                    "spv_wallet": "0x" + "ee" * 20,
+                    "deadline": int((NOW + timedelta(days=30)).timestamp()),
+                    "proceeds_raw": "100000000000",
+                    "sale_price_raw": "100000000000",
+                },
+                headers=self.headers("issuer"),
+            )
+        self.assertEqual(r.status_code, 409, r.text)
+        self.assertEqual(r.json()["detail"]["code"], "governance_required")
+
+    def test_liquidation_rejects_untrusted_property_record(self):
+        canonical = "0x" + "77" * 20
+        ga = GovernanceAsset(
+            real_estate_id=self.asset_id,
+            token_address=self.asset.token_address,
+            governor_address="0x" + "55" * 20,
+            timelock_address="0x" + "66" * 20,
+            record_address=canonical,
+            factory_address="0x" + "88" * 20,
+        )
+        self.db.add(ga)
+        self.db.commit()
+
+        with (
+            patch.object(ca, "vault_contract", side_effect=AssertionError("should not hit vault")),
+            patch.object(ca, "_ensure_vault_property_record", side_effect=AssertionError("should not register")),
+        ):
+            r = self.client.post(
+                f"/corporate-actions/assets/{self.asset_id}/liquidations",
+                json={
+                    "property_record": "0x" + "dd" * 20,
+                    "spv_wallet": "0x" + "ee" * 20,
+                    "deadline": int((NOW + timedelta(days=30)).timestamp()),
+                    "proceeds_raw": "100000000000",
+                    "sale_price_raw": "100000000000",
+                },
+                headers=self.headers("issuer"),
+            )
+        self.assertEqual(r.status_code, 400, r.text)
+        self.assertEqual(r.json()["detail"]["code"], "invalid_property_record")
+
+    def test_liquidation_uses_canonical_governance_record(self):
+        from web3 import Web3
+
+        canonical = Web3.to_checksum_address("0x" + "77" * 20)
+        ga = GovernanceAsset(
+            real_estate_id=self.asset_id,
+            token_address=self.asset.token_address,
+            governor_address="0x" + "55" * 20,
+            timelock_address="0x" + "66" * 20,
+            record_address=canonical.lower(),
+            factory_address="0x" + "88" * 20,
+        )
+        self.db.add(ga)
+        self.db.commit()
+
+        vault = MagicMock()
+        vault.address = "0x" + "99" * 20
+        usdc = MagicMock()
+        with (
+            patch.object(ca, "vault_contract", return_value=vault),
+            patch.object(ca, "contract", return_value=usdc),
+            patch.object(ca, "_ensure_vault_burner"),
+            patch.object(ca, "_ensure_vault_property_record") as reg_mock,
+            patch.object(ca, "ensure_allowance"),
+            patch.object(ca, "send_address_tx", return_value="0x" + "12" * 32),
+        ):
+            r = self.client.post(
+                f"/corporate-actions/assets/{self.asset_id}/liquidations",
+                json={
+                    "property_record": canonical.lower(),
+                    "spv_wallet": "0x" + "ee" * 20,
+                    "deadline": int((NOW + timedelta(days=30)).timestamp()),
+                    "proceeds_raw": "100000000000",
+                    "sale_price_raw": "100000000000",
+                },
+                headers=self.headers("issuer"),
+            )
+        self.assertEqual(r.status_code, 200, r.text)
+        reg_mock.assert_called_once()
+        self.assertEqual(reg_mock.call_args.args[3], canonical)
+        self.assertEqual(vault.functions.openLiquidation.call_args.args[1], canonical)
 
 
 class TestCorporateActionsMigration(unittest.TestCase):

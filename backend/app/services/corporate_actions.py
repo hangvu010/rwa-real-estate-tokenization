@@ -492,6 +492,44 @@ def _position(db: Session, action_id: int, holder: str) -> CorporateActionPositi
     return row
 
 
+def _ensure_vault_burner(db: Session, actor: User, asset: RealEstate, vault) -> None:
+    """Grant AssetToken.BURNER_ROLE to RedemptionVault once per asset so claim/redeem can burn."""
+    tok = asset_token(asset.token_address)
+    burner_role = tok.functions.BURNER_ROLE().call()
+    if not bool(tok.functions.hasRole(burner_role, vault.address).call()):
+        send_role_tx(
+            "admin",
+            actor.id,
+            "grantBurnerRole",
+            "AssetToken",
+            tok.functions.grantRole(burner_role, vault.address),
+            db,
+        )
+
+
+def _ensure_vault_property_record(
+    db: Session, actor: User, token_addr: str, record_addr: str, vault
+) -> None:
+    """Bind canonical PropertyRecord on RedemptionVault once per asset before openLiquidation."""
+    zero = "0x" + "00" * 20
+    current = str(vault.functions.propertyRecordOf(token_addr).call() or zero)
+    if current.lower() == zero:
+        send_role_tx(
+            "admin",
+            actor.id,
+            "registerPropertyRecord",
+            "RedemptionVault",
+            vault.functions.registerPropertyRecord(token_addr, record_addr),
+            db,
+        )
+    elif current.lower() != record_addr.lower():
+        raise CorporateActionError(
+            "RedemptionVault đã gắn PropertyRecord khác với cấu hình quản trị của tài sản",
+            409,
+            "property_record_conflict",
+        )
+
+
 def create_buyback(
     db: Session,
     user: User,
@@ -517,6 +555,7 @@ def create_buyback(
 
     # Resolve vault before writing a pending row (avoid orphans on 503 / missing deploy).
     vault = vault_contract()
+    _ensure_vault_burner(db, user, asset, vault)
     token = Web3.to_checksum_address(asset.token_address)
     fn = vault.functions.createBuyback(
         token,
@@ -872,12 +911,28 @@ def create_liquidation(
         .filter(GovernanceAsset.real_estate_id == asset_id)
         .one_or_none()
     )
-    record_src = property_record or (ga.record_address if ga else "")
-    record = _checksum_addr(record_src, "property_record")
+    if ga is None or not (ga.record_address or "").strip():
+        raise CorporateActionError(
+            "Tài sản chưa bật quản trị / chưa có PropertyRecord chính thức",
+            409,
+            "governance_required",
+        )
+    record = _checksum_addr(ga.record_address, "property_record")
+    if (property_record or "").strip():
+        supplied = _checksum_addr(property_record, "property_record")
+        if supplied.lower() != record.lower():
+            raise CorporateActionError(
+                "property_record không khớp PropertyRecord chính thức của tài sản",
+                400,
+                "invalid_property_record",
+            )
     spv = _checksum_addr(spv_wallet, "spv_wallet")
 
     # Vault + allowance before pending row so WalletActionRequired / 503 leave no orphan.
     vault = vault_contract()
+    _ensure_vault_burner(db, user, asset, vault)
+    token = Web3.to_checksum_address(asset.token_address)
+    _ensure_vault_property_record(db, user, token, record, vault)
     usdc = contract("MockUSDC")
     ensure_allowance(
         token=usdc,
@@ -890,7 +945,6 @@ def create_liquidation(
         contract_name="MockUSDC",
         db=db,
     )
-    token = Web3.to_checksum_address(asset.token_address)
     fn = vault.functions.openLiquidation(
         token, record, spv, _to_unix(deadline_dt), int(proceeds)
     )

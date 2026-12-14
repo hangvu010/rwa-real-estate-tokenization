@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import tempfile
 import unittest
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
 
 from fastapi.testclient import TestClient
@@ -470,6 +470,24 @@ class GovernanceMotionsUnitTest(unittest.TestCase):
         self.assertIn("template=major_renovation", link)
         self.assertIn("asset_id=7", link)
         self.assertIn("incident_id=3", link)
+
+    def test_now_uses_anvil_chain_clock_when_lab_mode(self):
+        import time
+        from app.services import governance_motions as gm
+
+        future_ts = int(time.time()) + 50 * 3600
+        fake_w3 = MagicMock()
+        fake_w3.eth.get_block.return_value = {"timestamp": future_ts}
+        fake_settings = MagicMock(lab_mode=True, chain="anvil")
+
+        with (
+            patch("app.services.governance_motions.get_settings", return_value=fake_settings),
+            patch("app.services.governance_motions.get_web3", return_value=fake_w3),
+        ):
+            now = gm._now()
+
+        self.assertGreaterEqual(int(now.timestamp()), future_ts - 86400)
+        self.assertEqual(now, datetime.fromtimestamp(future_ts, tz=timezone.utc).replace(tzinfo=None))
 
 
 if __name__ == "__main__":
