@@ -7,7 +7,6 @@ import {
   LAB_KEYS,
   USDC,
   api,
-  apiWithWallet,
   labAdvance,
   login,
   seedSettledOffering,
@@ -115,58 +114,26 @@ test("operations: record income/expense, create period report, Issuer+Auditor si
   await api("POST", "/usdc/faucet", await login("issuer"), { amount: (BigInt(20_000) * USDC).toString() });
 
   // Issuer distributes from approved report
-  await issuerPage.reload({ waitUntil: "domcontentloaded" });
-  await issuerPage.goto("/dashboard/dividends", { waitUntil: "domcontentloaded", timeout: 120_000 });
+  await issuerPage.reload({ waitUntil: "load", timeout: 120_000 });
   const divSelect2 = issuerPage.locator("select").first();
   const divOpt2 = divSelect2.locator("option").filter({ hasText: title }).first();
   await divOpt2.waitFor({ state: "attached", timeout: 30_000 });
   const divVal2 = await divOpt2.getAttribute("value");
   if (divVal2) await divSelect2.selectOption(divVal2);
-  const distBtn = issuerPage.getByRole("button", { name: /Tạo phân phối|Phân phối từ báo cáo/ }).first();
-  if (await distBtn.isVisible().catch(() => false)) {
-    await distBtn.click();
-    await expect(issuerPage.getByText(/Đã nạp .* NĐT|vào DividendDistributor/i).first()).toBeVisible({
-      timeout: 120_000,
-    });
-  } else {
-    // Fallback: API merkle with period_report_id
-    const issuerTok = await login("issuer");
-    const reports = await api<{ id: number; status: string; distributable_raw: string }[]>(
-      "GET",
-      `/operations/assets/${assetId}/period-reports`,
-      issuerTok,
-    );
-    const approved = reports.find((r) => r.status === "approved") ?? reports[0];
-    expect(approved).toBeTruthy();
-    await api("POST", "/usdc/faucet", issuerTok, { amount: (BigInt(20_000) * USDC).toString() });
-    await apiWithWallet("POST", "/dividends/merkle", issuerTok, LAB_KEYS.issuer, {
-      asset_id: assetId,
-      total_amount: approved.distributable_raw,
-      period_label: `E2E ${period} ${stamp}`,
-      period_report_id: approved.id,
-      claim_days: 30,
-      tax_bps: 0,
-    });
-  }
+  const distBtn = issuerPage.getByRole("button", { name: /Tạo phân phối từ báo cáo|Phân phối từ báo cáo/ }).first();
+  await expect(distBtn).toBeVisible({ timeout: 30_000 });
+  await distBtn.click();
+  await expect(issuerPage.getByText(/Đã nạp .* NĐT|vào DividendDistributor/i).first()).toBeVisible({
+    timeout: 120_000,
+  });
 
   const investor = await pageAs(browser, "Investor A", LAB_KEYS.investorA);
   await investor.goto("/dashboard/dividends");
   const claimRow = investor.locator("tr").filter({ hasText: new RegExp(`${period}|E2E`) }).first();
   const claimBtn = claimRow.getByRole("button", { name: /Nhận cổ tức|Nhận/ }).first();
-  if (await claimBtn.isVisible().catch(() => false)) {
-    await claimBtn.click();
-    await expect(investor.getByText(/Đã nhận .* về ví|Đã nhận/i).first()).toBeVisible({ timeout: 90_000 });
-  } else {
-    // Claim via wallet API if UI list is empty for label mismatch
-    const invTok = await login("investorA");
-    const mine = await api<
-      { id: number; distribution_id?: number; claimable?: boolean }[] | { items: { id: number; distribution_id?: number }[] }
-    >("GET", "/dividends/mine", invTok);
-    const items = Array.isArray(mine) ? mine : mine.items;
-    expect(items.length).toBeGreaterThan(0);
-    const distId = items[0].distribution_id ?? items[0].id;
-    await apiWithWallet("POST", `/dividends/${distId}/claim`, invTok, LAB_KEYS.investorA, {});
-  }
+  await expect(claimBtn).toBeVisible({ timeout: 30_000 });
+  await claimBtn.click();
+  await expect(investor.getByText(/Đã nhận .* về ví|Đã nhận/i).first()).toBeVisible({ timeout: 90_000 });
 });
 
 test("governance: major renovation motion → submit → second → discussion comment → lab advance", async ({
@@ -181,82 +148,62 @@ test("governance: major renovation motion → submit → second → discussion c
   }
 
   const author = await pageAs(browser, "Investor A", LAB_KEYS.investorA);
-  await author.goto("/dashboard/governance/new");
-  // Pick asset + template
-  if (await author.locator("select").count()) {
-    const opt = author.locator("option").filter({ hasText: title }).first();
-    if (await opt.count()) {
-      const val = await opt.getAttribute("value");
-      if (val) await author.locator("select").first().selectOption(val);
-    }
-  }
-  const template = author.getByText(/Cải tạo lớn|major_renovation/i).first();
-  if (await template.isVisible().catch(() => false)) await template.click();
-  await author
-    .getByLabel(/Tiêu đề|Title/i)
-    .fill(`Cải tạo lớn ${stamp}`, { timeout: 5_000 })
-    .catch(() => {});
-  const createBtn = author.getByRole("button", { name: /Tạo đề xuất|Lưu nháp|Tạo/ }).first();
-  if (await createBtn.isVisible().catch(() => false)) {
-    await createBtn.click().catch(() => {});
-  }
-  await author.waitForURL(/\/dashboard\/governance\/motions\/\d+/, { timeout: 10_000 }).catch(() => {});
+  await author.goto("/dashboard/governance/new", { waitUntil: "domcontentloaded", timeout: 120_000 });
+  // Step 1: pick template
+  const tplBtn = author.getByRole("button", { name: /Cải tạo lớn/i }).first();
+  await expect(tplBtn).toBeVisible({ timeout: 60_000 });
+  await tplBtn.click();
+  await author.getByRole("button", { name: /^Tiếp$/ }).click();
 
-  // Fallback to API motion if UI wizard shape differs
-  let motionId = 0;
+  // Step 2: asset, title, body, renovation fields
+  const assetSel = author.locator("select").first();
+  const assetOpt = assetSel.locator("option").filter({ hasText: title }).first();
+  await assetOpt.waitFor({ state: "attached", timeout: 30_000 });
+  const assetVal = await assetOpt.getAttribute("value");
+  expect(assetVal).toBeTruthy();
+  await assetSel.selectOption(assetVal!);
+  await author.getByLabel(/Tiêu đề/i).fill(`Cải tạo lớn ${stamp}`);
+  await author.getByLabel(/Mô tả/i).fill("E2E renovation proposal");
+  await author.getByLabel(/Ngân sách/i).fill("1000");
+  await author.getByLabel(/Báo giá/i).fill("1000");
+  await author.getByLabel(/Ví nhận chi từ quỹ/i).fill(new Wallet(LAB_KEYS.issuer).address);
+  await author.getByRole("button", { name: /^Tiếp$/ }).click();
+
+  // Step 3: create + submit
+  const submitBtn = author.getByRole("button", { name: /Tạo & nộp đề xuất/i });
+  await expect(submitBtn).toBeVisible({ timeout: 30_000 });
+  await submitBtn.click();
+  await author.waitForURL(/\/dashboard\/governance\/motions\/\d+/, { timeout: 60_000 });
   const urlMatch = author.url().match(/motions\/(\d+)/);
-  if (urlMatch) {
-    motionId = Number(urlMatch[1]);
-  } else {
-    const invTok = await login("investorA");
-    const motion = await api<{ id: number }>("POST", "/governance/motions", invTok, {
-      asset_id: assetId,
-      template: "major_renovation",
-      title: `Cải tạo lớn ${stamp}`,
-      body: "E2E renovation proposal",
-      payload: {
-        budget_raw: (BigInt(1_000) * USDC).toString(),
-        quote_raw: (BigInt(1_000) * USDC).toString(),
-        recipient: new Wallet(LAB_KEYS.issuer).address,
-      },
-    });
-    motionId = motion.id;
-    await api("POST", `/governance/motions/${motionId}/submit`, invTok);
-    await author.goto(`/dashboard/governance/motions/${motionId}`);
-  }
+  expect(urlMatch).toBeTruthy();
+  const motionId = Number(urlMatch![1]);
 
   const invA = await login("investorA");
-  const detail = await api<{ stage: string; id: number }>("GET", `/governance/motions/${motionId}`, invA);
-  if (detail.stage === "draft") {
-    await api("POST", `/governance/motions/${motionId}/submit`, invA);
-  }
 
-  // Second by investor B
-  const invB = await login("investorB");
-  await api("POST", `/governance/motions/${motionId}/second`, invB);
+  // Second by investor B via UI
+  const invBPage = await pageAs(browser, "Investor B", LAB_KEYS.investorB);
+  await invBPage.goto(`/dashboard/governance/motions/${motionId}`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+  const secondBtn = invBPage.getByRole("button", { name: /^Ủng hộ$/ });
+  await expect(secondBtn).toBeVisible({ timeout: 60_000 });
+  await secondBtn.click();
+  await expect(invBPage.getByText(/Đã ủng hộ đề xuất/i).first()).toBeVisible({ timeout: 60_000 });
 
   const afterSecond = await api<{ stage: string }>("GET", `/governance/motions/${motionId}`, invA);
   expect(afterSecond.stage).toBe("discussion");
 
-  await api("POST", `/governance/motions/${motionId}/comments`, invA, {
-    body: `E2E discussion comment ${stamp}`,
-  });
-
   const page = await pageAs(browser, "Investor A", LAB_KEYS.investorA);
-  await page.goto(`/dashboard/governance/motions/${motionId}`);
-  await expect(page.getByText(/thảo luận|discussion|Ủng hộ|Cải tạo/i).first()).toBeVisible({ timeout: 60_000 });
+  await page.goto(`/dashboard/governance/motions/${motionId}`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+  await page.getByPlaceholder(/Viết bình luận/i).fill(`E2E discussion comment ${stamp}`);
+  await page.getByRole("button", { name: /^Gửi$/ }).click();
   await expect(page.getByText(`E2E discussion comment ${stamp}`)).toBeVisible({ timeout: 30_000 });
 
-  // Lab time travel (Anvil) unlocks 48h discussion gate -> open-voting succeeds
+  // Lab time travel (Anvil) unlocks 48h discussion gate -> open-voting succeeds directly in UI
   await labAdvance(49 * 3600, 5);
-  await page.reload({ waitUntil: "domcontentloaded", timeout: 120_000 });
-  const openBtn = page.getByRole("button", { name: /Mở bỏ phiếu/ });
-  if (await openBtn.isVisible().catch(() => false)) {
-    await openBtn.click();
-    await expect(page.getByText(/Đang bỏ phiếu|bỏ phiếu|voting/i).first()).toBeVisible({ timeout: 90_000 });
-  } else {
-    await apiWithWallet("POST", `/governance/motions/${motionId}/open-voting`, invA, LAB_KEYS.investorA, {});
-  }
+  await page.reload({ waitUntil: "load", timeout: 120_000 });
+  const openBtn = page.getByRole("button", { name: /^Mở bỏ phiếu$/ });
+  await expect(openBtn).toBeVisible({ timeout: 30_000 });
+  await openBtn.click();
+  await expect(page.getByText(/Đã mở bỏ phiếu on-chain/i).first()).toBeVisible({ timeout: 90_000 });
   const afterOpen = await api<{ stage: string; proposal_id: string | null }>(
     "GET",
     `/governance/motions/${motionId}`,

@@ -20,7 +20,7 @@ fi
 
 if [[ "${E2E_SKIP_UP:-0}" != 1 ]]; then
   # The suite relies on LAB_SHOW_OTP (OTP shown in the modal) and lab accounts; never custodial.
-  LAB_MODE="${LAB_MODE:-true}" LAB_SHOW_OTP="${LAB_SHOW_OTP:-true}" LAB_CUSTODIAL_SIGNING=false make demo-up
+  LAB_MODE="${LAB_MODE:-true}" LAB_SHOW_OTP="${LAB_SHOW_OTP:-true}" LAB_CUSTODIAL_SIGNING=false DEMO_WEB_PROD="${DEMO_WEB_PROD:-1}" make demo-up
 fi
 for _ in $(seq 1 60); do
   curl -fsS "$E2E_API_URL/health" >/dev/null 2>&1 && curl -fsS -o /dev/null "$E2E_WEB_URL/login" && break

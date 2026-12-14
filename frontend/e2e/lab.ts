@@ -5,6 +5,15 @@ export const API_URL = process.env.E2E_API_URL ?? "http://127.0.0.1:8000";
 export const TOKEN = BigInt(10) ** BigInt(18);
 export const USDC = BigInt(10) ** BigInt(6);
 
+function safeJsonParse(text: string): unknown {
+  if (!text) return {};
+  try {
+    return JSON.parse(text);
+  } catch {
+    return { raw: text };
+  }
+}
+
 export async function api<T = Record<string, unknown>>(method: string, path: string, token?: string, body?: unknown): Promise<T> {
   const res = await fetch(API_URL + path, {
     method,
@@ -16,7 +25,7 @@ export async function api<T = Record<string, unknown>>(method: string, path: str
   });
   const text = await res.text();
   if (!res.ok) throw new Error(`${method} ${path} -> ${res.status} ${text}`);
-  return (text ? JSON.parse(text) : {}) as T;
+  return safeJsonParse(text) as T;
 }
 
 export async function login(username: string, password = "lab"): Promise<string> {
@@ -74,15 +83,39 @@ export async function merkleDividend(assetId: number, totalUsdc: number, label: 
   }
 
   // P2-06: dossier-based assets require an approved period report before Merkle distribution.
-  const period = "2026-12";
+  const existingReports = await api<{ period: string }[]>(
+    "GET",
+    `/operations/assets/${assetId}/period-reports`,
+    issuer,
+  ).catch(() => []);
+  const usedPeriods = new Set(existingReports.map((r) => r.period));
+  let period = "2026-12";
+  outer: for (let yr = 2026; yr <= 2030; yr++) {
+    for (let mo = 12; mo >= 1; mo--) {
+      const candidate = `${yr}-${String(mo).padStart(2, "0")}`;
+      if (!usedPeriods.has(candidate)) {
+        period = candidate;
+        break outer;
+      }
+    }
+  }
+  const desiredRaw = BigInt(totalUsdc) * USDC;
+  const reserves = await api<{ vacancy_bps: number; maintenance_bps: number }>(
+    "GET",
+    `/operations/assets/${assetId}/reserves`,
+    issuer,
+  ).catch(() => ({ vacancy_bps: 300, maintenance_bps: 100 }));
+  const totalReserveBps = reserves.vacancy_bps + reserves.maintenance_bps;
+  const netBps = BigInt(Math.max(1, 10_000 - totalReserveBps));
+  const grossRaw = (desiredRaw * BigInt(10_000) + netBps - BigInt(1)) / netBps;
   const pm = await login("property_manager");
   const auditor = await login("auditor");
   await api("POST", `/operations/assets/${assetId}/ledger`, pm, {
     period,
     kind: "income",
     category: "rent",
-    amount_raw: (BigInt(totalUsdc + 500) * USDC).toString(),
-    doc_sha256: hex64(`merkle-${assetId}-${label}`),
+    amount_raw: grossRaw.toString(),
+    doc_sha256: hex64(`merkle-${assetId}-${label}-${period}`),
     note: label,
   });
   const report = await api<{ id: number; distributable_raw: string }>(
@@ -114,7 +147,7 @@ export async function merkleDividend(assetId: number, totalUsdc: number, label: 
   await api("POST", `/operations/period-reports/${report.id}/sign`, auditor, { signature: auditorSig });
   return apiWithWallet<{ id: number }>("POST", "/dividends/merkle", issuer, LAB_KEYS.issuer, {
     asset_id: assetId,
-    total_amount: report.distributable_raw,
+    total_amount: desiredRaw.toString(),
     period_label: label,
     period_report_id: report.id,
     claim_days: 30,
@@ -239,7 +272,7 @@ export async function apiWithWallet<T = Record<string, unknown>>(
         body: body !== undefined ? JSON.stringify(body) : undefined,
       });
       const text = await res.text();
-      const parsed: unknown = text ? JSON.parse(text) : {};
+      const parsed = safeJsonParse(text);
       if (res.ok) return parsed as T;
       if (res.status !== 409) throw new Error(`${method} ${path} -> ${res.status} ${text}`);
       const detail = (parsed as { detail?: WalletActionDetail })?.detail;
@@ -438,7 +471,7 @@ export async function seedSettledOffering(opts: {
     }
     await advanceChain(30);
   }
-  if (doSettle && !opened) {
+  if (!opened) {
     throw new Error(`offering ${offering.id} never opened after schedule (last sync still not open)`);
   }
 

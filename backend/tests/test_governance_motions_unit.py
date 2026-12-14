@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import tempfile
 import unittest
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
 
 from fastapi.testclient import TestClient
@@ -487,7 +487,7 @@ class GovernanceMotionsUnitTest(unittest.TestCase):
             now = gm._now()
 
         self.assertGreaterEqual(int(now.timestamp()), future_ts - 86400)
-        self.assertEqual(now, datetime.utcfromtimestamp(future_ts))
+        self.assertEqual(now, datetime.fromtimestamp(future_ts, tz=timezone.utc).replace(tzinfo=None))
 
 
 if __name__ == "__main__":

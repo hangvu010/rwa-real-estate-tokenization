@@ -436,7 +436,7 @@ function PeriodReportsPanel({
 function IssuerDividends() {
   const { user } = useAuth();
   const { notify, fail, refreshUsdc, usdcRaw } = useShell();
-  const { lang } = useLanguage();
+  const { t, lang } = useLanguage();
   const holdings = useHoldings(fail);
   const { busy, run } = useBusy();
   const [plan, setPlan] = useState<DividendPlan | null>(null);
@@ -502,8 +502,11 @@ function IssuerDividends() {
   return (
     <>
       <PageHeader
-        title="Phân phối cổ tức"
-        subtitle="Chia mUSDC theo tỷ lệ số dư token tại block snapshot. Tài sản theo hồ sơ: tạo báo cáo kỳ → ký EIP-712 → phân phối Merkle."
+        title={t("div.issuerHeaderTitle", "Phân phối cổ tức")}
+        subtitle={t(
+          "div.issuerHeaderSub",
+          "Chia mUSDC theo tỷ lệ số dư token tại block snapshot. Tài sản theo hồ sơ: tạo báo cáo kỳ → ký EIP-712 → phân phối Merkle.",
+        )}
       />
       <div className="mb-5">
         <PeriodReportsPanel
@@ -518,12 +521,13 @@ function IssuerDividends() {
         <Card
           title={
             <span className="inline-flex items-center gap-2">
-              <Coins className="h-4 w-4 text-[var(--ds-jade)]" strokeWidth={1.75} /> Đợt chia mới (legacy)
+              <Coins className="h-4 w-4 text-[var(--ds-jade)]" strokeWidth={1.75} />{" "}
+              {t("div.newLegacyTitle", "Đợt chia mới (legacy)")}
             </span>
           }
         >
           <form className="grid gap-3" onSubmit={preview}>
-            <Field label="Tài sản">
+            <Field label={t("div.asset", "Tài sản")}>
               <select
                 className="input"
                 required
@@ -534,7 +538,7 @@ function IssuerDividends() {
                 }}
               >
                 <option value="" disabled>
-                  Chọn tài sản
+                  {t("div.pickAsset", "Chọn tài sản")}
                 </option>
                 {mine.map((a) => (
                   <option key={a.id} value={a.id}>
@@ -543,7 +547,7 @@ function IssuerDividends() {
                 ))}
               </select>
             </Field>
-            <Field label={`Tổng chi (mUSDC) · ví đang có ${usdcRaw == null ? "…" : usdc(usdcRaw)}`}>
+            <Field label={`${t("div.totalPayoutWallet", "Tổng chi (mUSDC) · ví đang có")} ${usdcRaw == null ? "…" : usdc(usdcRaw)}`}>
               <input
                 className="input"
                 required
@@ -556,7 +560,7 @@ function IssuerDividends() {
                 }}
               />
             </Field>
-            <Field label="Cách chia">
+            <Field label={t("div.method", "Cách chia")}>
               <select
                 className="input"
                 value={form.mode}
@@ -565,12 +569,12 @@ function IssuerDividends() {
                   setPlan(null);
                 }}
               >
-                <option value="merkle">Merkle: nạp một lần, nhà đầu tư tự nhận</option>
-                <option value="push">Chuyển trực tiếp từng ví (cách cũ)</option>
+                <option value="merkle">{t("div.methodMerkle", "Merkle: nạp một lần, nhà đầu tư tự nhận")}</option>
+                <option value="push">{t("div.methodPush", "Chuyển trực tiếp từng ví (cách cũ)")}</option>
               </select>
             </Field>
             {merkle && (
-              <Field label="Hạn nhận (ngày)">
+              <Field label={t("div.claimWindowDays", "Hạn nhận (ngày)")}>
                 <input
                   className="input"
                   inputMode="numeric"
@@ -579,28 +583,28 @@ function IssuerDividends() {
                 />
               </Field>
             )}
-            <Field label="Kỳ">
+            <Field label={t("div.period", "Kỳ")}>
               <input
                 className="input"
-                placeholder="Quý 4/2026"
+                placeholder={t("div.periodPlaceholder", "Quý 4/2026")}
                 value={form.period}
                 onChange={(e) => setForm({ ...form, period: e.target.value })}
               />
             </Field>
-            <Field label="Ghi chú">
+            <Field label={t("div.notes", "Ghi chú")}>
               <input className="input" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
             </Field>
             <button className="btn btn-ghost" type="submit" disabled={busy === "preview"}>
-              {busy === "preview" ? "Đang tính…" : "Xem trước phân bổ"}
+              {busy === "preview" ? t("div.previewing", "Đang tính…") : t("div.previewBtn", "Xem trước phân bổ")}
             </button>
             <button className="btn" type="button" disabled={!plan || plan.payouts.length === 0 || !!busy} onClick={() => void distribute()}>
               {busy === "distribute"
                 ? merkle
-                  ? "Đang nạp mUSDC + root…"
-                  : "Đang chuyển mUSDC…"
+                  ? t("div.fundingMerkle", "Đang nạp mUSDC + root…")
+                  : t("div.sendingUsdc", "Đang chuyển mUSDC…")
                 : merkle
-                  ? "Tạo đợt chia Merkle (legacy)"
-                  : "Xác nhận chia cổ tức"}
+                  ? t("div.createMerkleLegacy", "Tạo đợt chia Merkle (legacy)")
+                  : t("div.confirmDistribute", "Xác nhận chia cổ tức")}
             </button>
           </form>
         </Card>
@@ -761,7 +765,7 @@ function InvestorDividends() {
                       <button className="btn btn-sm" disabled={!!busy} onClick={() => void claim(p.distribution_id)}>
                         {busy === `claim-${p.distribution_id}`
                           ? t("div.claiming", "Đang nhận…")
-                          : t("div.claim", "Nhận")}
+                          : t("div.claim", "Nhận cổ tức")}
                       </button>
                     )}
                   </td>
@@ -787,25 +791,25 @@ function OversightDividends() {
   return (
     <>
       <PageHeader
-        title={isAuditor ? "Báo cáo kỳ & cổ tức" : "Cổ tức"}
+        title={isAuditor ? t("div.auditorPageTitle", "Báo cáo kỳ & cổ tức") : t("div.oversightPageTitle", "Cổ tức")}
         subtitle={
           isAuditor
             ? t(
                 "roles.auditor.dividendsSubtitle",
                 "Xem chứng từ Sổ cái và ký EIP-712 báo cáo lãi lỗ kỳ (ngoại lệ hẹp so với chế độ chỉ đọc).",
               )
-            : "Theo dõi các đợt chia cổ tức của đơn vị phát hành (chỉ xem)."
+            : t("div.oversightSub", "Theo dõi các đợt chia cổ tức của đơn vị phát hành (chỉ xem).")
         }
       />
       {isAuditor && (
         <div className="mb-5 space-y-3">
-          <Field label="Tài sản">
+          <Field label={t("div.asset", "Tài sản")}>
             <select
               className="input max-w-md"
               value={assetId ?? ""}
               onChange={(e) => setAssetId(e.target.value ? Number(e.target.value) : null)}
             >
-              <option value="">Chọn tài sản</option>
+              <option value="">{t("div.pickAsset", "Chọn tài sản")}</option>
               {assets.map((a) => (
                 <option key={a.id} value={a.id}>
                   {a.symbol} · {a.title}

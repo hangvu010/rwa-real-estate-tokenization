@@ -3,15 +3,17 @@
  * liquidation path as far as governance allows (ForSale / Sold dependency documented).
  */
 import { expect, test, type Browser, type Page } from "@playwright/test";
-import { Wallet } from "ethers";
+import { Wallet, keccak256, toUtf8Bytes } from "ethers";
 import {
   LAB_KEYS,
   TOKEN,
   USDC,
+  advanceChain,
   api,
   apiWithWallet,
   assetTokenBalance,
   chainNowMs,
+  labAdvance,
   login,
   seedSettledOffering,
   usdcBalance,
@@ -22,7 +24,6 @@ import { injectWallet } from "./wallet";
 const stamp = `p3${Date.now().toString(36)}`;
 let assetId = 0;
 let title = "";
-let symbol = "";
 let valuationUsdc = 0;
 
 test.describe.configure({ mode: "serial" });
@@ -32,7 +33,6 @@ test.beforeAll(async () => {
   const seeded = await seedSettledOffering({ stamp, supply: 40, buyA: 28, buyB: 12 });
   assetId = seeded.assetId;
   title = seeded.title;
-  symbol = seeded.symbol;
   valuationUsdc = seeded.valuationUsdc;
 });
 
@@ -83,36 +83,24 @@ test("complaint ticket: investor submits, compliance resolves", async ({ browser
   await staff.waitForURL(/\/dashboard\/tickets\/\d+/);
 
   const assign = staff.getByRole("button", { name: /Gán cho tôi/ });
-  if (await assign.isVisible().catch(() => false)) await assign.click();
+  await expect(assign).toBeVisible({ timeout: 30_000 });
+  await assign.click();
+  await expect(staff.getByText(/Đã gán người xử lý/i).first()).toBeVisible({ timeout: 30_000 });
 
-  // Transition to in_progress then resolved
+  // Transition via UI: new -> in_progress -> resolved (reason required for resolved)
   const stateSelect = staff.locator("select").filter({ has: staff.locator("option") }).last();
-  if (await stateSelect.count()) {
-    const values = await stateSelect.locator("option").evaluateAll((opts) =>
-      opts.map((o) => ({ value: (o as HTMLOptionElement).value, text: o.textContent || "" })),
-    );
-    const inProg = values.find((v) => /in_progress|đang xử lý/i.test(v.value + v.text));
-    if (inProg) {
-      await stateSelect.selectOption(inProg.value);
-      const apply = staff.getByRole("button", { name: /Áp dụng|Chuyển trạng thái/ });
-      if (await apply.isVisible().catch(() => false)) await apply.click();
-    }
-    const resolved = values.find((v) => /resolved|đã giải quyết/i.test(v.value + v.text));
-    if (resolved) {
-      await stateSelect.selectOption(resolved.value);
-      const apply = staff.getByRole("button", { name: /Áp dụng|Chuyển trạng thái/ });
-      if (await apply.isVisible().catch(() => false)) await apply.click();
-    }
-  }
+  await expect(stateSelect.locator('option[value="in_progress"]')).toBeAttached({ timeout: 30_000 });
+  await stateSelect.selectOption("in_progress");
+  await staff.getByRole("button", { name: /Áp dụng/ }).click();
+  await expect(staff.getByText("Đang xử lý").first()).toBeVisible({ timeout: 30_000 });
 
-  // API fallback to guarantee resolve
+  await expect(stateSelect.locator('option[value="resolved"]')).toBeAttached({ timeout: 30_000 });
+  await stateSelect.selectOption("resolved");
+  await staff.getByLabel(/Lý do|Reason/i).fill("E2E resolved");
+  await staff.getByRole("button", { name: /Áp dụng/ }).click();
+  await expect(staff.getByText("Đã giải quyết").first()).toBeVisible({ timeout: 30_000 });
+
   const compliance = await login("compliance");
-  try {
-    await api("POST", `/tickets/${ticket!.id}/transition`, compliance, { to: "in_progress", reason: "E2E" });
-  } catch {
-    /* already progressed */
-  }
-  await api("POST", `/tickets/${ticket!.id}/transition`, compliance, { to: "resolved", reason: "E2E resolved" });
   const done = await api<{ state: string }>("GET", `/tickets/${ticket!.id}`, compliance);
   expect(done.state).toBe("resolved");
 });
@@ -126,15 +114,9 @@ test("buyback: issuer create+fund, investor tender, finalize, claim mUSDC and bu
   const price = BigInt(50) * USDC;
 
   const issuerPage = await pageAs(browser, "Issuer Lab", LAB_KEYS.issuer);
-  await issuerPage.goto("/dashboard/corporate-actions");
-  if (await issuerPage.locator("select").count()) {
-    const opt = issuerPage.locator("option").filter({ hasText: title }).first();
-    if (await opt.count()) {
-      const val = await opt.getAttribute("value");
-      if (val) await issuerPage.locator("select").first().selectOption(val);
-    }
-  }
+  await issuerPage.goto("/dashboard/corporate-actions", { waitUntil: "load", timeout: 120_000 });
 
+  // Use chainNowMs()-aligned timestamps (Anvil clock may be warped ahead of wall-clock Date.now())
   const created = await apiWithWallet<{ id: number }>(
     "POST",
     `/corporate-actions/assets/${assetId}/buybacks`,
@@ -149,40 +131,61 @@ test("buyback: issuer create+fund, investor tender, finalize, claim mUSDC and bu
   );
   const actionId = created.id;
 
-  const fundAmt = (price * BigInt(5)).toString(); // 5 tokens * 50 mUSDC
-  await apiWithWallet("POST", `/corporate-actions/${actionId}/fund`, issuerTok, LAB_KEYS.issuer, {
-    amount_raw: fundAmt,
-  });
+  const selectIssuerAsset = async () => {
+    const sel = issuerPage.locator("select").first();
+    const opt = sel.locator("option").filter({ hasText: title }).first();
+    await opt.waitFor({ state: "attached", timeout: 30_000 });
+    const val = await opt.getAttribute("value");
+    expect(val).toBeTruthy();
+    await sel.selectOption(val!);
+  };
+
+  // Fund buyback via Issuer UI
+  await issuerPage.reload({ waitUntil: "load", timeout: 120_000 });
+  await selectIssuerAsset();
+  const issuerItem = issuerPage.locator("li").filter({ hasText: new RegExp(`#${actionId}\\b`) }).first();
+  await expect(issuerItem).toBeVisible({ timeout: 30_000 });
+  const fundBtn = issuerItem.getByRole("button", { name: /^Nạp mUSDC$/ });
+  await expect(fundBtn).toBeVisible({ timeout: 30_000 });
+  issuerPage.once("dialog", (d) => void d.accept("250"));
+  await fundBtn.click();
+  await expect(issuerPage.getByText(/Đã nạp mUSDC vào sổ cái/i).first()).toBeVisible({ timeout: 90_000 });
 
   // Advance into tender window
-  const { advanceChain } = await import("./lab");
   await advanceChain(60);
 
   const sellerBefore = await assetTokenBalance(assetId, new Wallet(LAB_KEYS.investorA).address);
   const usdcBefore = await usdcBalance(new Wallet(LAB_KEYS.investorA).address);
 
+  // Investor tenders via UI (wallet injected)
   const investor = await pageAs(browser, "Investor A", LAB_KEYS.investorA);
-  await investor.goto("/dashboard/corporate-actions", { waitUntil: "domcontentloaded", timeout: 120_000 });
-  await expect(investor.getByText(/Chào bán|mua lại|buyback/i).first()).toBeVisible({ timeout: 60_000 });
+  await investor.goto("/dashboard/corporate-actions", { waitUntil: "load", timeout: 120_000 });
+  const invItem = investor.locator("li").filter({ hasText: new RegExp(`#${actionId}\\b`) }).first();
+  await expect(invItem.locator('input[name="amount"]')).toBeVisible({ timeout: 30_000 });
+  await invItem.locator('input[name="amount"]').fill("5");
+  await invItem.getByRole("button", { name: /^Chào bán$/ }).click();
+  await expect(investor.getByText(/Đã chào bán token vào đợt mua lại/i).first()).toBeVisible({ timeout: 90_000 });
 
-  const invTok = await login("investorA");
-  await apiWithWallet("POST", `/corporate-actions/${actionId}/tender`, invTok, LAB_KEYS.investorA, {
-    amount_raw: maxAmt.toString(),
-  });
-
-  // RedemptionVault.finalizeBuyback requires block.timestamp > end
+  // RedemptionVault.finalizeBuyback requires block.timestamp > end; finalize via Issuer UI
   await advanceChain(7300);
-  await apiWithWallet("POST", `/corporate-actions/${actionId}/finalize`, issuerTok, LAB_KEYS.issuer, {});
-  await apiWithWallet("POST", `/corporate-actions/${actionId}/claim`, invTok, LAB_KEYS.investorA, {});
+  await issuerPage.reload({ waitUntil: "load", timeout: 120_000 });
+  await selectIssuerAsset();
+  const finBtn = issuerItem.getByRole("button", { name: /^Chốt phân bổ$/ });
+  await expect(finBtn).toBeVisible({ timeout: 30_000 });
+  await finBtn.click();
+  await expect(issuerPage.getByText(/Đã chốt tỷ lệ phân bổ mua lại/i).first()).toBeVisible({ timeout: 90_000 });
+
+  // Investor claims mUSDC via UI
+  await investor.reload({ waitUntil: "load", timeout: 120_000 });
+  const claimBtn = invItem.getByRole("button", { name: /^Nhận mUSDC$/ });
+  await expect(claimBtn).toBeVisible({ timeout: 30_000 });
+  await claimBtn.click();
+  await expect(investor.getByText(/Đã nhận mUSDC từ mua lại/i).first()).toBeVisible({ timeout: 90_000 });
 
   const sellerAfter = await assetTokenBalance(assetId, new Wallet(LAB_KEYS.investorA).address);
   const usdcAfter = await usdcBalance(new Wallet(LAB_KEYS.investorA).address);
   expect(sellerAfter).toBe(sellerBefore - maxAmt);
-  expect(usdcAfter).toBeGreaterThan(usdcBefore);
-
-  // UI smoke: claim toast / status
-  await investor.reload();
-  await expect(investor.getByText(/Đã nhận|claimed|chào|mua lại/i).first()).toBeVisible({ timeout: 60_000 });
+  expect(usdcAfter).toBe(usdcBefore + price * BigInt(5));
 });
 
 test("auditor portal: view audit log, reconcile holders, export CSV", async ({ browser }) => {
@@ -232,60 +235,92 @@ test("NQ05 offering: domestic investor blocked from primary subscribe and order-
   browser,
 }) => {
   await whitelist("investorA", false, 2);
-  const nq = await seedSettledOffering({
-    stamp: `nq${stamp}`,
-    supply: 20,
-    softCap: 20,
-    hardCap: 20,
-    foreignOnly: true,
-    settle: false,
-  });
-
-  const invA = await login("investorA");
-  await api("POST", "/usdc/faucet", invA, { amount: (BigInt(20_000) * USDC).toString() });
-
-  // Domestic subscribe via API must fail
-  let blocked = false;
-  try {
-    await apiWithWallet("POST", `/offerings/${nq.offeringId}/subscribe`, invA, LAB_KEYS.investorA, {
-      amount: "1",
-    });
-  } catch (err) {
-    blocked = /nq05|nước ngoài|foreign|eligible|400|409/i.test(String(err));
-  }
-  expect(blocked).toBeTruthy();
-
-  const offPage = await pageAs(browser, "Investor A", LAB_KEYS.investorA);
-  await offPage.goto(`/dashboard/offerings/${nq.offeringId}`, { waitUntil: "domcontentloaded", timeout: 120_000 });
-  await expect(offPage.getByText(/NQ05|nước ngoài|foreign/i).first()).toBeVisible({ timeout: 60_000 });
-
+  await whitelist("investorB", false, 2);
   const compliance = await login("compliance");
+  const allAccounts = await api<{ username: string; id: number }[]>("GET", "/auth/accounts");
+  const invBId = allAccounts.find((a) => a.username === "investorB")!.id;
+  await api("POST", "/kyc/nationality", compliance, { user_id: invBId, foreign: true });
   try {
-    await api("PUT", `/rules/${nq.assetId}/foreign-only`, compliance, { foreign_only: true });
-  } catch {
-    /* already true */
-  }
-
-  await offPage.goto(`/dashboard/trading?asset=${nq.assetId}`, { waitUntil: "domcontentloaded", timeout: 120_000 });
-  await expect(offPage.getByText(/Đặt lệnh giới hạn/i).first()).toBeVisible({ timeout: 60_000 });
-
-  let obBlocked = false;
-  try {
-    const td = await api<{ order: Record<string, unknown>; typed_data: unknown }>(
-      "POST",
-      `/orderbook/assets/${nq.assetId}/typed-data`,
-      invA,
-      { side: "buy", amount: (BigInt(1) * TOKEN).toString(), price: (BigInt(50) * USDC).toString() },
-    );
-    await apiWithWallet("POST", "/orderbook/orders", invA, LAB_KEYS.investorA, {
-      order: td.order,
-      signature: "0x" + "00".repeat(65),
-      asset_id: nq.assetId,
+    const nq = await seedSettledOffering({
+      stamp: `nq${stamp}`,
+      supply: 20,
+      softCap: 20,
+      hardCap: 20,
+      foreignOnly: true,
+      settle: false,
     });
-  } catch (err) {
-    obBlocked = /foreign|nq05|nước ngoài|400|409|chữ ký|signature|eligible/i.test(String(err));
+
+    const invA = await login("investorA");
+    await api("POST", "/usdc/faucet", invA, { amount: (BigInt(20_000) * USDC).toString() });
+
+    // 1. Domestic subscribe via API must fail specifically due to NQ05 foreign-only gate
+    let blocked = "";
+    try {
+      await apiWithWallet("POST", `/offerings/${nq.offeringId}/subscribe`, invA, LAB_KEYS.investorA, {
+        amount: "1",
+      });
+    } catch (err) {
+      blocked = String(err);
+    }
+    expect(blocked).toMatch(/chỉ dành cho nhà đầu tư nước ngoài|foreign|nq05/i);
+
+    const offPage = await pageAs(browser, "Investor A", LAB_KEYS.investorA);
+    await offPage.goto(`/dashboard/offerings/${nq.offeringId}`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+    await expect(offPage.getByText(/NQ05|nước ngoài|foreign/i).first()).toBeVisible({ timeout: 60_000 });
+
+    // 2. Foreign investor (investorB) subscribes full hard cap and settles so asset transitions to operating
+    const issuer = await login("issuer");
+    const invB = await login("investorB");
+    await api("POST", "/usdc/faucet", invB, { amount: (BigInt(20_000) * USDC).toString() });
+    await apiWithWallet("POST", `/offerings/${nq.offeringId}/subscribe`, invB, LAB_KEYS.investorB, {
+      amount: "20",
+    });
+    await api("POST", `/offerings/${nq.offeringId}/finalize`, issuer);
+    await api("POST", `/offerings/${nq.offeringId}/settle`, issuer, { max_count: 50 });
+
+    try {
+      await api("PUT", `/rules/${nq.assetId}/foreign-only`, compliance, { foreign_only: true });
+    } catch {
+      /* already true */
+    }
+
+    await offPage.goto(`/dashboard/trading?asset=${nq.assetId}`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+    await expect(offPage.getByText(/Đặt lệnh giới hạn/i).first()).toBeVisible({ timeout: 60_000 });
+
+    // 3. Asset is now operating; domestic investor with valid EIP-712 signature must be blocked by 403 foreign_only
+    let obBlocked = "";
+    try {
+      const td = await api<{
+        order: Record<string, unknown>;
+        typed_data: {
+          domain: Record<string, unknown>;
+          types: Record<string, { name: string; type: string }[]>;
+          message: Record<string, unknown>;
+        };
+      }>("POST", `/orderbook/assets/${nq.assetId}/typed-data`, invA, {
+        side: "buy",
+        amount: (BigInt(1) * TOKEN).toString(),
+        price: (BigInt(50) * USDC).toString(),
+      });
+      const types = { ...td.typed_data.types };
+      delete types.EIP712Domain;
+      const signature = await new Wallet(LAB_KEYS.investorA).signTypedData(
+        td.typed_data.domain,
+        types,
+        td.typed_data.message,
+      );
+      await apiWithWallet("POST", "/orderbook/orders", invA, LAB_KEYS.investorA, {
+        order: td.order,
+        signature,
+        asset_id: nq.assetId,
+      });
+    } catch (err) {
+      obBlocked = String(err);
+    }
+    expect(obBlocked).toMatch(/foreign_only|nq05|chỉ nhà đầu tư nước ngoài/i);
+  } finally {
+    await api("POST", "/kyc/nationality", compliance, { user_id: invBId, foreign: false }).catch(() => {});
   }
-  expect(obBlocked).toBeTruthy();
 });
 
 test("liquidation: enable governance and sell_asset motion path (Sold/ForSale gate documented)", async ({
@@ -297,11 +332,6 @@ test("liquidation: enable governance and sell_asset motion path (Sold/ForSale ga
   } catch {
     /* already */
   }
-  const ga = await api<{ items?: { record_address?: string }[]; record_address?: string }>(
-    "GET",
-    "/governance/assets",
-    issuerTok,
-  ).catch(() => null);
 
   const invA = await login("investorA");
   const motion = await api<{ id: number }>("POST", "/governance/motions", invA, {
@@ -322,7 +352,6 @@ test("liquidation: enable governance and sell_asset motion path (Sold/ForSale ga
   await expect(page.getByText(/Bán tài sản|sell|ForSale|rao bán/i).first()).toBeVisible({ timeout: 60_000 });
 
   // Lab time travel past 48h discussion window unlocks open-voting on chain
-  const { labAdvance } = await import("./lab");
   await labAdvance(49 * 3600, 5);
   await apiWithWallet("POST", `/governance/motions/${motion.id}/open-voting`, invA, LAB_KEYS.investorA, {});
   const votingStage = (await api<{ stage: string }>("GET", `/governance/motions/${motion.id}`, invA)).stage;
@@ -331,17 +360,14 @@ test("liquidation: enable governance and sell_asset motion path (Sold/ForSale ga
   // Attempt liquidation before PropertyRecord reaches Sold — expects PropertyNotSold
   const accounts = await api<{ username: string; address: string }[]>("GET", "/auth/accounts");
   const issuerAddr = accounts.find((a) => a.username === "issuer")!.address;
-  let record = "";
-  if (ga && Array.isArray((ga as { items?: unknown }).items)) {
-    /* ignore */
-  }
-  const overview = await api<{ assets?: { asset_id: number; record_address?: string }[] }>(
+  const govAssets = await api<{ asset_id: number; enabled: boolean; record?: string }[]>(
     "GET",
-    "/governance/overview",
+    "/governance/assets",
     issuerTok,
-  ).catch(() => ({ assets: [] as { asset_id: number; record_address?: string }[] }));
-  const hit = (overview.assets || []).find((a) => a.asset_id === assetId);
-  record = hit?.record_address || issuerAddr;
+  );
+  const hit = govAssets.find((a) => a.asset_id === assetId && a.enabled);
+  expect(hit?.record).toMatch(/^0x[0-9a-fA-F]{40}$/);
+  const record = hit!.record!;
 
   const now = Math.floor((await chainNowMs()) / 1000);
   let liqError = "";
@@ -356,18 +382,11 @@ test("liquidation: enable governance and sell_asset motion path (Sold/ForSale ga
   } catch (err) {
     liqError = String(err);
   }
-  // Either succeeds (unlikely without Sold) or fails with property/record/vote related error — both acceptable evidence.
-  if (!liqError) {
-    const investor = await pageAs(browser, "Investor A", LAB_KEYS.investorA);
-    await investor.goto("/dashboard/corporate-actions");
-    await expect(investor.getByText(/thanh lý|liquidation|Đổi lấy tiền/i).first()).toBeVisible({ timeout: 60_000 });
-  } else {
-    expect(liqError).toMatch(/Property|Sold|record|409|400|503|vote|ForSale|untrusted|revert/i);
-  }
+  const propertyNotSoldSelector = keccak256(toUtf8Bytes("PropertyNotSold(address)")).slice(2, 10);
+  expect(liqError).toBeTruthy();
+  expect(liqError).toMatch(new RegExp(`PropertyNotSold|Property.*Sold|${propertyNotSoldSelector}`, "i"));
 
   const issuerPage = await pageAs(browser, "Issuer Lab", LAB_KEYS.issuer);
   await issuerPage.goto("/dashboard/corporate-actions");
   await expect(issuerPage.getByText(/Mở thanh lý|Mua lại|corporate/i).first()).toBeVisible({ timeout: 60_000 });
-  void symbol;
-  void browser;
 });

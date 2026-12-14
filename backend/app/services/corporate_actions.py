@@ -522,6 +522,12 @@ def _ensure_vault_property_record(
             vault.functions.registerPropertyRecord(token_addr, record_addr),
             db,
         )
+    elif current.lower() != record_addr.lower():
+        raise CorporateActionError(
+            "RedemptionVault đã gắn PropertyRecord khác với cấu hình quản trị của tài sản",
+            409,
+            "property_record_conflict",
+        )
 
 
 def create_buyback(
@@ -905,8 +911,21 @@ def create_liquidation(
         .filter(GovernanceAsset.real_estate_id == asset_id)
         .one_or_none()
     )
-    record_src = property_record or (ga.record_address if ga else "")
-    record = _checksum_addr(record_src, "property_record")
+    if ga is None or not (ga.record_address or "").strip():
+        raise CorporateActionError(
+            "Tài sản chưa bật quản trị / chưa có PropertyRecord chính thức",
+            409,
+            "governance_required",
+        )
+    record = _checksum_addr(ga.record_address, "property_record")
+    if (property_record or "").strip():
+        supplied = _checksum_addr(property_record, "property_record")
+        if supplied.lower() != record.lower():
+            raise CorporateActionError(
+                "property_record không khớp PropertyRecord chính thức của tài sản",
+                400,
+                "invalid_property_record",
+            )
     spv = _checksum_addr(spv_wallet, "spv_wallet")
 
     # Vault + allowance before pending row so WalletActionRequired / 503 leave no orphan.

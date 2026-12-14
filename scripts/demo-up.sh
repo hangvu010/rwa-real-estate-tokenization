@@ -499,7 +499,7 @@ if [[ "$rvault_rc" -ne 0 ]]; then
   [[ -n "$id_factory" ]] && env_args+=(IDENTITY_FACTORY="$id_factory")
   [[ -n "$claim_issuer" ]] && env_args+=(CLAIM_ISSUER="$claim_issuer")
   env "${env_args[@]}" forge script script/DeployRedemptionVault.s.sol:DeployRedemptionVault \
-    --rpc-url "$ANVIL_RPC" --broadcast --non-interactive "${extra[@]}" -vv
+    --rpc-url "$CHAIN_RPC" --broadcast --non-interactive "${extra[@]}" -vv
   cd "$ROOT"
   "$PY" -c 'import json, sys
 path, addr_file = sys.argv[1], sys.argv[2]
@@ -586,10 +586,21 @@ echo "==> next.js"
 if [[ -f "$RUN/web.pid" ]] && kill -0 "$(cat "$RUN/web.pid")" 2>/dev/null; then
   echo "Frontend already running"
 else
+  if [[ "${DEMO_WEB_PROD:-0}" == 1 ]]; then
+    (
+      cd "$ROOT/frontend"
+      export NEXT_PUBLIC_API_URL="${NEXT_PUBLIC_API_URL:-http://127.0.0.1:${API_PORT:-8000}}"
+      export NEXT_PUBLIC_ANVIL_RPC="$CHAIN_RPC"
+      ./node_modules/.bin/next build >"$RUN/web-build.log" 2>&1
+    )
+  fi
   (
     cd "$ROOT/frontend"
     export NEXT_PUBLIC_API_URL="${NEXT_PUBLIC_API_URL:-http://127.0.0.1:${API_PORT:-8000}}"
     export NEXT_PUBLIC_ANVIL_RPC="$CHAIN_RPC"
+    if [[ "${DEMO_WEB_PROD:-0}" == 1 ]]; then
+      exec ./node_modules/.bin/next start --hostname 127.0.0.1 --port "${WEB_PORT:-3000}"
+    fi
     exec npm run dev -- --hostname 127.0.0.1 --port "${WEB_PORT:-3000}"
   ) >"$RUN/web.log" 2>&1 &
   echo $! >"$RUN/web.pid"
@@ -597,14 +608,21 @@ fi
 
 # Compile the main pages now, so the first login in the browser does not wait
 # on (or get interrupted by) `next dev` compiling /dashboard.
-echo "==> warming up pages"
-for _ in $(seq 1 60); do
-  curl -fs -o /dev/null "http://127.0.0.1:${WEB_PORT:-3000}/login" && break
-  sleep 1
-done
-for page in /dashboard /dashboard/roles /dashboard/rules /dashboard/freeze /dashboard/forced /dashboard/aml /dashboard/sale /dashboard/market /dashboard/transfer /dashboard/governance /dashboard/valuation /dashboard/dividends /dashboard/trading /dashboard/offerings /dashboard/dossiers/new /dashboard/operations /dashboard/corporate-actions /dashboard/disclosures /dashboard/tickets /dashboard/auditor; do
-  curl -fs -o /dev/null --max-time 120 "http://127.0.0.1:${WEB_PORT:-3000}$page" || true
-done
+if [[ "${DEMO_WEB_PROD:-0}" == 1 ]]; then
+  for _ in $(seq 1 30); do
+    curl -fs -o /dev/null "http://127.0.0.1:${WEB_PORT:-3000}/login" && break
+    sleep 1
+  done
+else
+  echo "==> warming up pages"
+  for _ in $(seq 1 60); do
+    curl -fs -o /dev/null "http://127.0.0.1:${WEB_PORT:-3000}/login" && break
+    sleep 1
+  done
+  for page in /register /dashboard /dashboard/roles /dashboard/rules /dashboard/freeze /dashboard/forced /dashboard/aml /dashboard/sale /dashboard/market /dashboard/transfer /dashboard/governance /dashboard/valuation /dashboard/dividends /dashboard/trading /dashboard/offerings /dashboard/offerings/1 /dashboard/assets/1 /dashboard/dossiers/new /dashboard/dossiers/1 /dashboard/operations /dashboard/corporate-actions /dashboard/disclosures /dashboard/tickets /dashboard/auditor; do
+    curl -fs -o /dev/null --max-time 120 "http://127.0.0.1:${WEB_PORT:-3000}$page" || true
+  done
+fi
 
 echo
 echo "Lab is up:"

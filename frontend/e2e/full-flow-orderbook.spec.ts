@@ -10,7 +10,6 @@ import {
   USDC,
   api,
   assetTokenBalance,
-  haltAsset,
   login,
   resumeAsset,
   seedSettledOffering,
@@ -179,6 +178,24 @@ test("order book: partial fill leaves remaining open (Khớp dở)", async ({ br
   await expect(
     myOrders.locator("tbody tr").filter({ hasText: "52" }).filter({ hasText: /Khớp dở|Khớp một phần/ }).first(),
   ).toBeVisible({ timeout: 60_000 });
+
+  const sellerTok = await login("investorA");
+  const mine = await api<{
+    items: {
+      side: string;
+      status: string;
+      price_raw: string;
+      amount_raw: string;
+      filled_raw: string;
+      remaining_raw: string;
+    }[];
+  }>("GET", `/orderbook/my-orders?asset_id=${assetId}`, sellerTok);
+  const partialOrder = mine.items.find(
+    (o) => o.side === "sell" && o.price_raw === (BigInt(52) * USDC).toString() && o.status === "partially_filled",
+  );
+  expect(partialOrder).toBeTruthy();
+  expect(partialOrder!.filled_raw).toBe((BigInt(1) * TOKEN).toString());
+  expect(partialOrder!.remaining_raw).toBe((BigInt(3) * TOKEN).toString());
 });
 
 test("order book: cancel open order with EIP-712 signature", async ({ browser }) => {
@@ -232,29 +249,29 @@ test("disclosure extraordinary with halt: order rejected, then resume allows tra
   openContexts.push(ctx);
   const issuer = await ctx.newPage();
   await loginLab(issuer, "Issuer Lab");
-  await issuer.goto("/dashboard/disclosures", { timeout: 120_000 });
-  await expect(issuer.getByText(/Danh sách công bố|Công bố thông tin/i).first()).toBeVisible({ timeout: 30_000 });
-  // Form is inline — select asset if present
-  const assetSelect = issuer.locator("select").filter({ has: issuer.locator(`option:text-is("${title}"), option:has-text("${title}")`) }).first();
-  if (await assetSelect.count()) {
-    await assetSelect.selectOption({ label: new RegExp(title) } as never).catch(async () => {
-      const opt = issuer.locator("option").filter({ hasText: title }).first();
-      const val = await opt.getAttribute("value");
-      if (val) await assetSelect.selectOption(val);
-    });
-  }
-  // Prefer API publish+halt if UI selectors drift — still exercise resume + UI order reject via haltAsset
-  const issuerTok = await login("issuer");
-  const draft = await api<{ id: number }>("POST", `/disclosures/assets/${assetId}`, issuerTok, {
-    category: "extraordinary",
-    kind: "damage",
-    title: `E2E halt ${stamp}`,
-    body: "E2E extraordinary disclosure with trading halt",
-    file_sha256: "ab".repeat(32),
-    halt_trading: true,
-  });
-  await api("POST", `/disclosures/${draft.id}/publish`, issuerTok);
-  await haltAsset(assetId, "E2E disclosure halt");
+  await issuer.goto("/dashboard/disclosures", { waitUntil: "load", timeout: 120_000 });
+  await expect(issuer.getByText(/Công bố thông tin/i).first()).toBeVisible({ timeout: 30_000 });
+  const assetSelect = issuer.locator("select").first();
+  const assetOpt = assetSelect.locator("option").filter({ hasText: title }).first();
+  await assetOpt.waitFor({ state: "attached", timeout: 30_000 });
+  const assetVal = await assetOpt.getAttribute("value");
+  expect(assetVal).toBeTruthy();
+  await assetSelect.selectOption(assetVal!);
+
+  const discTitle = `E2E halt ${stamp}`;
+  await issuer.getByRole("combobox", { name: "Loại", exact: true }).selectOption("extraordinary");
+  await issuer.locator('select[name="kind"]').selectOption("damage");
+  await issuer.locator('input[name="title"]').fill(discTitle);
+  await issuer.locator('textarea[name="body"]').fill("E2E extraordinary disclosure with trading halt");
+  await issuer.locator('input[name="file_sha256"]').fill("ab".repeat(32));
+  await issuer.locator('input[name="halt_trading"]').check();
+  await issuer.getByRole("button", { name: /^Lưu nháp$/ }).click();
+  await expect(issuer.getByText(/Đã tạo bản nháp công bố/i).first()).toBeVisible({ timeout: 30_000 });
+
+  const discRow = issuer.locator("tr").filter({ hasText: discTitle }).first();
+  await expect(discRow).toBeVisible({ timeout: 30_000 });
+  await discRow.getByRole("button", { name: /^Công bố$/ }).click();
+  await expect(issuer.getByText(/Đã công bố và tạm dừng giao dịch/i).first()).toBeVisible({ timeout: 90_000 });
 
   const seller = await investorPage(browser, sellerKey);
   await loginLab(seller, "Investor A");

@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import uuid4
 
@@ -84,7 +84,7 @@ def _now() -> datetime:
     if s.lab_mode and s.chain == "anvil":
         try:
             ts = max(int(get_web3().eth.get_block("latest")["timestamp"]), int(time.time()))
-            return datetime.utcfromtimestamp(ts)
+            return datetime.fromtimestamp(ts, tz=timezone.utc).replace(tzinfo=None)
         except Exception:  # noqa: BLE001
             pass
     return datetime.utcnow()
