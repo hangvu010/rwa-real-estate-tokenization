@@ -54,6 +54,8 @@ contract AssetToken is ERC20, SeparatedAccessControl, Pausable, IERC5805 {
     bytes32 public constant PAUSER_ROLE = keccak256("PAUSER_ROLE");
     /// @notice Offering assets only: held by the OfferingEscrow, the one contract allowed to mint.
     bytes32 public constant MINTER_ROLE = keccak256("MINTER_ROLE");
+    /// @notice Held only by RedemptionVault: the sole contract allowed to burn (buyback / liquidation).
+    bytes32 public constant BURNER_ROLE = keccak256("BURNER_ROLE");
 
     IIdentityRegistry public immutable identityRegistry;
     string public metadataURI;
@@ -61,6 +63,9 @@ contract AssetToken is ERC20, SeparatedAccessControl, Pausable, IERC5805 {
     bytes32 public metadataHash;
     mapping(address => bool) private _frozen;
     bool private _forcing;
+    /// @dev Set only inside burnFromVault so settlement burns skip pause (trading may be halted
+    /// during liquidation) while still going through `_update` for holder/foreign/vote accounting.
+    bool private _burning;
 
     uint16 public constant BPS = 10_000;
     uint64 public constant MAX_LOCKUP = 3650 days;
@@ -157,9 +162,22 @@ contract AssetToken is ERC20, SeparatedAccessControl, Pausable, IERC5805 {
     }
 
     function _operationalRoles() internal pure override returns (bytes32[] memory roles) {
-        roles = new bytes32[](2);
+        roles = new bytes32[](3);
         roles[0] = ISSUER_ROLE;
         roles[1] = MINTER_ROLE;
+        roles[2] = BURNER_ROLE;
+    }
+
+    /// @notice Burn `amount` from `from`. Only `BURNER_ROLE` (RedemptionVault). No public/manual burn.
+    /// @dev Design (F3 step 5 / F8): burns always target address(0), which already skips receiver
+    /// compliance in `_update`. Pause is bypassed here so redeem/claim still works after an
+    /// emergency trading halt during liquidation; KYC/freeze/lockup on `from` are also skipped
+    /// because tokens reached the vault through a prior compliant transfer (or are burned from
+    /// the vault's own balance). Holder, foreignHeld and vote checkpoints still update via `_update`.
+    function burnFromVault(address from, uint256 amount) external onlyRole(BURNER_ROLE) {
+        _burning = true;
+        _burn(from, amount);
+        _burning = false;
     }
 
     function setMetadataURI(string calldata uri) external onlyRole(ISSUER_ROLE) {
@@ -339,12 +357,13 @@ contract AssetToken is ERC20, SeparatedAccessControl, Pausable, IERC5805 {
         return from == address(0) || hasRole(ISSUER_ROLE, from);
     }
 
-    /// @dev Compliance gate: verified + not frozen + not paused + rules (skipped during forcedTransfer)
-    /// plus NQ05 foreignOnly check (enforced on transfers, mints, and forcedTransfer; burns and
-    /// foreign-seller deposits into a compliance-approved `trustedEscrow` are exempt).
+    /// @dev Compliance gate: verified + not frozen + not paused + rules (skipped during forcedTransfer
+    /// and burnFromVault) plus NQ05 foreignOnly check (enforced on transfers, mints, and forcedTransfer;
+    /// burns and foreign-seller deposits into a compliance-approved `trustedEscrow` are exempt).
     function _update(address from, address to, uint256 amount) internal override {
         bool forcing = _forcing;
-        if (!forcing) {
+        bool burning = _burning;
+        if (!forcing && !burning) {
             _requireNotPaused();
             if (from != address(0)) {
                 if (_frozen[from]) revert AccountFrozen(from);
@@ -386,7 +405,7 @@ contract AssetToken is ERC20, SeparatedAccessControl, Pausable, IERC5805 {
             _lockedAmount[from] = balanceOf(from);
         }
 
-        if (!forcing) {
+        if (!forcing && !burning) {
             if (newHolder && maxHolders != 0 && holderCount > maxHolders) revert MaxHoldersReached(maxHolders);
             if (toForeign && !fromForeign) {
                 uint256 cap = foreignCap();
