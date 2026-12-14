@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
-import { Landmark, ShieldAlert } from "lucide-react";
+import { ShieldAlert } from "lucide-react";
 import { Tag } from "@/components/ds/primitives";
 import { useLanguage } from "@/context/LanguageContext";
 import { api, type OrderbookSnapshot } from "@/lib/api";
@@ -68,11 +68,8 @@ export function CompactOrderBookPanel({
     <section className="ds-panel" aria-labelledby="sec-market">
       <div className="ds-panel-head flex-wrap">
         <div className="flex flex-wrap items-center gap-2">
-          <h2 id="sec-market" className="inline-flex items-center gap-2">
-            <Landmark className="h-4 w-4 text-[var(--ds-blue)]" strokeWidth={1.75} aria-hidden="true" />
-            {t("asset.market.title")}
-          </h2>
-          {foreignOnly && <Tag tone="legal">NQ05</Tag>}
+          <h2 id="sec-market">{t("asset.market.title")}</h2>
+          {foreignOnly && <Tag tone="legal">{t("trading.nq05Badge")}</Tag>}
           {book?.halted && <Tag tone="bad">{t("trading.haltedBadge")}</Tag>}
         </div>
 
@@ -135,7 +132,7 @@ export function CompactOrderBookPanel({
 
             <div className="grid divide-y divide-[var(--ds-line)] rounded-[var(--ds-r-control)] border border-[var(--ds-line)] md:grid-cols-2 md:divide-x md:divide-y-0">
               <div>
-                <div className="border-b border-[var(--ds-line)] bg-[#f7f9fa] px-3 py-1.5 text-xs font-semibold text-[var(--ds-jade)]">
+                <div className="border-b border-[var(--ds-line)] bg-[var(--ds-sunken)] px-3 py-1.5 text-xs font-semibold text-[var(--ds-jade)]">
                   {t("trading.book.bids")}
                 </div>
                 {loading && !book ? (
@@ -179,7 +176,7 @@ export function CompactOrderBookPanel({
               </div>
 
               <div>
-                <div className="border-b border-[var(--ds-line)] bg-[#f7f9fa] px-3 py-1.5 text-xs font-semibold text-[var(--ds-red)]">
+                <div className="border-b border-[var(--ds-line)] bg-[var(--ds-sunken)] px-3 py-1.5 text-xs font-semibold text-[var(--ds-red)]">
                   {t("trading.book.asks")}
                 </div>
                 {loading && !book ? (

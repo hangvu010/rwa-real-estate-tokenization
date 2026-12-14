@@ -362,15 +362,15 @@ export function CorporateActionsWorkspace() {
                         <>
                           <div>
                             <dt className="ds-faint">{t("ca.price", "Giá")}</dt>
-                            <dd>{usdc(a.price_per_token_raw)}</dd>
+                            <dd className="num">{usdc(a.price_per_token_raw)}</dd>
                           </div>
                           <div>
                             <dt className="ds-faint">{t("ca.maxTokens", "Tối đa")}</dt>
-                            <dd>{tokens(a.max_amount_raw)}</dd>
+                            <dd className="num">{tokens(a.max_amount_raw)}</dd>
                           </div>
                           <div>
                             <dt className="ds-faint">{t("ca.tendered", "Đã chào")}</dt>
-                            <dd>{tokens(a.total_tendered_raw || "0")}</dd>
+                            <dd className="num">{tokens(a.total_tendered_raw || "0")}</dd>
                           </div>
                           <div>
                             <dt className="ds-faint">{t("ca.ratio", "Tỷ lệ phân bổ")}</dt>
@@ -391,7 +391,7 @@ export function CorporateActionsWorkspace() {
                       )}
                       <div>
                         <dt className="ds-faint">{t("ca.funded", "Đã nạp")}</dt>
-                        <dd>{usdc(a.funded_raw)}</dd>
+                        <dd className="num">{usdc(a.funded_raw)}</dd>
                       </div>
                     </dl>
                     {isStaff && actionableStatuses.has(a.status) ? (

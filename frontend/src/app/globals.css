@@ -176,7 +176,7 @@ th {
     color: var(--ds-ink-2);
     padding: 0.625rem 1rem;
     border-bottom: 1px solid var(--ds-line-strong);
-    background: #f7f9fa;
+    background: var(--ds-sunken);
     white-space: nowrap;
   }
   .table tbody tr:hover td {

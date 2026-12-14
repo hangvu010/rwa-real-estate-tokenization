@@ -119,13 +119,14 @@ export function InvestorCorporateBlock({ assetId }: { assetId?: number }) {
               {buybacks.map((a) => (
                 <li key={a.id} className="ds-stack rounded border border-[var(--ds-line)] p-3" style={{ gap: 8 }}>
                   <div className="text-sm">
-                    {actionLabel(a)} · {usdc(a.price_per_token_raw)}/token · {t("ca.status", "Trạng thái")}:{" "}
-                    {t(`ca.status.${a.status}`, a.status)}
+                    {actionLabel(a)} · <span className="num">{usdc(a.price_per_token_raw)}</span>/token ·{" "}
+                    {t("ca.status", "Trạng thái")}: {t(`ca.status.${a.status}`, a.status)}
                     {a.my_position ? (
                       <>
                         {" "}
-                        · {t("ca.myTendered", "Đã chào")}: {tokens(a.my_position.tendered_raw)} ·{" "}
-                        {t("ca.myPaid", "Đã nhận")}: {usdc(a.my_position.paid_raw)}
+                        · {t("ca.myTendered", "Đã chào")}:{" "}
+                        <span className="num">{tokens(a.my_position.tendered_raw)}</span> · {t("ca.myPaid", "Đã nhận")}:{" "}
+                        <span className="num">{usdc(a.my_position.paid_raw)}</span>
                       </>
                     ) : null}
                   </div>

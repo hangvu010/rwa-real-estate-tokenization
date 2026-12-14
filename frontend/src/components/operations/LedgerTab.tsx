@@ -192,28 +192,28 @@ export function LedgerTab({
           <div className="ds-panel-body grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
             <div className="ds-sunken">
               <div className="ds-muted text-[12px]">{kindLabel("income")}</div>
-              <div className="tabular-nums text-[16px] font-semibold">{usdc(summary.income_raw)}</div>
+              <div className="num tabular-nums text-[16px] font-semibold">{usdc(summary.income_raw)}</div>
             </div>
             <div className="ds-sunken">
               <div className="ds-muted text-[12px]">{kindLabel("expense")}</div>
-              <div className="tabular-nums text-[16px] font-semibold">{usdc(summary.expense_raw)}</div>
+              <div className="num tabular-nums text-[16px] font-semibold">{usdc(summary.expense_raw)}</div>
             </div>
             <div className="ds-sunken">
               <div className="ds-muted text-[12px]">
                 {t("ops.ledger.vacancyReserve", "Dự phòng trống phòng")} ({summary.vacancy_bps} bps)
               </div>
-              <div className="tabular-nums text-[16px] font-semibold">{usdc(summary.vacancy_reserve_raw)}</div>
+              <div className="num tabular-nums text-[16px] font-semibold">{usdc(summary.vacancy_reserve_raw)}</div>
             </div>
             <div className="ds-sunken">
               <div className="ds-muted text-[12px]">
                 {t("ops.ledger.maintReserve", "Dự phòng bảo trì")} ({summary.maintenance_bps} bps)
               </div>
-              <div className="tabular-nums text-[16px] font-semibold">{usdc(summary.maintenance_reserve_raw)}</div>
+              <div className="num tabular-nums text-[16px] font-semibold">{usdc(summary.maintenance_reserve_raw)}</div>
             </div>
             <div className="ds-sunken">
               <div className="ds-muted text-[12px]">{t("ops.ledger.distributable", "Lợi nhuận phân phối được")}</div>
               <div
-                className={`tabular-nums text-[16px] font-semibold ${
+                className={`num tabular-nums text-[16px] font-semibold ${
                   distributableNegative ? "text-[var(--ds-red)]" : "text-[var(--ds-jade)]"
                 }`}
               >
@@ -358,7 +358,7 @@ export function LedgerTab({
                     <td>{row.period}</td>
                     <td>{kindLabel(row.kind)}</td>
                     <td>{catLabel(row.category)}</td>
-                    <td className={`r tabular-nums ${row.voided ? "line-through" : ""}`}>{usdc(row.amount_raw)}</td>
+                    <td className={`r num tabular-nums ${row.voided ? "line-through" : ""}`}>{usdc(row.amount_raw)}</td>
                     <td>
                       <span className="ds-hash" title={row.doc_sha256}>
                         {shortHash(row.doc_sha256)}
@@ -426,7 +426,7 @@ export function LedgerTab({
                 <td colSpan={4} className="font-semibold">
                   {t("ops.ledger.totals", "Tổng (không gồm void)")}
                 </td>
-                <td className="r tabular-nums font-semibold">
+                <td className="r num tabular-nums font-semibold">
                   <div>+{usdc(incomeSum.toString())}</div>
                   <div className="ds-muted">−{usdc(expenseSum.toString())}</div>
                 </td>
