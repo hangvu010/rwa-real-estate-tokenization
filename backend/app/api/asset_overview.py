@@ -30,7 +30,10 @@ from app.models.db import (
     GovernanceAsset,
     GovernanceProposal,
     InvestorProfile,
+    AssetTradingHalt,
     MarketListing,
+    Order,
+    OrderFill,
     Offering,
     PrimarySaleRow,
     PropertyDocument,
@@ -50,6 +53,47 @@ log = logging.getLogger(__name__)
 ANNOUNCED_DOSSIER_STATES = ("offering", "operating", "liquidating", "closed")
 ANNOUNCED_OFFERING_STATES = ("scheduled", "open", "paused", "succeeded", "settled")
 ALLOWED_PUBLIC_IMAGE_MIMES = frozenset({"image/jpeg", "image/png", "image/webp", "image/gif"})
+
+
+
+def _market_block(db: Session, row: RealEstate, dossier: AssetDossier | None, active_listings: int) -> dict[str, Any]:
+    """Secondary-market summary for the asset page (public and logged-in).
+
+    orderbook_enabled is true when OrderSettlement is deployed and the asset can trade on the
+    EIP-712 order book: tokenized, and (for dossier assets) the dossier is operating.
+    Only aggregate public data is returned (last settled price, open order count, halt flag).
+    """
+    settings = get_settings()
+    deployed = bool((settings.order_settlement_address or "").strip() or load_deployments().get("OrderSettlement"))
+    tradable = bool(row.token_address) and (row.status or "") != "draft"
+    if dossier is not None and dossier.state != "operating":
+        tradable = False
+    enabled = deployed and tradable
+    last_fill = (
+        db.query(OrderFill)
+        .filter(OrderFill.asset_id == row.id, OrderFill.status == "settled")
+        .order_by(OrderFill.id.desc())
+        .first()
+    )
+    open_orders = (
+        db.query(Order)
+        .filter(Order.asset_id == row.id, Order.status.in_(("open", "partially_filled")))
+        .count()
+    )
+    halt = db.query(AssetTradingHalt).filter(AssetTradingHalt.asset_id == row.id).one_or_none()
+    return {
+        "orderbook_enabled": enabled,
+        "phase": "live" if enabled else "unavailable",
+        "active_escrow_listings": active_listings,
+        "open_orders": open_orders,
+        "trading_halted": bool(halt and halt.halted),
+        "last_trade_price_raw": last_fill.price_raw if last_fill is not None else None,
+        "message": (
+            "Sổ lệnh EIP-712 đang mở cho tài sản này."
+            if enabled
+            else "Sổ lệnh chưa mở cho tài sản này."
+        ),
+    }
 
 
 def _utc_naive(v: datetime) -> datetime:
@@ -1033,12 +1077,7 @@ def _build_overview(
             public=public,
             include_sensitive=include_sensitive,
         ),
-        "market": {
-            "orderbook_enabled": False,
-            "phase": "P2",
-            "active_escrow_listings": active_listings,
-            "message": "Sổ lệnh EIP-712 đang ở giai đoạn P2; hiện tại chỉ hỗ trợ chỗ giữ chỗ giao diện.",
-        },
+        "market": _market_block(db, row, dossier, active_listings),
         "governance": _governance_block(db, row),
         "risks": _risks_block(foreign_only, offering),
     }

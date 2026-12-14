@@ -4,7 +4,7 @@ P2-06: Period reports (dual EIP-712 → DocumentRegistry) for dividend distribut
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -62,6 +63,39 @@ def load() -> tuple[Pipeline, dict]:
 
 
 _cache: tuple[Pipeline, dict] | None = None
+_load_error: str | None = None
+_error_logged = False
+log = logging.getLogger(__name__)
+
+
+def model_status() -> dict:
+    """Whether the Isolation Forest artifact loads, so AML pages can show it instead of failing silently."""
+    global _load_error, _error_logged
+    import sklearn
+
+    status: dict = {
+        "model_loaded": False,
+        "model_path": str(MODEL_PATH),
+        "sklearn_version": sklearn.__version__,
+        "error": None,
+    }
+    try:
+        _, meta = get_model()
+        status["model_loaded"] = True
+        status["model_version"] = meta.get("model_version", MODEL_VERSION)
+        status["trained_at"] = meta.get("trained_at")
+        _load_error = None
+    except Exception as exc:  # noqa: BLE001
+        _load_error = f"{type(exc).__name__}: {exc}"
+        status["error"] = _load_error
+        if not _error_logged:
+            log.error(
+                "AML Isolation Forest model failed to load (%s). Rule-based flags still run, but ML scores "
+                "are unavailable. Check scikit-learn version compatibility or retrain with scripts/train_aml.py.",
+                _load_error,
+            )
+            _error_logged = True
+    return status
 
 
 def get_model() -> tuple[Pipeline, dict]:
@@ -72,8 +106,9 @@ def get_model() -> tuple[Pipeline, dict]:
 
 
 def reload() -> None:
-    global _cache
+    global _cache, _error_logged
     _cache = None
+    _error_logged = False
 
 
 def score_features(feat: dict[str, float], pipe: Pipeline | None = None, meta: dict | None = None) -> dict:

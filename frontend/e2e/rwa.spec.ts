@@ -34,8 +34,23 @@ test.beforeAll(async () => {
   await whitelist("investorB", false, 1);
 });
 
+// Track every context so it is closed after each test: leaked contexts keep memory on small
+// machines, and Playwright writes a failure's error-context.md from the first context still open.
+const openContexts: import("@playwright/test").BrowserContext[] = [];
+test.afterEach(async () => {
+  while (openContexts.length) {
+    await openContexts.pop()?.close().catch(() => {});
+  }
+});
+
+async function newTrackedPage(browser: Browser): Promise<Page> {
+  const ctx = await browser.newContext();
+  openContexts.push(ctx);
+  return ctx.newPage();
+}
+
 async function investorPage(browser: Browser, key: string): Promise<Page> {
-  const page = await (await browser.newContext()).newPage();
+  const page = await newTrackedPage(browser);
   await injectWallet(page, key);
   return page;
 }
@@ -83,7 +98,7 @@ test("register with my own wallet, then Compliance approves the KYC", async ({ b
   await expect(page.getByText("Chờ duyệt").first()).toBeVisible();
   await expect(page.getByText(`${investorAddress.slice(0, 6)}`).first()).toBeVisible();
 
-  const staff = await (await browser.newContext()).newPage();
+  const staff = await newTrackedPage(browser);
   await loginLab(staff, "Compliance Lab");
   const item = staff.locator("li").filter({ hasText: fullName });
   await item.locator("select").selectOption("0");
@@ -101,7 +116,7 @@ function localInput(d: Date) {
 }
 
 test("issuer wizard: dossier, review, tokenize, terms, schedule on chain", async ({ browser }) => {
-  const page = await (await browser.newContext()).newPage();
+  const page = await newTrackedPage(browser);
   await loginLab(page, "Issuer Lab");
   // The issuer's asset list is the only way in: no one-page create-and-tokenize form that skips review.
   await page.goto("/dashboard");
@@ -235,7 +250,7 @@ test("issuer wizard: dossier, review, tokenize, terms, schedule on chain", async
 });
 
 test("issuer wizard summary lists missing steps until photos and inspection are complete", async ({ browser }) => {
-  const page = await (await browser.newContext()).newPage();
+  const page = await newTrackedPage(browser);
   await loginLab(page, "Issuer Lab");
   await page.goto("/dashboard/dossiers/new");
   await page.getByLabel("Tên tài sản").fill(`Summary ${stamp}`);
@@ -263,7 +278,7 @@ test("primary purchase: subscribe into escrow with OTP and wallet, issuer closes
   await expect(page.getByText(new RegExp(`Đã ký quỹ đăng ký ${SUPPLY} token`))).toBeVisible({ timeout: 90_000 });
   await expect(page.getByText("Đang ký quỹ").first()).toBeVisible();
 
-  const issuer = await (await browser.newContext()).newPage();
+  const issuer = await newTrackedPage(browser);
   await loginLab(issuer, "Issuer Lab");
   await issuer.goto(offeringPath);
   await issuer.getByRole("button", { name: "Chốt đợt, đạt soft cap", exact: true }).click();

@@ -173,7 +173,9 @@ def list_alerts(
         q = q.filter(AmlAlert.kind == kind)
     rows = q.order_by(AmlAlert.risk_score.desc(), AmlAlert.id.desc()).limit(max(1, min(limit, 1000))).all()
     open_n = db.query(AmlAlert).filter(AmlAlert.status == "open").count()
-    return {"open": open_n, "items": [_payload(r, db) for r in rows]}
+    from app.services.aml.model import model_status
+
+    return {"open": open_n, "items": [_payload(r, db) for r in rows], "model": model_status()}
 
 
 @router.get("/alerts/{alert_id}")
