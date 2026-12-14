@@ -34,6 +34,7 @@ import {
   Banknote,
   Megaphone,
   MessageSquareWarning,
+  SearchCheck,
   type LucideIcon,
 } from "lucide-react";
 import { api, type PublicConfig } from "@/lib/api";
@@ -75,6 +76,7 @@ const NAV: Record<Role, NavGroup[]> = {
       items: [
         { href: "/dashboard/sync", label: "Đồng bộ Chain–DB", icon: RefreshCcw },
         { href: "/dashboard/audit", label: "Nhật ký kiểm toán", icon: FileText },
+        { href: "/dashboard/auditor", labelKey: "nav.auditor", label: "Kiểm toán", icon: SearchCheck },
         { href: "/dashboard/network", label: "Mạng", icon: Network },
         { href: "/dashboard/dividends", label: "Cổ tức", icon: Coins },
         { href: "/dashboard/operations", label: "Vận hành tài sản", icon: Wrench },
@@ -188,6 +190,7 @@ const NAV: Record<Role, NavGroup[]> = {
       title: "Kiểm toán (chỉ đọc)",
       items: [
         { href: "/dashboard", label: "Tổng quan kiểm toán", icon: LayoutDashboard },
+        { href: "/dashboard/auditor", labelKey: "nav.auditor", label: "Kiểm toán", icon: SearchCheck },
         { href: "/dashboard/audit", label: "Nhật ký kiểm toán", icon: FileText },
         { href: "/dashboard/sync", label: "Đồng bộ Chain–DB", icon: RefreshCcw },
         { href: "/dashboard/dossiers", label: "Hồ sơ phát hành", icon: ClipboardCheck },

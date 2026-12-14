@@ -1168,3 +1168,36 @@ class TicketMessage(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
     ticket: Mapped["Ticket"] = relationship(back_populates="messages")
+
+
+# P3-05: freeze / unfreeze / forced transfer / claim revoke with coded reasons.
+ENFORCEMENT_REASON_CODES: dict[str, dict[str, str]] = {
+    "COURT_ORDER": {"vi": "Lệnh tòa án", "en": "Court order"},
+    "AUTHORITY_DECISION": {"vi": "Quyết định cơ quan", "en": "Authority decision"},
+    "AML_SUSPICION": {"vi": "Nghi ngờ AML", "en": "AML suspicion"},
+    "KYC_EXPIRED": {"vi": "KYC hết hạn", "en": "KYC expired"},
+    "LOST_WALLET_RECOVERY": {"vi": "Khôi phục ví mất khóa", "en": "Lost wallet recovery"},
+    "ERROR_CORRECTION": {"vi": "Sửa sai", "en": "Error correction"},
+    "OTHER": {"vi": "Khác", "en": "Other"},
+}
+ENFORCEMENT_BASIS_EXEMPT = frozenset({"ERROR_CORRECTION", "KYC_EXPIRED"})
+ENFORCEMENT_KINDS = frozenset({"freeze", "unfreeze", "forced_transfer", "claim_revoke"})
+OTHER_REASON_MIN = 20
+
+
+class EnforcementAction(Base):
+    """Off-chain record of compliance freeze / forced transfer with coded reason + basis hash."""
+
+    __tablename__ = "enforcement_actions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(32), index=True)  # freeze|unfreeze|forced_transfer|claim_revoke
+    asset_id: Mapped[int | None] = mapped_column(ForeignKey("real_estates.id"), nullable=True, index=True)
+    target_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
+    reason_code: Mapped[str] = mapped_column(String(64), index=True)
+    reason_text: Mapped[str] = mapped_column(Text, default="")
+    basis_doc_sha256: Mapped[str] = mapped_column(String(64), default="")
+    basis_doc_uri: Mapped[str] = mapped_column(String(512), default="")
+    tx_hash: Mapped[str] = mapped_column(String(66), default="")
+    actor_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)

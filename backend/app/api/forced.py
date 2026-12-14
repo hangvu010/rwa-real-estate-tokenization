@@ -33,7 +33,11 @@ class ForcedTransferBody(BaseModel):
     from_user_id: int
     to_user_id: int
     amount: str  # raw token units (18 decimals), integer string
-    reason: str
+    reason: str = ""  # legacy free-text; maps to OTHER when reason_code omitted
+    reason_code: str | None = None
+    reason_text: str = ""
+    basis_doc_sha256: str = ""
+    basis_doc_uri: str = ""
 
 
 @router.post("/forced-transfer")
@@ -42,7 +46,17 @@ def forced_transfer(
     officer: User = Depends(require_role("compliance")),
     db: Session = Depends(get_db),
 ):
-    reason = " ".join(body.reason.split())
+    from app.api.auditor import parse_enforcement_reason, record_enforcement
+
+    parsed = parse_enforcement_reason(
+        reason_code=body.reason_code,
+        reason_text=body.reason_text or None,
+        reason=body.reason or None,
+        basis_doc_sha256=body.basis_doc_sha256,
+        basis_doc_uri=body.basis_doc_uri,
+        legacy_ok=True,
+    )
+    reason = parsed["reason_text"]
     if len(reason) < REASON_MIN:
         raise HTTPException(status_code=400, detail=f"Hãy nhập lý do chuyển giao cưỡng chế (ít nhất {REASON_MIN} ký tự)")
     if len(reason) > REASON_MAX:
@@ -84,6 +98,8 @@ def forced_transfer(
             "to": dst_addr,
             "amount": str(amount),
             "reason": reason,
+            "reason_code": parsed["reason_code"],
+            "basis_doc_sha256": parsed["basis_doc_sha256"],
         },
         ensure_ascii=False,
     )
@@ -96,6 +112,15 @@ def forced_transfer(
         db=db,
         note=note,
     )
+    record_enforcement(
+        db,
+        kind=ACTION,
+        asset_id=row.id,
+        target_user_id=src.id,
+        actor=officer,
+        reason=parsed,
+        tx_hash=tx_hash,
+    )
     moved = fmt_tokens(amount, row.symbol or "")
     notify(db, src.id, "freeze", f"Chuyển giao cưỡng chế {row.symbol}",
            f"Bộ phận tuân thủ đã chuyển {moved} khỏi ví của bạn. Lý do: {reason}", tx_hash=tx_hash)
@@ -107,6 +132,8 @@ def forced_transfer(
         "to": dst_addr,
         "amount": str(amount),
         "reason": reason,
+        "reason_code": parsed["reason_code"],
+        "basis_doc_sha256": parsed["basis_doc_sha256"],
         "tx_hash": tx_hash,
         "from_balance": str(token.functions.balanceOf(src_addr).call()),
         "to_balance": str(token.functions.balanceOf(dst_addr).call()),

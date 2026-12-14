@@ -872,12 +872,48 @@ export const api = {
       method: "POST",
     }),
   freezes: (assetId: number) => request<FreezeRow[]>(`/kyc/freezes/${assetId}`),
-  setFrozen: (body: { asset_id: number; user_id: number; frozen: boolean }) =>
-    request<{ frozen: boolean; tx_hash: string }>("/kyc/freeze", { method: "POST", body: JSON.stringify(body) }),
+  setFrozen: (body: {
+    asset_id: number;
+    user_id: number;
+    frozen: boolean;
+    reason_code: string;
+    reason_text: string;
+    basis_doc_sha256?: string;
+    basis_doc_uri?: string;
+  }) =>
+    request<{
+      frozen: boolean;
+      tx_hash: string;
+      reason_code: string;
+      reason_text: string;
+      basis_doc_sha256: string;
+    }>("/kyc/freeze", { method: "POST", body: JSON.stringify(body) }),
   forcedTransfer: (body: ForcedTransferBody) =>
     request<ForcedTransferResult>("/compliance/forced-transfer", { method: "POST", body: JSON.stringify(body) }),
   forcedTransfers: (assetId: number) =>
     request<ForcedTransferLog[]>(`/compliance/forced-transfers?asset_id=${assetId}`),
+  enforcementReasonCodes: () =>
+    request<EnforcementReasonCode[]>("/auditor/reason-codes").catch(() => Promise.resolve(ENFORCEMENT_REASON_CODES)),
+  auditorAuditLog: (opts?: {
+    actor?: string;
+    asset_id?: number;
+    entity_type?: string;
+    from?: string;
+    to?: string;
+  }) => {
+    const q = new URLSearchParams();
+    if (opts?.actor) q.set("actor", opts.actor);
+    if (opts?.asset_id != null) q.set("asset_id", String(opts.asset_id));
+    if (opts?.entity_type) q.set("entity_type", opts.entity_type);
+    if (opts?.from) q.set("from", opts.from);
+    if (opts?.to) q.set("to", opts.to);
+    const s = q.toString();
+    return request<AuditorAuditLogResponse>(`/auditor/audit-log${s ? `?${s}` : ""}`);
+  },
+  auditorReconcileHolders: (assetId: number) =>
+    request<AuditorHoldersReconcile>(`/auditor/reconcile/holders/${assetId}`),
+  auditorReconcileEscrow: () => request<AuditorEscrowReconcile>("/auditor/reconcile/escrow"),
+  auditorReconcileOrders: () => request<AuditorOrdersReconcile>("/auditor/reconcile/orders"),
   adminOverview: () => request<AdminOverview>("/admin/overview"),
   adminRoles: () => request<RoleRow[]>("/admin/roles"),
   grantRole: (userId: number, role: ManagedRole) =>
@@ -1271,7 +1307,11 @@ export type ForcedTransferBody = {
   from_user_id: number;
   to_user_id: number;
   amount: string;
-  reason: string;
+  reason?: string;
+  reason_code?: string;
+  reason_text?: string;
+  basis_doc_sha256?: string;
+  basis_doc_uri?: string;
 };
 
 export type ForcedTransferResult = {
@@ -1280,9 +1320,96 @@ export type ForcedTransferResult = {
   to: string;
   amount: string;
   reason: string;
+  reason_code?: string;
+  basis_doc_sha256?: string;
   tx_hash: string;
   from_balance: string;
   to_balance: string;
+};
+
+export type EnforcementReasonCode = {
+  code: string;
+  label_vi: string;
+  label_en: string;
+  basis_required: boolean;
+};
+
+/** Shared with compliance freeze/forced forms (auditor endpoint is admin/auditor-only). */
+export const ENFORCEMENT_REASON_CODES: EnforcementReasonCode[] = [
+  { code: "COURT_ORDER", label_vi: "Lệnh tòa án", label_en: "Court order", basis_required: true },
+  { code: "AUTHORITY_DECISION", label_vi: "Quyết định cơ quan", label_en: "Authority decision", basis_required: true },
+  { code: "AML_SUSPICION", label_vi: "Nghi ngờ AML", label_en: "AML suspicion", basis_required: true },
+  { code: "KYC_EXPIRED", label_vi: "KYC hết hạn", label_en: "KYC expired", basis_required: false },
+  { code: "LOST_WALLET_RECOVERY", label_vi: "Khôi phục ví mất khóa", label_en: "Lost wallet recovery", basis_required: true },
+  { code: "ERROR_CORRECTION", label_vi: "Sửa sai", label_en: "Error correction", basis_required: false },
+  { code: "OTHER", label_vi: "Khác", label_en: "Other", basis_required: true },
+];
+
+export type AuditorAuditLogItem = {
+  source: string;
+  id: number;
+  created_at?: string;
+  actor_id?: number | null;
+  actor_role?: string;
+  reason?: string;
+  reason_code?: string;
+  tx_hash?: string;
+  entity_type?: string;
+  kind?: string;
+  action?: string;
+  to_state?: string;
+  attachment_sha256?: string;
+  basis_doc_sha256?: string;
+  entry_hash?: string;
+};
+
+export type AuditorAuditLogResponse = {
+  items: AuditorAuditLogItem[];
+  verify: { ok?: boolean; chain_ok?: boolean; first_bad_id?: number | null; entries?: number };
+  anchor: Record<string, unknown>;
+};
+
+export type AuditorHoldersReconcile = {
+  asset_id: number;
+  symbol?: string;
+  snapshot_block?: number;
+  match: boolean;
+  error?: string;
+  rows: Array<{
+    address: string;
+    onchain_balance: string;
+    db_user_id?: number | null;
+    username?: string | null;
+    in_db: boolean;
+    match: boolean;
+    severity: string;
+  }>;
+  mismatches: unknown[];
+};
+
+export type AuditorEscrowReconcile = {
+  marketplace: Array<Record<string, unknown>>;
+  offering_escrow: Array<Record<string, unknown>>;
+  match: boolean;
+  mismatches: unknown[];
+};
+
+export type AuditorOrdersReconcile = {
+  rows: Array<{
+    order_id: number;
+    order_hash: string;
+    asset_id?: number;
+    db_filled_raw: string;
+    onchain_filled?: string;
+    match: boolean;
+    severity: string;
+    error?: string;
+  }>;
+  match: boolean;
+  mismatches: unknown[];
+  error?: string;
+  total_orders?: number;
+  truncated?: boolean;
 };
 
 export type ForcedTransferLog = {
