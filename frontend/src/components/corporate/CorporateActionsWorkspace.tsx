@@ -52,10 +52,18 @@ export function CorporateActionsWorkspace() {
     (e) => setErr(friendlyError(e)),
     assetId ?? 0,
   );
+  const overviewQ = useData(
+    () => (assetId == null ? Promise.resolve(null) : api.assetOverview(assetId)),
+    (e) => setErr(friendlyError(e)),
+    assetId ?? 0,
+  );
 
   const isStaff = user?.role_label === "issuer" || user?.role_label === "admin";
   const isAdmin = user?.role_label === "admin";
   const hasSwept = (listQ.data ?? []).some((a) => a.kind === "liquidation" && a.status === "swept");
+  const dossierState = overviewQ.data?.header?.dossier_state ?? null;
+  const canCloseAsset = hasSwept && dossierState === "liquidating";
+  const actionableStatuses = new Set(["funding", "open", "finalized"]);
 
   function statusLabel(status: string) {
     const key = STATUS_KEYS[status];
@@ -185,7 +193,7 @@ export function CorporateActionsWorkspace() {
         const summary = [
           r.buybacks != null ? `${t("ca.kindBuyback", "Mua lại")}: ${r.buybacks}` : null,
           r.tenders != null ? `${t("ca.tendered", "Đã chào")}: ${r.tenders}` : null,
-          r.for_sale != null ? `ForSale: ${r.for_sale}` : null,
+          r.for_sale != null ? `${t("ca.forSaleSynced", "Chào bán (ForSale)")}: ${r.for_sale}` : null,
         ]
           .filter(Boolean)
           .join(" · ");
@@ -208,7 +216,7 @@ export function CorporateActionsWorkspace() {
         await api.closeAssetAfterSettlement(assetId, closeReason.trim());
         notify(t("ca.closedOk", "Đã đóng tài sản trên sổ cái"));
         setCloseReason("");
-        await listQ.reload();
+        await Promise.all([listQ.reload(), overviewQ.reload()]);
       } catch (ex) {
         setErr(friendlyError(ex));
       }
@@ -257,7 +265,7 @@ export function CorporateActionsWorkspace() {
             <div className="ds-panel-body ds-stack">
               <label className="ds-field">
                 <span>{t("ca.price", "Giá (mUSDC / token)")}</span>
-                <input className="ds-input num" name="price" required type="number" step="any" min={0} placeholder="50" />
+                <input className="ds-input num" name="price" required type="number" step="any" min={0.000001} placeholder="50" />
               </label>
               <label className="ds-field">
                 <span>{t("ca.maxTokens", "Số lượng tối đa (token)")}</span>
@@ -288,7 +296,7 @@ export function CorporateActionsWorkspace() {
               </label>
               <label className="ds-field">
                 <span>{t("ca.proceeds", "Tiền thanh lý (mUSDC)")}</span>
-                <input className="ds-input num" name="proceeds" required type="number" step="any" min={0} />
+                <input className="ds-input num" name="proceeds" required type="number" step="any" min={0.000001} />
               </label>
               <label className="ds-field">
                 <span>{t("ca.salePrice", "Giá bán tài sản (mUSDC)")}</span>
@@ -310,7 +318,7 @@ export function CorporateActionsWorkspace() {
         </div>
       ) : null}
 
-      {isAdmin && assetId != null && hasSwept ? (
+      {isAdmin && assetId != null && canCloseAsset ? (
         <section className="ds-panel">
           <div className="ds-panel-head">
             <h2 className="text-base font-medium">{t("ca.closeTitle", "Đóng tài sản trên sổ cái")}</h2>
@@ -386,25 +394,27 @@ export function CorporateActionsWorkspace() {
                         <dd>{usdc(a.funded_raw)}</dd>
                       </div>
                     </dl>
-                    {isStaff ? (
+                    {isStaff && actionableStatuses.has(a.status) ? (
                       <div className="flex flex-wrap gap-2">
-                        <button
-                          type="button"
-                          className="ds-btn ds-btn-secondary ds-btn-sm"
-                          disabled={!!busy}
-                          onClick={() => {
-                            const v = window.prompt(t("ca.fundPrompt", "Số mUSDC nạp thêm"), "1000");
-                            if (v) void fund(a.id, v);
-                          }}
-                        >
-                          {t("ca.fundBtn", "Nạp mUSDC")}
-                        </button>
-                        {a.kind === "buyback" && a.status !== "finalized" ? (
+                        {(a.status === "funding" || a.status === "open") ? (
+                          <button
+                            type="button"
+                            className="ds-btn ds-btn-secondary ds-btn-sm"
+                            disabled={!!busy}
+                            onClick={() => {
+                              const v = window.prompt(t("ca.fundPrompt", "Số mUSDC nạp thêm"), "1000");
+                              if (v) void fund(a.id, v);
+                            }}
+                          >
+                            {t("ca.fundBtn", "Nạp mUSDC")}
+                          </button>
+                        ) : null}
+                        {a.kind === "buyback" && a.status === "open" ? (
                           <button type="button" className="ds-btn ds-btn-secondary ds-btn-sm" disabled={!!busy} onClick={() => void finalize(a.id)}>
                             {t("ca.finalizeBtn", "Chốt phân bổ")}
                           </button>
                         ) : null}
-                        {a.kind === "liquidation" ? (
+                        {a.kind === "liquidation" && a.status === "open" ? (
                           <>
                             <button
                               type="button"

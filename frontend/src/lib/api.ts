@@ -1046,7 +1046,7 @@ export const api = {
       spv_wallet: string;
       deadline: number | string;
       proceeds_raw: string;
-      sale_price_raw?: string;
+      sale_price_raw: string;
       proposal_row_id?: number | null;
     },
   ) =>
@@ -1085,6 +1085,7 @@ export type CorporateActionPositionItem = {
 export type CorporateActionItem = {
   id: number;
   asset_id: number;
+  asset_title?: string;
   kind: "buyback" | "liquidation" | string;
   onchain_id: number | null;
   proposal_row_id: number | null;

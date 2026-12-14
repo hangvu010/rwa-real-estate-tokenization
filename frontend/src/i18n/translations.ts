@@ -811,6 +811,7 @@ export const UI_STRINGS: Record<string, { vi: string; en: string }> = {
   },
   "ca.sync": { vi: "Đồng bộ sổ cái", en: "Sync ledger" },
   "ca.synced": { vi: "Đã đồng bộ sổ cái", en: "Ledger synced" },
+  "ca.forSaleSynced": { vi: "Chào bán (ForSale)", en: "For sale" },
   "ca.status.pending": { vi: "Chờ giao dịch", en: "Pending" },
   "ca.status.funding": { vi: "Đang nạp quỹ", en: "Funding" },
   "ca.status.open": { vi: "Đang mở", en: "Open" },

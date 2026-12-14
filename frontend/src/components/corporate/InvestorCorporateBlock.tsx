@@ -11,13 +11,22 @@ function canClaim(a: CorporateActionItem) {
   return a.status === "finalized" && tendered > 0 && !a.my_position?.claimed;
 }
 
+function actionLabel(a: CorporateActionItem) {
+  const title = (a.asset_title || "").trim();
+  return title ? `${title} · #${a.id}` : `#${a.id}`;
+}
+
 export function InvestorCorporateBlock({ assetId }: { assetId?: number }) {
   const { t } = useLanguage();
   const { busy, run } = useBusy();
   const [err, setErr] = useState("");
   const [msg, setMsg] = useState("");
 
-  const mineQ = useData(() => api.myCorporateActions(), (e) => setErr(friendlyError(e)));
+  const mineQ = useData(
+    () => (assetId != null ? Promise.resolve([] as CorporateActionItem[]) : api.myCorporateActions()),
+    (e) => setErr(friendlyError(e)),
+    assetId ?? "mine",
+  );
   const assetQ = useData(
     () => (assetId == null ? Promise.resolve([] as CorporateActionItem[]) : api.listCorporateActions(assetId)),
     (e) => setErr(friendlyError(e)),
@@ -27,6 +36,11 @@ export function InvestorCorporateBlock({ assetId }: { assetId?: number }) {
   const actions = assetId != null ? (assetQ.data ?? []) : (mineQ.data ?? []);
   const buybacks = actions.filter((a) => a.kind === "buyback" && ["open", "funding", "finalized"].includes(a.status));
   const liqs = actions.filter((a) => a.kind === "liquidation" && ["open", "funding"].includes(a.status));
+
+  async function reload() {
+    if (assetId != null) await assetQ.reload();
+    else await mineQ.reload();
+  }
 
   async function onTender(e: FormEvent<HTMLFormElement>, id: number) {
     e.preventDefault();
@@ -40,7 +54,7 @@ export function InvestorCorporateBlock({ assetId }: { assetId?: number }) {
         await api.tenderBuyback(id, amountRaw);
         setMsg(t("ca.tenderedOk", "Đã chào bán token vào đợt mua lại"));
         form.reset();
-        await Promise.all([mineQ.reload(), assetQ.reload()]);
+        await reload();
       } catch (ex) {
         setErr(friendlyError(ex));
       }
@@ -53,7 +67,7 @@ export function InvestorCorporateBlock({ assetId }: { assetId?: number }) {
       try {
         await api.claimBuyback(id);
         setMsg(t("ca.claimedOk", "Đã nhận mUSDC từ mua lại"));
-        await Promise.all([mineQ.reload(), assetQ.reload()]);
+        await reload();
       } catch (ex) {
         setErr(friendlyError(ex));
       }
@@ -72,7 +86,7 @@ export function InvestorCorporateBlock({ assetId }: { assetId?: number }) {
         await api.redeemLiquidation(id, amountRaw);
         setMsg(t("ca.redeemedOk", "Đã đổi token lấy tiền thanh lý"));
         form.reset();
-        await Promise.all([mineQ.reload(), assetQ.reload()]);
+        await reload();
       } catch (ex) {
         setErr(friendlyError(ex));
       }
@@ -105,7 +119,7 @@ export function InvestorCorporateBlock({ assetId }: { assetId?: number }) {
               {buybacks.map((a) => (
                 <li key={a.id} className="ds-stack rounded border border-[var(--ds-line)] p-3" style={{ gap: 8 }}>
                   <div className="text-sm">
-                    #{a.id} · {usdc(a.price_per_token_raw)}/token · {t("ca.status", "Trạng thái")}:{" "}
+                    {actionLabel(a)} · {usdc(a.price_per_token_raw)}/token · {t("ca.status", "Trạng thái")}:{" "}
                     {t(`ca.status.${a.status}`, a.status)}
                     {a.my_position ? (
                       <>
@@ -146,7 +160,7 @@ export function InvestorCorporateBlock({ assetId }: { assetId?: number }) {
               {liqs.map((a) => (
                 <li key={a.id} className="ds-stack rounded border border-[var(--ds-line)] p-3" style={{ gap: 8 }}>
                   <div className="text-sm">
-                    #{a.id} · {t("ca.funded", "Đã nạp")}: {usdc(a.funded_raw)}
+                    {actionLabel(a)} · {t("ca.funded", "Đã nạp")}: {usdc(a.funded_raw)}
                     {a.my_position?.paid_raw ? (
                       <>
                         {" "}

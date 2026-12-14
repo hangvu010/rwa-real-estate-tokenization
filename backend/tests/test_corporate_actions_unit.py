@@ -18,7 +18,9 @@ from sqlalchemy.orm import sessionmaker
 from app.main import app
 from app.models.db import (
     AssetDossier,
+    AssetTradingHalt,
     Base,
+    ChainSyncCursor,
     CorporateAction,
     CorporateActionPosition,
     GovernanceProposal,
@@ -458,6 +460,297 @@ class CorporateActionsUnitTest(unittest.TestCase):
             r = self.client.post("/corporate-actions/sync", headers=self.headers("admin"))
         self.assertEqual(r.status_code, 200, r.text)
         self.assertIn("buybacks", r.json())
+
+    # ------------------------------------------------------------------ Redeemed dedup / sync
+
+    def test_apply_redeemed_once_idempotent_same_marker(self):
+        row = CorporateAction(
+            asset_id=self.asset_id,
+            kind="liquidation",
+            status="open",
+            max_amount_raw=str(100 * E18),
+            funded_raw="1000000",
+            created_by=self.users["issuer"].id,
+            sale_price_raw="90000000000",
+        )
+        self.db.add(row)
+        self.db.commit()
+        self.db.refresh(row)
+        holder = self.users["investor"].address
+        tx = "0x" + "cd" * 32
+        kwargs = dict(
+            holder=holder,
+            amount=5 * E18,
+            paid=250_000_000,
+            tx_hash=tx,
+            log_index=9,
+        )
+        self.assertTrue(ca._apply_redeemed_once(self.db, row, **kwargs))
+        self.db.commit()
+        pos = (
+            self.db.query(CorporateActionPosition)
+            .filter(
+                CorporateActionPosition.corporate_action_id == row.id,
+                CorporateActionPosition.holder == holder,
+            )
+            .one()
+        )
+        self.assertEqual(pos.accepted_raw, str(5 * E18))
+        self.assertEqual(pos.paid_raw, "250000000")
+        self.assertFalse(ca._apply_redeemed_once(self.db, row, **kwargs))
+        self.db.commit()
+        self.db.refresh(pos)
+        self.assertEqual(pos.accepted_raw, str(5 * E18))
+        self.assertEqual(pos.paid_raw, "250000000")
+        marker = ca._event_marker("Redeemed", tx, 9)
+        self.assertTrue(ca._event_already_applied(self.db, row.id, marker))
+
+    def test_finalize_redeem_then_sync_event_no_double_count(self):
+        row = CorporateAction(
+            asset_id=self.asset_id,
+            kind="liquidation",
+            status="open",
+            max_amount_raw=str(100 * E18),
+            funded_raw="1000000",
+            created_by=self.users["issuer"].id,
+            sale_price_raw="90000000000",
+        )
+        self.db.add(row)
+        self.db.commit()
+        self.db.refresh(row)
+        holder = self.users["investor"].address
+        tx = "0x" + "ef" * 32
+        log_index = 3
+        amount = 2 * E18
+        paid = 100_000_000
+
+        class _Ev(dict):
+            pass
+
+        redeemed_ev = {
+            "logIndex": log_index,
+            "args": {"amount": amount, "paid": paid, "holder": holder, "assetToken": self.asset.token_address},
+        }
+
+        class _Vault:
+            class events:
+                @staticmethod
+                def Redeemed():
+                    class _Proc:
+                        @staticmethod
+                        def process_receipt(_receipt):
+                            return [redeemed_ev]
+
+                    return _Proc()
+
+        with (
+            patch.object(ca, "vault_contract", return_value=_Vault()),
+            patch.object(ca, "get_web3") as gw,
+        ):
+            gw.return_value.eth.get_transaction_receipt.return_value = {"status": 1}
+            out = ca._finalize_redeem(
+                self.db,
+                self.users["investor"],
+                tx,
+                {"corporate_action_id": row.id, "holder": holder, "amount_raw": str(amount)},
+            )
+        self.assertEqual(out["tx_hash"], tx)
+        pos = (
+            self.db.query(CorporateActionPosition)
+            .filter(CorporateActionPosition.corporate_action_id == row.id)
+            .one()
+        )
+        self.assertEqual(pos.accepted_raw, str(amount))
+        self.assertEqual(pos.paid_raw, str(paid))
+
+        counts = {"redeems": 0}
+        ca._apply_vault_sync_event(
+            self.db,
+            counts,
+            ev_name="Redeemed",
+            args={
+                "assetToken": self.asset.token_address,
+                "holder": holder,
+                "amount": amount,
+                "paid": paid,
+            },
+            tx_hash=tx,
+            log_index=log_index,
+        )
+        self.db.commit()
+        self.db.refresh(pos)
+        self.assertEqual(counts["redeems"], 0)
+        self.assertEqual(pos.accepted_raw, str(amount))
+        self.assertEqual(pos.paid_raw, str(paid))
+
+    def test_sync_vault_events_cursor_and_redeem_idempotent(self):
+        row = CorporateAction(
+            asset_id=self.asset_id,
+            kind="liquidation",
+            status="open",
+            max_amount_raw=str(50 * E18),
+            funded_raw="500000",
+            created_by=self.users["issuer"].id,
+            sale_price_raw="90000000000",
+        )
+        self.db.add(row)
+        self.db.commit()
+        self.db.refresh(row)
+
+        vault_addr = "0x" + "11" * 20
+        tx = "0x" + "22" * 32
+        holder = self.users["investor"].address
+        amount = 4 * E18
+        paid = 80_000_000
+
+        redeemed_log = {
+            "blockNumber": 10,
+            "transactionIndex": 0,
+            "logIndex": 4,
+            "transactionHash": bytes.fromhex(tx[2:]),
+            "args": {
+                "assetToken": self.asset.token_address,
+                "holder": holder,
+                "amount": amount,
+                "paid": paid,
+            },
+        }
+
+        class _EvObj:
+            def get_logs(self, from_block=None, to_block=None):
+                if self._name == "Redeemed":
+                    return [redeemed_log]
+                return []
+
+            def __init__(self, name):
+                self._name = name
+
+        class _Events:
+            def __getattr__(self, name):
+                return lambda: _EvObj(name)
+
+        class _Vault:
+            address = vault_addr
+            events = _Events()
+
+        class _W3:
+            class eth:
+                block_number = 10
+
+        with (
+            patch.object(ca, "vault_available", return_value=True),
+            patch.object(ca, "vault_contract", return_value=_Vault()),
+            patch.object(ca, "get_web3", return_value=_W3()),
+            patch.object(ca, "contract", side_effect=AssertionError("no property sync")),
+        ):
+            # First sync applies Redeemed + advances cursor
+            c1 = ca.sync_vault_events(self.db)
+            self.assertEqual(c1["redeems"], 1)
+            cur = (
+                self.db.query(ChainSyncCursor)
+                .filter(ChainSyncCursor.cursor_key == ca.CURSOR_KEY)
+                .one()
+            )
+            self.assertEqual(cur.last_block, 10)
+            pos = (
+                self.db.query(CorporateActionPosition)
+                .filter(CorporateActionPosition.corporate_action_id == row.id)
+                .one()
+            )
+            self.assertEqual(pos.accepted_raw, str(amount))
+
+            # Reset cursor to re-scan same logs — marker must block double-count
+            cur.last_block = -1
+            self.db.commit()
+            c2 = ca.sync_vault_events(self.db)
+            self.assertEqual(c2["redeems"], 0)
+            self.db.refresh(pos)
+            self.assertEqual(pos.accepted_raw, str(amount))
+            self.assertEqual(pos.paid_raw, str(paid))
+
+    def test_for_sale_retries_halt_when_already_liquidating(self):
+        self.dossier.state = "liquidating"
+        self.db.commit()
+        with patch.object(ca, "halt_secondary_trading") as halt:
+            ok = ca.on_property_for_sale(self.db, self.asset_id, tx_hash="0x" + "33" * 32, note="retry")
+        self.assertTrue(ok)
+        halt.assert_called_once()
+
+    def test_for_sale_skips_when_liquidating_and_halted(self):
+        self.dossier.state = "liquidating"
+        self.db.add(
+            AssetTradingHalt(
+                asset_id=self.asset_id,
+                halted=True,
+                reason="already",
+                actor="system",
+            )
+        )
+        self.db.commit()
+        with patch.object(ca, "halt_secondary_trading") as halt:
+            ok = ca.on_property_for_sale(self.db, self.asset_id, tx_hash="0x" + "44" * 32)
+        self.assertFalse(ok)
+        halt.assert_not_called()
+
+    def test_close_asset_when_fully_redeemed_without_sweep(self):
+        self.dossier.state = "liquidating"
+        row = CorporateAction(
+            asset_id=self.asset_id,
+            kind="liquidation",
+            status="open",
+            max_amount_raw=str(10 * E18),
+            funded_raw="1000",
+            created_by=self.users["issuer"].id,
+            sale_price_raw="90000000000",
+        )
+        self.db.add(row)
+        self.db.commit()
+        self.db.refresh(row)
+        self.db.add(
+            CorporateActionPosition(
+                corporate_action_id=row.id,
+                holder=self.users["investor"].address,
+                tendered_raw=str(10 * E18),
+                accepted_raw=str(10 * E18),
+                paid_raw="1000",
+                claimed=True,
+            )
+        )
+        self.db.commit()
+        out = ca.close_asset_after_settlement(
+            self.db, self.users["admin"], self.asset_id, reason="Redeem 100%, khong can sweep"
+        )
+        self.assertEqual(out["state"], "closed")
+
+    def test_mine_includes_asset_title(self):
+        row = CorporateAction(
+            asset_id=self.asset_id,
+            kind="buyback",
+            onchain_id=3,
+            status="open",
+            created_by=self.users["issuer"].id,
+            price_per_token_raw="50000000",
+            max_amount_raw=str(10 * E18),
+        )
+        self.db.add(row)
+        self.db.commit()
+        r = self.client.get("/corporate-actions/mine", headers=self.headers("investor"))
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()[0]["asset_title"], "Can ho P3-02")
+
+    def test_buyback_fully_funded_helper(self):
+        row = CorporateAction(
+            asset_id=self.asset_id,
+            kind="buyback",
+            price_per_token_raw="50000000",  # 50 mUSDC
+            max_amount_raw=str(2 * E18),
+            funded_raw="100000000",  # 100 mUSDC = 2 * 50
+            status="funding",
+            created_by=self.users["issuer"].id,
+        )
+        self.assertTrue(ca._buyback_fully_funded(row))
+        row.funded_raw = "99999999"
+        self.assertFalse(ca._buyback_fully_funded(row))
 
 
 class TestCorporateActionsMigration(unittest.TestCase):
