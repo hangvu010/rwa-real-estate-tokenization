@@ -5,9 +5,11 @@ import {Script, console2} from "forge-std/Script.sol";
 import {RedemptionVault} from "../src/RedemptionVault.sol";
 
 /// @notice Deploys RedemptionVault next to an existing MockUSDC.
-/// Per-asset admins must still grant AssetToken.BURNER_ROLE to the vault, and compliance
-/// must whitelist the vault so investors can tender / redeem into it.
+/// Per-asset admins must still grant AssetToken.BURNER_ROLE to the vault, compliance must
+/// whitelist the vault, and admin/governance must registerPropertyRecord per asset.
 contract DeployRedemptionVault is Script {
+    address constant ADMIN = 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266;
+
     function run() external {
         uint256 deployerKey = (block.chainid == 31337 || block.chainid == 2026)
             ? vm.envOr(
@@ -16,9 +18,10 @@ contract DeployRedemptionVault is Script {
             )
             : vm.envUint("DEPLOYER_PRIVATE_KEY");
         address usdc = vm.envAddress("MOCK_USDC");
+        address admin = vm.envOr("REDEMPTION_VAULT_ADMIN", ADMIN);
 
         vm.startBroadcast(deployerKey);
-        RedemptionVault vault = new RedemptionVault(usdc);
+        RedemptionVault vault = new RedemptionVault(usdc, admin);
         vm.stopBroadcast();
 
         string memory out = vm.envOr("REDEMPTION_VAULT_OUT", string(""));

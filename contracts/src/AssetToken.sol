@@ -170,13 +170,25 @@ contract AssetToken is ERC20, SeparatedAccessControl, Pausable, IERC5805 {
 
     /// @notice Burn `amount` from `from`. Only `BURNER_ROLE` (RedemptionVault). No public/manual burn.
     /// @dev Design (F3 step 5 / F8): burns always target address(0), which already skips receiver
-    /// compliance in `_update`. Pause is bypassed here so redeem/claim still works after an
-    /// emergency trading halt during liquidation; KYC/freeze/lockup on `from` are also skipped
-    /// because tokens reached the vault through a prior compliant transfer (or are burned from
-    /// the vault's own balance). Holder, foreignHeld and vote checkpoints still update via `_update`.
+    /// compliance in `_update`. Pause is bypassed so redeem/claim still works after an emergency
+    /// trading halt. When `from != msg.sender`, spends ERC-20 allowance (so redeem burns straight
+    /// from the holder without a pause-sensitive transferInto vault). KYC/freeze/lockup on `from`
+    /// are skipped because the vault already gated entry (tender) or the holder explicitly approved
+    /// the burn (redeem). Holder, foreignHeld and vote checkpoints still update via `_update`.
     function burnFromVault(address from, uint256 amount) external onlyRole(BURNER_ROLE) {
+        if (from != msg.sender) {
+            _spendAllowance(from, msg.sender, amount);
+        }
         _burning = true;
         _burn(from, amount);
+        _burning = false;
+    }
+
+    /// @notice Move tokens from the vault (msg.sender) to `to` while skipping pause — used to return
+    /// unaccepted buyback tenders during a trading halt. Only `BURNER_ROLE`.
+    function settlementTransfer(address to, uint256 amount) external onlyRole(BURNER_ROLE) {
+        _burning = true;
+        _update(msg.sender, to, amount);
         _burning = false;
     }
 

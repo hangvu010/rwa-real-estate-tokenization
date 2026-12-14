@@ -18,6 +18,7 @@ Lần quét đầu (Slither 0.11, solc 0.8.24, 16 hợp đồng trong `contracts
 | `reentrancy-no-eth` | Medium | `OfferingEscrow.settle` / `_allocate` | Lời gọi ra ngoài duy nhất là `mint` của chính `AssetToken` do factory tạo; `settle` có `nonReentrant`, con trỏ lô được tăng trước lời gọi. |
 | `reentrancy-events` | Low | `Identity._approve` | Sự kiện `Executed`/`ExecutionFailed` báo kết quả lời gọi nên chỉ phát được sau lời gọi; trạng thái `executed` đã được ghi trước. |
 | `reentrancy-no-eth` | Medium | `RedemptionVault.redeem` / `claimBuyback` (`burnFromVault`) | `nonReentrant`; `paidOut`/`claimed` ghi trước lời gọi; callee là `AssetToken.burnFromVault` chỉ gọi được với `BURNER_ROLE` đã cấp cho vault. |
+| `divide-before-multiply` | Medium | `RedemptionVault.claimBuyback` (`accepted / ASSET_UNIT * ASSET_UNIT`) | Cố ý làm tròn xuống nguyên token để phần trả lại luôn tender/redeem được sau này. |
 
 ## Loại trừ trong `contracts/slither.config.json` (thông tin, phong cách)
 
