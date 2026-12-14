@@ -2,12 +2,15 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useShell } from "@/components/AppShell";
+import { SaleAppraisalNotice } from "@/components/governance/SaleAppraisalNotice";
 import { useLanguage } from "@/context/LanguageContext";
 import {
   governanceApi,
+  valuationApi,
   type GovAsset,
+  type SaleAppraisal,
   type MotionTemplate,
 } from "@/lib/api";
 import { USDC_DECIMALS, friendlyError, toRaw } from "@/lib/format";
@@ -53,6 +56,12 @@ const TEMPLATES: {
     id: "new_issuance",
     titleKey: "gov.motion.tpl.issuance",
     descKey: "gov.motion.tpl.issuance.desc",
+    thresholdKey: "gov.motion.threshold.simple",
+  },
+  {
+    id: "confirm_sale",
+    titleKey: "gov.motion.tpl.confirmSale",
+    descKey: "gov.motion.tpl.confirmSale.desc",
     thresholdKey: "gov.motion.threshold.simple",
   },
 ];
@@ -128,6 +137,38 @@ export function MotionWizard() {
   const { busy, run } = useBusy();
 
   const selectedAsset: GovAsset | undefined = enabled.find((a) => a.asset_id === assetId);
+  const [saleAppraisal, setSaleAppraisal] = useState<SaleAppraisal | null>(null);
+  useEffect(() => {
+    setSaleAppraisal(null);
+    if (template !== "sell_asset" || !assetId) return;
+    let alive = true;
+    valuationApi
+      .asset(Number(assetId))
+      .then((d) => {
+        if (!alive) return;
+        if (!d.oracle) {
+          setSaleAppraisal(null);
+          return;
+        }
+        const oc = d.onchain;
+        const reason = !oc ? "missing" : oc.fresh ? (oc.flagged ? "flagged" : "ok") : "expired";
+        setSaleAppraisal({
+          required: true,
+          ok: reason === "ok",
+          reason,
+          fresh: oc?.fresh,
+          flagged: oc?.flagged,
+          valid_until: oc?.valid_until ?? null,
+          value_usdc: oc?.value_usdc ?? null,
+        });
+      })
+      .catch(() => alive && setSaleAppraisal(null));
+    return () => {
+      alive = false;
+    };
+  }, [template, assetId]);
+  const confirmSaleBlocked =
+    template === "confirm_sale" && !!selectedAsset?.property_status && selectedAsset.property_status !== "ForSale";
   const tplMeta = TEMPLATES.find((x) => x.id === template);
 
   const goNext = () => {
@@ -337,6 +378,21 @@ export function MotionWizard() {
             />
           </label>
         </div>
+      )}
+
+      {(step === 2 || step === 3) && template === "sell_asset" && assetId && (
+        <div className="max-w-xl">
+          <SaleAppraisalNotice appraisal={saleAppraisal} assetId={Number(assetId)} />
+        </div>
+      )}
+      {(step === 2 || step === 3) && confirmSaleBlocked && selectedAsset && (
+        <p role="alert" className="max-w-xl rounded-md border border-[var(--warn)] bg-[var(--warn-soft)] px-3 py-2 text-xs">
+          {t(
+            "gov.motion.confirmSaleNeedsForSale",
+            "Chỉ xác nhận đã bán khi tài sản đang ở trạng thái Đang rao bán. Hãy thông qua và thực thi đề xuất Bán tài sản trước.",
+          )}{" "}
+          ({selectedAsset.property_status_label ?? selectedAsset.property_status})
+        </p>
       )}
 
       {step === 3 && template && tplMeta && (

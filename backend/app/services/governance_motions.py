@@ -33,6 +33,9 @@ TEMPLATES = (
     "change_rent",
     "accept_buyback",
     "new_issuance",
+    # After sell_asset put the property ForSale and the sale contract is signed: holders confirm the
+    # completed sale -> PropertyRecord Sold, the precondition of RedemptionVault.openLiquidation.
+    "confirm_sale",
 )
 
 TEMPLATE_ONCHAIN = {
@@ -42,6 +45,10 @@ TEMPLATE_ONCHAIN = {
     "change_rent": 4,
     "accept_buyback": 5,
     "new_issuance": 6,
+    # No contract change: proposeTyped accepts TEMPLATE_OTHER (0). Completing a sale is recorded as a
+    # sale-family decision but keeps the simple-majority rule (> 50%), matching the open design note
+    # in docs/quan-tri-timelock-multisig.md (finding 7) that set_status(Sold) uses simple majority.
+    "confirm_sale": 0,
 }
 
 TEMPLATE_THRESHOLD = {
@@ -51,6 +58,7 @@ TEMPLATE_THRESHOLD = {
     "change_rent": {"rule": "simple_majority", "label_vi": "Cần > 50%", "label_en": "Requires > 50%"},
     "accept_buyback": {"rule": "simple_majority", "label_vi": "Cần > 50%", "label_en": "Requires > 50%"},
     "new_issuance": {"rule": "simple_majority", "label_vi": "Cần > 50%", "label_en": "Requires > 50%"},
+    "confirm_sale": {"rule": "simple_majority", "label_vi": "Cần > 50%", "label_en": "Requires > 50%"},
 }
 
 STAGES = (
@@ -115,6 +123,8 @@ def similarity_key(asset_id: int, template: str, payload: dict) -> str:
         obj = str(payload.get("buyback_price_raw") or "buyback")
     elif template == "new_issuance":
         obj = str(payload.get("additional_supply") or "issuance")
+    elif template == "confirm_sale":
+        obj = "sold"
     else:
         obj = "other"
     return f"{asset_id}:{template}:{obj}"[:160]
@@ -249,6 +259,12 @@ def actions_for_template(template: str, payload: dict, title: str) -> list[dict]
     note = (payload.get("note") or title or "")[:200]
     if template == "sell_asset":
         return [{"type": "set_status", "status": "ForSale", "note": note or "Bán tài sản"}]
+    if template == "confirm_sale":
+        actions = [{"type": "set_status", "status": "Sold", "note": note or "Xác nhận đã bán xong"}]
+        doc = payload.get("document_hash")
+        if doc:
+            actions.append({"type": "record_decision", "document_hash": doc, "note": note or "Hợp đồng mua bán"})
+        return actions
     if template == "major_renovation":
         actions: list[dict] = [
             {"type": "set_status", "status": "UnderRenovation", "note": note or "Cải tạo lớn"},
@@ -337,6 +353,26 @@ def _normalize_payload(template: str, payload: dict) -> None:
         payload["document_hash"] = raw
 
 
+def property_status_of(ga: GovernanceAsset) -> str | None:
+    try:
+        record = gov.at("PropertyRecord", ga.record_address)
+        return gov.PROPERTY_STATUS[int(record.functions.status().call())]
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def assert_confirm_sale_allowed(ga: GovernanceAsset) -> None:
+    """confirm_sale only makes sense once the holders voted to sell (PropertyRecord ForSale)."""
+    status = property_status_of(ga)
+    if status is not None and status != "ForSale":
+        raise MotionError(
+            "Chỉ xác nhận đã bán khi tài sản đang ở trạng thái Đang rao bán (ForSale); hiện tại: "
+            f"{gov.PROPERTY_STATUS_VI.get(status, status)}. Hãy thông qua và thực thi đề xuất Bán tài sản trước.",
+            status=409,
+            code="property_not_for_sale",
+        )
+
+
 def create_motion(
     db: Session,
     *,
@@ -364,6 +400,8 @@ def create_motion(
     _normalize_payload(template, payload)
     # Validate template fields early (before second/discussion), not only at open_voting.
     actions_for_template(template, payload, title.strip())
+    if template == "confirm_sale":
+        assert_confirm_sale_allowed(ga)
     key = similarity_key(asset_id, template, payload)
     assert_no_similar_cooldown(db, asset_id, key)
 
@@ -521,6 +559,8 @@ def open_voting(
         raise MotionError("Chỉ người tạo đề xuất mới mở bỏ phiếu được (ví ký phải khớp tác giả)", status=403)
 
     ga = db.query(GovernanceAsset).filter(GovernanceAsset.governor_address == row.governor_address).one()
+    if row.template == "confirm_sale":
+        assert_confirm_sale_allowed(ga)
     payload = _payload(row)
     title = row.description.partition("\n")[0].removeprefix("# ").strip()
     actions = actions_for_template(row.template, payload, title)
@@ -627,6 +667,7 @@ def motion_out(db: Session, row: GovernanceProposal, user: User | None = None) -
         "actions": json.loads(row.actions_json or "[]"),
         "threshold": threshold,
         "issuer_votes_excluded": bool(issuer_excluded),
+        **_preconditions(db, row),
         "create_tx": row.create_tx,
         "governor": row.governor_address,
         "on_chain": on_chain,
@@ -650,6 +691,20 @@ def motion_out(db: Session, row: GovernanceProposal, user: User | None = None) -
             ga = db.query(GovernanceAsset).filter(GovernanceAsset.governor_address == row.governor_address).one_or_none()
             can_second = bool(ga and is_token_holder(ga, user.address))
         out["can_second"] = can_second
+    return out
+
+
+def _preconditions(db: Session, row: GovernanceProposal) -> dict:
+    """Surface business preconditions before voting/executing, instead of a cryptic execute revert."""
+    out: dict = {}
+    if row.template not in ("sell_asset", "confirm_sale"):
+        return out
+    ga = db.query(GovernanceAsset).filter(GovernanceAsset.governor_address == row.governor_address).one_or_none()
+    if ga is None:
+        return out
+    out["property_status"] = property_status_of(ga)
+    if row.template == "sell_asset":
+        out["sale_appraisal"] = gov.sale_appraisal_status(ga.token_address)
     return out
 
 

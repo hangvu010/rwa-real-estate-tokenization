@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.models.db import User, get_db
 from app.services import corporate_actions as svc
 from app.services import workflow as wf
-from app.services.auth import require_role
+from app.services.auth import get_current_user, require_role
 
 router = APIRouter(prefix="/corporate-actions", tags=["corporate-actions"])
 
@@ -44,7 +44,10 @@ class TenderBody(BaseModel):
 class LiquidationCreateBody(BaseModel):
     property_record: str
     spv_wallet: str
-    deadline: int | str
+    # Either an absolute unix deadline, or duration_days: the backend then computes
+    # deadline = latest block timestamp + duration_days (chain time, not the browser clock).
+    deadline: int | str | None = None
+    duration_days: int | None = Field(default=None, ge=1, le=3650)
     proceeds_raw: str
     sale_price_raw: str = Field(..., min_length=1)  # required — F8 gate must not be skipped with "0"
     proposal_row_id: int | None = None
@@ -64,6 +67,18 @@ class CloseAssetBody(BaseModel):
 
 
 # ------------------------------------------------------------------ reads
+
+@router.get("/chain-time")
+def get_chain_time(_: User = Depends(get_current_user)):
+    """Latest block number and timestamp, so the UI derives deadlines from chain time."""
+    from app.services.chain import get_web3
+
+    try:
+        block = get_web3().eth.get_block("latest")
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=503, detail="Không đọc được thời gian chuỗi") from exc
+    return {"block_number": int(block["number"]), "timestamp": int(block["timestamp"])}
+
 
 @router.get("/assets/{asset_id}")
 def get_asset_actions(
@@ -168,6 +183,7 @@ def post_liquidation(
         property_record=body.property_record,
         spv_wallet=body.spv_wallet,
         deadline=body.deadline,
+        duration_days=body.duration_days,
         proceeds_raw=body.proceeds_raw,
         sale_price_raw=body.sale_price_raw,
         proposal_row_id=body.proposal_row_id,

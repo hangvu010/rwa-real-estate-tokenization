@@ -1075,12 +1075,15 @@ export const api = {
     }),
   claimBuyback: (id: number) =>
     request<CorporateActionItem>(`/corporate-actions/${id}/claim`, { method: "POST" }),
+  chainTime: () => request<{ block_number: number; timestamp: number }>("/corporate-actions/chain-time"),
   createLiquidation: (
     assetId: number,
     body: {
       property_record: string;
       spv_wallet: string;
-      deadline: number | string;
+      deadline?: number | string;
+      /** Preferred: backend computes deadline = latest block timestamp + duration_days. */
+      duration_days?: number;
       proceeds_raw: string;
       sale_price_raw: string;
       proposal_row_id?: number | null;
@@ -2091,6 +2094,8 @@ export type GovVote = {
 export type Proposal = {
   /** ForSale action without the ValuationOracle guard before it (proposed straight on the Governor). */
   missing_valuation_guard?: boolean;
+  /** Present when the proposal carries the oracle sale guard. */
+  sale_appraisal?: SaleAppraisal | null;
   id: number;
   asset_id: number;
   symbol: string;
@@ -2187,7 +2192,8 @@ export type MotionTemplate =
   | "change_manager"
   | "change_rent"
   | "accept_buyback"
-  | "new_issuance";
+  | "new_issuance"
+  | "confirm_sale";
 
 export type MotionStage =
   | "draft"
@@ -2200,7 +2206,21 @@ export type MotionStage =
   | "executed"
   | "expired";
 
+/** Sale precondition from ValuationOracle.requireFreshAppraisal (sell_asset motions / ForSale proposals). */
+export type SaleAppraisal = {
+  required: boolean;
+  ok: boolean | null;
+  reason: "ok" | "missing" | "expired" | "flagged" | "unavailable";
+  fresh?: boolean;
+  flagged?: boolean;
+  valid_until?: number | null;
+  value_usdc?: string | null;
+  now?: number;
+};
+
 export type GovernanceMotion = {
+  sale_appraisal?: SaleAppraisal | null;
+  property_status?: string | null;
   id: number;
   asset_id: number;
   symbol: string;

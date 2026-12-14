@@ -354,6 +354,50 @@ export type SettledAsset = {
  * Staff-side OfferingEscrow happy path for secondary-flow e2e fixtures.
  * Investors subscribe via apiWithWallet (non-custodial lab).
  */
+/**
+ * Lab seed helper: record a fresh, unflagged appraisal on ValuationOracle for a tokenized asset
+ * (AI estimate -> lab appraiser signs the AI value -> relay). Without it the governance sale guard
+ * (requireFreshAppraisal) makes every sell_asset motion fail at execute with NoFreshAppraisal.
+ */
+export async function seedFreshAppraisal(assetId: number): Promise<void> {
+  const issuer = await login("issuer");
+  const detail = await api<{ oracle: unknown; onchain: { fresh: boolean; flagged: boolean } | null }>(
+    "GET",
+    `/valuation/assets/${assetId}`,
+    issuer,
+  );
+  if (!detail.oracle) return; // no oracle deployed: no sale guard
+  if (detail.onchain?.fresh && !detail.onchain.flagged) return;
+  const ai = await api<{ id: number; estimate_usdc: string }>("POST", "/valuation/estimate", issuer, {
+    asset_id: assetId,
+    inputs: {
+      property_type: "apartment",
+      province: "Hồ Chí Minh",
+      district: "Quận 7",
+      area_m2: 75,
+      bedrooms: 2,
+      legal_status: "so_do_hong",
+    },
+  });
+  await api("POST", "/valuation/appraisals/sign", issuer, {
+    asset_id: assetId,
+    ai_valuation_id: ai.id,
+    appraiser_index: 0,
+    value_usdc: ai.estimate_usdc,
+    valid_days: 90,
+    note: "E2E lab seed appraisal",
+  });
+  const relayed = await api<{ onchain: { fresh: boolean; flagged: boolean } | null }>(
+    "POST",
+    `/valuation/assets/${assetId}/relay`,
+    issuer,
+    {},
+  );
+  if (!relayed.onchain?.fresh || relayed.onchain.flagged) {
+    throw new Error(`seedFreshAppraisal: asset ${assetId} has no fresh unflagged appraisal after relay`);
+  }
+}
+
 export async function seedSettledOffering(opts: {
   stamp: string;
   supply?: number;
@@ -365,6 +409,8 @@ export async function seedSettledOffering(opts: {
   priceUsdc?: number;
   /** When false, stop after schedule+open (no subscribe/finalize). Default true. */
   settle?: boolean;
+  /** Record a fresh oracle appraisal after tokenization (default true). */
+  appraisal?: boolean;
 }): Promise<SettledAsset> {
   const supply = opts.supply ?? 40;
   const soft = opts.softCap ?? supply;
@@ -436,6 +482,7 @@ export async function seedSettledOffering(opts: {
   );
   const assetId = tok.real_estate_id;
   const tokenAddress = tok.token_address;
+  if (opts.appraisal !== false) await seedFreshAppraisal(assetId);
 
   // opens_at must be >= both wall-clock now and Anvil's block.timestamp for the notice_period guard,
   // then Anvil is advanced to that unix time so OfferingEscrow actually opens.

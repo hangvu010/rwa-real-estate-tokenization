@@ -343,6 +343,39 @@ def _jsonable(v):
     return v
 
 
+def sale_appraisal_status(token_address: str) -> dict | None:
+    """Sale precondition (ValuationOracle.requireFreshAppraisal) as data for the UI.
+
+    Returns None when the lab has no ValuationOracle (no guard is prepended then).
+    """
+    if not deployed().get("ValuationOracle"):
+        return None
+    from app.services.valuation import oracle as O
+
+    try:
+        latest = O.latest(token_address)
+        now = int(O.head_timestamp())
+    except Exception as exc:  # noqa: BLE001 - RPC trouble must not break the governance page
+        log.warning("appraisal status unavailable: %s", exc)
+        return {"required": True, "ok": None, "reason": "unavailable"}
+    if not latest:
+        return {"required": True, "ok": False, "reason": "missing", "fresh": False, "flagged": False,
+                "valid_until": None, "value_usdc": None, "now": now}
+    fresh = bool(latest.get("fresh"))
+    flagged = bool(latest.get("flagged"))
+    reason = "ok" if fresh and not flagged else ("flagged" if fresh else "expired")
+    return {
+        "required": True,
+        "ok": fresh and not flagged,
+        "reason": reason,
+        "fresh": fresh,
+        "flagged": flagged,
+        "valid_until": latest.get("valid_until"),
+        "value_usdc": latest.get("value_usdc"),
+        "now": now,
+    }
+
+
 # --------------------------------------------------------------------------- indexer
 
 
