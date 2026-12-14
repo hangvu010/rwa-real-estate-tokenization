@@ -479,7 +479,7 @@ export function OrderBookTab({ initialAssetId }: { initialAssetId?: number | nul
           <div className="grid divide-y divide-[var(--ds-line)] md:grid-cols-2 md:divide-x md:divide-y-0">
             {/* Bids (Buy) */}
             <div>
-              <div className="flex items-center justify-between border-b border-[var(--ds-line)] bg-[#f7f9fa] px-4 py-2 text-xs font-semibold text-[var(--ds-jade)]">
+              <div className="flex items-center justify-between border-b border-[var(--ds-line)] bg-[var(--ds-sunken)] px-4 py-2 text-xs font-semibold text-[var(--ds-jade)]">
                 <span>{t("trading.book.bids")}</span>
                 <span className="num">{book?.bids.length ?? 0}</span>
               </div>
@@ -530,7 +530,7 @@ export function OrderBookTab({ initialAssetId }: { initialAssetId?: number | nul
 
             {/* Asks (Sell) */}
             <div>
-              <div className="flex items-center justify-between border-b border-[var(--ds-line)] bg-[#f7f9fa] px-4 py-2 text-xs font-semibold text-[var(--ds-red)]">
+              <div className="flex items-center justify-between border-b border-[var(--ds-line)] bg-[var(--ds-sunken)] px-4 py-2 text-xs font-semibold text-[var(--ds-red)]">
                 <span>{t("trading.book.asks")}</span>
                 <span className="num">{book?.asks.length ?? 0}</span>
               </div>

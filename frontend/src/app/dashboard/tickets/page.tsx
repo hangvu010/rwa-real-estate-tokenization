@@ -215,7 +215,11 @@ function TicketsWorkspace() {
             </label>
             <label className="ds-field">
               <span>{t("ticket.sha", "SHA-256 (nếu không tải tệp)")}</span>
-              <input className="ds-input num" name="attachment_sha256" placeholder="64 hex" />
+              <input
+                className="ds-input num"
+                name="attachment_sha256"
+                placeholder={t("ticket.shaPlaceholder", "64 ký tự hex")}
+              />
             </label>
             <label className="ds-field">
               <span>{t("ticket.uri", "URI / CID")}</span>

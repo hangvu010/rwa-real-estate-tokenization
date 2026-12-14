@@ -21,6 +21,8 @@ export const UI_STRINGS: Record<string, { vi: string; en: string }> = {
   // Brand & Common UI
   "brand.title": { vi: "Cổng RWA", en: "RWA RealEstate" },
   "common.loading": { vi: "Đang tải giao diện...", en: "Loading interface..." },
+  "common.saving": { vi: "Đang lưu…", en: "Saving…" },
+  "common.invalidId": { vi: "Mã không hợp lệ", en: "Invalid id" },
   "common.close": { vi: "Đóng", en: "Close" },
   "common.copy": { vi: "Sao chép", en: "Copy" },
   "common.copied": { vi: "Đã sao chép", en: "Copied" },
@@ -920,6 +922,7 @@ export const UI_STRINGS: Record<string, { vi: string; en: string }> = {
   "ticket.priority": { vi: "Ưu tiên", en: "Priority" },
   "ticket.attachment": { vi: "Chứng cứ (tệp)", en: "Evidence (file)" },
   "ticket.sha": { vi: "SHA-256 (nếu không tải tệp)", en: "SHA-256 (if no file)" },
+  "ticket.shaPlaceholder": { vi: "64 ký tự hex", en: "64 hex characters" },
   "ticket.uri": { vi: "URI / CID", en: "URI / CID" },
   "ticket.submit": { vi: "Gửi phiếu", en: "Submit ticket" },
   "ticket.created": { vi: "Đã gửi phiếu khiếu nại", en: "Complaint ticket submitted" },
