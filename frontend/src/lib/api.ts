@@ -1072,6 +1072,82 @@ export const api = {
       body: JSON.stringify({ reason }),
     }),
   syncCorporateActions: () => request<Record<string, number | string>>("/corporate-actions/sync", { method: "POST" }),
+
+  // ------------------------------------------------------------ P3-03 Disclosures
+  listDisclosures: (assetId: number) =>
+    request<DisclosureItem[]>(`/disclosures/assets/${assetId}`),
+  disclosureDue: (assetId: number) =>
+    request<DisclosureDueResponse>(`/disclosures/assets/${assetId}/due`),
+  createDisclosure: (
+    assetId: number,
+    body: {
+      category: string;
+      kind: string;
+      title: string;
+      body?: string;
+      period?: string | null;
+      file_sha256: string;
+      file_uri?: string;
+      halt_trading?: boolean;
+    },
+  ) =>
+    request<DisclosureItem>(`/disclosures/assets/${assetId}`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  publishDisclosure: (id: number) =>
+    request<DisclosureItem>(`/disclosures/${id}/publish`, { method: "POST" }),
+  disclosure: (id: number) => request<DisclosureItem>(`/disclosures/${id}`),
+  verifyDisclosure: (id: number, fileSha256?: string) =>
+    request<DisclosureVerifyResult>(
+      `/disclosures/${id}/verify${fileSha256 ? `?file_sha256=${encodeURIComponent(fileSha256)}` : ""}`,
+    ),
+};
+
+export type DisclosureItem = {
+  id: number;
+  asset_id: number;
+  category: "periodic" | "extraordinary" | string;
+  kind: string;
+  title: string;
+  body: string;
+  period: string | null;
+  file_sha256: string;
+  file_uri: string;
+  halt_trading: boolean;
+  status: "draft" | "published" | string;
+  published_at: string | null;
+  registry_tx: string | null;
+  created_by: number;
+  created_at: string | null;
+};
+
+export type DisclosureDueItem = {
+  kind: string;
+  period: string;
+  category: string;
+  label: string;
+};
+
+export type DisclosureDueResponse = {
+  asset_id: number;
+  as_of: string;
+  due: DisclosureDueItem[];
+};
+
+export type DisclosureVerifyResult = {
+  disclosure_id: number;
+  file_sha256: string;
+  registry_tx: string | null;
+  matched: boolean;
+  onchain_signer: string | null;
+  onchain_doc_type: string | null;
+  onchain_signed_at?: number | null;
+  offline?: boolean;
+  reason?: string;
+  provided_sha256?: string;
+  file_matches_provided?: boolean;
+  error?: string;
 };
 
 export type CorporateActionPositionItem = {

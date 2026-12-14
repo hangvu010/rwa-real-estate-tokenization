@@ -19,6 +19,7 @@ import {
 import { Button, CapBar, Tag } from "@/components/ds/primitives";
 import { LEGAL_ITEMS, Notice, PageHead, SUBTYPES, musdc, n0 } from "@/components/ds/workflow";
 import type { Tone } from "@/components/ds/states";
+import { AssetDisclosuresBlock } from "@/components/disclosures/AssetDisclosuresBlock";
 import { usePaymentOtp } from "@/components/ui/PaymentOtpModal";
 import { useLanguage } from "@/context/LanguageContext";
 import { API_URL, api, type AssetOverview, type AssetOverviewDoc, type PublicAssetOverview } from "@/lib/api";
@@ -827,6 +828,12 @@ export function AssetOverviewView({
                   </div>
                 </>
               )}
+              {mode === "investor" ? (
+                <div>
+                  <h3 style={{ marginBottom: 8 }}>{t("disc.assetSection", "Công bố thông tin")}</h3>
+                  <AssetDisclosuresBlock assetId={data.id} />
+                </div>
+              ) : null}
             </div>
           </section>
 

@@ -1106,3 +1106,25 @@ class CorporateActionPosition(Base):
     claimed: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
 
     action: Mapped[CorporateAction] = relationship(back_populates="positions")
+
+
+class Disclosure(Base):
+    """P3-03 periodic / extraordinary issuer disclosure with optional trading halt."""
+
+    __tablename__ = "disclosures"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    asset_id: Mapped[int] = mapped_column(ForeignKey("real_estates.id"), index=True)
+    category: Mapped[str] = mapped_column(String(32), index=True)  # periodic | extraordinary
+    kind: Mapped[str] = mapped_column(String(32), index=True)
+    title: Mapped[str] = mapped_column(String(256))
+    body: Mapped[str] = mapped_column(Text, default="")
+    period: Mapped[str | None] = mapped_column(String(16), nullable=True, index=True)
+    file_sha256: Mapped[str] = mapped_column(String(64), default="")
+    file_uri: Mapped[str] = mapped_column(String(512), default="")
+    halt_trading: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    status: Mapped[str] = mapped_column(String(16), default="draft", index=True)  # draft | published
+    published_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    registry_tx: Mapped[str | None] = mapped_column(String(66), nullable=True)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
