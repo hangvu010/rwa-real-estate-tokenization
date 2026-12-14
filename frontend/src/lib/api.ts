@@ -1102,7 +1102,83 @@ export const api = {
     request<DisclosureVerifyResult>(
       `/disclosures/${id}/verify${fileSha256 ? `?file_sha256=${encodeURIComponent(fileSha256)}` : ""}`,
     ),
+
+  // ------------------------------------------------------------ P3-04 Complaint tickets
+  createTicket: (body: {
+    category: string;
+    subject: string;
+    body: string;
+    asset_id?: number | null;
+    priority?: string;
+    attachment_sha256?: string;
+    attachment_uri?: string;
+  }) =>
+    request<TicketItem>("/tickets", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  myTickets: () => request<TicketItem[]>("/tickets/mine"),
+  ticketQueue: (params?: { state?: string; overdue?: boolean }) => {
+    const q = new URLSearchParams();
+    if (params?.state) q.set("state", params.state);
+    if (params?.overdue === true) q.set("overdue", "true");
+    if (params?.overdue === false) q.set("overdue", "false");
+    const qs = q.toString();
+    return request<TicketItem[]>(`/tickets/queue${qs ? `?${qs}` : ""}`);
+  },
+  ticket: (id: number) => request<TicketDetail>(`/tickets/${id}`),
+  postTicketMessage: (
+    id: number,
+    body: { body: string; internal?: boolean; attachment_sha256?: string; attachment_uri?: string },
+  ) =>
+    request<TicketDetail>(`/tickets/${id}/messages`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  transitionTicket: (id: number, body: { to: string; reason?: string }) =>
+    request<TicketDetail>(`/tickets/${id}/transition`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  assignTicket: (id: number, assignee_id: number) =>
+    request<TicketItem>(`/tickets/${id}/assign`, {
+      method: "POST",
+      body: JSON.stringify({ assignee_id }),
+    }),
+  reopenTicket: (id: number) =>
+    request<TicketDetail>(`/tickets/${id}/reopen`, { method: "POST" }),
 };
+
+export type TicketMessage = {
+  id: number;
+  ticket_id: number;
+  author_id: number;
+  body: string;
+  attachment_sha256: string;
+  attachment_uri: string;
+  internal: boolean;
+  created_at: string | null;
+};
+
+export type TicketItem = {
+  id: number;
+  public_code: string;
+  user_id: number;
+  asset_id: number | null;
+  category: string;
+  subject: string;
+  body: string;
+  state: string;
+  priority: string;
+  sla_due_at: string | null;
+  first_response_at: string | null;
+  assignee_id: number | null;
+  overdue: boolean;
+  created_at: string | null;
+  updated_at: string | null;
+};
+
+export type TicketDetail = TicketItem & { messages: TicketMessage[] };
 
 export type DisclosureItem = {
   id: number;

@@ -18,7 +18,7 @@ from typing import Any, Callable
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.models.db import AssetDossier, InvestorProfile, Offering, StateTransition
+from app.models.db import AssetDossier, InvestorProfile, Offering, StateTransition, Ticket
 
 SYSTEM = "system"
 GENESIS_HASH = "0" * 64
@@ -333,6 +333,40 @@ KYC = Machine(
     },
 )
 
+TICKET_REOPEN_DAYS = 7
+
+
+def _ticket_reopen_within_window(db: Session, ticket: Any, p: dict) -> list[str]:
+    """Investor may reopen only within TICKET_REOPEN_DAYS of the resolve transition."""
+    now = p.get("now") or datetime.utcnow()
+    resolved_at = None
+    for row in reversed(timeline(db, "ticket", ticket.id)):
+        if row.to_state == "resolved":
+            resolved_at = row.created_at
+            break
+    if resolved_at is None:
+        resolved_at = getattr(ticket, "updated_at", None) or getattr(ticket, "created_at", None)
+    if resolved_at is None:
+        return ["resolved_at"]
+    if now > resolved_at + timedelta(days=TICKET_REOPEN_DAYS):
+        return ["reopen_window"]
+    return []
+
+
+TICKET = Machine(
+    "ticket",
+    "state",
+    {
+        # admin mirrors compliance for ticket handling; owner=True only binds issuer/investor actors.
+        ("new", "in_progress"): Rule(("compliance", "admin")),
+        ("in_progress", "waiting_other"): Rule(("compliance", "admin")),
+        ("waiting_other", "in_progress"): Rule(("compliance", "admin", "investor"), owner=True),
+        ("in_progress", "resolved"): Rule(("compliance", "admin"), reason=True),
+        ("in_progress", "escalated"): Rule(("compliance", "admin"), reason=True),
+        ("resolved", "in_progress"): Rule(("investor",), owner=True, guard=_ticket_reopen_within_window),
+    },
+)
+
 
 def machine_for(entity: Any) -> Machine:
     if isinstance(entity, AssetDossier):
@@ -341,6 +375,8 @@ def machine_for(entity: Any) -> Machine:
         return OFFERING
     if isinstance(entity, InvestorProfile):
         return KYC
+    if isinstance(entity, Ticket):
+        return TICKET
     raise TypeError(f"no state machine for {type(entity).__name__}")
 
 
@@ -350,6 +386,8 @@ def _owner_id(entity: Any) -> int | None:
     if isinstance(entity, Offering):
         return entity.dossier.issuer_id
     if isinstance(entity, InvestorProfile):
+        return entity.user_id
+    if isinstance(entity, Ticket):
         return entity.user_id
     return None
 
