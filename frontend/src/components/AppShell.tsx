@@ -33,6 +33,7 @@ import {
   Wrench,
   Banknote,
   Megaphone,
+  MessageSquareWarning,
   type LucideIcon,
 } from "lucide-react";
 import { api, type PublicConfig } from "@/lib/api";
@@ -79,6 +80,7 @@ const NAV: Record<Role, NavGroup[]> = {
         { href: "/dashboard/operations", label: "Vận hành tài sản", icon: Wrench },
         { href: "/dashboard/corporate-actions", labelKey: "nav.corporateActions", label: "Mua lại / thanh lý", icon: Banknote },
         { href: "/dashboard/disclosures", labelKey: "nav.disclosures", label: "Công bố thông tin", icon: Megaphone },
+        { href: "/dashboard/tickets", labelKey: "nav.tickets", label: "Khiếu nại", icon: MessageSquareWarning },
         { href: "/dashboard/governance", label: "Multisig & biểu quyết", icon: Vote },
         { href: "/dashboard/valuation", label: "Định giá", icon: Calculator },
       ],
@@ -95,6 +97,7 @@ const NAV: Record<Role, NavGroup[]> = {
         { href: "/dashboard/freeze", label: "Đóng băng", icon: Snowflake },
         { href: "/dashboard/forced", label: "Chuyển cưỡng chế", icon: Gavel },
         { href: "/dashboard/aml", label: "Cảnh báo AML", icon: ShieldAlert },
+        { href: "/dashboard/tickets", labelKey: "nav.tickets", label: "Khiếu nại", icon: MessageSquareWarning },
       ],
     },
     {
@@ -145,6 +148,7 @@ const NAV: Record<Role, NavGroup[]> = {
         { href: "/dashboard/transfer", label: "Chuyển token", icon: ArrowLeftRight },
         { href: "/dashboard/dividends", label: "Thu nhập", icon: Coins },
         { href: "/dashboard/corporate-actions", labelKey: "nav.corporateActions", label: "Mua lại / thanh lý", icon: Banknote },
+        { href: "/dashboard/tickets", labelKey: "nav.tickets", label: "Khiếu nại", icon: MessageSquareWarning },
         { href: "/dashboard/governance", label: "Biểu quyết", icon: Vote },
         { href: "/dashboard/valuation", label: "Định giá", icon: Calculator },
         { href: "/dashboard/network", label: "Mạng", icon: Network },
@@ -190,6 +194,7 @@ const NAV: Record<Role, NavGroup[]> = {
         { href: "/dashboard/offerings", label: "Đợt chào bán", icon: Landmark },
         { href: "/dashboard/operations", label: "Vận hành tài sản", icon: Wrench },
         { href: "/dashboard/dividends", label: "Báo cáo kỳ", icon: Coins },
+        { href: "/dashboard/tickets", labelKey: "nav.tickets", label: "Khiếu nại", icon: MessageSquareWarning },
         { href: "/dashboard/valuation", label: "Định giá", icon: Calculator },
         { href: "/dashboard/network", label: "Mạng", icon: Network },
       ],

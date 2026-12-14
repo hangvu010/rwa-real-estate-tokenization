@@ -28,6 +28,7 @@ from app.api import (
     sales,
     signatures,
     system,
+    tickets,
     usdc,
     valuation,
     wallet,
@@ -95,6 +96,7 @@ app.include_router(operations.router)
 app.include_router(orderbook.router)
 app.include_router(corporate_actions.router)
 app.include_router(disclosures.router)
+app.include_router(tickets.router)
 
 
 @app.exception_handler(WalletActionRequired)
