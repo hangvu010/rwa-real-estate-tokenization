@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, inspect as sa_inspect
@@ -751,6 +751,44 @@ class CorporateActionsUnitTest(unittest.TestCase):
         self.assertTrue(ca._buyback_fully_funded(row))
         row.funded_raw = "99999999"
         self.assertFalse(ca._buyback_fully_funded(row))
+
+    def test_ensure_vault_burner_and_property_record_helpers(self):
+        burner_role = b"\x01" * 32
+        tok = MagicMock()
+        tok.functions.BURNER_ROLE.return_value.call.return_value = burner_role
+        tok.functions.hasRole.return_value.call.side_effect = [False, True]
+        vault = MagicMock()
+        vault.address = "0x" + "aa" * 20
+        vault.functions.propertyRecordOf.return_value.call.side_effect = [
+            "0x0000000000000000000000000000000000000000",
+            "0x" + "bb" * 20,
+        ]
+        record_addr = "0x" + "bb" * 20
+
+        with (
+            patch.object(ca, "asset_token", return_value=tok),
+            patch.object(ca, "send_role_tx", return_value="0x" + "11" * 32) as send_mock,
+        ):
+            ca._ensure_vault_burner(self.db, self.users["issuer"], self.asset, vault)
+            ca._ensure_vault_burner(self.db, self.users["issuer"], self.asset, vault)
+            ca._ensure_vault_property_record(
+                self.db, self.users["issuer"], self.asset.token_address, record_addr, vault
+            )
+            ca._ensure_vault_property_record(
+                self.db, self.users["issuer"], self.asset.token_address, record_addr, vault
+            )
+
+        self.assertEqual(send_mock.call_count, 2)
+        self.assertEqual(send_mock.call_args_list[0].args[2], "grantBurnerRole")
+        self.assertEqual(send_mock.call_args_list[1].args[2], "registerPropertyRecord")
+        tok.functions.grantRole.assert_called_once_with(burner_role, vault.address)
+        vault.functions.registerPropertyRecord.assert_called_once()
+
+        from app.services.chain import load_abi
+
+        fn_names = {item["name"] for item in load_abi("AssetToken") if item.get("type") == "function"}
+        self.assertIn("BURNER_ROLE", fn_names)
+        self.assertIn("burnFromVault", fn_names)
 
 
 class TestCorporateActionsMigration(unittest.TestCase):

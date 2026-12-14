@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import time
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import uuid4
@@ -11,6 +12,7 @@ from uuid import uuid4
 from sqlalchemy.orm import Session
 from web3 import Web3
 
+from app.core.config import get_settings
 from app.models.db import (
     GovernanceAsset,
     GovernanceProposal,
@@ -21,7 +23,7 @@ from app.models.db import (
 )
 from app.services import governance as gov
 from app.services import workflow as wf
-from app.services.chain import asset_token
+from app.services.chain import asset_token, get_web3
 from app.services.notify import user_by_address
 
 TEMPLATES = (
@@ -77,6 +79,14 @@ class MotionError(Exception):
 
 
 def _now() -> datetime:
+    """Return current UTC time; in Anvil lab mode follow chain time when ahead via lab_advance."""
+    s = get_settings()
+    if s.lab_mode and s.chain == "anvil":
+        try:
+            ts = max(int(get_web3().eth.get_block("latest")["timestamp"]), int(time.time()))
+            return datetime.utcfromtimestamp(ts)
+        except Exception:  # noqa: BLE001
+            pass
     return datetime.utcnow()
 
 

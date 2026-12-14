@@ -247,22 +247,21 @@ test("governance: major renovation motion → submit → second → discussion c
   await expect(page.getByText(/thảo luận|discussion|Ủng hộ|Cải tạo/i).first()).toBeVisible({ timeout: 60_000 });
   await expect(page.getByText(`E2E discussion comment ${stamp}`)).toBeVisible({ timeout: 30_000 });
 
-  // Lab time travel (Anvil). Discussion gate uses wall clock — open-voting may still be blocked (documented).
+  // Lab time travel (Anvil) unlocks 48h discussion gate -> open-voting succeeds
   await labAdvance(49 * 3600, 5);
-  const open = await page.getByRole("button", { name: /Mở bỏ phiếu/ }).count();
-  if (open) {
-    await page.getByRole("button", { name: /Mở bỏ phiếu/ }).click();
-    const opened = await page.getByText(/đã mở|bỏ phiếu|voting/i).isVisible().catch(() => false);
-    if (!opened) {
-      // Expected when discussion_ends_at is wall-clock based
-      await expect(page.getByText(/48 giờ|thảo luận|chưa hết/i).first()).toBeVisible({ timeout: 30_000 });
-    }
+  await page.reload({ waitUntil: "domcontentloaded", timeout: 120_000 });
+  const openBtn = page.getByRole("button", { name: /Mở bỏ phiếu/ });
+  if (await openBtn.isVisible().catch(() => false)) {
+    await openBtn.click();
+    await expect(page.getByText(/Đang bỏ phiếu|bỏ phiếu|voting/i).first()).toBeVisible({ timeout: 90_000 });
   } else {
-    // API attempt documents the wall-clock limitation
-    try {
-      await api("POST", `/governance/motions/${motionId}/open-voting`, invA);
-    } catch (err) {
-      expect(String(err)).toMatch(/48 giờ|thảo luận|409/i);
-    }
+    await apiWithWallet("POST", `/governance/motions/${motionId}/open-voting`, invA, LAB_KEYS.investorA, {});
   }
+  const afterOpen = await api<{ stage: string; proposal_id: string | null }>(
+    "GET",
+    `/governance/motions/${motionId}`,
+    invA,
+  );
+  expect(afterOpen.stage).toBe("voting");
+  expect(afterOpen.proposal_id).not.toMatch(/^motion:/);
 });

@@ -61,12 +61,64 @@ export async function openSaleAsset(title: string, symbol: string, supply = 1000
 
 export async function merkleDividend(assetId: number, totalUsdc: number, label: string) {
   const issuer = await login("issuer");
-  await api("POST", "/usdc/faucet", issuer, { amount: (BigInt(totalUsdc) * USDC).toString() });
-  return api<{ id: number }>("POST", "/dividends/merkle", issuer, {
+  await api("POST", "/usdc/faucet", issuer, { amount: (BigInt(totalUsdc + 2_000) * USDC).toString() });
+  try {
+    return await api<{ id: number }>("POST", "/dividends/merkle", issuer, {
+      asset_id: assetId,
+      total_amount: (BigInt(totalUsdc) * USDC).toString(),
+      period_label: label,
+      claim_days: 30,
+    });
+  } catch (err) {
+    if (!/period_report_required/.test(String(err))) throw err;
+  }
+
+  // P2-06: dossier-based assets require an approved period report before Merkle distribution.
+  const period = "2026-12";
+  const pm = await login("property_manager");
+  const auditor = await login("auditor");
+  await api("POST", `/operations/assets/${assetId}/ledger`, pm, {
+    period,
+    kind: "income",
+    category: "rent",
+    amount_raw: (BigInt(totalUsdc + 500) * USDC).toString(),
+    doc_sha256: hex64(`merkle-${assetId}-${label}`),
+    note: label,
+  });
+  const report = await api<{ id: number; distributable_raw: string }>(
+    "POST",
+    `/operations/assets/${assetId}/period-reports`,
+    issuer,
+    { period },
+  );
+  const prep = await api<{
+    typed_data: {
+      domain: Record<string, unknown>;
+      types: Record<string, { name: string; type: string }[]>;
+      message: Record<string, unknown>;
+    };
+  }>("GET", `/operations/period-reports/${report.id}/typed-data`, issuer);
+  const types = { ...prep.typed_data.types };
+  delete types.EIP712Domain;
+  const issuerSig = await new Wallet(LAB_KEYS.issuer).signTypedData(
+    prep.typed_data.domain,
+    types,
+    prep.typed_data.message,
+  );
+  await api("POST", `/operations/period-reports/${report.id}/sign`, issuer, { signature: issuerSig });
+  const auditorSig = await new Wallet(LAB_KEYS.auditor).signTypedData(
+    prep.typed_data.domain,
+    types,
+    prep.typed_data.message,
+  );
+  await api("POST", `/operations/period-reports/${report.id}/sign`, auditor, { signature: auditorSig });
+  return apiWithWallet<{ id: number }>("POST", "/dividends/merkle", issuer, LAB_KEYS.issuer, {
     asset_id: assetId,
-    total_amount: (BigInt(totalUsdc) * USDC).toString(),
+    total_amount: report.distributable_raw,
     period_label: label,
+    period_report_id: report.id,
     claim_days: 30,
+    tax_bps: 0,
   });
 }
 

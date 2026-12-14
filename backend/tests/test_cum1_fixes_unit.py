@@ -240,6 +240,8 @@ class OfferingFixesTest(_Cum1Db):
 
         tok = MagicMock()
         tok.functions.foreignCapBps.return_value.call.return_value = 3000
+        tok.functions.maxHolders.return_value.call.return_value = 50
+        tok.functions.lockupPeriod.return_value.call.return_value = 86400
         tok.functions.foreignOnly.return_value.call.return_value = False
         esc = MagicMock()
         esc.events.OfferingCreated.return_value.process_receipt.return_value = [{"args": {"id": 7}}]
@@ -258,9 +260,16 @@ class OfferingFixesTest(_Cum1Db):
             offering_svc.schedule(self.db, o, issuer)
 
         actions = [c.args[2] for c in send_mock.call_args_list]
-        self.assertEqual(actions, ["setForeignCapBps", "setForeignOnly", "createOffering"])
-        tok.functions.setForeignCapBps.assert_called_once_with(10000)
+        self.assertEqual(actions, ["setComplianceRules", "setForeignOnly", "createOffering"])
+        tok.functions.setComplianceRules.assert_called_once_with(10000, 50, 86400)
         tok.functions.setForeignOnly.assert_called_once_with(True)
+
+        # Verify against real compiled AssetToken ABI so non-existent methods cannot slip through
+        from app.services.chain import load_abi
+
+        fn_names = {item["name"] for item in load_abi("AssetToken") if item.get("type") == "function"}
+        self.assertIn("setComplianceRules", fn_names)
+        self.assertNotIn("setForeignCapBps", fn_names)
 
     def test_get_offering_masks_certificate_no_for_investor_only(self):
         _, o = self._seed_offering()

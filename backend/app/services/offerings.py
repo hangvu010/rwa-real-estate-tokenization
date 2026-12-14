@@ -232,8 +232,10 @@ def schedule(db: Session, o: Offering, issuer, **p) -> str:
     if o.foreign_only and d.token_address:
         tok = asset_token(d.token_address)
         if int(tok.functions.foreignCapBps().call()) != 10_000:
-            send_role_tx("compliance", issuer.id, "setForeignCapBps", "AssetToken",
-                         tok.functions.setForeignCapBps(10_000), db)
+            max_holders = int(tok.functions.maxHolders().call())
+            lockup_sec = int(tok.functions.lockupPeriod().call())
+            send_role_tx("compliance", issuer.id, "setComplianceRules", "AssetToken",
+                         tok.functions.setComplianceRules(10_000, max_holders, lockup_sec), db)
         try:
             if not bool(tok.functions.foreignOnly().call()):
                 send_role_tx("compliance", issuer.id, "setForeignOnly", "AssetToken",
