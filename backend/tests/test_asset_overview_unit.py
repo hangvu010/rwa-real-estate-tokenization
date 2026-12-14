@@ -821,9 +821,10 @@ class InvestorOverviewTests(AssetOverviewTestBase):
         self.assertTrue(any(d["sha256"] == SHA_DEED for d in data["documents"]["items"]))
         self.assertTrue(any(d["sha256"] == SHA_CHARTER for d in data["documents"]["items"]))
 
-        # Market placeholder P2
+        # Market: asset 4 is still in offering, so the order book is not open yet
         self.assertFalse(data["market"]["orderbook_enabled"])
-        self.assertEqual(data["market"]["phase"], "P2")
+        self.assertEqual(data["market"]["phase"], "unavailable")
+        self.assertNotIn("P2", data["market"]["message"])
 
         # Governance proposals
         self.assertTrue(data["governance"]["enabled"])
@@ -1053,3 +1054,33 @@ class InvestorOverviewTests(AssetOverviewTestBase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MarketSummaryTests(InvestorOverviewTests):
+    """Review fix: market.orderbook_enabled reflects whether the EIP-712 order book is open."""
+
+    def test_orderbook_enabled_for_operating_asset_when_settlement_deployed(self):
+        from unittest.mock import patch
+
+        deployments = {"AssetToken": "0x" + "11" * 20, "OrderSettlement": "0x" + "22" * 20}
+        with patch("app.api.asset_overview.load_deployments", return_value=deployments):
+            self._as_user(self.investor_foreign)
+            data = self.client.get("/assets/5/overview").json()
+            self.assertTrue(data["market"]["orderbook_enabled"], data["market"])
+            self.assertEqual(data["market"]["phase"], "live")
+            self.assertIn("open_orders", data["market"])
+            self.assertIn("last_trade_price_raw", data["market"])
+            self._as_user(None)
+            pub = self.client.get("/public/assets/5")
+            if pub.status_code == 200 and "market" in pub.json():
+                self.assertTrue(pub.json()["market"]["orderbook_enabled"])
+
+    def test_orderbook_disabled_when_settlement_not_deployed(self):
+        from unittest.mock import patch
+
+        with patch("app.api.asset_overview.load_deployments", return_value={"AssetToken": "0x" + "11" * 20}), \
+                patch("app.api.asset_overview.get_settings") as gs:
+            gs.return_value.order_settlement_address = ""
+            self._as_user(self.investor_foreign)
+            data = self.client.get("/assets/5/overview").json()
+            self.assertFalse(data["market"]["orderbook_enabled"])

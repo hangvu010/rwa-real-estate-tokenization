@@ -3018,6 +3018,9 @@ export type AssetOverview = {
     orderbook_enabled: boolean;
     phase: string;
     active_escrow_listings: number;
+    open_orders?: number;
+    trading_halted?: boolean;
+    last_trade_price_raw?: string | null;
     message: string;
   };
   governance: {

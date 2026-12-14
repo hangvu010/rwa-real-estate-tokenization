@@ -754,10 +754,36 @@ export function AssetOverviewView({
                   <Landmark className="h-4 w-4 text-[var(--ds-blue)]" strokeWidth={1.75} aria-hidden="true" />
                   {t("asset.market.title")}
                 </h2>
-                <Tag tone="neutral">{market.phase}</Tag>
+                <Tag tone={market.trading_halted ? "action" : market.orderbook_enabled ? "good" : "neutral"}>
+                  {market.trading_halted
+                    ? t("asset.market.halted")
+                    : market.orderbook_enabled
+                      ? t("asset.market.open")
+                      : t("asset.market.closed")}
+                </Tag>
               </div>
               <div className="ds-panel-body ds-stack">
-                <p className="ds-muted text-sm">{t("asset.market.placeholder")}</p>
+                {market.orderbook_enabled ? (
+                  <dl className="ds-dl">
+                    <dt>{t("asset.market.lastTrade")}</dt>
+                    <dd className="num">
+                      {market.last_trade_price_raw ? `${usdc(market.last_trade_price_raw)} / token` : t("asset.market.noTrades")}
+                    </dd>
+                    <dt>{t("asset.market.openOrders")}</dt>
+                    <dd className="num">{n0(market.open_orders ?? 0)}</dd>
+                    <dt>{t("asset.market.escrowListings")}</dt>
+                    <dd className="num">{n0(market.active_escrow_listings)}</dd>
+                  </dl>
+                ) : (
+                  <p className="ds-muted text-sm">{t("asset.market.notOpen")}</p>
+                )}
+                {mode === "public" && (
+                  <div>
+                    <Link href="/login" className="ds-btn ds-btn-secondary ds-btn-sm">
+                      {t("asset.market.loginToTrade")}
+                    </Link>
+                  </div>
+                )}
                 {mode === "investor" && (!viewerRole || viewerRole === "investor") && market.active_escrow_listings > 0 && (
                   <div>
                     <Link href="/dashboard/market" className="ds-btn ds-btn-secondary ds-btn-sm">

@@ -552,10 +552,18 @@ export const UI_STRINGS: Record<string, { vi: string; en: string }> = {
   "asset.docs.cat.legal": { vi: "Tài liệu pháp lý", en: "Legal document" },
   "asset.docs.cat.supporting": { vi: "Tài liệu bổ sung", en: "Supporting document" },
   "asset.market.title": { vi: "Thị trường thứ cấp", en: "Secondary market" },
-  "asset.market.placeholder": {
-    vi: "Sổ lệnh EIP-712 và thanh toán DvP OrderSettlement thuộc giai đoạn P2. Hiện tại hiển thị chỗ giữ chỗ.",
-    en: "The EIP-712 order book and OrderSettlement DvP arrive in P2. Placeholder shown for P1.",
+  "asset.market.open": { vi: "Đang mở", en: "Open" },
+  "asset.market.closed": { vi: "Chưa mở", en: "Not open" },
+  "asset.market.halted": { vi: "Tạm dừng giao dịch", en: "Trading halted" },
+  "asset.market.lastTrade": { vi: "Giá khớp gần nhất", en: "Last matched price" },
+  "asset.market.noTrades": { vi: "Chưa có giao dịch khớp", en: "No matched trades yet" },
+  "asset.market.openOrders": { vi: "Lệnh đang mở trên sổ lệnh", en: "Open orders on the book" },
+  "asset.market.escrowListings": { vi: "Niêm yết escrow đang mở", en: "Active escrow listings" },
+  "asset.market.notOpen": {
+    vi: "Sổ lệnh chưa mở cho tài sản này.",
+    en: "The order book is not open for this asset yet.",
   },
+  "asset.market.loginToTrade": { vi: "Đăng nhập để giao dịch", en: "Log in to trade" },
   "asset.market.goMarket": { vi: "Xem sàn ký quỹ hiện tại", en: "View current escrow market" },
   "asset.market.placeOrder": { vi: "Đặt lệnh", en: "Place order" },
   "asset.market.notTokenized": {
