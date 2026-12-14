@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { FormEvent, useState } from "react";
 import { useShell } from "@/components/AppShell";
+import { SaleAppraisalNotice } from "@/components/governance/SaleAppraisalNotice";
 import { useLanguage } from "@/context/LanguageContext";
 import { governanceApi, type GovernanceMotion, type MotionStage } from "@/lib/api";
 import { duration, friendlyError, shortAddr, tokens } from "@/lib/format";
@@ -132,6 +133,36 @@ export function MotionDetail({ motionId }: { motionId: number }) {
         <p className="text-sm text-[var(--muted)]">
           {t("gov.motion.discussionCountdown", "Còn thời gian thảo luận")}:{" "}
           <strong className="tabular-nums text-[var(--ink)]">{duration(m.discussion_seconds_left)}</strong>
+        </p>
+      )}
+
+      {m.template === "sell_asset" && !["executed", "rejected", "expired"].includes(m.stage) && (
+        <SaleAppraisalNotice appraisal={m.sale_appraisal} assetId={m.asset_id} />
+      )}
+      {m.template === "confirm_sale" &&
+        m.property_status &&
+        m.property_status !== "ForSale" &&
+        m.property_status !== "Sold" &&
+        !["executed", "rejected", "expired"].includes(m.stage) && (
+          <p role="alert" className="rounded-md border border-[var(--warn)] bg-[var(--warn-soft)] px-3 py-2 text-xs">
+            {t(
+              "gov.motion.confirmSaleNeedsForSale",
+              "Chỉ xác nhận đã bán khi tài sản đang ở trạng thái Đang rao bán. Hãy thông qua và thực thi đề xuất Bán tài sản trước.",
+            )}
+          </p>
+        )}
+      {m.template === "sell_asset" && m.stage === "executed" && m.property_status === "ForSale" && (
+        <p className="rounded-md bg-[var(--ds-surface)] px-3 py-2 text-xs">
+          {t(
+            "gov.motion.nextConfirmSale",
+            "Tài sản đang rao bán. Khi đã ký hợp đồng mua bán, tạo đề xuất “Xác nhận đã bán” để chuyển sang Đã bán và mở được thanh lý.",
+          )}{" "}
+          <Link
+            className="ds-link underline"
+            href={`/dashboard/governance/motions/new?asset_id=${m.asset_id}&template=confirm_sale`}
+          >
+            {t("gov.motion.tpl.confirmSale", "Xác nhận đã bán (chuyển Đã bán)")}
+          </Link>
         </p>
       )}
 

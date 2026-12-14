@@ -452,6 +452,12 @@ function ValuationPage() {
 
   useEffect(() => {
     if (selected == null && assets.data?.length) {
+      // Deep link from governance (sale precondition warning): /dashboard/valuation?asset=<id>
+      const wanted = Number(new URLSearchParams(window.location.search).get("asset"));
+      if (wanted && assets.data.some((a) => a.asset_id === wanted)) {
+        setSelected(wanted);
+        return;
+      }
       const withData = assets.data.find((a) => a.onchain || a.ai);
       setSelected((withData ?? assets.data[0]).asset_id);
     }

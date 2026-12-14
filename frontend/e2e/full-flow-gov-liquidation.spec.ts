@@ -154,7 +154,7 @@ test("governance: major renovation motion -> vote -> passed -> timelock -> execu
   expect((await govAsset(issuerTok)).property_status).toBe("UnderRenovation");
 });
 
-test("liquidation: sell motion -> ForSale -> legacy Sold proposal -> open -> fund -> investor redeem", async ({ browser }) => {
+test("liquidation: sell motion -> ForSale -> confirm_sale motion -> Sold -> open -> fund -> investor redeem", async ({ browser }) => {
   const seeded = await seedSettledOffering({ stamp: `${stamp}lq`, supply: 30, buyA: 18, buyB: 12 });
   assetId = seeded.assetId;
   title = seeded.title;
@@ -169,76 +169,69 @@ test("liquidation: sell motion -> ForSale -> legacy Sold proposal -> open -> fun
     /* already */
   }
 
+  // The lab seed records a fresh oracle appraisal, so the sale guard passes.
+
   // 1. Business motion "sell_asset" (>= 66.7%) -> PropertyRecord ForSale.
-  //    Executing it reverts with NoFreshAppraisal unless the ValuationOracle holds a fresh appraisal
-  //    for the token (sale guard), so this step records the outcome instead of requiring success.
   const sellTitle = `Bán tài sản ${stamp}`;
-  const motion = await api<{ id: number }>("POST", "/governance/motions", invA, {
+  const motion = await api<{ id: number; sale_appraisal?: { ok: boolean | null } | null }>("POST", "/governance/motions", invA, {
     asset_id: assetId,
     template: "sell_asset",
     title: sellTitle,
     body: "E2E sell for liquidation",
     payload: {},
   });
+  expect(motion.sale_appraisal?.ok, "seeded asset reports a fresh appraisal precondition").toBe(true);
   await api("POST", `/governance/motions/${motion.id}/submit`, invA);
   await api("POST", `/governance/motions/${motion.id}/second`, invB);
   await labAdvance(49 * 3600, 5);
   await apiWithWallet("POST", `/governance/motions/${motion.id}/open-voting`, invA, LAB_KEYS.investorA, {});
   await labAdvance(0, 3);
   await voteForUi(browser, "Investor A", LAB_KEYS.investorA, sellTitle);
+
+  // Duplicate vote by the same wallet -> 409 with a clear message (was a 500 UNIQUE constraint).
+  const sellVoting = await proposalByTitle(sellTitle, invA);
+  const dup = await fetch(`${process.env.E2E_API_URL ?? "http://127.0.0.1:8000"}/governance/proposals/${sellVoting.id}/vote`, {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${invA}` },
+    body: JSON.stringify({ support: "for", reason: "" }),
+  });
+  expect(dup.status, "duplicate vote is refused with 409").toBe(409);
+  expect(String(((await dup.json()) as { detail?: unknown }).detail)).toMatch(/đã bỏ phiếu|already voted/i);
+
   await voteForUi(browser, "Investor B", LAB_KEYS.investorB, sellTitle);
   await labAdvance(0, 25);
   const sellRow = await proposalByTitle(sellTitle, invA);
   await apiWithWallet("POST", `/governance/proposals/${sellRow.id}/queue`, issuerTok, LAB_KEYS.issuer, {});
   await labAdvance(120, 2);
-  let sellExecuteError = "";
-  try {
-    await apiWithWallet("POST", `/governance/proposals/${sellRow.id}/execute`, issuerTok, LAB_KEYS.issuer, {});
-  } catch (err) {
-    sellExecuteError = String(err);
-  }
-  const sellState = (await proposalByTitle(sellTitle, invA)).state;
-  const statusAfterSell = (await govAsset(issuerTok)).property_status;
-  console.log(`[liquidation] sell_asset proposal state=${sellState} property=${statusAfterSell} executeError=${sellExecuteError}`);
-  test.info().annotations.push({
-    type: "sell_asset",
-    description: `state=${sellState} property=${statusAfterSell} error=${sellExecuteError.slice(0, 300)}`,
+  await apiWithWallet("POST", `/governance/proposals/${sellRow.id}/execute`, issuerTok, LAB_KEYS.issuer, {});
+  expect((await proposalByTitle(sellTitle, invA)).state).toBe("Executed");
+  expect((await govAsset(issuerTok)).property_status).toBe("ForSale");
+
+  // 2. Business motion "confirm_sale" (sale contract signed) -> PropertyRecord Sold, through the
+  //    same motion workflow; no legacy proposal form.
+  const soldTitle = `Xác nhận đã bán ${stamp}`;
+  const confirm = await api<{ id: number }>("POST", "/governance/motions", invA, {
+    asset_id: assetId,
+    template: "confirm_sale",
+    title: soldTitle,
+    body: "E2E confirm sale -> Sold",
+    payload: {},
   });
-
-  // 2. RedemptionVault only opens liquidation when PropertyRecord is Sold; no business template sets
-  //    Sold, so use the legacy proposal form (set_status Sold) — documented gap, see PR description.
-  const soldTitle = `Đã bán xong ${stamp}`;
-  const issuerPage = await pageAs(browser, "Issuer Lab", LAB_KEYS.issuer);
-  await issuerPage.goto("/dashboard/governance", { waitUntil: "load", timeout: 120_000 });
-  const form = issuerPage.locator("form").filter({ has: issuerPage.getByRole("button", { name: "Gửi đề xuất" }) }).first();
-  const assetSel = form.locator("select").first();
-  const opt = assetSel.locator("option").filter({ hasText: new RegExp(`· ${title}$`) }).first();
-  await opt.waitFor({ state: "attached", timeout: 30_000 });
-  await assetSel.selectOption((await opt.getAttribute("value"))!);
-  await form.getByLabel("Tiêu đề").fill(soldTitle);
-  // The legacy form starts with two default actions (treasury payout + set_status UnderRenovation);
-  // drop the second one so the proposal only sets Sold.
-  while ((await form.getByRole("button", { name: "Bỏ lệnh" }).count()) > 0 &&
-         (await form.getByLabel(/^Loại lệnh /).count()) > 1) {
-    await form.getByRole("button", { name: "Bỏ lệnh" }).last().click();
-  }
-  await form.getByLabel("Loại lệnh 1").first().selectOption("set_status");
-  await form.getByLabel("Trạng thái mới").first().selectOption("Sold");
-  await form.getByRole("button", { name: "Gửi đề xuất" }).click();
-  await expect(issuerPage.getByRole("heading", { name: soldTitle, exact: true })).toBeVisible({ timeout: 90_000 });
-
-  const soldRow = await proposalByTitle(soldTitle, invA);
-  expect(soldRow.asset_id, "legacy Sold proposal targets the liquidation asset").toBe(assetId);
+  await api("POST", `/governance/motions/${confirm.id}/submit`, invA);
+  await api("POST", `/governance/motions/${confirm.id}/second`, invB);
+  await labAdvance(49 * 3600, 5);
+  await apiWithWallet("POST", `/governance/motions/${confirm.id}/open-voting`, invA, LAB_KEYS.investorA, {});
   await labAdvance(0, 3);
   await voteForUi(browser, "Investor A", LAB_KEYS.investorA, soldTitle);
   await voteForUi(browser, "Investor B", LAB_KEYS.investorB, soldTitle);
   await labAdvance(0, 25);
   await queueAndExecuteUi(browser, soldTitle);
   expect((await proposalByTitle(soldTitle, invA)).state).toBe("Executed");
-  expect(soldRow.id).toBeGreaterThan(0);
+  expect((await api<Motion>("GET", `/governance/motions/${confirm.id}`, invA)).stage).toBe("executed");
   expect((await govAsset(issuerTok)).property_status).toBe("Sold");
 
   // 3. Issuer opens liquidation through the UI
+  const issuerPage = await pageAs(browser, "Issuer Lab", LAB_KEYS.issuer);
   await api("POST", "/corporate-actions/sync", issuerTok).catch(() => {});
   const issuerAddr = new Wallet(LAB_KEYS.issuer).address;
   await issuerPage.goto("/dashboard/corporate-actions", { waitUntil: "load", timeout: 120_000 });

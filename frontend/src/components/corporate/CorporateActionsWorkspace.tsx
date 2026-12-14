@@ -111,7 +111,9 @@ export function CorporateActionsWorkspace() {
     }
     const sale = toRaw(saleHuman, USDC_DECIMALS);
     const days = Number(fd.get("liq_days") || "30");
-    const deadline = Math.floor(Date.now() / 1000) + Math.max(1, days) * 86400;
+    // Deadline is derived on the backend from the latest block timestamp (chain time), not the
+    // browser clock: a lab whose chain time was advanced would otherwise reject the deadline.
+    const durationDays = Math.max(1, Math.floor(days) || 30);
     const proposalRaw = String(fd.get("proposal_row_id") || "").trim();
     setErr("");
     await run("create-liq", async () => {
@@ -119,7 +121,7 @@ export function CorporateActionsWorkspace() {
         await api.createLiquidation(assetId, {
           property_record: String(fd.get("property_record") || ""),
           spv_wallet: String(fd.get("spv_wallet") || ""),
-          deadline,
+          duration_days: durationDays,
           proceeds_raw: proceeds,
           sale_price_raw: sale,
           proposal_row_id: proposalRaw ? Number(proposalRaw) : null,

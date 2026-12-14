@@ -1311,6 +1311,11 @@ export const UI_STRINGS: Record<string, { vi: string; en: string }> = {
     vi: "Ghi biên bản phát hành thêm (chưa tăng maxSupply qua timelock).",
     en: "Record a new-issuance decision (maxSupply not raised via timelock yet).",
   },
+  "gov.motion.tpl.confirmSale": { vi: "Xác nhận đã bán (chuyển Đã bán)", en: "Confirm sale (mark Sold)" },
+  "gov.motion.tpl.confirmSale.desc": {
+    vi: "Sau khi tài sản đã rao bán và ký hợp đồng mua bán: chuyển trạng thái sang Đã bán để mở thanh lý cho người giữ token.",
+    en: "Once the asset is for sale and the sale contract is signed: move it to Sold so liquidation can open for holders.",
+  },
   "gov.motion.threshold.super": { vi: "Ngưỡng ≥ 66,7%", en: "Threshold ≥ 66.7%" },
   "gov.motion.threshold.simple": { vi: "Ngưỡng > 50%", en: "Threshold > 50%" },
   "gov.motion.asset": { vi: "Tài sản", en: "Asset" },

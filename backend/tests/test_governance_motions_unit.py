@@ -128,6 +128,7 @@ class GovernanceMotionsUnitTest(unittest.TestCase):
             "change_rent": {"new_rent_raw": "20000000"},
             "accept_buyback": {"buyback_price_raw": "1000000"},
             "new_issuance": {"additional_supply": "500"},
+            "confirm_sale": {"note": "sold"},
         }
         for tmpl in motions.TEMPLATES:
             r = self.client.post(

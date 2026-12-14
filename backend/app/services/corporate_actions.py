@@ -143,6 +143,11 @@ def _parse_raw(value: str, field: str, *, allow_zero: bool = False) -> str:
     return str(n)
 
 
+def chain_timestamp() -> int:
+    """Latest block timestamp (chain time), the clock RedemptionVault checks deadlines against."""
+    return int(get_web3().eth.get_block("latest")["timestamp"])
+
+
 def _parse_ts(value: int | str | datetime | None, field: str) -> datetime:
     if isinstance(value, datetime):
         return value.replace(tzinfo=None) if value.tzinfo else value
@@ -890,16 +895,23 @@ def create_liquidation(
     *,
     property_record: str,
     spv_wallet: str,
-    deadline: int | str | datetime,
+    deadline: int | str | datetime | None,
     proceeds_raw: str,
     sale_price_raw: str,
     proposal_row_id: int | None = None,
     skip_discount_check: bool = False,
+    duration_days: int | None = None,
 ) -> dict:
     asset = _require_asset(db, asset_id)
     _assert_asset_issuer(user, asset)
     proceeds = _parse_raw(proceeds_raw, "proceeds_raw")
     sale = _parse_raw(sale_price_raw, "sale_price_raw")  # required > 0 (F8)
+    if duration_days is not None:
+        if int(duration_days) < 1:
+            raise CorporateActionError("Số ngày thanh lý phải >= 1", 400, "invalid_duration")
+        deadline = chain_timestamp() + int(duration_days) * 86400
+    elif deadline is None or deadline == "":
+        raise CorporateActionError("Cần deadline hoặc duration_days", 400, "deadline_required")
     deadline_dt = _parse_ts(deadline, "deadline")
     if not skip_discount_check:
         assert_second_vote_if_needed(

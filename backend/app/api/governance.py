@@ -16,6 +16,7 @@ from eth_account import Account
 from eth_account.messages import encode_typed_data
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from web3 import Web3
 
@@ -388,6 +389,8 @@ def _proposal_out(db: Session, row: GovernanceProposal, user: User | None, with_
             guarded = True
         elif a.get("type") == "set_status" and a.get("status") == "ForSale" and not guarded:
             out["missing_valuation_guard"] = True
+    if guarded:
+        out["sale_appraisal"] = gov.sale_appraisal_status(ga.token_address)
     if with_votes:
         votes = db.query(GovernanceVote).filter(GovernanceVote.proposal_row_id == row.id).order_by(GovernanceVote.id).all()
         out["votes"] = []
@@ -460,14 +463,23 @@ def vote(row_id: int, body: VoteBody, user: User = Depends(require_role("investo
     if state != "Active":
         msg = "Đề xuất chưa mở bỏ phiếu (đang chờ khối snapshot)" if state == "Pending" else f"Đề xuất không còn mở bỏ phiếu (trạng thái {state})"
         raise HTTPException(status_code=409, detail=msg)
+    if user.address and g.functions.hasVoted(pid, gov.cs(user.address)).call() is True:
+        raise HTTPException(status_code=409, detail=DUPLICATE_VOTE_MSG)
     support = gov.SUPPORT[body.support]
     fn = g.functions.castVoteWithReason(pid, support, body.reason) if body.reason else g.functions.castVote(pid, support)
     tx = send_address_tx(
         address=user.address, role_label=user.role_label, user_id=user.id, action=f"governance:vote:{body.support}",
         contract_name="AssetGovernor", fn=fn, db=db,
     )
-    _apply_governor_receipt(db, ga, tx)
+    try:
+        _apply_governor_receipt(db, ga, tx)
+    except IntegrityError:
+        # The vote is already on-chain and cached (e.g. a concurrent sync indexed the same VoteCast).
+        db.rollback()
     return {"tx_hash": tx, "gas_used": int(_receipt(tx)["gasUsed"]), **_proposal_out(db, row, user)}
+
+
+DUPLICATE_VOTE_MSG = "Bạn đã bỏ phiếu cho đề xuất này rồi (You have already voted on this proposal)"
 
 
 def _proposal_call_args(row: GovernanceProposal):
@@ -525,6 +537,24 @@ def execute(
         now = int(get_web3().eth.get_block("latest")["timestamp"])
         if now < eta:
             raise HTTPException(status_code=409, detail=f"Chưa hết thời gian khóa của timelock: còn {eta - now} giây")
+        actions = json.loads(row.actions_json or "[]")
+        if any(a.get("type") == "require_fresh_appraisal" for a in actions):
+            appr = gov.sale_appraisal_status(ga.token_address)
+            if appr and appr.get("ok") is False:
+                why = {
+                    "missing": "tài sản chưa có bản thẩm định nào trên oracle",
+                    "expired": "bản thẩm định gần nhất đã hết hạn",
+                    "flagged": "bản thẩm định gần nhất đang bị gắn cờ",
+                }.get(appr.get("reason"), "không có bản thẩm định còn hạn")
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        f"Chưa thực thi được đề xuất rao bán: {why} (Tài sản chưa có bản thẩm định còn hạn). "
+                        "Hãy nhờ thẩm định viên ký và nộp bản thẩm định mới ở trang Định giá, rồi thực thi lại. "
+                        "/ Cannot execute the sale proposal: the asset has no fresh appraisal. "
+                        "Record a new appraisal on the Valuation page, then execute again."
+                    ),
+                )
     tx = send_address_tx(
         address=_keyed_sender(user), role_label=user.role_label, user_id=user.id, action="governance:execute",
         contract_name="AssetGovernor", fn=g.functions.execute(*_proposal_call_args(row)), db=db,
@@ -569,6 +599,7 @@ class MotionCreateBody(BaseModel):
         "change_rent",
         "accept_buyback",
         "new_issuance",
+        "confirm_sale",
     ]
     title: str = Field(min_length=4, max_length=160)
     body: str = Field(default="", max_length=4000)
