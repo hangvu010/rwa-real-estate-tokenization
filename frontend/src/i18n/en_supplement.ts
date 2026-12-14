@@ -1045,4 +1045,7 @@ export const EN_SUPPLEMENT_MAP: Array<[string, string]> = [
   ["Xóa hồ sơ BĐS nháp", "Delete Draft Asset"],
   ["Vui lòng đăng nhập tài khoản để truy cập chức năng này!", "Please sign in to access this feature!"],
   ["BĐS", "Real Estate"],
+  ["Mô hình Isolation Forest chưa nạp được", "The Isolation Forest model could not be loaded"],
+  ["Cảnh báo chỉ dựa trên rule đỏ; hãy kiểm tra phiên bản scikit-learn hoặc huấn luyện lại bằng scripts/train_aml.py.", "Alerts rely on red rules only; check the scikit-learn version or retrain with scripts/train_aml.py."],
+  ["Mô hình Isolation Forest đã nạp", "Isolation Forest model loaded"],
 ];

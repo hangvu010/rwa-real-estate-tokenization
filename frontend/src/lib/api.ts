@@ -932,7 +932,7 @@ export const api = {
     if (opts?.status) q.set("status", opts.status);
     if (opts?.kind) q.set("kind", opts.kind);
     const s = q.toString();
-    return request<{ open: number; items: AmlAlert[] }>(`/compliance/aml/alerts${s ? `?${s}` : ""}`);
+    return request<{ open: number; items: AmlAlert[]; model?: AmlModelStatus }>(`/compliance/aml/alerts${s ? `?${s}` : ""}`);
   },
   amlAlert: (id: number) => request<AmlAlert>(`/compliance/aml/alerts/${id}`),
   amlDismiss: (id: number, note = "") =>
@@ -1941,6 +1941,15 @@ export type OtpAnswer = { otp_id: string; otp_code: string };
 
 export type AmlRuleFlag = { code: string; label: string; severity: string; detail: string };
 export type AmlContribution = { feature: string; value: number; mean?: number; std?: number; z: number };
+export type AmlModelStatus = {
+  model_loaded: boolean;
+  model_path: string;
+  sklearn_version: string;
+  error: string | null;
+  model_version?: string;
+  trained_at?: string | null;
+};
+
 export type AmlAlert = {
   id: number;
   event_id?: number | null;

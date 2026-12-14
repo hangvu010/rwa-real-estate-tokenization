@@ -140,6 +140,19 @@ function AmlPage() {
           </>
         }
       />
+      {list.data?.model && !list.data.model.model_loaded && (
+        <div className="mb-4 rounded-md border border-[#b45309] bg-[#fef3c7] px-4 py-3 text-sm text-[#142030]" role="alert" data-testid="aml-model-status">
+          Mô hình Isolation Forest chưa nạp được (scikit-learn {list.data.model.sklearn_version}). Cảnh báo chỉ dựa trên
+          rule đỏ; hãy kiểm tra phiên bản scikit-learn hoặc huấn luyện lại bằng scripts/train_aml.py.{" "}
+          {list.data.model.error}
+        </div>
+      )}
+      {list.data?.model?.model_loaded && (
+        <p className="mb-4 text-xs text-[#142030]/60" data-testid="aml-model-status">
+          Mô hình Isolation Forest đã nạp ({list.data.model.model_version}, scikit-learn{" "}
+          {list.data.model.sklearn_version}).
+        </p>
+      )}
       <div className="grid items-start gap-5 lg:grid-cols-5">
         <Card
           className="lg:col-span-3"
