@@ -32,6 +32,7 @@ import {
   Wallet,
   Wrench,
   Banknote,
+  Megaphone,
   type LucideIcon,
 } from "lucide-react";
 import { api, type PublicConfig } from "@/lib/api";
@@ -77,6 +78,7 @@ const NAV: Record<Role, NavGroup[]> = {
         { href: "/dashboard/dividends", label: "Cổ tức", icon: Coins },
         { href: "/dashboard/operations", label: "Vận hành tài sản", icon: Wrench },
         { href: "/dashboard/corporate-actions", labelKey: "nav.corporateActions", label: "Mua lại / thanh lý", icon: Banknote },
+        { href: "/dashboard/disclosures", labelKey: "nav.disclosures", label: "Công bố thông tin", icon: Megaphone },
         { href: "/dashboard/governance", label: "Multisig & biểu quyết", icon: Vote },
         { href: "/dashboard/valuation", label: "Định giá", icon: Calculator },
       ],
@@ -118,6 +120,7 @@ const NAV: Record<Role, NavGroup[]> = {
         { href: "/dashboard/dividends", label: "Phân phối", icon: Coins },
         { href: "/dashboard/operations", label: "Vận hành tài sản", icon: Wrench },
         { href: "/dashboard/corporate-actions", labelKey: "nav.corporateActions", label: "Mua lại / thanh lý", icon: Banknote },
+        { href: "/dashboard/disclosures", labelKey: "nav.disclosures", label: "Công bố thông tin", icon: Megaphone },
         { href: "/dashboard/governance", label: "Biểu quyết", icon: Vote },
         { href: "/dashboard/valuation", label: "Định giá", icon: Calculator },
       ],

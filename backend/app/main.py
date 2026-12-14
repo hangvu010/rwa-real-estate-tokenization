@@ -11,6 +11,7 @@ from app.api import (
     assets,
     auth,
     corporate_actions,
+    disclosures,
     dividends,
     export,
     forced,
@@ -93,6 +94,7 @@ app.include_router(asset_overview.router)
 app.include_router(operations.router)
 app.include_router(orderbook.router)
 app.include_router(corporate_actions.router)
+app.include_router(disclosures.router)
 
 
 @app.exception_handler(WalletActionRequired)

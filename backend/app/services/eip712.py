@@ -32,6 +32,9 @@ DOC_TYPE_TAGS = {
     "legal_deed": "LEGAL_DEED",
     "supporting": "SUPPORTING",
     "period_report": "PERIOD_REPORT",  # P2-06 period P&L report (DocumentRegistry attest)
+    # P3-03 disclosures: purpose stays ISSUER_ATTEST; classify via docType (no contract change).
+    "disclosure_periodic": "DISCLOSURE_PERIODIC",
+    "disclosure_extraordinary": "DISCLOSURE_EXTRAORDINARY",
 }
 
 DEFAULT_TTL_SECONDS = 15 * 60
