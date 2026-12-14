@@ -186,9 +186,10 @@ contract AssetToken is ERC20, SeparatedAccessControl, Pausable, IERC5805 {
 
     /// @notice Move tokens from the vault (msg.sender) to `to` while skipping pause — used to return
     /// unaccepted buyback tenders during a trading halt. Only `BURNER_ROLE`.
+    /// Uses `_transfer` so `to == address(0)` reverts (burns must go through `burnFromVault`).
     function settlementTransfer(address to, uint256 amount) external onlyRole(BURNER_ROLE) {
         _burning = true;
-        _update(msg.sender, to, amount);
+        _transfer(msg.sender, to, amount);
         _burning = false;
     }
 
@@ -369,9 +370,10 @@ contract AssetToken is ERC20, SeparatedAccessControl, Pausable, IERC5805 {
         return from == address(0) || hasRole(ISSUER_ROLE, from);
     }
 
-    /// @dev Compliance gate: verified + not frozen + not paused + rules (skipped during forcedTransfer
-    /// and burnFromVault) plus NQ05 foreignOnly check (enforced on transfers, mints, and forcedTransfer;
-    /// burns and foreign-seller deposits into a compliance-approved `trustedEscrow` are exempt).
+    /// @dev Compliance gate: verified + not frozen + not paused + rules (skipped during forcedTransfer,
+    /// burnFromVault, and settlementTransfer via `_burning`) plus NQ05 foreignOnly check (enforced on
+    /// transfers, mints, and forcedTransfer; burns and foreign-seller deposits into a compliance-approved
+    /// `trustedEscrow` are exempt).
     function _update(address from, address to, uint256 amount) internal override {
         bool forcing = _forcing;
         bool burning = _burning;

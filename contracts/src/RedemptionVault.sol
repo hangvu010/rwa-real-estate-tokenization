@@ -13,8 +13,9 @@ import {PropertyRecord} from "./PropertyRecord.sol";
 /// @notice One shared vault for every AssetToken. Issuer opens a buyback window (price, cap, dates),
 /// funds mUSDC up front, investors tender tokens, and after the window a pro-rata accept ratio is
 /// fixed; claim pays mUSDC, burns accepted tokens, and returns the rest. Liquidation opens only when
-/// the asset's registered PropertyRecord is Sold: proceeds are funded in mUSDC, holders redeem
-/// against the supply snapshot taken at open, and after the deadline leftover mUSDC is swept to SPV.
+/// the asset's registered PropertyRecord is Sold: proceeds are funded in mUSDC at open (and optionally
+/// topped up before the first redeem), holders redeem against the supply snapshot, and after the
+/// deadline leftover mUSDC is swept to SPV.
 ///
 /// Burn rule: only this contract holds `AssetToken.BURNER_ROLE` and calls `burnFromVault`. There is
 /// no manual burn path for holders or the issuer.
@@ -30,7 +31,7 @@ contract RedemptionVault is ReentrancyGuard {
     uint64 public constant MAX_LIQUIDATION_PERIOD = 3650 days;
 
     IERC20 public immutable paymentToken;
-    /// @notice May register the canonical PropertyRecord for an asset (also: asset admin, record.governance).
+    /// @notice May register the canonical PropertyRecord for an asset (also: asset DEFAULT_ADMIN).
     address public immutable admin;
 
     struct Buyback {
@@ -38,14 +39,15 @@ contract RedemptionVault is ReentrancyGuard {
         address issuer;
         uint256 pricePerToken; // raw mUSDC per 1 whole asset token (1e18)
         uint256 maxAmount; // asset token units (whole tokens)
-        uint256 funded; // mUSDC deposited for this round (never decreases)
-        uint256 paidOut; // mUSDC paid to claimers
+        uint256 funded; // mUSDC deposited (never decreases)
+        uint256 paidOut; // mUSDC paid to claimers only
+        uint256 surplusReclaimed; // mUSDC returned to issuer
         uint256 totalTendered;
-        uint256 acceptedRatioX18; // min(1e18, maxAmount * 1e18 / totalTendered) after finalize
+        uint256 claimedTendered; // sum of tendered amounts already claimed
+        uint256 acceptedRatioX18; // after finalize
         uint64 start;
         uint64 end;
         bool finalized;
-        bool surplusReclaimed;
     }
 
     struct Liquidation {
@@ -54,17 +56,18 @@ contract RedemptionVault is ReentrancyGuard {
         address spv;
         uint256 totalSupplyAtOpen;
         uint256 proceeds; // mUSDC funded
-        uint256 paidOut; // mUSDC paid to redeemers
+        uint256 paidOut; // mUSDC paid to redeemers only
+        uint256 sweptAmount; // mUSDC swept to SPV
         uint64 deadline;
         bool swept;
     }
 
     uint256 public nextBuybackId = 1;
-    mapping(uint256 => Buyback) public buybacks;
+    mapping(uint256 => Buyback) private _buybacks;
     mapping(uint256 => mapping(address => uint256)) public tendered;
     mapping(uint256 => mapping(address => bool)) public claimed;
     mapping(address => Liquidation) public liquidations;
-    /// @notice Canonical PropertyRecord per asset (set once by admin / asset admin / record.governance).
+    /// @notice Canonical PropertyRecord per asset (set once by vault admin or asset DEFAULT_ADMIN).
     mapping(address => address) public propertyRecordOf;
     /// @notice Buybacks created but not yet finalized for this asset.
     mapping(address => uint256) public activeBuybacks;
@@ -89,7 +92,12 @@ contract RedemptionVault is ReentrancyGuard {
     event BuybackSurplusReclaimed(uint256 indexed id, address indexed issuer, uint256 amount);
     event PropertyRecordRegistered(address indexed assetToken, address indexed propertyRecord, address indexed registrar);
     event LiquidationOpened(
-        address indexed assetToken, address indexed propertyRecord, address spv, uint256 totalSupplyAtOpen, uint64 deadline
+        address indexed assetToken,
+        address indexed propertyRecord,
+        address spv,
+        uint256 totalSupplyAtOpen,
+        uint256 proceeds,
+        uint64 deadline
     );
     event LiquidationFunded(address indexed assetToken, uint256 amount, uint256 totalProceeds);
     event Redeemed(address indexed assetToken, address indexed holder, uint256 amount, uint256 paid);
@@ -107,7 +115,6 @@ contract RedemptionVault is ReentrancyGuard {
     error NotFinalized(uint256 id);
     error NothingTendered(uint256 id, address holder);
     error AlreadyClaimed(uint256 id, address holder);
-    error SurplusAlreadyReclaimed(uint256 id);
     error NoSurplus(uint256 id);
     error PropertyNotSold(address propertyRecord);
     error RecordAssetMismatch(address propertyRecord, address assetToken);
@@ -143,19 +150,53 @@ contract RedemptionVault is ReentrancyGuard {
     }
 
     function requiredBuybackFunding(uint256 id) public view returns (uint256) {
-        Buyback storage b = buybacks[id];
+        Buyback storage b = _buybacks[id];
         if (b.assetToken == address(0)) revert UnknownBuyback(id);
         return quote(b.maxAmount, b.pricePerToken);
     }
 
     function isBuybackFunded(uint256 id) public view returns (bool) {
-        Buyback storage b = buybacks[id];
+        Buyback storage b = _buybacks[id];
         if (b.assetToken == address(0)) revert UnknownBuyback(id);
         return b.funded >= quote(b.maxAmount, b.pricePerToken);
     }
 
-    /// @notice Bind the canonical PropertyRecord for an asset (once). Caller must be vault admin,
-    /// the asset's DEFAULT_ADMIN_ROLE, or the record's governance.
+    /// @notice Accounting fields for a buyback (split from status to avoid stack-too-deep getters).
+    function buybackFunds(uint256 id)
+        external
+        view
+        returns (
+            address assetToken,
+            address issuer,
+            uint256 pricePerToken,
+            uint256 maxAmount,
+            uint256 funded,
+            uint256 paidOut,
+            uint256 surplusReclaimed
+        )
+    {
+        Buyback storage b = _buybacks[id];
+        return (b.assetToken, b.issuer, b.pricePerToken, b.maxAmount, b.funded, b.paidOut, b.surplusReclaimed);
+    }
+
+    function buybackStatus(uint256 id)
+        external
+        view
+        returns (
+            uint256 totalTendered,
+            uint256 claimedTendered,
+            uint256 acceptedRatioX18,
+            uint64 start,
+            uint64 end,
+            bool finalized
+        )
+    {
+        Buyback storage b = _buybacks[id];
+        return (b.totalTendered, b.claimedTendered, b.acceptedRatioX18, b.start, b.end, b.finalized);
+    }
+
+    /// @notice Bind the canonical PropertyRecord for an asset (once).
+    /// Only the vault `admin` or the asset's DEFAULT_ADMIN_ROLE — never the unverified record.governance().
     function registerPropertyRecord(address assetToken, address propertyRecord) external {
         if (assetToken == address(0) || propertyRecord == address(0)) revert InvalidParams();
         if (propertyRecordOf[assetToken] != address(0)) revert RecordAlreadyRegistered(assetToken);
@@ -163,8 +204,8 @@ contract RedemptionVault is ReentrancyGuard {
         PropertyRecord record = PropertyRecord(propertyRecord);
         if (record.asset() != assetToken) revert RecordAssetMismatch(propertyRecord, assetToken);
 
-        bool allowed = msg.sender == admin || msg.sender == record.governance()
-            || IAccessControl(assetToken).hasRole(DEFAULT_ADMIN_ROLE, msg.sender);
+        bool allowed =
+            msg.sender == admin || IAccessControl(assetToken).hasRole(DEFAULT_ADMIN_ROLE, msg.sender);
         if (!allowed) revert NotRecordRegistrar(msg.sender, assetToken);
 
         propertyRecordOf[assetToken] = propertyRecord;
@@ -190,19 +231,20 @@ contract RedemptionVault is ReentrancyGuard {
         }
 
         id = nextBuybackId++;
-        buybacks[id] = Buyback({
+        _buybacks[id] = Buyback({
             assetToken: assetToken,
             issuer: msg.sender,
             pricePerToken: pricePerToken,
             maxAmount: maxAmount,
             funded: 0,
             paidOut: 0,
+            surplusReclaimed: 0,
             totalTendered: 0,
+            claimedTendered: 0,
             acceptedRatioX18: 0,
             start: start,
             end: end,
-            finalized: false,
-            surplusReclaimed: false
+            finalized: false
         });
         activeBuybacks[assetToken] += 1;
         emit BuybackCreated(id, assetToken, msg.sender, pricePerToken, maxAmount, start, end);
@@ -210,7 +252,7 @@ contract RedemptionVault is ReentrancyGuard {
 
     /// @notice Deposit mUSDC for a buyback. Tendering opens only once fully funded. Closed after `end`.
     function fundBuyback(uint256 id, uint256 amount) external nonReentrant {
-        Buyback storage b = buybacks[id];
+        Buyback storage b = _buybacks[id];
         if (b.assetToken == address(0)) revert UnknownBuyback(id);
         if (b.finalized) revert AlreadyFinalized(id);
         if (block.timestamp > b.end) revert BuybackFundingClosed(id);
@@ -222,7 +264,7 @@ contract RedemptionVault is ReentrancyGuard {
     }
 
     function tender(uint256 id, uint256 amount) external nonReentrant {
-        Buyback storage b = buybacks[id];
+        Buyback storage b = _buybacks[id];
         if (b.assetToken == address(0)) revert UnknownBuyback(id);
         if (b.finalized) revert AlreadyFinalized(id);
         if (!isBuybackFunded(id)) revert BuybackNotFunded(id);
@@ -237,7 +279,7 @@ contract RedemptionVault is ReentrancyGuard {
     }
 
     function finalizeBuyback(uint256 id) external {
-        Buyback storage b = buybacks[id];
+        Buyback storage b = _buybacks[id];
         if (b.assetToken == address(0)) revert UnknownBuyback(id);
         if (b.finalized) revert AlreadyFinalized(id);
         if (block.timestamp <= b.end) revert BuybackWindowOpen(id);
@@ -255,14 +297,24 @@ contract RedemptionVault is ReentrancyGuard {
     }
 
     function claimBuyback(uint256 id) external nonReentrant {
-        Buyback storage b = buybacks[id];
+        _claimBuyback(id, msg.sender);
+    }
+
+    /// @notice Anyone may settle a holder's finalized tender (prevents DoS of openLiquidation).
+    function claimBuybackFor(uint256 id, address holder) external nonReentrant {
+        if (holder == address(0)) revert InvalidParams();
+        _claimBuyback(id, holder);
+    }
+
+    function _claimBuyback(uint256 id, address holder) internal {
+        Buyback storage b = _buybacks[id];
         if (b.assetToken == address(0)) revert UnknownBuyback(id);
         if (!b.finalized) revert NotFinalized(id);
-        if (claimed[id][msg.sender]) revert AlreadyClaimed(id, msg.sender);
+        if (claimed[id][holder]) revert AlreadyClaimed(id, holder);
 
-        uint256 held = tendered[id][msg.sender];
-        if (held == 0) revert NothingTendered(id, msg.sender);
-        claimed[id][msg.sender] = true;
+        uint256 held = tendered[id][holder];
+        if (held == 0) revert NothingTendered(id, holder);
+        claimed[id][holder] = true;
 
         // Floor to whole tokens so returned dust stays tenderable/redeemable later.
         uint256 accepted = Math.mulDiv(held, b.acceptedRatioX18, ASSET_UNIT);
@@ -270,10 +322,11 @@ contract RedemptionVault is ReentrancyGuard {
         accepted = (accepted / ASSET_UNIT) * ASSET_UNIT;
         uint256 returnedTokens = held - accepted;
         uint256 paid = quoteFloor(accepted, b.pricePerToken);
-        uint256 remaining = b.funded - b.paidOut;
+        uint256 remaining = b.funded - b.paidOut - b.surplusReclaimed;
         if (paid > remaining) paid = remaining;
 
         b.paidOut += paid;
+        b.claimedTendered += held;
         buybackTokensInVault[b.assetToken] -= held;
 
         AssetToken asset = AssetToken(b.assetToken);
@@ -284,50 +337,56 @@ contract RedemptionVault is ReentrancyGuard {
         }
         if (returnedTokens > 0) {
             // Settlement path skips pause so returns work during a trading halt.
-            // slither-disable-next-line reentrancy-no-eth
-            asset.settlementTransfer(msg.sender, returnedTokens);
+            // slither-disable-next-line reentrancy-no-eth (AssetToken.settlementTransfer; nonReentrant)
+            asset.settlementTransfer(holder, returnedTokens);
         }
         if (paid > 0) {
-            paymentToken.safeTransfer(msg.sender, paid);
+            paymentToken.safeTransfer(holder, paid);
         }
-        emit BuybackClaimed(id, msg.sender, accepted, paid, returnedTokens);
+        emit BuybackClaimed(id, holder, accepted, paid, returnedTokens);
     }
 
-    /// @notice After finalize, return unused buyback mUSDC to the issuer (above max claim obligation).
+    /// @notice Return unused buyback mUSDC to the issuer. Callable multiple times as claims settle;
+    /// after all tenders are claimed, rounding dust becomes fully reclaimable.
     function reclaimBuybackSurplus(uint256 id) external nonReentrant {
-        Buyback storage b = buybacks[id];
+        Buyback storage b = _buybacks[id];
         if (b.assetToken == address(0)) revert UnknownBuyback(id);
         if (!b.finalized) revert NotFinalized(id);
-        if (b.surplusReclaimed) revert SurplusAlreadyReclaimed(id);
 
-        uint256 maxAccepted = b.totalTendered < b.maxAmount ? b.totalTendered : b.maxAmount;
-        // Whole-token flooring on claims can only reduce obligation further.
-        uint256 maxObligation = quoteFloor(maxAccepted, b.pricePerToken);
-        uint256 available = b.funded - b.paidOut;
-        uint256 owed = maxObligation > b.paidOut ? maxObligation - b.paidOut : 0;
+        uint256 unclaimed = b.totalTendered - b.claimedTendered;
+        uint256 maxRemainingAccepted = 0;
+        if (unclaimed > 0) {
+            maxRemainingAccepted = Math.mulDiv(unclaimed, b.acceptedRatioX18, ASSET_UNIT);
+            // slither-disable-next-line divide-before-multiply (intentional floor to ASSET_UNIT)
+            maxRemainingAccepted = (maxRemainingAccepted / ASSET_UNIT) * ASSET_UNIT;
+        }
+        uint256 owed = quoteFloor(maxRemainingAccepted, b.pricePerToken);
+        uint256 available = b.funded - b.paidOut - b.surplusReclaimed;
         if (available <= owed) revert NoSurplus(id);
         uint256 surplus = available - owed;
 
-        b.surplusReclaimed = true;
-        b.paidOut += surplus;
+        b.surplusReclaimed += surplus;
         paymentToken.safeTransfer(b.issuer, surplus);
         emit BuybackSurplusReclaimed(id, b.issuer, surplus);
     }
 
     // ---------------------------------------------------------------- liquidation
 
-    /// @notice Issuer opens redemption after the registered PropertyRecord is Sold. Snapshots totalSupply
-    /// so later burns do not change each holder's share of proceeds. Blocked while buyback tokens or
-    /// unfinalized buybacks remain for this asset.
-    function openLiquidation(address assetToken, address propertyRecord, address spvWallet, uint64 deadline)
-        external
-        returns (bool)
-    {
+    /// @notice Issuer opens redemption after the registered PropertyRecord is Sold. Pulls `proceeds`
+    /// mUSDC immediately so redeem ratios are fixed from the first second (no multi-tranche front-run).
+    /// Blocked while buyback tokens or unfinalized buybacks remain for this asset.
+    function openLiquidation(
+        address assetToken,
+        address propertyRecord,
+        address spvWallet,
+        uint64 deadline,
+        uint256 proceeds
+    ) external nonReentrant returns (bool) {
         if (assetToken == address(0)) revert InvalidParams();
         if (!IAccessControl(assetToken).hasRole(ISSUER_ROLE, msg.sender)) {
             revert NotIssuer(msg.sender, assetToken);
         }
-        if (propertyRecord == address(0) || spvWallet == address(0)) revert InvalidParams();
+        if (propertyRecord == address(0) || spvWallet == address(0) || proceeds == 0) revert InvalidParams();
         if (
             deadline < block.timestamp + MIN_LIQUIDATION_PERIOD
                 || deadline > block.timestamp + MAX_LIQUIDATION_PERIOD
@@ -356,16 +415,19 @@ contract RedemptionVault is ReentrancyGuard {
             propertyRecord: propertyRecord,
             spv: spvWallet,
             totalSupplyAtOpen: supply,
-            proceeds: 0,
+            proceeds: proceeds,
             paidOut: 0,
+            sweptAmount: 0,
             deadline: deadline,
             swept: false
         });
-        emit LiquidationOpened(assetToken, propertyRecord, spvWallet, supply, deadline);
+        paymentToken.safeTransferFrom(msg.sender, address(this), proceeds);
+        emit LiquidationOpened(assetToken, propertyRecord, spvWallet, supply, proceeds, deadline);
+        emit LiquidationFunded(assetToken, proceeds, proceeds);
         return true;
     }
 
-    /// @notice Issuer deposits liquidation proceeds. Locked after the deadline or after any redeem.
+    /// @notice Optional top-up before any redeem. Locked after the deadline or after the first redeem.
     function fundLiquidation(address assetToken, uint256 amount) external nonReentrant {
         if (assetToken == address(0)) revert InvalidParams();
         if (!IAccessControl(assetToken).hasRole(ISSUER_ROLE, msg.sender)) {
@@ -393,7 +455,7 @@ contract RedemptionVault is ReentrancyGuard {
         if (liq.proceeds == 0 || liq.totalSupplyAtOpen == 0) revert InvalidParams();
 
         uint256 paid = Math.mulDiv(amount, liq.proceeds, liq.totalSupplyAtOpen);
-        uint256 remaining = liq.proceeds - liq.paidOut;
+        uint256 remaining = liq.proceeds - liq.paidOut - liq.sweptAmount;
         if (paid > remaining) paid = remaining;
         if (paid == 0) revert ZeroPayout();
 
@@ -416,8 +478,8 @@ contract RedemptionVault is ReentrancyGuard {
         if (block.timestamp <= liq.deadline) revert LiquidationStillOpen(assetToken);
 
         liq.swept = true;
-        uint256 leftover = liq.proceeds - liq.paidOut;
-        liq.paidOut += leftover;
+        uint256 leftover = liq.proceeds - liq.paidOut - liq.sweptAmount;
+        liq.sweptAmount += leftover;
         if (leftover > 0) {
             paymentToken.safeTransfer(liq.spv, leftover);
         }

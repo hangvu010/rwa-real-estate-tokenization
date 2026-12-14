@@ -9,7 +9,6 @@ import {MockUSDC} from "../src/MockUSDC.sol";
 import {PropertyRecord} from "../src/PropertyRecord.sol";
 import {RedemptionVault} from "../src/RedemptionVault.sol";
 
-/// Random tender / finalize / claim / reclaim for one oversubscribed buyback.
 contract BuybackHandler is Test {
     RedemptionVault public vault;
     AssetToken public token;
@@ -20,9 +19,9 @@ contract BuybackHandler is Test {
 
     uint256 public ghostFunded;
     uint256 public ghostPaidOut;
+    uint256 public ghostSurplusReclaimed;
     uint256 public ghostBurned;
     uint256 public ghostAcceptedClaimed;
-    uint256 public ghostSurplusReclaimed;
 
     constructor(
         RedemptionVault v,
@@ -62,7 +61,7 @@ contract BuybackHandler is Test {
         uint256 tenderedAmt = vault.tendered(id, a);
         if (tenderedAmt == 0 || vault.claimed(id, a)) return;
 
-        (,,,,,,, uint256 ratio,,, bool finalized,) = vault.buybacks(id);
+        (,, uint256 ratio,,, bool finalized) = vault.buybackStatus(id);
         if (!finalized) return;
 
         uint256 accepted = (tenderedAmt * ratio) / 1e18;
@@ -70,8 +69,8 @@ contract BuybackHandler is Test {
         uint256 usdcBefore = usdc.balanceOf(a);
         uint256 supplyBefore = token.totalSupply();
 
-        vm.prank(a);
-        try vault.claimBuyback(id) {
+        // Prefer claimBuybackFor to exercise the DoS-prevention path under fuzzing.
+        try vault.claimBuybackFor(id, a) {
             ghostPaidOut += usdc.balanceOf(a) - usdcBefore;
             ghostBurned += supplyBefore - token.totalSupply();
             ghostAcceptedClaimed += accepted;
@@ -90,7 +89,6 @@ contract BuybackHandler is Test {
     }
 }
 
-/// Random redeem / warp / sweep after a funded liquidation.
 contract LiquidationHandler is Test {
     RedemptionVault public vault;
     AssetToken public token;
@@ -212,25 +210,21 @@ contract RedemptionVaultBuybackInvariant is Test {
         actors[1] = bob;
         actors[2] = carol;
         handler = new BuybackHandler(vault, token, usdc, id, issuer, actors, requiredFund);
-
         targetContract(address(handler));
     }
 
-    function invariant_paidUsdcLeqFunded() public view {
-        (,,,, uint256 funded, uint256 paidOut,,,,,,) = vault.buybacks(id);
-        assertLe(handler.ghostPaidOut() + handler.ghostSurplusReclaimed(), funded);
-        assertEq(paidOut, handler.ghostPaidOut() + handler.ghostSurplusReclaimed());
+    function invariant_paidAndSurplusLeqFunded() public view {
+        (,,,, uint256 funded, uint256 paidOut, uint256 surplus) = vault.buybackFunds(id);
+        assertEq(paidOut, handler.ghostPaidOut());
+        assertEq(surplus, handler.ghostSurplusReclaimed());
+        assertLe(paidOut + surplus, funded);
+        assertEq(usdc.balanceOf(address(vault)), funded - paidOut - surplus);
     }
 
     function invariant_burnedEqualsAcceptedClaimed() public view {
         assertEq(handler.ghostBurned(), handler.ghostAcceptedClaimed());
-        (,,, uint256 maxAmount,,,,,,,,) = vault.buybacks(id);
+        (,,, uint256 maxAmount,,,) = vault.buybackFunds(id);
         assertLe(handler.ghostBurned(), maxAmount);
-    }
-
-    function invariant_vaultUsdcBelongsToBuyback() public view {
-        (,,,, uint256 funded, uint256 paidOut,,,,,,) = vault.buybacks(id);
-        assertEq(usdc.balanceOf(address(vault)), funded - paidOut);
     }
 
     function invariant_buybackTokensTracked() public view {
@@ -296,9 +290,7 @@ contract RedemptionVaultLiquidationInvariant is Test {
         vm.prank(governance);
         record.setStatus(PropertyRecord.Status.Sold, "sold");
         vm.prank(issuer);
-        vault.openLiquidation(address(token), address(record), spv, uint64(block.timestamp + 14 days));
-        vm.prank(issuer);
-        vault.fundLiquidation(address(token), PROCEEDS);
+        vault.openLiquidation(address(token), address(record), spv, uint64(block.timestamp + 14 days), PROCEEDS);
 
         vm.prank(alice);
         token.approve(address(vault), type(uint256).max);
@@ -315,17 +307,16 @@ contract RedemptionVaultLiquidationInvariant is Test {
         targetContract(address(handler));
     }
 
-    function invariant_paidPlusSweptEqProceedsAccounting() public view {
-        (,,,, uint256 proceeds, uint256 paidOut,, bool swept) = vault.liquidations(address(token));
+    function invariant_paidAndSweptAccounting() public view {
+        (,,,, uint256 proceeds, uint256 paidOut, uint256 sweptAmount,, bool swept) =
+            vault.liquidations(address(token));
         assertEq(proceeds, PROCEEDS);
-        assertEq(handler.ghostPaidOut() + handler.ghostSwept(), paidOut);
+        assertEq(paidOut, handler.ghostPaidOut());
+        assertEq(sweptAmount, handler.ghostSwept());
+        assertEq(paidOut + sweptAmount + usdc.balanceOf(address(vault)), PROCEEDS);
         if (swept) {
-            assertEq(paidOut, PROCEEDS);
+            assertEq(paidOut + sweptAmount, PROCEEDS);
             assertEq(usdc.balanceOf(address(vault)), 0);
-            assertEq(handler.ghostPaidOut() + handler.ghostSwept(), PROCEEDS);
-        } else {
-            assertEq(usdc.balanceOf(address(vault)), PROCEEDS - paidOut);
-            assertLe(paidOut, PROCEEDS);
         }
     }
 
@@ -334,4 +325,3 @@ contract RedemptionVaultLiquidationInvariant is Test {
         assertEq(handler.ghostBurned(), SUPPLY - token.totalSupply());
     }
 }
-

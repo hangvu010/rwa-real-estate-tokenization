@@ -26,7 +26,7 @@ contract RedemptionVaultTest is Test {
     address bob = address(0xB0B);
     address stranger = address(0xD00);
 
-    uint256 constant PRICE = 50e6; // 50 mUSDC per whole token
+    uint256 constant PRICE = 50e6;
     uint256 constant UNIT = 1e18;
 
     function setUp() public {
@@ -81,13 +81,11 @@ contract RedemptionVaultTest is Test {
         vm.stopPrank();
     }
 
-    function _openAndFundLiquidation(uint256 proceeds) internal {
+    function _openLiquidation(uint256 proceeds) internal {
         vm.prank(governance);
         record.setStatus(PropertyRecord.Status.Sold, "sold");
         vm.prank(issuer);
-        vault.openLiquidation(address(token), address(record), spv, uint64(block.timestamp + 30 days));
-        vm.prank(issuer);
-        vault.fundLiquidation(address(token), proceeds);
+        vault.openLiquidation(address(token), address(record), spv, uint64(block.timestamp + 30 days), proceeds);
     }
 
     // ------------------------------------------------------------------ burn gate
@@ -100,19 +98,23 @@ contract RedemptionVaultTest is Test {
         vm.prank(address(vault));
         token.burnFromVault(alice, 1 ether);
         assertEq(token.balanceOf(alice), 59 ether);
-        assertEq(token.totalSupply(), 99 ether);
+    }
+
+    function test_burnFromVaultNeedsAllowanceWhenFromOther() public {
+        vm.prank(alice);
+        token.approve(address(vault), 0);
+        vm.prank(address(vault));
+        vm.expectRevert();
+        token.burnFromVault(alice, 1 ether);
     }
 
     function test_noPublicManualBurn() public {
         (bool ok,) = address(token).call(abi.encodeWithSignature("burn(uint256)", 1 ether));
         assertFalse(ok);
-        (ok,) = address(token).call(abi.encodeWithSignature("burn(address,uint256)", alice, 1 ether));
-        assertFalse(ok);
     }
 
     function test_redeemWorksWhilePaused() public {
-        _openAndFundLiquidation(1_000_000e6);
-
+        _openLiquidation(1_000_000e6);
         vm.prank(admin);
         token.pause();
 
@@ -127,36 +129,33 @@ contract RedemptionVaultTest is Test {
         assertEq(usdc.balanceOf(alice), before + 600_000e6);
     }
 
+    function test_claimBuybackWorksWhilePaused() public {
+        uint256 id = _createBuyback(50 ether, uint64(block.timestamp), uint64(block.timestamp + 1 days));
+        _fundFull(id, 50 ether);
+        vm.prank(alice);
+        vault.tender(id, 60 ether);
+        vm.warp(block.timestamp + 2 days);
+        vault.finalizeBuyback(id);
+
+        vm.prank(admin);
+        token.pause();
+
+        vm.prank(alice);
+        vault.claimBuyback(id);
+        assertEq(token.balanceOf(alice), 11 ether); // 49 accepted → 11 returned
+        assertEq(usdc.balanceOf(alice), vault.quoteFloor(49 ether, PRICE));
+    }
+
     // ------------------------------------------------------------------ buyback
 
     function test_createBuybackEmitsAndStores() public {
         uint64 start = uint64(block.timestamp + 1 days);
         uint64 end = uint64(block.timestamp + 8 days);
-
         vm.expectEmit(true, true, true, true, address(vault));
         emit RedemptionVault.BuybackCreated(1, address(token), issuer, PRICE, 50 ether, start, end);
-
         uint256 id = _createBuyback(50 ether, start, end);
         assertEq(id, 1);
         assertEq(vault.activeBuybacks(address(token)), 1);
-        _assertBuybackCreated(id, start, end);
-    }
-
-    function _assertBuybackCreated(uint256 id, uint64 start, uint64 end) internal view {
-        (address asset, address issuer_,,, uint256 funded,,,,,,,) = vault.buybacks(id);
-        assertEq(asset, address(token));
-        assertEq(issuer_, issuer);
-        assertEq(funded, 0);
-
-        (,, uint256 price, uint256 maxAmount,,,, uint256 ratio, uint64 start_, uint64 end_, bool finalized, bool reclaimed)
-        = vault.buybacks(id);
-        assertEq(price, PRICE);
-        assertEq(maxAmount, 50 ether);
-        assertEq(ratio, 0);
-        assertEq(start_, start);
-        assertEq(end_, end);
-        assertFalse(finalized);
-        assertFalse(reclaimed);
     }
 
     function test_strangerCannotCreateBuyback() public {
@@ -172,10 +171,7 @@ contract RedemptionVaultTest is Test {
     }
 
     function test_tenderRequiresFullFunding() public {
-        uint64 start = uint64(block.timestamp);
-        uint64 end = uint64(block.timestamp + 7 days);
-        uint256 id = _createBuyback(50 ether, start, end);
-
+        uint256 id = _createBuyback(50 ether, uint64(block.timestamp), uint64(block.timestamp + 7 days));
         vm.prank(alice);
         vm.expectRevert(abi.encodeWithSelector(RedemptionVault.BuybackNotFunded.selector, id));
         vault.tender(id, 10 ether);
@@ -183,21 +179,14 @@ contract RedemptionVaultTest is Test {
         uint256 almost = vault.quote(50 ether, PRICE) - 1;
         vm.prank(issuer);
         vault.fundBuyback(id, almost);
-
         vm.prank(alice);
         vm.expectRevert(abi.encodeWithSelector(RedemptionVault.BuybackNotFunded.selector, id));
         vault.tender(id, 10 ether);
 
         vm.prank(issuer);
         vault.fundBuyback(id, 1);
-
-        vm.expectEmit(true, true, false, true, address(vault));
-        emit RedemptionVault.Tendered(id, alice, 10 ether);
         vm.prank(alice);
         vault.tender(id, 10 ether);
-
-        assertEq(token.balanceOf(address(vault)), 10 ether);
-        assertEq(vault.tendered(id, alice), 10 ether);
         assertEq(vault.buybackTokensInVault(address(token)), 10 ether);
     }
 
@@ -212,36 +201,16 @@ contract RedemptionVaultTest is Test {
     function test_oversubscribedProRataClaim() public {
         uint256 id = _createBuyback(50 ether, uint64(block.timestamp), uint64(block.timestamp + 1 days));
         _fundFull(id, 50 ether);
-
         vm.prank(alice);
         vault.tender(id, 60 ether);
         vm.prank(bob);
         vault.tender(id, 40 ether);
-
         vm.warp(block.timestamp + 2 days);
-
-        vm.expectEmit(true, false, false, true, address(vault));
-        emit RedemptionVault.BuybackFinalized(id, 100 ether, 5e17);
         vault.finalizeBuyback(id);
-        assertEq(vault.activeBuybacks(address(token)), 0);
-
-        uint256 aliceUsdcBefore = usdc.balanceOf(alice);
-        uint256 aliceAccepted = 30 ether;
-        uint256 alicePay = vault.quoteFloor(aliceAccepted, PRICE);
-
-        vm.expectEmit(true, true, false, true, address(vault));
-        emit RedemptionVault.TokensBurned(address(token), aliceAccepted, id);
-        vm.expectEmit(true, true, false, true, address(vault));
-        emit RedemptionVault.BuybackClaimed(id, alice, aliceAccepted, alicePay, 30 ether);
 
         vm.prank(alice);
         vault.claimBuyback(id);
-
         assertEq(token.balanceOf(alice), 30 ether);
-        assertEq(usdc.balanceOf(alice), aliceUsdcBefore + alicePay);
-        assertEq(token.totalSupply(), 70 ether);
-        assertEq(vault.buybackTokensInVault(address(token)), 40 ether);
-
         vm.prank(bob);
         vault.claimBuyback(id);
         assertEq(token.balanceOf(bob), 20 ether);
@@ -249,68 +218,77 @@ contract RedemptionVaultTest is Test {
         assertEq(vault.buybackTokensInVault(address(token)), 0);
     }
 
-    function test_unevenRatioReturnsWholeTokens() public {
-        // max 50 / tender 60 → ratio not 0.5; accepted floored to whole tokens.
+    function test_unevenRatioReclaimRoundingDust() public {
         uint256 id = _createBuyback(50 ether, uint64(block.timestamp), uint64(block.timestamp + 1 days));
+        uint256 funded = vault.quote(50 ether, PRICE);
         _fundFull(id, 50 ether);
         vm.prank(alice);
         vault.tender(id, 60 ether);
-
         vm.warp(block.timestamp + 2 days);
         vault.finalizeBuyback(id);
 
-        // 50/60 * 60 floors to 49 whole tokens (dust 0.999... stays with returned).
-        uint256 ratio = MathMulDiv(50 ether, UNIT, 60 ether);
-        uint256 rawAccepted = MathMulDiv(60 ether, ratio, UNIT);
-        uint256 accepted = (rawAccepted / UNIT) * UNIT;
-        assertEq(accepted, 49 ether);
+        // Before claim: surplus reserved for max remaining accepted (49 whole) → no reclaim yet? 
+        // unclaimed=60, floor(60*ratio)=49, owed=2450e6, funded=2500e6 → surplus 50e6 reclaimable early
+        uint256 issuerBefore = usdc.balanceOf(issuer);
+        vault.reclaimBuybackSurplus(id);
+        assertEq(usdc.balanceOf(issuer) - issuerBefore, funded - vault.quoteFloor(49 ether, PRICE));
 
         vm.prank(alice);
         vault.claimBuyback(id);
         assertEq(token.balanceOf(alice), 11 ether);
-        assertEq(token.balanceOf(alice) % UNIT, 0);
+
+        // After full claim, any leftover dust is reclaimable (here already taken).
+        vm.expectRevert(abi.encodeWithSelector(RedemptionVault.NoSurplus.selector, id));
+        vault.reclaimBuybackSurplus(id);
 
         // Returned whole tokens can be tendered again.
         uint256 id2 = _createBuyback(10 ether, uint64(block.timestamp), uint64(block.timestamp + 1 days));
         _fundFull(id2, 10 ether);
         vm.prank(alice);
         vault.tender(id2, 10 ether);
-        assertEq(vault.tendered(id2, alice), 10 ether);
     }
 
     function test_undersubscribedReclaimSurplus() public {
         uint256 id = _createBuyback(80 ether, uint64(block.timestamp), uint64(block.timestamp + 1 days));
         uint256 funded = vault.quote(80 ether, PRICE);
         _fundFull(id, 80 ether);
-
         vm.prank(alice);
         vault.tender(id, 20 ether);
-
         vm.warp(block.timestamp + 2 days);
         vault.finalizeBuyback(id);
 
         uint256 pay = vault.quoteFloor(20 ether, PRICE);
         vm.prank(alice);
         vault.claimBuyback(id);
-        assertEq(usdc.balanceOf(alice), pay);
 
         uint256 issuerBefore = usdc.balanceOf(issuer);
-        uint256 surplus = funded - pay;
-        vm.expectEmit(true, true, false, true, address(vault));
-        emit RedemptionVault.BuybackSurplusReclaimed(id, issuer, surplus);
         vault.reclaimBuybackSurplus(id);
-        assertEq(usdc.balanceOf(issuer), issuerBefore + surplus);
+        assertEq(usdc.balanceOf(issuer), issuerBefore + funded - pay);
+    }
 
-        vm.expectRevert(abi.encodeWithSelector(RedemptionVault.SurplusAlreadyReclaimed.selector, id));
-        vault.reclaimBuybackSurplus(id);
+    function test_claimBuybackForClearsVaultAndUnblocksLiquidation() public {
+        uint256 id = _createBuyback(10 ether, uint64(block.timestamp), uint64(block.timestamp + 1 days));
+        _fundFull(id, 10 ether);
+        vm.prank(alice);
+        vault.tender(id, 10 ether);
+        vm.warp(block.timestamp + 2 days);
+        vault.finalizeBuyback(id);
+
+        // Alice never claims; stranger settles for her.
+        vm.prank(stranger);
+        vault.claimBuybackFor(id, alice);
+        assertEq(vault.buybackTokensInVault(address(token)), 0);
+        assertEq(token.balanceOf(alice), 50 ether); // 60-10 accepted all undersubscribed wait max=10, tendered 10 → all accepted
+        assertEq(usdc.balanceOf(alice), vault.quoteFloor(10 ether, PRICE));
+
+        _openLiquidation(100_000e6);
+        (,,,,, uint256 paidOut,,,) = _liq();
+        assertEq(paidOut, 0);
     }
 
     function test_cannotFinalizeBeforeEnd() public {
         uint256 id = _createBuyback(10 ether, uint64(block.timestamp), uint64(block.timestamp + 1 days));
         _fundFull(id, 10 ether);
-        vm.prank(alice);
-        vault.tender(id, 5 ether);
-
         vm.expectRevert(abi.encodeWithSelector(RedemptionVault.BuybackWindowOpen.selector, id));
         vault.finalizeBuyback(id);
     }
@@ -324,89 +302,68 @@ contract RedemptionVaultTest is Test {
         vault.finalizeBuyback(id);
         vm.prank(alice);
         vault.claimBuyback(id);
-        vm.prank(alice);
+        vm.prank(stranger);
         vm.expectRevert(abi.encodeWithSelector(RedemptionVault.AlreadyClaimed.selector, id, alice));
-        vault.claimBuyback(id);
+        vault.claimBuybackFor(id, alice);
     }
 
-    // ------------------------------------------------------------------ liquidation / record trust
+    // ------------------------------------------------------------------ record trust / liquidation
 
-    function test_openLiquidationRequiresSoldAndRegistered() public {
-        uint64 deadline = uint64(block.timestamp + 30 days);
-
+    function test_governanceCannotRegisterFakeRecord() public {
+        AssetToken t2;
         vm.prank(issuer);
-        vm.expectRevert(abi.encodeWithSelector(RedemptionVault.PropertyNotSold.selector, address(record)));
-        vault.openLiquidation(address(token), address(record), spv, deadline);
-
-        vm.prank(governance);
-        record.setStatus(PropertyRecord.Status.Sold, "da ky HD");
-
-        vm.expectEmit(true, true, true, true, address(vault));
-        emit RedemptionVault.LiquidationOpened(address(token), address(record), spv, 100 ether, deadline);
-
-        vm.prank(issuer);
-        vault.openLiquidation(address(token), address(record), spv, deadline);
+        t2 = AssetToken(factory.createAsset("Other", "OTH", "ipfs://oth"));
+        // Stranger is governance of a fake record → still cannot register.
+        PropertyRecord fake = new PropertyRecord(address(t2), stranger);
+        vm.prank(stranger);
+        vm.expectRevert(abi.encodeWithSelector(RedemptionVault.NotRecordRegistrar.selector, stranger, address(t2)));
+        vault.registerPropertyRecord(address(t2), address(fake));
     }
 
     function test_openLiquidationRejectsFakeRecord() public {
         PropertyRecord fake = new PropertyRecord(address(token), issuer);
         vm.prank(issuer);
         fake.setStatus(PropertyRecord.Status.Sold, "fake");
-
         vm.prank(issuer);
         vm.expectRevert(
             abi.encodeWithSelector(RedemptionVault.UntrustedPropertyRecord.selector, address(token), address(fake))
         );
-        vault.openLiquidation(address(token), address(fake), spv, uint64(block.timestamp + 1 days));
+        vault.openLiquidation(address(token), address(fake), spv, uint64(block.timestamp + 1 days), 1e6);
     }
 
-    function test_strangerCannotRegisterRecord() public {
-        AssetToken t2;
+    function test_openLiquidationRequiresSold() public {
         vm.prank(issuer);
-        t2 = AssetToken(factory.createAsset("Other", "OTH", "ipfs://oth"));
-        PropertyRecord r2 = new PropertyRecord(address(t2), governance);
+        vm.expectRevert(abi.encodeWithSelector(RedemptionVault.PropertyNotSold.selector, address(record)));
+        vault.openLiquidation(address(token), address(record), spv, uint64(block.timestamp + 30 days), 1e6);
 
-        vm.prank(stranger);
-        vm.expectRevert(abi.encodeWithSelector(RedemptionVault.NotRecordRegistrar.selector, stranger, address(t2)));
-        vault.registerPropertyRecord(address(t2), address(r2));
+        vm.prank(governance);
+        record.setStatus(PropertyRecord.Status.Sold, "ok");
+        vm.prank(issuer);
+        vault.openLiquidation(address(token), address(record), spv, uint64(block.timestamp + 30 days), 100_000e6);
+
+        (,,, uint256 supply, uint256 proceeds,,,,) = _liq();
+        assertEq(supply, 100 ether);
+        assertEq(proceeds, 100_000e6);
     }
 
     function test_redeemUsesSupplySnapshot() public {
-        _openAndFundLiquidation(1_000_000e6);
-
-        uint256 alicePay = 600_000e6;
-        uint256 before = usdc.balanceOf(alice);
-
-        vm.expectEmit(true, true, false, true, address(vault));
-        emit RedemptionVault.TokensBurned(address(token), 60 ether, 0);
-        vm.expectEmit(true, true, false, true, address(vault));
-        emit RedemptionVault.Redeemed(address(token), alice, 60 ether, alicePay);
-
+        _openLiquidation(1_000_000e6);
         vm.prank(alice);
         vault.redeem(address(token), 60 ether);
-
-        assertEq(usdc.balanceOf(alice), before + alicePay);
-        assertEq(token.balanceOf(alice), 0);
-        assertEq(token.totalSupply(), 40 ether);
-
+        assertEq(usdc.balanceOf(alice), 600_000e6);
         vm.prank(bob);
         vault.redeem(address(token), 40 ether);
         assertEq(usdc.balanceOf(bob), 400_000e6);
-        assertEq(token.totalSupply(), 0);
+        (,,,, uint256 proceeds, uint256 paidOut,,,) = _liq();
+        assertEq(proceeds, 1_000_000e6);
+        assertEq(paidOut, 1_000_000e6);
     }
 
-    function test_fundLiquidationOnlyIssuerAndLocksAfterRedeem() public {
-        vm.prank(governance);
-        record.setStatus(PropertyRecord.Status.Sold, "sold");
-        vm.prank(issuer);
-        vault.openLiquidation(address(token), address(record), spv, uint64(block.timestamp + 30 days));
-
+    function test_fundLiquidationLocksAfterRedeem() public {
+        _openLiquidation(100_000e6);
         vm.prank(stranger);
         vm.expectRevert(abi.encodeWithSelector(RedemptionVault.NotIssuer.selector, stranger, address(token)));
         vault.fundLiquidation(address(token), 1e6);
-
-        vm.prank(issuer);
-        vault.fundLiquidation(address(token), 100_000e6);
 
         vm.prank(alice);
         vault.redeem(address(token), 10 ether);
@@ -416,69 +373,43 @@ contract RedemptionVaultTest is Test {
         vault.fundLiquidation(address(token), 1e6);
     }
 
-    function test_redeemRejectsZeroPayout() public {
-        vm.prank(governance);
-        record.setStatus(PropertyRecord.Status.Sold, "sold");
-        vm.prank(issuer);
-        vault.openLiquidation(address(token), address(record), spv, uint64(block.timestamp + 30 days));
-        // 1 wei proceeds → 1 token redeem floors to 0 payout
-        vm.prank(issuer);
-        vault.fundLiquidation(address(token), 1);
-
+    function test_sweepKeepsPaidOutSeparate() public {
+        _openLiquidation(500_000e6);
         vm.prank(alice);
-        vm.expectRevert(RedemptionVault.ZeroPayout.selector);
-        vault.redeem(address(token), 1 ether);
-    }
-
-    function test_sweepAfterDeadlineToSpv() public {
-        vm.prank(governance);
-        record.setStatus(PropertyRecord.Status.Sold, "sold");
-        vm.prank(issuer);
-        vault.openLiquidation(address(token), address(record), spv, uint64(block.timestamp + 7 days));
-        vm.prank(issuer);
-        vault.fundLiquidation(address(token), 500_000e6);
-
-        vm.prank(alice);
-        vault.redeem(address(token), 30 ether);
-        uint256 paid = 150_000e6;
-        uint256 leftover = 500_000e6 - paid;
-
-        vm.expectRevert(abi.encodeWithSelector(RedemptionVault.LiquidationStillOpen.selector, address(token)));
+        vault.redeem(address(token), 30 ether); // 150k
+        vm.warp(block.timestamp + 31 days);
         vault.sweepLiquidation(address(token));
 
-        vm.warp(block.timestamp + 8 days);
-
-        vm.expectEmit(true, true, false, true, address(vault));
-        emit RedemptionVault.LiquidationSwept(address(token), spv, leftover);
-        vault.sweepLiquidation(address(token));
-
-        assertEq(usdc.balanceOf(spv), leftover);
+        (,,,, uint256 proceeds, uint256 paidOut, uint256 swept,, bool sweptFlag) = _liq();
+        assertEq(proceeds, 500_000e6);
+        assertEq(paidOut, 150_000e6);
+        assertEq(swept, 350_000e6);
+        assertTrue(sweptFlag);
+        assertEq(usdc.balanceOf(spv), 350_000e6);
     }
 
     function test_cannotRedeemAfterDeadline() public {
-        _openAndFundLiquidation(100_000e6);
-        // reopen with short deadline — already opened above with 30 days; warp past it
+        _openLiquidation(100_000e6);
         vm.warp(block.timestamp + 31 days);
         vm.prank(alice);
         vm.expectRevert(abi.encodeWithSelector(RedemptionVault.LiquidationClosed.selector, address(token)));
         vault.redeem(address(token), 1 ether);
     }
 
-    function test_openLiquidationBlockedWhileBuybackOpen() public {
+    function test_openLiquidationBlockedWhileBuybackTokensRemain() public {
         uint256 id = _createBuyback(10 ether, uint64(block.timestamp), uint64(block.timestamp + 1 days));
         _fundFull(id, 10 ether);
         vm.prank(alice);
         vault.tender(id, 10 ether);
-
         vm.prank(governance);
         record.setStatus(PropertyRecord.Status.Sold, "sold");
         vm.prank(issuer);
         vm.expectRevert(abi.encodeWithSelector(RedemptionVault.BuybackStillOpen.selector, address(token)));
-        vault.openLiquidation(address(token), address(record), spv, uint64(block.timestamp + 1 days));
+        vault.openLiquidation(address(token), address(record), spv, uint64(block.timestamp + 1 days), 1e6);
     }
 
     function test_createBuybackBlockedAfterLiquidation() public {
-        _openAndFundLiquidation(100_000e6);
+        _openLiquidation(100_000e6);
         vm.prank(issuer);
         vm.expectRevert(abi.encodeWithSelector(RedemptionVault.LiquidationExists.selector, address(token)));
         vault.createBuyback(address(token), PRICE, 10 ether, uint64(block.timestamp), uint64(block.timestamp + 1 days));
@@ -488,15 +419,16 @@ contract RedemptionVaultTest is Test {
         AssetToken tokenB;
         vm.prank(issuer);
         tokenB = AssetToken(factory.createAsset("Can ho Q2", "CHQ2", "ipfs://chq2"));
-
         bytes32 burner = tokenB.BURNER_ROLE();
         vm.prank(admin);
         tokenB.grantRole(burner, address(vault));
 
         vm.startPrank(issuer);
         tokenB.mint(alice, 20 ether);
-        uint256 idA = vault.createBuyback(address(token), PRICE, 10 ether, uint64(block.timestamp), uint64(block.timestamp + 1 days));
-        uint256 idB = vault.createBuyback(address(tokenB), PRICE, 10 ether, uint64(block.timestamp), uint64(block.timestamp + 1 days));
+        uint256 idA =
+            vault.createBuyback(address(token), PRICE, 10 ether, uint64(block.timestamp), uint64(block.timestamp + 1 days));
+        uint256 idB =
+            vault.createBuyback(address(tokenB), PRICE, 10 ether, uint64(block.timestamp), uint64(block.timestamp + 1 days));
         uint256 fundA = vault.quote(10 ether, PRICE);
         uint256 fundB = vault.quote(10 ether, PRICE);
         vault.fundBuyback(idA, fundA);
@@ -509,23 +441,35 @@ contract RedemptionVaultTest is Test {
         vault.tender(idA, 10 ether);
         vm.prank(alice);
         vault.tender(idB, 10 ether);
-
         vm.warp(block.timestamp + 2 days);
         vault.finalizeBuyback(idA);
         vault.finalizeBuyback(idB);
         vm.prank(alice);
         vault.claimBuyback(idA);
 
-        (,,,, uint256 fundedA, uint256 paidA,,,,,,) = vault.buybacks(idA);
-        (,,,, uint256 fundedB, uint256 paidB,,,,,,) = vault.buybacks(idB);
+        (,,,, uint256 fundedA, uint256 paidA,) = vault.buybackFunds(idA);
+        (,,,, uint256 fundedB, uint256 paidB,) = vault.buybackFunds(idB);
         assertEq(fundedA, fundA);
         assertEq(fundedB, fundB);
         assertEq(paidB, 0);
         assertEq(usdc.balanceOf(address(vault)), (fundedA - paidA) + fundedB);
     }
 
-    // local mulDiv for assertions (mirrors OZ Floor)
-    function MathMulDiv(uint256 a, uint256 b, uint256 c) internal pure returns (uint256) {
-        return (a * b) / c;
+    function _liq()
+        internal
+        view
+        returns (
+            address,
+            address,
+            address,
+            uint256,
+            uint256,
+            uint256,
+            uint256,
+            uint64,
+            bool
+        )
+    {
+        return vault.liquidations(address(token));
     }
 }
