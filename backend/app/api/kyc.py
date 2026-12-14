@@ -1864,6 +1864,11 @@ class FreezeBody(BaseModel):
     asset_id: int
     user_id: int
     frozen: bool
+    reason_code: str | None = None
+    reason_text: str = ""
+    reason: str | None = None
+    basis_doc_sha256: str = ""
+    basis_doc_uri: str = ""
 
 
 @router.post("/freeze")
@@ -1872,24 +1877,66 @@ def set_frozen(
     reviewer: User = Depends(require_role("compliance")),
     db: Session = Depends(get_db),
 ):
+    from app.api.auditor import parse_enforcement_reason, record_enforcement
+
+    reason = parse_enforcement_reason(
+        reason_code=body.reason_code,
+        reason_text=body.reason_text,
+        reason=body.reason,
+        basis_doc_sha256=body.basis_doc_sha256,
+        basis_doc_uri=body.basis_doc_uri,
+        legacy_ok=False,
+    )
     row = _asset_or_404(body.asset_id, db)
     target = db.get(User, body.user_id)
     if not target:
         raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản")
     addr = Web3.to_checksum_address(target.address)
     token = asset_token(row.token_address)
+    kind = "freeze" if body.frozen else "unfreeze"
     tx_hash = send_role_tx(
         role="compliance",
         user_id=reviewer.id,
-        action="freeze" if body.frozen else "unfreeze",
+        action=kind,
         contract_name="AssetToken",
         fn=token.functions.setFrozen(addr, body.frozen),
         db=db,
+        note=json.dumps(
+            {
+                "asset_id": row.id,
+                "user_id": target.id,
+                "frozen": body.frozen,
+                "reason_code": reason["reason_code"],
+                "reason": reason["reason_text"],
+                "basis_doc_sha256": reason["basis_doc_sha256"],
+            },
+            ensure_ascii=False,
+        ),
+    )
+    record_enforcement(
+        db,
+        kind=kind,
+        asset_id=row.id,
+        target_user_id=target.id,
+        actor=reviewer,
+        reason=reason,
+        tx_hash=tx_hash,
     )
     if body.frozen:
         notify(db, target.id, "freeze", f"Ví bị đóng băng với {row.symbol}",
-               f"Bộ phận tuân thủ đã đóng băng ví của bạn với tài sản «{row.title}».", tx_hash=tx_hash)
+               f"Bộ phận tuân thủ đã đóng băng ví của bạn với tài sản «{row.title}». Lý do: {reason['reason_text']}",
+               tx_hash=tx_hash)
     else:
         notify(db, target.id, "freeze", f"Ví được mở băng với {row.symbol}",
-               f"Ví của bạn đã giao dịch lại được với tài sản «{row.title}».", tx_hash=tx_hash)
-    return {"asset_id": row.id, "user_id": target.id, "address": addr, "frozen": body.frozen, "tx_hash": tx_hash}
+               f"Ví của bạn đã giao dịch lại được với tài sản «{row.title}». Lý do: {reason['reason_text']}",
+               tx_hash=tx_hash)
+    return {
+        "asset_id": row.id,
+        "user_id": target.id,
+        "address": addr,
+        "frozen": body.frozen,
+        "tx_hash": tx_hash,
+        "reason_code": reason["reason_code"],
+        "reason_text": reason["reason_text"],
+        "basis_doc_sha256": reason["basis_doc_sha256"],
+    }

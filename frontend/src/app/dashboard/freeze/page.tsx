@@ -1,21 +1,43 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { AppShell, useShell } from "@/components/AppShell";
-import { Badge, Card, Empty, PageHeader, Who } from "@/components/ui";
-import { api, type FreezeRow } from "@/lib/api";
+import { Badge, Card, Empty, Field, PageHeader, Who } from "@/components/ui";
+import { useLanguage } from "@/context/LanguageContext";
+import { api, ENFORCEMENT_REASON_CODES, type FreezeRow } from "@/lib/api";
 import { ROLE_LABEL, tokens } from "@/lib/format";
 import { useBusy, useData } from "@/lib/useData";
 
+async function sha256Hex(file: File): Promise<string> {
+  if (!globalThis.crypto?.subtle) throw new Error("crypto.subtle unavailable");
+  const buf = await file.arrayBuffer();
+  const digest = await crypto.subtle.digest("SHA-256", buf);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
 function FreezePage() {
+  const { t, lang } = useLanguage();
   const { notify, fail } = useShell();
   const assets = useData(async () => (await api.listAssets()).filter((a) => a.token_address), fail);
   const [assetId, setAssetId] = useState<number | null>(null);
   const [rows, setRows] = useState<FreezeRow[] | null>(null);
+  const [pending, setPending] = useState<FreezeRow | null>(null);
+  const [reasonCode, setReasonCode] = useState("COURT_ORDER");
+  const [reasonText, setReasonText] = useState("");
+  const [basisSha, setBasisSha] = useState("");
+  const [basisUri, setBasisUri] = useState("");
+  const [basisUriTouched, setBasisUriTouched] = useState(false);
   const { busy, run } = useBusy();
-  // The asset on screen right now; late responses for another asset are dropped.
   const current = useRef<number | null>(null);
   current.current = assetId;
+
+  const selectedCode = useMemo(
+    () => ENFORCEMENT_REASON_CODES.find((c) => c.code === reasonCode),
+    [reasonCode],
+  );
+  const basisRequired = selectedCode?.basis_required ?? true;
 
   useEffect(() => {
     const first = assets.data?.[0]?.id;
@@ -38,31 +60,68 @@ function FreezePage() {
   const asset = assets.data?.find((a) => a.id === assetId);
   const holders = (rows ?? []).filter((r) => r.role_label === "issuer" || r.role_label === "investor");
 
-  // Bound to the asset the row was shown for, not whatever is selected when the tx returns.
-  const toggle = (target: number, r: FreezeRow) =>
-    run(`f-${r.user_id}`, async () => {
+  async function onBasisFile(file: File | null) {
+    if (!file) {
+      setBasisSha("");
+      return;
+    }
+    try {
+      setBasisSha(await sha256Hex(file));
+      if (!basisUriTouched) setBasisUri(`file://${file.name}`);
+    } catch (e) {
+      fail(e);
+    }
+  }
+
+  function openDialog(r: FreezeRow) {
+    setPending(r);
+    setReasonCode(r.frozen ? "ERROR_CORRECTION" : "COURT_ORDER");
+    setReasonText("");
+    setBasisSha("");
+    setBasisUri("");
+    setBasisUriTouched(false);
+  }
+
+  function onConfirm(e: FormEvent) {
+    e.preventDefault();
+    if (pending == null || assetId == null) return;
+    const target = assetId;
+    const row = pending;
+    void run(`f-${row.user_id}`, async () => {
       const symbol = assets.data?.find((a) => a.id === target)?.symbol ?? "";
       try {
-        await api.setFrozen({ asset_id: target, user_id: r.user_id, frozen: !r.frozen });
-        notify(`${r.frozen ? "Đã mở băng" : "Đã đóng băng"} ${r.display_name} · ${symbol}`);
+        await api.setFrozen({
+          asset_id: target,
+          user_id: row.user_id,
+          frozen: !row.frozen,
+          reason_code: reasonCode,
+          reason_text: reasonText,
+          basis_doc_sha256: basisSha || undefined,
+          basis_doc_uri: basisUri || undefined,
+        });
+        notify(
+          `${row.frozen ? t("enf.unfrozen", "Đã mở băng") : t("enf.frozen", "Đã đóng băng")} ${row.display_name} · ${symbol}`,
+        );
+        setPending(null);
         const fresh = await api.freezes(target);
         if (current.current === target) setRows(fresh);
-      } catch (e) {
-        fail(e);
+      } catch (err) {
+        fail(err);
       }
     });
+  }
 
   return (
     <>
       <PageHeader
-        title="Đóng băng tài khoản"
+        title={t("enf.freezeTitle", "Đóng băng tài khoản")}
         actions={
           <select
             className="input w-72"
             value={assetId ?? ""}
             onChange={(e) => setAssetId(Number(e.target.value))}
             disabled={busy != null}
-            aria-label="Tài sản"
+            aria-label={t("enf.asset", "Tài sản")}
           >
             {(assets.data ?? []).map((a) => (
               <option key={a.id} value={a.id}>
@@ -72,19 +131,19 @@ function FreezePage() {
           </select>
         }
       />
-      <Card title={asset ? `${asset.title} · ${asset.symbol}` : "Tài sản"} flush>
+      <Card title={asset ? `${asset.title} · ${asset.symbol}` : t("enf.asset", "Tài sản")} flush>
         {assets.data && assets.data.length === 0 ? (
-          <Empty>Chưa có token</Empty>
+          <Empty>{t("enf.noToken", "Chưa có token")}</Empty>
         ) : !rows ? (
-          <Empty>Đang tải…</Empty>
+          <Empty>{t("enf.loading", "Đang tải…")}</Empty>
         ) : (
           <table className="table">
             <thead>
               <tr>
-                <th>Ví</th>
-                <th>Vai trò</th>
-                <th className="text-right">Số dư</th>
-                <th>Trạng thái</th>
+                <th>{t("enf.wallet", "Ví")}</th>
+                <th>{t("enf.role", "Vai trò")}</th>
+                <th className="text-right">{t("enf.balance", "Số dư")}</th>
+                <th>{t("enf.status", "Trạng thái")}</th>
                 <th />
               </tr>
             </thead>
@@ -96,14 +155,24 @@ function FreezePage() {
                   </td>
                   <td>{ROLE_LABEL[r.role_label] ?? r.role_label}</td>
                   <td className="text-right tabular-nums">{tokens(r.balance, asset?.symbol)}</td>
-                  <td>{r.frozen ? <Badge tone="bad">Đóng băng</Badge> : <Badge tone="ok">Bình thường</Badge>}</td>
+                  <td>
+                    {r.frozen ? (
+                      <Badge tone="bad">{t("enf.frozenBadge", "Đóng băng")}</Badge>
+                    ) : (
+                      <Badge tone="ok">{t("enf.normalBadge", "Bình thường")}</Badge>
+                    )}
+                  </td>
                   <td className="text-right">
                     <button
                       className={r.frozen ? "btn btn-sm" : "btn btn-danger btn-sm"}
                       disabled={busy === `f-${r.user_id}`}
-                      onClick={() => assetId != null && void toggle(assetId, r)}
+                      onClick={() => openDialog(r)}
                     >
-                      {busy === `f-${r.user_id}` ? "…" : r.frozen ? "Mở băng" : "Đóng băng"}
+                      {busy === `f-${r.user_id}`
+                        ? "…"
+                        : r.frozen
+                          ? t("enf.unfreeze", "Mở băng")
+                          : t("enf.freeze", "Đóng băng")}
                     </button>
                   </td>
                 </tr>
@@ -112,6 +181,93 @@ function FreezePage() {
           </table>
         )}
       </Card>
+
+      {pending && (
+        <div
+          className="fixed inset-0 z-40 flex items-center justify-center bg-[color-mix(in_srgb,var(--ds-ink)_35%,transparent)] p-4"
+          role="dialog"
+          aria-modal="true"
+          onKeyDown={(e) => {
+            if (e.key === "Escape") setPending(null);
+          }}
+        >
+          <form className="ds-panel w-full max-w-lg" onSubmit={onConfirm}>
+            <div className="ds-panel-head">
+              <h2>
+                {pending.frozen ? t("enf.confirmUnfreeze", "Xác nhận mở băng") : t("enf.confirmFreeze", "Xác nhận đóng băng")}
+              </h2>
+            </div>
+            <div className="ds-panel-body grid gap-3">
+              <p className="text-sm text-[var(--muted)]">
+                {pending.display_name} · {pending.address}
+              </p>
+              <Field label={t("enf.reasonCode", "Mã lý do")}>
+                <select
+                  className="input"
+                  value={reasonCode}
+                  onChange={(e) => setReasonCode(e.target.value)}
+                  required
+                  aria-label={t("enf.reasonCode", "Mã lý do")}
+                >
+                  {ENFORCEMENT_REASON_CODES.map((c) => (
+                    <option key={c.code} value={c.code}>
+                      {lang === "en" ? c.label_en : c.label_vi} ({c.code})
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label={t("enf.reasonText", "Mô tả")}>
+                <textarea
+                  className="input min-h-20"
+                  value={reasonText}
+                  onChange={(e) => setReasonText(e.target.value)}
+                  required
+                  minLength={reasonCode === "OTHER" ? 20 : 5}
+                  maxLength={300}
+                  aria-label={t("enf.reasonText", "Mô tả")}
+                />
+              </Field>
+              <Field label={t("enf.basisFile", "Văn bản căn cứ")}>
+                <input
+                  type="file"
+                  className="input"
+                  onChange={(e) => void onBasisFile(e.target.files?.[0] ?? null)}
+                  required={basisRequired && !basisSha}
+                  aria-label={t("enf.basisFile", "Văn bản căn cứ")}
+                />
+              </Field>
+              {basisSha && (
+                <p className="ds-faint ds-hash mono text-xs" title={basisSha}>
+                  SHA-256 {basisSha}
+                </p>
+              )}
+              <Field label={t("enf.basisUri", "URI căn cứ (tuỳ chọn)")}>
+                <input
+                  className="input"
+                  value={basisUri}
+                  onChange={(e) => {
+                    setBasisUriTouched(true);
+                    setBasisUri(e.target.value);
+                  }}
+                  placeholder="ipfs://…"
+                />
+              </Field>
+              <div className="flex justify-end gap-2">
+                <button type="button" className="btn btn-ghost" onClick={() => setPending(null)}>
+                  {t("enf.cancel", "Huỷ")}
+                </button>
+                <button
+                  type="submit"
+                  className={pending.frozen ? "btn" : "btn btn-danger"}
+                  disabled={busy === `f-${pending.user_id}` || (basisRequired && !basisSha)}
+                >
+                  {t("enf.confirm", "Xác nhận")}
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
     </>
   );
 }

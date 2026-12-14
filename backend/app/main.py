@@ -9,6 +9,7 @@ from app.api import (
     aml,
     asset_overview,
     assets,
+    auditor,
     auth,
     corporate_actions,
     disclosures,
@@ -97,6 +98,7 @@ app.include_router(orderbook.router)
 app.include_router(corporate_actions.router)
 app.include_router(disclosures.router)
 app.include_router(tickets.router)
+app.include_router(auditor.router)
 
 
 @app.exception_handler(WalletActionRequired)

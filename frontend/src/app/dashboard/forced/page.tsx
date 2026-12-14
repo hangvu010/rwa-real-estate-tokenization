@@ -1,23 +1,44 @@
 "use client";
 
-import { FormEvent, useEffect, useRef, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { AppShell, useShell } from "@/components/AppShell";
 import { Badge, Card, Empty, Field, PageHeader, Who } from "@/components/ui";
-import { api, type ForcedTransferLog, type FreezeRow } from "@/lib/api";
+import { useLanguage } from "@/context/LanguageContext";
+import { api, ENFORCEMENT_REASON_CODES, type ForcedTransferLog, type FreezeRow } from "@/lib/api";
 import { ROLE_LABEL, TOKEN_DECIMALS, shortAddr, toRaw, tokens } from "@/lib/format";
 import { useBusy, useData } from "@/lib/useData";
 
+async function sha256Hex(file: File): Promise<string> {
+  if (!globalThis.crypto?.subtle) throw new Error("crypto.subtle unavailable");
+  const buf = await file.arrayBuffer();
+  const digest = await crypto.subtle.digest("SHA-256", buf);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
 /** Compliance recovery (ERC-3643 forcedTransfer): lost key, court order, inheritance. */
 function ForcedPage() {
+  const { t, lang } = useLanguage();
   const { notify, fail } = useShell();
   const assets = useData(async () => (await api.listAssets()).filter((a) => a.token_address), fail);
   const [assetId, setAssetId] = useState<number | null>(null);
   const [rows, setRows] = useState<FreezeRow[] | null>(null);
   const [log, setLog] = useState<ForcedTransferLog[] | null>(null);
   const [fromId, setFromId] = useState<string>("");
+  const [reasonCode, setReasonCode] = useState("LOST_WALLET_RECOVERY");
+  const [basisSha, setBasisSha] = useState("");
+  const [basisUri, setBasisUri] = useState("");
+  const [basisUriTouched, setBasisUriTouched] = useState(false);
   const { busy, run } = useBusy();
   const current = useRef<number | null>(null);
   current.current = assetId;
+
+  const selectedCode = useMemo(
+    () => ENFORCEMENT_REASON_CODES.find((c) => c.code === reasonCode),
+    [reasonCode],
+  );
+  const basisRequired = selectedCode?.basis_required ?? true;
 
   useEffect(() => {
     const first = assets.data?.[0]?.id;
@@ -30,6 +51,9 @@ function ForcedPage() {
     setRows(null);
     setLog(null);
     setFromId("");
+    setBasisSha("");
+    setBasisUri("");
+    setBasisUriTouched(false);
     Promise.all([api.freezes(assetId), api.forcedTransfers(assetId)])
       .then(([r, l]) => {
         if (!live) return;
@@ -49,6 +73,19 @@ function ForcedPage() {
   const nameOf = (addr?: string) =>
     holders.find((r) => r.address.toLowerCase() === addr?.toLowerCase())?.display_name ?? shortAddr(addr);
 
+  async function onBasisFile(file: File | null) {
+    if (!file) {
+      setBasisSha("");
+      return;
+    }
+    try {
+      setBasisSha(await sha256Hex(file));
+      if (!basisUriTouched) setBasisUri(`file://${file.name}`);
+    } catch (e) {
+      fail(e);
+    }
+  }
+
   function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (assetId == null) return;
@@ -63,11 +100,18 @@ function ForcedPage() {
           from_user_id: Number(fd.get("from")),
           to_user_id: Number(fd.get("to")),
           amount: toRaw(qty, TOKEN_DECIMALS),
-          reason: String(fd.get("reason") || ""),
+          reason_code: reasonCode,
+          reason_text: String(fd.get("reason") || ""),
+          basis_doc_sha256: basisSha || undefined,
+          basis_doc_uri: basisUri || undefined,
         });
-        notify(`Đã chuyển cưỡng chế ${qty} ${asset?.symbol ?? ""} · tx ${shortAddr(res.tx_hash)}`);
+        notify(`${t("enf.forcedNotify", "Đã chuyển cưỡng chế")} ${qty} ${asset?.symbol ?? ""} · tx ${shortAddr(res.tx_hash)}`);
         form.reset();
         setFromId("");
+        setBasisSha("");
+        setBasisUri("");
+        setBasisUriTouched(false);
+        setReasonCode("LOST_WALLET_RECOVERY");
         const [r, l] = await Promise.all([api.freezes(target), api.forcedTransfers(target)]);
         if (current.current === target) {
           setRows(r);
@@ -82,14 +126,14 @@ function ForcedPage() {
   return (
     <>
       <PageHeader
-        title="Chuyển giao cưỡng chế"
+        title={t("enf.forcedTitle", "Chuyển giao cưỡng chế")}
         actions={
           <select
             className="input w-72"
             value={assetId ?? ""}
             onChange={(e) => setAssetId(Number(e.target.value))}
             disabled={busy != null}
-            aria-label="Tài sản"
+            aria-label={t("enf.asset", "Tài sản")}
           >
             {(assets.data ?? []).map((a) => (
               <option key={a.id} value={a.id}>
@@ -100,84 +144,146 @@ function ForcedPage() {
         }
       />
       <p className="mb-4 max-w-3xl text-sm text-[var(--muted)]">
-        Dùng khi nhà đầu tư mất khóa ví, có quyết định của tòa án hoặc thừa kế. Lệnh bỏ qua whitelist, đóng băng,
-        tạm dừng và luật tuân thủ trên chuỗi, nên bắt buộc ghi lý do; ví nhận phải đã KYC và không bị đóng băng.
-        Mọi lệnh được ghi vào nhật ký kiểm toán.
+        {t(
+          "enf.forcedHint",
+          "Dùng khi nhà đầu tư mất khóa ví, có quyết định của tòa án hoặc thừa kế. Bắt buộc mã lý do và văn bản căn cứ (trừ mã được miễn).",
+        )}
       </p>
       {assets.data && assets.data.length === 0 ? (
         <Card>
-          <Empty>Chưa có token</Empty>
+          <Empty>{t("enf.noToken", "Chưa có token")}</Empty>
         </Card>
       ) : (
         <div className="grid items-start gap-5 lg:grid-cols-3">
-          <Card title="Lệnh chuyển" className="lg:col-span-1">
+          <Card title={t("enf.forcedOrder", "Lệnh chuyển")} className="lg:col-span-1">
             <form className="grid gap-3" onSubmit={onSubmit} key={assetId ?? "none"}>
-              <Field label="Ví nguồn">
+              <Field label={t("enf.fromWallet", "Ví nguồn")}>
                 <select
                   className="input"
                   name="from"
                   required
                   value={fromId}
                   onChange={(e) => setFromId(e.target.value)}
-                  aria-label="Ví nguồn"
+                  aria-label={t("enf.fromWallet", "Ví nguồn")}
                 >
                   <option value="" disabled>
-                    {rows ? (sources.length ? "Chọn ví đang giữ token" : "Không ví nào giữ token") : "Đang tải…"}
+                    {rows
+                      ? sources.length
+                        ? t("enf.pickHolding", "Chọn ví đang giữ token")
+                        : t("enf.noHolding", "Không ví nào giữ token")
+                      : t("enf.loading", "Đang tải…")}
                   </option>
                   {sources.map((r) => (
                     <option key={r.user_id} value={r.user_id}>
                       {r.display_name} · {tokens(r.balance, asset?.symbol)}
-                      {r.frozen ? " · đóng băng" : ""}
+                      {r.frozen ? ` · ${t("enf.frozenBadge", "đóng băng")}` : ""}
                     </option>
                   ))}
                 </select>
               </Field>
-              <Field label="Ví nhận">
-                <select className="input" name="to" required defaultValue="" aria-label="Ví nhận">
+              <Field label={t("enf.toWallet", "Ví nhận")}>
+                <select className="input" name="to" required defaultValue="" aria-label={t("enf.toWallet", "Ví nhận")}>
                   <option value="" disabled>
-                    Chọn ví
+                    {t("enf.pickWallet", "Chọn ví")}
                   </option>
                   {holders
                     .filter((r) => String(r.user_id) !== fromId)
                     .map((r) => (
                       <option key={r.user_id} value={r.user_id}>
                         {r.display_name} · {ROLE_LABEL[r.role_label] ?? r.role_label}
-                        {r.frozen ? " · đóng băng" : ""}
+                        {r.frozen ? ` · ${t("enf.frozenBadge", "đóng băng")}` : ""}
                       </option>
                     ))}
                 </select>
               </Field>
-              <Field label={from ? `Số lượng (tối đa ${tokens(from.balance, asset?.symbol)})` : "Số lượng"}>
-                <input className="input" name="amount" required inputMode="decimal" placeholder="10" aria-label="Số lượng" />
+              <Field
+                label={
+                  from
+                    ? `${t("enf.amount", "Số lượng")} (${t("enf.amountMax", "tối đa")} ${tokens(from.balance, asset?.symbol)})`
+                    : t("enf.amount", "Số lượng")
+                }
+              >
+                <input
+                  className="input"
+                  name="amount"
+                  required
+                  inputMode="decimal"
+                  placeholder="10"
+                  aria-label={t("enf.amount", "Số lượng")}
+                />
               </Field>
-              <Field label="Lý do">
+              <Field label={t("enf.reasonCode", "Mã lý do")}>
+                <select
+                  className="input"
+                  value={reasonCode}
+                  onChange={(e) => setReasonCode(e.target.value)}
+                  required
+                  aria-label={t("enf.reasonCode", "Mã lý do")}
+                >
+                  {ENFORCEMENT_REASON_CODES.map((c) => (
+                    <option key={c.code} value={c.code}>
+                      {lang === "en" ? c.label_en : c.label_vi} ({c.code})
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label={t("enf.reasonText", "Mô tả")}>
                 <textarea
                   className="input min-h-20"
                   name="reason"
                   required
-                  minLength={5}
+                  minLength={reasonCode === "OTHER" ? 20 : 5}
                   maxLength={300}
-                  placeholder="VD: Nhà đầu tư mất khóa ví, đã xác minh danh tính theo hồ sơ KYC"
-                  aria-label="Lý do"
+                  placeholder={t("enf.reasonPlaceholder", "VD: Nhà đầu tư mất khóa ví, đã xác minh danh tính")}
+                  aria-label={t("enf.reasonText", "Mô tả")}
                 />
               </Field>
-              <button className="btn btn-danger" type="submit" disabled={busy === "forced" || !rows}>
-                {busy === "forced" ? "Đang chuyển…" : "Chuyển cưỡng chế"}
+              <Field label={t("enf.basisFile", "Văn bản căn cứ")}>
+                <input
+                  type="file"
+                  className="input"
+                  onChange={(e) => void onBasisFile(e.target.files?.[0] ?? null)}
+                  required={basisRequired && !basisSha}
+                  aria-label={t("enf.basisFile", "Văn bản căn cứ")}
+                />
+              </Field>
+              {basisSha && (
+                <p className="ds-faint ds-hash mono text-xs" title={basisSha}>
+                  SHA-256 {basisSha}
+                </p>
+              )}
+              <Field label={t("enf.basisUri", "URI căn cứ (tuỳ chọn)")}>
+                <input
+                  className="input"
+                  value={basisUri}
+                  onChange={(e) => {
+                    setBasisUriTouched(true);
+                    setBasisUri(e.target.value);
+                  }}
+                  placeholder="ipfs://…"
+                />
+              </Field>
+              <button
+                className="btn btn-danger"
+                type="submit"
+                disabled={busy === "forced" || !rows || (basisRequired && !basisSha)}
+              >
+                {busy === "forced" ? t("enf.forcing", "Đang chuyển…") : t("enf.forceSubmit", "Chuyển cưỡng chế")}
               </button>
             </form>
           </Card>
           <div className="grid gap-5 lg:col-span-2">
-            <Card title={asset ? `Số dư · ${asset.symbol}` : "Số dư"} flush>
+            <Card title={asset ? `${t("enf.balances", "Số dư")} · ${asset.symbol}` : t("enf.balances", "Số dư")} flush>
               {!rows ? (
-                <Empty>Đang tải…</Empty>
+                <Empty>{t("enf.loading", "Đang tải…")}</Empty>
               ) : (
                 <table className="table">
                   <thead>
                     <tr>
-                      <th>Ví</th>
-                      <th>Vai trò</th>
-                      <th className="text-right">Số dư</th>
-                      <th>Trạng thái</th>
+                      <th>{t("enf.wallet", "Ví")}</th>
+                      <th>{t("enf.role", "Vai trò")}</th>
+                      <th className="text-right">{t("enf.balance", "Số dư")}</th>
+                      <th>{t("enf.status", "Trạng thái")}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -188,26 +294,32 @@ function ForcedPage() {
                         </td>
                         <td>{ROLE_LABEL[r.role_label] ?? r.role_label}</td>
                         <td className="text-right tabular-nums">{tokens(r.balance, asset?.symbol)}</td>
-                        <td>{r.frozen ? <Badge tone="bad">Đóng băng</Badge> : <Badge tone="ok">Bình thường</Badge>}</td>
+                        <td>
+                          {r.frozen ? (
+                            <Badge tone="bad">{t("enf.frozenBadge", "Đóng băng")}</Badge>
+                          ) : (
+                            <Badge tone="ok">{t("enf.normalBadge", "Bình thường")}</Badge>
+                          )}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               )}
             </Card>
-            <Card title="Nhật ký chuyển cưỡng chế" flush>
+            <Card title={t("enf.forcedLog", "Nhật ký chuyển cưỡng chế")} flush>
               {!log ? (
-                <Empty>Đang tải…</Empty>
+                <Empty>{t("enf.loading", "Đang tải…")}</Empty>
               ) : log.length === 0 ? (
-                <Empty>Chưa có lệnh nào cho tài sản này</Empty>
+                <Empty>{t("enf.noForced", "Chưa có lệnh nào cho tài sản này")}</Empty>
               ) : (
                 <table className="table">
                   <thead>
                     <tr>
-                      <th>Thời gian</th>
-                      <th>Từ → Đến</th>
-                      <th className="text-right">Số lượng</th>
-                      <th>Lý do</th>
+                      <th>{t("enf.time", "Thời gian")}</th>
+                      <th>{t("enf.fromTo", "Từ → Đến")}</th>
+                      <th className="text-right">{t("enf.amount", "Số lượng")}</th>
+                      <th>{t("enf.reasonText", "Lý do")}</th>
                       <th>Tx</th>
                     </tr>
                   </thead>
