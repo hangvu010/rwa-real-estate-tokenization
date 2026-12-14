@@ -289,7 +289,8 @@ ASSET = Machine(
         ("offering", "operating"): Rule((SYSTEM,)),
         ("offering", "offering_failed"): Rule((SYSTEM,)),
         ("offering", "approved"): Rule((SYSTEM,)),  # offering cancelled before it closed
-        ("operating", "liquidating"): Rule(("admin",), reason=True),
+        # SYSTEM: PropertyRecord StatusChanged → ForSale (observed on chain during corporate-actions sync).
+        ("operating", "liquidating"): Rule(("admin", SYSTEM), reason=True),
         ("liquidating", "closed"): Rule(("admin",), reason=True),
         **{(s, "rejected"): Rule(("compliance",), reason=True, reason_code=True) for s in _PRE_APPROVAL},
     },

@@ -31,6 +31,7 @@ import {
   Vote,
   Wallet,
   Wrench,
+  Banknote,
   type LucideIcon,
 } from "lucide-react";
 import { api, type PublicConfig } from "@/lib/api";
@@ -75,6 +76,7 @@ const NAV: Record<Role, NavGroup[]> = {
         { href: "/dashboard/network", label: "Mạng", icon: Network },
         { href: "/dashboard/dividends", label: "Cổ tức", icon: Coins },
         { href: "/dashboard/operations", label: "Vận hành tài sản", icon: Wrench },
+        { href: "/dashboard/corporate-actions", label: "Mua lại / thanh lý", icon: Banknote },
         { href: "/dashboard/governance", label: "Multisig & biểu quyết", icon: Vote },
         { href: "/dashboard/valuation", label: "Định giá", icon: Calculator },
       ],
@@ -115,6 +117,7 @@ const NAV: Record<Role, NavGroup[]> = {
         { href: "/dashboard/transfer", label: "Chuyển token", icon: ArrowLeftRight },
         { href: "/dashboard/dividends", label: "Phân phối", icon: Coins },
         { href: "/dashboard/operations", label: "Vận hành tài sản", icon: Wrench },
+        { href: "/dashboard/corporate-actions", label: "Mua lại / thanh lý", icon: Banknote },
         { href: "/dashboard/governance", label: "Biểu quyết", icon: Vote },
         { href: "/dashboard/valuation", label: "Định giá", icon: Calculator },
       ],
@@ -138,6 +141,7 @@ const NAV: Record<Role, NavGroup[]> = {
         { href: "/dashboard/trading", label: "Giao dịch", icon: ListChecks },
         { href: "/dashboard/transfer", label: "Chuyển token", icon: ArrowLeftRight },
         { href: "/dashboard/dividends", label: "Thu nhập", icon: Coins },
+        { href: "/dashboard/corporate-actions", label: "Mua lại / thanh lý", icon: Banknote },
         { href: "/dashboard/governance", label: "Biểu quyết", icon: Vote },
         { href: "/dashboard/valuation", label: "Định giá", icon: Calculator },
         { href: "/dashboard/network", label: "Mạng", icon: Network },

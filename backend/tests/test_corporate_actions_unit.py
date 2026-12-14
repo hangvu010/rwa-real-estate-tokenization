@@ -1,0 +1,427 @@
+"""P3-02: Corporate actions — buyback / liquidation backend (TDD unit suite)."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, inspect as sa_inspect
+from sqlalchemy.orm import sessionmaker
+
+from app.main import app
+from app.models.db import (
+    AssetDossier,
+    Base,
+    CorporateAction,
+    CorporateActionPosition,
+    GovernanceProposal,
+    RealEstate,
+    StateTransition,
+    User,
+    get_db,
+)
+from app.services import corporate_actions as ca
+from app.services import workflow as wf
+from app.services.auth import create_access_token
+
+E18 = 10**18
+NOW = datetime(2026, 6, 1, 12, 0, 0)
+
+
+class CorporateActionsUnitTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        self.tmp.close()
+        self.engine = create_engine(
+            f"sqlite:///{self.tmp.name}",
+            connect_args={"check_same_thread": False},
+        )
+        self.addCleanup(self.engine.dispose)
+        self.addCleanup(lambda: os.path.exists(self.tmp.name) and os.unlink(self.tmp.name))
+
+        Base.metadata.create_all(self.engine)
+        self.Session = sessionmaker(bind=self.engine, autoflush=False, autocommit=False)
+        self.db = self.Session()
+        self.addCleanup(self.db.close)
+
+        prev_overrides = dict(app.dependency_overrides)
+        self.addCleanup(
+            lambda: app.dependency_overrides.clear() or app.dependency_overrides.update(prev_overrides)
+        )
+
+        def _db():
+            s = self.Session()
+            try:
+                yield s
+            finally:
+                s.close()
+
+        app.dependency_overrides[get_db] = _db
+        self.client = TestClient(app)
+
+        self.users: dict[str, User] = {}
+        self.tokens: dict[str, str] = {}
+        specs = [
+            ("admin", "admin"),
+            ("issuer", "issuer"),
+            ("investor", "investor"),
+            ("compliance", "compliance"),
+        ]
+        for i, (username, role) in enumerate(specs, start=1):
+            u = User(
+                username=username,
+                display_name=username,
+                role_label=role,
+                address="0x" + f"{i:040x}",
+            )
+            self.db.add(u)
+            self.db.commit()
+            self.db.refresh(u)
+            self.users[username] = u
+            self.tokens[username] = create_access_token(u, self.db)
+
+        asset = RealEstate(
+            title="Can ho P3-02",
+            subtype="apartment",
+            location="Q1, TP.HCM",
+            symbol="P302",
+            issuer_id=self.users["issuer"].id,
+            status="tokenized",
+            token_address="0x" + "aa" * 20,
+            valuation="100000000000",  # 100k mUSDC raw
+        )
+        self.db.add(asset)
+        self.db.commit()
+        self.db.refresh(asset)
+        self.asset = asset
+        self.asset_id = asset.id
+
+        dossier = AssetDossier(
+            issuer_id=self.users["issuer"].id,
+            state="operating",
+            title="Can ho P3-02",
+            subtype="apartment",
+            address="Q1",
+            certificate_no="GCN-1",
+            certificate_sha256="a" * 64,
+            max_supply_tokens=1000,
+            valuation_raw="100000000000",
+            real_estate_id=asset.id,
+            token_address=asset.token_address,
+        )
+        self.db.add(dossier)
+        self.db.commit()
+        self.db.refresh(dossier)
+        self.dossier = dossier
+
+    def headers(self, username: str) -> dict[str, str]:
+        return {"Authorization": f"Bearer {self.tokens[username]}"}
+
+    # ------------------------------------------------------------------ schema
+
+    def test_tables_exist(self):
+        tables = set(sa_inspect(self.engine).get_table_names())
+        self.assertIn("corporate_actions", tables)
+        self.assertIn("corporate_action_positions", tables)
+
+    # ------------------------------------------------------------------ discount / second vote (F8)
+
+    def test_discount_exceeds_band(self):
+        # valuation 100, band 20% → floor 80; sale 70 exceeds
+        self.assertTrue(ca.discount_exceeds_band(70, 100, 0.20))
+        self.assertFalse(ca.discount_exceeds_band(85, 100, 0.20))
+        self.assertFalse(ca.discount_exceeds_band(0, 100, 0.20))
+
+    def test_second_vote_required_when_sale_below_valuation(self):
+        with self.assertRaises(ca.CorporateActionError) as cm:
+            ca.assert_second_vote_if_needed(
+                self.db,
+                asset_id=self.asset_id,
+                sale_price_raw="50000000000",  # 50% of valuation
+                proposal_row_id=None,
+            )
+        self.assertEqual(cm.exception.code, "second_vote_required")
+
+    def test_second_vote_accepts_executed_proposal(self):
+        prop = GovernanceProposal(
+            real_estate_id=self.asset_id,
+            governor_address="0x" + "bb" * 20,
+            proposal_id="1",
+            proposer="0x" + "cc" * 20,
+            description="Ban tai san lan 2",
+            targets_json="[]",
+            values_json="[]",
+            calldatas_json="[]",
+            vote_start=1,
+            vote_end=2,
+            state="Executed",
+            template="sell_asset",
+        )
+        self.db.add(prop)
+        self.db.commit()
+        self.db.refresh(prop)
+        out = ca.assert_second_vote_if_needed(
+            self.db,
+            asset_id=self.asset_id,
+            sale_price_raw="50000000000",
+            proposal_row_id=prop.id,
+        )
+        self.assertTrue(out["needs_second_vote"])
+        self.assertEqual(out["proposal_row_id"], prop.id)
+
+    def test_no_second_vote_when_price_within_band(self):
+        out = ca.assert_second_vote_if_needed(
+            self.db,
+            asset_id=self.asset_id,
+            sale_price_raw="90000000000",
+            proposal_row_id=None,
+        )
+        self.assertFalse(out["needs_second_vote"])
+
+    # ------------------------------------------------------------------ workflow SYSTEM ForSale
+
+    def test_system_operating_to_liquidating_on_for_sale(self):
+        with patch.object(ca, "halt_secondary_trading") as halt:
+            ok = ca.on_property_for_sale(self.db, self.asset_id, tx_hash="0x" + "11" * 32, note="ForSale")
+        self.assertTrue(ok)
+        self.db.refresh(self.dossier)
+        self.assertEqual(self.dossier.state, "liquidating")
+        halt.assert_called_once()
+        audits = (
+            self.db.query(StateTransition)
+            .filter(
+                StateTransition.entity_type == "asset",
+                StateTransition.entity_id == self.dossier.id,
+                StateTransition.to_state == "liquidating",
+            )
+            .all()
+        )
+        self.assertEqual(len(audits), 1)
+        self.assertEqual(audits[0].actor_role, "system")
+
+    def test_admin_liquidating_edge_still_works(self):
+        # Keep existing admin edge (reason required)
+        wf.transition(
+            self.db,
+            self.dossier,
+            "liquidating",
+            self.users["admin"],
+            reason="Admin chuyen thanh ly",
+        )
+        self.db.refresh(self.dossier)
+        self.assertEqual(self.dossier.state, "liquidating")
+        wf.transition(
+            self.db,
+            self.dossier,
+            "closed",
+            self.users["admin"],
+            reason="Da tat toan SPV",
+        )
+        self.db.refresh(self.dossier)
+        self.assertEqual(self.dossier.state, "closed")
+
+    def test_close_asset_requires_admin_reason(self):
+        self.dossier.state = "liquidating"
+        self.db.commit()
+        with self.assertRaises(ca.CorporateActionError):
+            ca.close_asset_after_settlement(
+                self.db, self.users["issuer"], self.asset_id, reason="x"
+            )
+        out = ca.close_asset_after_settlement(
+            self.db, self.users["admin"], self.asset_id, reason="Tat toan vault + giai the SPV"
+        )
+        self.assertEqual(out["state"], "closed")
+
+    # ------------------------------------------------------------------ API CRUD without chain (DB rows)
+
+    def test_list_empty_and_create_row_via_db(self):
+        h = self.headers("issuer")
+        r = self.client.get(f"/corporate-actions/assets/{self.asset_id}", headers=h)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json(), [])
+
+        row = CorporateAction(
+            asset_id=self.asset_id,
+            kind="buyback",
+            onchain_id=1,
+            price_per_token_raw="50000000",
+            max_amount_raw=str(100 * E18),
+            funded_raw="0",
+            start=NOW,
+            end=NOW + timedelta(days=7),
+            status="funding",
+            created_by=self.users["issuer"].id,
+        )
+        self.db.add(row)
+        self.db.commit()
+        self.db.refresh(row)
+
+        listed = self.client.get(f"/corporate-actions/assets/{self.asset_id}", headers=h)
+        self.assertEqual(listed.status_code, 200)
+        self.assertEqual(len(listed.json()), 1)
+        self.assertEqual(listed.json()[0]["kind"], "buyback")
+
+        detail = self.client.get(f"/corporate-actions/{row.id}", headers=h)
+        self.assertEqual(detail.status_code, 200)
+        self.assertEqual(detail.json()["onchain_id"], 1)
+
+    def test_sale_contract_hash(self):
+        row = CorporateAction(
+            asset_id=self.asset_id,
+            kind="liquidation",
+            status="open",
+            created_by=self.users["issuer"].id,
+            sale_price_raw="90000000000",
+        )
+        self.db.add(row)
+        self.db.commit()
+        self.db.refresh(row)
+
+        h = self.headers("issuer")
+        r = self.client.post(
+            f"/corporate-actions/{row.id}/sale-contract",
+            json={"file_sha256": "ab" * 32, "file_uri": "ipfs://sale"},
+            headers=h,
+        )
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["contract_hash"], "ab" * 32)
+        self.assertEqual(r.json()["contract_uri"], "ipfs://sale")
+
+    def test_investor_forbidden_create_buyback_endpoint_role(self):
+        # Without mocking chain, create hits vault — but role check is FastAPI-level 403 first.
+        r = self.client.post(
+            f"/corporate-actions/assets/{self.asset_id}/buybacks",
+            json={
+                "price_per_token_raw": "50000000",
+                "max_amount_raw": str(10 * E18),
+                "start": int(NOW.timestamp()) + 3600,
+                "end": int(NOW.timestamp()) + 86400,
+            },
+            headers=self.headers("investor"),
+        )
+        self.assertEqual(r.status_code, 403)
+
+    def test_mine_returns_holder_positions(self):
+        row = CorporateAction(
+            asset_id=self.asset_id,
+            kind="buyback",
+            onchain_id=7,
+            status="open",
+            created_by=self.users["issuer"].id,
+            price_per_token_raw="50000000",
+            max_amount_raw=str(50 * E18),
+        )
+        self.db.add(row)
+        self.db.commit()
+        self.db.refresh(row)
+        pos = CorporateActionPosition(
+            corporate_action_id=row.id,
+            holder=self.users["investor"].address,
+            tendered_raw=str(5 * E18),
+            accepted_raw="0",
+            paid_raw="0",
+            claimed=False,
+        )
+        self.db.add(pos)
+        self.db.commit()
+
+        r = self.client.get("/corporate-actions/mine", headers=self.headers("investor"))
+        self.assertEqual(r.status_code, 200, r.text)
+        body = r.json()
+        self.assertEqual(len(body), 1)
+        self.assertEqual(body[0]["my_position"]["tendered_raw"], str(5 * E18))
+
+    def test_liquidation_create_blocked_without_second_vote(self):
+        """Low sale price without proposal → 409 before chain call."""
+        with patch.object(ca, "vault_contract", side_effect=AssertionError("should not hit chain")):
+            r = self.client.post(
+                f"/corporate-actions/assets/{self.asset_id}/liquidations",
+                json={
+                    "property_record": "0x" + "dd" * 20,
+                    "spv_wallet": "0x" + "ee" * 20,
+                    "deadline": int((NOW + timedelta(days=30)).timestamp()),
+                    "proceeds_raw": "1000000",
+                    "sale_price_raw": "40000000000",
+                },
+                headers=self.headers("issuer"),
+            )
+        self.assertEqual(r.status_code, 409, r.text)
+        detail = r.json()["detail"]
+        self.assertEqual(detail["code"], "second_vote_required")
+
+    def test_sync_endpoint_reachable(self):
+        with patch.object(ca, "sync_vault_events", return_value={"buybacks": 0, "for_sale": 0}):
+            r = self.client.post("/corporate-actions/sync", headers=self.headers("admin"))
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertIn("buybacks", r.json())
+
+
+class TestCorporateActionsMigration(unittest.TestCase):
+    def test_0023_upgrade_and_downgrade_on_scratch_db(self):
+        import sqlalchemy as sa
+
+        backend = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as d:
+            url = f"sqlite:///{d}/m.db"
+            env = {**os.environ, "DATABASE_URL": url, "PYTHONPATH": str(backend)}
+
+            def run(*a: str) -> None:
+                subprocess.run(
+                    [sys.executable, "-m", "alembic", *a],
+                    cwd=backend,
+                    env=env,
+                    check=True,
+                    capture_output=True,
+                )
+
+            run("upgrade", "head")
+            eng_up = sa.create_engine(url)
+            try:
+                insp = sa_inspect(eng_up)
+                tables_up = set(insp.get_table_names())
+                self.assertIn("corporate_actions", tables_up)
+                self.assertIn("corporate_action_positions", tables_up)
+                cols = {c["name"] for c in insp.get_columns("corporate_actions")}
+                for col in (
+                    "id",
+                    "asset_id",
+                    "kind",
+                    "onchain_id",
+                    "proposal_row_id",
+                    "price_per_token_raw",
+                    "max_amount_raw",
+                    "funded_raw",
+                    "start",
+                    "end",
+                    "status",
+                    "contract_hash",
+                    "created_by",
+                    "created_at",
+                ):
+                    self.assertIn(col, cols)
+                pos_cols = {c["name"] for c in insp.get_columns("corporate_action_positions")}
+                for col in ("corporate_action_id", "holder", "tendered_raw", "accepted_raw", "paid_raw", "claimed"):
+                    self.assertIn(col, pos_cols)
+            finally:
+                eng_up.dispose()
+
+            run("downgrade", "0022")
+            eng_down = sa.create_engine(url)
+            try:
+                tables_down = set(sa_inspect(eng_down).get_table_names())
+                self.assertNotIn("corporate_actions", tables_down)
+                self.assertNotIn("corporate_action_positions", tables_down)
+            finally:
+                eng_down.dispose()
+
+
+if __name__ == "__main__":
+    unittest.main()
