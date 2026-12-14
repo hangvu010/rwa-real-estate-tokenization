@@ -101,7 +101,7 @@ Môi trường gợi ý: WSL (Ubuntu) hoặc Linux. Trên Windows, bật Docker 
 ### Yêu cầu
 
 - Foundry (`forge`, `anvil`, `cast`) — [hướng dẫn cài](https://book.getfoundry.sh/getting-started/installation)
-- Python 3 và `pip` (tạo virtualenv)
+- Python 3.12–3.14 và `pip` (tạo virtualenv). Bản hỗ trợ: Python 3.12 đến 3.14 (`.python-version` mặc định 3.12) / Supported Python: 3.12–3.14.
 - Node.js và `npm` (để chạy frontend)
 - Docker và Docker Compose — cần khi chạy `CHAIN=besu` (bốn node khoảng 2 GB RAM)
 - Tesseract 5 kèm gói tiếng Việt — cần khi dùng OCR: `sudo apt install tesseract-ocr tesseract-ocr-vie`
