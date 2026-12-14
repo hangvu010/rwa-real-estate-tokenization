@@ -1005,6 +1005,113 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ signature }),
     }),
+
+  // ------------------------------------------------------------ P3-02 Corporate actions (buyback / liquidation)
+  listCorporateActions: (assetId: number) =>
+    request<CorporateActionItem[]>(`/corporate-actions/assets/${assetId}`),
+  corporateAction: (id: number) => request<CorporateActionItem>(`/corporate-actions/${id}`),
+  myCorporateActions: () => request<CorporateActionItem[]>("/corporate-actions/mine"),
+  createBuyback: (
+    assetId: number,
+    body: {
+      price_per_token_raw: string;
+      max_amount_raw: string;
+      start: number | string;
+      end: number | string;
+      proposal_row_id?: number | null;
+    },
+  ) =>
+    request<CorporateActionItem>(`/corporate-actions/assets/${assetId}/buybacks`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  fundCorporateAction: (id: number, amount_raw: string) =>
+    request<CorporateActionItem>(`/corporate-actions/${id}/fund`, {
+      method: "POST",
+      body: JSON.stringify({ amount_raw }),
+    }),
+  finalizeBuyback: (id: number) =>
+    request<CorporateActionItem>(`/corporate-actions/${id}/finalize`, { method: "POST" }),
+  tenderBuyback: (id: number, amount_raw: string) =>
+    request<CorporateActionItem>(`/corporate-actions/${id}/tender`, {
+      method: "POST",
+      body: JSON.stringify({ amount_raw }),
+    }),
+  claimBuyback: (id: number) =>
+    request<CorporateActionItem>(`/corporate-actions/${id}/claim`, { method: "POST" }),
+  createLiquidation: (
+    assetId: number,
+    body: {
+      property_record: string;
+      spv_wallet: string;
+      deadline: number | string;
+      proceeds_raw: string;
+      sale_price_raw: string;
+      proposal_row_id?: number | null;
+    },
+  ) =>
+    request<CorporateActionItem>(`/corporate-actions/assets/${assetId}/liquidations`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  redeemLiquidation: (id: number, amount_raw: string) =>
+    request<CorporateActionItem>(`/corporate-actions/${id}/redeem`, {
+      method: "POST",
+      body: JSON.stringify({ amount_raw }),
+    }),
+  sweepLiquidation: (id: number) =>
+    request<CorporateActionItem>(`/corporate-actions/${id}/sweep`, { method: "POST" }),
+  attachSaleContract: (id: number, body: { file_sha256: string; file_uri?: string }) =>
+    request<CorporateActionItem>(`/corporate-actions/${id}/sale-contract`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  closeAssetAfterSettlement: (assetId: number, reason: string) =>
+    request<{ asset_id: number; state: string; reason: string }>(`/corporate-actions/assets/${assetId}/close`, {
+      method: "POST",
+      body: JSON.stringify({ reason }),
+    }),
+  syncCorporateActions: () => request<Record<string, number | string>>("/corporate-actions/sync", { method: "POST" }),
+};
+
+export type CorporateActionPositionItem = {
+  holder: string;
+  tendered_raw: string;
+  accepted_raw: string;
+  paid_raw: string;
+  claimed: boolean;
+};
+
+export type CorporateActionItem = {
+  id: number;
+  asset_id: number;
+  asset_title?: string;
+  kind: "buyback" | "liquidation" | string;
+  onchain_id: number | null;
+  proposal_row_id: number | null;
+  price_per_token_raw: string;
+  max_amount_raw: string;
+  funded_raw: string;
+  total_tendered_raw?: string;
+  accepted_ratio_x18?: string;
+  start: string | null;
+  end: string | null;
+  status: string;
+  contract_hash: string;
+  contract_uri?: string;
+  sale_price_raw?: string;
+  spv_address?: string | null;
+  property_record?: string | null;
+  created_by: number;
+  created_at: string | null;
+  positions?: CorporateActionPositionItem[];
+  my_position?: {
+    tendered_raw: string;
+    accepted_raw: string;
+    paid_raw: string;
+    claimed: boolean;
+  };
+  tx_hash?: string;
 };
 
 export type ForcedTransferBody = {

@@ -6,6 +6,7 @@ import { useParams, useRouter } from "next/navigation";
 import { Eye, FilePlus2, FileSignature } from "lucide-react";
 import { AppShell, useShell } from "@/components/AppShell";
 import { AssetOverviewView } from "@/components/asset/AssetOverviewView";
+import { InvestorCorporateBlock } from "@/components/corporate/InvestorCorporateBlock";
 import { CompactOrderBookPanel } from "@/components/orderbook/CompactOrderBookPanel";
 import { Field, Tag } from "@/components/ds/primitives";
 import type { Tone } from "@/components/ds/states";
@@ -510,6 +511,7 @@ function AssetPage() {
             activeEscrowListings={overview.market.active_escrow_listings}
           />
         }
+        corporateSlot={role === "investor" ? <InvestorCorporateBlock assetId={overview.id} /> : undefined}
         staffSlot={staffSlot}
       />
       {viewing && (

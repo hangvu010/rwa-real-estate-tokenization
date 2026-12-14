@@ -1056,3 +1056,53 @@ class PeriodReport(Base):
     summary_json: Mapped[str] = mapped_column(Text, default="{}")
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class CorporateAction(Base):
+    """P3-02 issuer buyback or liquidation window backed by RedemptionVault."""
+
+    __tablename__ = "corporate_actions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    asset_id: Mapped[int] = mapped_column(ForeignKey("real_estates.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(16), index=True)  # buyback | liquidation
+    onchain_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    proposal_row_id: Mapped[int | None] = mapped_column(ForeignKey("governance_proposals.id"), nullable=True)
+    price_per_token_raw: Mapped[str] = mapped_column(String(80), default="0")
+    max_amount_raw: Mapped[str] = mapped_column(String(80), default="0")
+    funded_raw: Mapped[str] = mapped_column(String(80), default="0")
+    total_tendered_raw: Mapped[str] = mapped_column(String(80), default="0")
+    accepted_ratio_x18: Mapped[str] = mapped_column(String(80), default="0")
+    start: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    end: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    status: Mapped[str] = mapped_column(String(32), default="pending", index=True)
+    contract_hash: Mapped[str] = mapped_column(String(64), default="")
+    contract_uri: Mapped[str] = mapped_column(String(512), default="")
+    sale_price_raw: Mapped[str] = mapped_column(String(80), default="0")
+    spv_address: Mapped[str | None] = mapped_column(String(42), nullable=True)
+    property_record: Mapped[str | None] = mapped_column(String(42), nullable=True)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+    positions: Mapped[list["CorporateActionPosition"]] = relationship(
+        back_populates="action", cascade="all, delete-orphan"
+    )
+
+
+class CorporateActionPosition(Base):
+    """Per-holder tender / redeem position for a corporate action."""
+
+    __tablename__ = "corporate_action_positions"
+    __table_args__ = (
+        UniqueConstraint("corporate_action_id", "holder", name="uq_corporate_action_positions_action_holder"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    corporate_action_id: Mapped[int] = mapped_column(ForeignKey("corporate_actions.id"), index=True)
+    holder: Mapped[str] = mapped_column(String(42), index=True)
+    tendered_raw: Mapped[str] = mapped_column(String(80), default="0")
+    accepted_raw: Mapped[str] = mapped_column(String(80), default="0")
+    paid_raw: Mapped[str] = mapped_column(String(80), default="0")
+    claimed: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+
+    action: Mapped[CorporateAction] = relationship(back_populates="positions")

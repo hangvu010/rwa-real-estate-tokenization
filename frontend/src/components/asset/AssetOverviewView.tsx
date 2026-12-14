@@ -72,6 +72,7 @@ export function AssetOverviewView({
   onDownloadDoc,
   onPreviewDoc,
   marketSlot,
+  corporateSlot,
   staffSlot,
 }: {
   data: AssetOverview | PublicAssetOverview;
@@ -85,6 +86,7 @@ export function AssetOverviewView({
   onDownloadDoc?: (cid: string, filename: string) => void;
   onPreviewDoc?: (cid: string, filename: string) => void;
   marketSlot?: ReactNode;
+  corporateSlot?: ReactNode;
   staffSlot?: ReactNode;
 }) {
   const { t } = useLanguage();
@@ -765,6 +767,9 @@ export function AssetOverviewView({
               </div>
             </section>
           )}
+
+          {/* 8b. Corporate actions (buyback / liquidation) */}
+          {corporateSlot}
 
           {/* 9. Governance & Disclosures */}
           <section className="ds-panel" aria-labelledby="sec-gov">
