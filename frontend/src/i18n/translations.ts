@@ -421,6 +421,18 @@ export const UI_STRINGS: Record<string, { vi: string; en: string }> = {
   "asset.status.upcoming": { vi: "Sắp mở bán", en: "Upcoming" },
   "asset.status.offering": { vi: "Đang chào bán", en: "Offering" },
   "asset.status.trading": { vi: "Đang giao dịch", en: "Trading" },
+  "asset.status.for_sale": { vi: "Đang rao bán", en: "For sale" },
+  "asset.status.sold": { vi: "Đã bán", en: "Sold" },
+  "asset.action.lifecycleTitle": { vi: "Tình trạng tài sản", en: "Asset status" },
+  "asset.action.soldNote": {
+    vi: "Tài sản đã bán. Không còn chào bán hay giao dịch; người giữ token nhận tiền qua thanh lý.",
+    en: "The asset has been sold. There is no offering or trading anymore; token holders receive proceeds through liquidation.",
+  },
+  "asset.action.liquidatingNote": {
+    vi: "Tài sản đang thanh lý. Người giữ token đổi token lấy tiền tại mục Mua lại / thanh lý.",
+    en: "The asset is being liquidated. Token holders redeem tokens for cash under Buyback / liquidation.",
+  },
+  "asset.action.closedNote": { vi: "Tài sản đã đóng sau thanh lý.", en: "The asset was closed after liquidation." },
   "asset.status.liquidating": { vi: "Đang thanh lý", en: "Liquidating" },
   "asset.status.closed": { vi: "Đã đóng", en: "Closed" },
   "asset.status.failed": { vi: "Chào bán không đạt", en: "Offering failed" },
@@ -463,8 +475,8 @@ export const UI_STRINGS: Record<string, { vi: string; en: string }> = {
   "asset.action.goKyc": { vi: "Cập nhật hồ sơ KYC", en: "Update KYC onboarding" },
   "asset.action.openOfferingPage": { vi: "Quản lý vị thế & đa ví", en: "Manage positions & wallets" },
   "asset.action.orderbookNote": {
-    vi: "Đặt lệnh sổ lệnh EIP-712 thuộc giai đoạn P2; hiện tại hỗ trợ đăng ký mua sơ cấp qua OfferingEscrow.",
-    en: "EIP-712 order-book placement is scheduled for P2; primary subscription via OfferingEscrow is active.",
+    vi: "Đây là đăng ký mua sơ cấp qua OfferingEscrow. Sau khi đợt chào bán kết thúc, giao dịch thứ cấp thực hiện trên sổ lệnh EIP-712.",
+    en: "This is a primary subscription via OfferingEscrow. After the offering ends, secondary trading happens on the EIP-712 order book.",
   },
   "asset.action.publicTitle": { vi: "Thông tin chào bán công khai", en: "Public offering summary" },
   "asset.action.publicHint": {
@@ -1108,6 +1120,18 @@ export const UI_STRINGS: Record<string, { vi: string; en: string }> = {
   "ca.status.finalized": { vi: "Đã chốt phân bổ", en: "Finalized" },
   "ca.status.swept": { vi: "Đã thu hồi dư", en: "Swept" },
   "ca.status.failed": { vi: "Thất bại", en: "Failed" },
+  "ca.status.failedAttempt": { vi: "Không thành công (chưa mở)", en: "Unsuccessful (not opened)" },
+  "ca.failedAttempts": { vi: "Lần mở không thành công", en: "Unsuccessful attempts" },
+  "ca.failedAttemptsHint": {
+    vi: "không có giao dịch nào lên sổ cái, không ảnh hưởng các đợt khác",
+    en: "no transaction reached the ledger; other rounds are unaffected",
+  },
+  "ca.propertyRecordAuto": { vi: "Tự điền từ tài sản đã chọn.", en: "Filled in from the selected asset." },
+  "ca.copy": { vi: "Sao chép", en: "Copy" },
+  "ca.liqUsdcShort": {
+    vi: "Số dư mUSDC của ví không đủ để nạp tiền thanh lý. Hãy nạp thêm mUSDC (Nạp thử) hoặc giảm số tiền thanh lý.",
+    en: "The wallet does not have enough mUSDC to fund the liquidation. Add mUSDC (test faucet) or lower the liquidation amount.",
+  },
   "ca.status.closed": { vi: "Đã đóng", en: "Closed" },
   "ca.finalizeBtn": { vi: "Chốt phân bổ", en: "Finalize allocation" },
   "ca.finalizedOk": { vi: "Đã chốt tỷ lệ phân bổ mua lại", en: "Buyback allocation finalized" },
@@ -1371,6 +1395,9 @@ export const UI_STRINGS: Record<string, { vi: string; en: string }> = {
   "gov.motion.stage.expired": { vi: "Hết hạn", en: "Expired" },
   "gov.motion.secondCountdown": { vi: "Còn thời gian ủng hộ", en: "Second window left" },
   "gov.motion.discussionCountdown": { vi: "Còn thời gian thảo luận", en: "Discussion window left" },
+  "gov.motion.skipDiscussion": { vi: "Bỏ qua thời gian thảo luận (lab)", en: "Skip discussion window (lab)" },
+  "gov.motion.skipSecond": { vi: "Bỏ qua thời gian ủng hộ (lab)", en: "Skip seconding window (lab)" },
+  "gov.motion.skipWaitOk": { vi: "Đã tua hết thời gian chờ (lab)", en: "Waiting window skipped (lab)" },
   "gov.motion.threshold": { vi: "Ngưỡng áp dụng", en: "Applicable threshold" },
   "gov.motion.coi": {
     vi: "Xung đột lợi ích: phiếu của ví Issuer không được tính trên đề xuất buyback này (ép on-chain).",

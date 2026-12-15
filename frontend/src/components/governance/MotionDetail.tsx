@@ -38,7 +38,8 @@ function stageIndex(stage: MotionStage): number {
 
 export function MotionDetail({ motionId }: { motionId: number }) {
   const { t, lang } = useLanguage();
-  const { notify, fail } = useShell();
+  const { notify, fail, config } = useShell();
+  const labMode = config?.lab_mode === true;
   const motion = useData(() => governanceApi.motion(motionId), fail);
   const comments = useData(() => governanceApi.motionComments(motionId), fail);
   const { busy, run } = useBusy();
@@ -135,6 +136,35 @@ export function MotionDetail({ motionId }: { motionId: number }) {
           <strong className="tabular-nums text-[var(--ink)]">{duration(m.discussion_seconds_left)}</strong>
         </p>
       )}
+      {labMode &&
+        ((m.stage === "discussion" && (m.discussion_seconds_left ?? 0) > 0) ||
+          (m.stage === "awaiting_second" && (m.second_seconds_left ?? 0) > 0)) && (
+          <div>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              disabled={!!busy}
+              onClick={() => {
+                const left =
+                  m.stage === "discussion" ? (m.discussion_seconds_left ?? 0) : (m.second_seconds_left ?? 0);
+                act(
+                  "skip-wait",
+                  async () => {
+                    await governanceApi.advance(1, left + 60);
+                    return governanceApi.motion(motionId);
+                  },
+                  t("gov.motion.skipWaitOk", "Đã tua hết thời gian chờ (lab)"),
+                );
+              }}
+            >
+              {busy === "skip-wait"
+                ? "…"
+                : m.stage === "discussion"
+                  ? t("gov.motion.skipDiscussion", "Bỏ qua thời gian thảo luận (lab)")
+                  : t("gov.motion.skipSecond", "Bỏ qua thời gian ủng hộ (lab)")}
+            </button>
+          </div>
+        )}
 
       {m.template === "sell_asset" && !["executed", "rejected", "expired"].includes(m.stage) && (
         <SaleAppraisalNotice appraisal={m.sale_appraisal} assetId={m.asset_id} />
@@ -159,7 +189,7 @@ export function MotionDetail({ motionId }: { motionId: number }) {
           )}{" "}
           <Link
             className="ds-link underline"
-            href={`/dashboard/governance/motions/new?asset_id=${m.asset_id}&template=confirm_sale`}
+            href={`/dashboard/governance/new?asset_id=${m.asset_id}&template=confirm_sale`}
           >
             {t("gov.motion.tpl.confirmSale", "Xác nhận đã bán (chuyển Đã bán)")}
           </Link>

@@ -96,6 +96,12 @@ def _market_block(db: Session, row: RealEstate, dossier: AssetDossier | None, ac
     }
 
 
+def _market_after_sale(market: dict[str, Any], display_status: str) -> dict[str, Any]:
+    if display_status in ("sold", "liquidating", "closed"):
+        market = dict(market, orderbook_enabled=False, phase="unavailable")
+    return market
+
+
 def _utc_naive(v: datetime) -> datetime:
     if v.tzinfo is not None:
         return v.astimezone(timezone.utc).replace(tzinfo=None)
@@ -204,6 +210,31 @@ def _display_status(
     if row.token_address:
         return "trading"
     return "draft"
+
+
+def _property_status(db: Session, row: RealEstate) -> str | None:
+    """PropertyRecord status (Active / ForSale / UnderRenovation / Sold), best effort."""
+    ga = db.query(GovernanceAsset).filter(GovernanceAsset.real_estate_id == row.id).one_or_none()
+    if ga is None or not ga.record_address:
+        return None
+    try:
+        from app.services.governance_motions import property_status_of
+
+        return property_status_of(ga)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _with_property_status(display_status: str, property_status: str | None, dossier: AssetDossier | None) -> str:
+    """S6: once the property is sold / the asset is being liquidated or closed, the asset page must
+    not keep saying "Đang giao dịch"."""
+    if dossier is not None and dossier.state in ("liquidating", "closed"):
+        return display_status
+    if property_status == "Sold":
+        return "sold"
+    if property_status == "ForSale" and display_status == "trading":
+        return "for_sale"
+    return display_status
 
 
 def _safe_chain_reads(
@@ -942,7 +973,9 @@ def _build_overview(
     fee_bps = offering.fee_bps if offering is not None else int(terms.get("fee_bps") or 0)
     offering_value_raw = str(hard_cap * int(price_raw)) if hard_cap > 0 and _int_or_none(price_raw) else ""
 
-    display_status = _display_status(row, dossier, offering, legacy_sale)
+    display_status = _with_property_status(
+            _display_status(row, dossier, offering, legacy_sale), _property_status(db, row), dossier
+        )
     photos = _photos_for_asset(
         row.id,
         dossier,
@@ -1077,7 +1110,7 @@ def _build_overview(
             public=public,
             include_sensitive=include_sensitive,
         ),
-        "market": _market_block(db, row, dossier, active_listings),
+        "market": _market_after_sale(_market_block(db, row, dossier, active_listings), display_status),
         "governance": _governance_block(db, row),
         "risks": _risks_block(foreign_only, offering),
     }
@@ -1171,7 +1204,9 @@ def list_public_assets(status: str | None = None, db: Session = Depends(get_db))
         legacy_sale = legacy_by_asset.get(row.id)
         if not _is_announced(row, dossier, offering, legacy_sale):
             continue
-        display_status = _display_status(row, dossier, offering, legacy_sale)
+        display_status = _with_property_status(
+            _display_status(row, dossier, offering, legacy_sale), _property_status(db, row), dossier
+        )
         if status and display_status != status:
             continue
 

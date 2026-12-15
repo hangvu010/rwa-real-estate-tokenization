@@ -85,6 +85,19 @@ def seed_lab_users(db, settings, password: str) -> tuple[int, int]:
     return created, updated
 
 
+def fund_lab_appraisers(db) -> None:
+    """Lab only: give appraiser wallets a little ETH so they can relay signed appraisals from their
+    browser wallet (S2: the lab appraiser had 0 ETH and the relay failed). Best effort."""
+    try:
+        from app.services.chain import top_up_gas
+
+        for u in db.query(User).filter(User.role_label == "appraiser").all():
+            if top_up_gas(u.address):
+                print(f"  funded gas for appraiser {u.username} {u.address}")
+    except Exception as exc:  # noqa: BLE001 - chain may be down; seeding users still succeeds
+        print(f"  appraiser gas top-up skipped: {exc}")
+
+
 def main() -> None:
     Base.metadata.create_all(bind=engine)
     settings = get_settings()
@@ -100,6 +113,8 @@ def main() -> None:
     db = SessionLocal()
     try:
         created, updated = seed_lab_users(db, settings, password)
+        if settings.lab_mode:
+            fund_lab_appraisers(db)
         print(f"Seeded lab users (created={created} updated={updated}):")
         for u in db.query(User).order_by(User.id):
             print(f"  {u.username:18} {u.role_label:16} {u.address}")
