@@ -171,20 +171,6 @@ def _order_tuple(order: Order) -> tuple:
     )
 
 
-def _order_typed(order_msg: dict, domain: dict) -> dict:
-    return eip712.order_typed_data(
-        domain,
-        maker=order_msg["maker"],
-        asset_token=order_msg["assetToken"],
-        side=_side_int(order_msg["side"]),
-        amount=int(order_msg["amount"]),
-        price_per_token=int(order_msg["pricePerToken"]),
-        expiry=int(order_msg["expiry"]),
-        nonce=int(order_msg["nonce"]),
-        salt=int(order_msg["salt"]),
-    )
-
-
 # ------------------------------------------------------------------ wallet & identity helpers
 
 

@@ -210,10 +210,6 @@ def handover_targets(db: Session) -> list[tuple[str, object]]:
     return out
 
 
-def _has_fn(c, name: str) -> bool:
-    return any(item.get("type") == "function" and item.get("name") == name for item in c.abi)
-
-
 def handover_status(db: Session) -> dict:
     s = get_settings()
     admin_eoa = Account.from_key(s.admin_private_key).address

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import math
-from collections import defaultdict
 
 from app.core.config import get_settings
 from app.services.aml.constants import FEATURE_NAMES, USDC_UNIT
