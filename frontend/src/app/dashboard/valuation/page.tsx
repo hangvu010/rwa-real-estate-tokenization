@@ -367,7 +367,7 @@ function SignPanel({
 }
 
 function PendingPanel({ asset, rows, now, minAppraisers, readOnly = false, onDone }: { asset: ValuationAsset; rows: AppraisalRow[]; now: number; minAppraisers: number; readOnly?: boolean; onDone: () => void }) {
-  const { fail, notify } = useShell();
+  const { notify } = useShell();
   const { busy, run } = useBusy();
   const { lang } = useLanguage();
   const tRelay = lang === "en"
@@ -394,12 +394,8 @@ function PendingPanel({ asset, rows, now, minAppraisers, readOnly = false, onDon
       } catch (err) {
         const msg = friendlyError(err);
         const gas = /gas|insufficient funds|không đủ eth/i.test(err instanceof Error ? err.message : String(err));
-        setRelayError(
-          gas
-            ? `${msg} — ${tRelay.gas}`
-            : msg,
-        );
-        fail(err);
+        setRelayError(gas ? `${msg} — ${tRelay.gas}` : msg);
+        // Inline message only: the toast would repeat it (S2 leftover).
       }
     });
   return (

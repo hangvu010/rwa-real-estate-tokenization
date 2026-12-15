@@ -99,7 +99,7 @@ export default function LoginPage() {
         <section className="ds-panel" style={{ marginTop: 24 }} aria-labelledby="lab-accounts">
           <div className="ds-panel-head">
             <h2 id="lab-accounts">Tài khoản lab</h2>
-            <span className="ds-faint">Khóa ví do backend lab giữ</span>
+            <span className="ds-faint">Lab: đăng nhập bằng mật khẩu; giao dịch được ký bằng ví trên trình duyệt</span>
           </div>
           <ul className="ds-acct-list">
             {lab.map((a) => (

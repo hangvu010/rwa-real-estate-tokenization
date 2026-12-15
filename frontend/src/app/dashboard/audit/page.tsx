@@ -172,7 +172,7 @@ function AuditPage() {
                     </span>
                     {r.payload && r.payload !== "{}" && (
                       <div className="mono max-w-[360px] truncate text-[var(--muted)]" title={r.payload} data-no-i18n="true">
-                        {r.payload}
+                        {formatAuditPayload(r.payload)}
                       </div>
                     )}
                   </td>
@@ -196,4 +196,14 @@ export default function Page() {
       <AuditPage />
     </AppShell>
   );
+}
+
+const MAX_UINT256 = "115792089237316195423570985008687907853269984665640564039457584007913129639935";
+
+/** C11: readable audit parameters — drop the raw tuple parentheses and name an unlimited allowance. */
+function formatAuditPayload(payload: string): string {
+  let out = payload.trim();
+  if (out.startsWith("(") && out.endsWith(")")) out = out.slice(1, -1);
+  out = out.split(MAX_UINT256).join("không giới hạn (uint256 tối đa)");
+  return out;
 }

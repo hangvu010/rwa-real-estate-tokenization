@@ -66,6 +66,7 @@ export function CorporateActionsWorkspace() {
   const hasSwept = (listQ.data ?? []).some((a) => a.kind === "liquidation" && a.status === "swept");
   const dossierState = overviewQ.data?.header?.dossier_state ?? null;
   const recordAddress = overviewQ.data?.governance?.record_address ?? null;
+  const spvWallet = overviewQ.data?.legal?.spv?.wallet_address ?? null;
   const canCloseAsset = hasSwept && dossierState === "liquidating";
   const actionableStatuses = new Set(["funding", "open", "finalized"]);
 
@@ -136,7 +137,7 @@ export function CorporateActionsWorkspace() {
       } catch (ex) {
         const msg = friendlyError(ex);
         setErr(
-          msg === "Số dư token không đủ" || /0xe450d38c/i.test(ex instanceof Error ? ex.message : String(ex))
+          msg === "Số dư không đủ (token hoặc mUSDC)" || /0xe450d38c/i.test(ex instanceof Error ? ex.message : String(ex))
             ? t("ca.liqUsdcShort", "Số dư mUSDC của ví không đủ để nạp tiền thanh lý. Hãy nạp thêm mUSDC (Nạp thử) hoặc giảm số tiền thanh lý.")
             : msg,
         );
@@ -324,7 +325,27 @@ export function CorporateActionsWorkspace() {
               </label>
               <label className="ds-field">
                 <span>{t("ca.spvWallet", "Ví SPV")}</span>
-                <input className="ds-input" name="spv_wallet" required placeholder="0x…" />
+                <input
+                  className="ds-input mono"
+                  name="spv_wallet"
+                  required
+                  placeholder="0x…"
+                  key={`spv-${assetId ?? ""}-${spvWallet ?? ""}`}
+                  defaultValue={spvWallet ?? ""}
+                  readOnly={!!spvWallet}
+                />
+                {spvWallet ? (
+                  <span className="ds-faint text-xs">
+                    {t("ca.spvWalletAuto", "Tự điền từ hồ sơ SPV của tài sản.")}{" "}
+                    <button
+                      type="button"
+                      className="ds-link underline"
+                      onClick={() => void navigator.clipboard?.writeText(spvWallet)}
+                    >
+                      {t("ca.copy", "Sao chép")}
+                    </button>
+                  </span>
+                ) : null}
               </label>
               <label className="ds-field">
                 <span>{t("ca.proceeds", "Tiền thanh lý (mUSDC)")}</span>
@@ -404,7 +425,7 @@ export function CorporateActionsWorkspace() {
                     <dl className="grid gap-1 text-sm sm:grid-cols-2">
                       <div>
                         <dt className="ds-faint">{t("ca.onchainId", "Mã sổ cái")}</dt>
-                        <dd>{a.onchain_id ?? "—"}</dd>
+                        <dd>{a.onchain_id ?? t("ca.notOnLedger", "Chưa ghi lên sổ cái")}</dd>
                       </div>
                       {a.kind === "buyback" ? (
                         <>
@@ -429,7 +450,7 @@ export function CorporateActionsWorkspace() {
                         <>
                           <div>
                             <dt className="ds-faint">{t("ca.contractHash", "Hash hợp đồng")}</dt>
-                            <dd title={a.contract_hash || undefined}>{a.contract_hash ? shortAddr(a.contract_hash) : "—"}</dd>
+                            <dd title={a.contract_hash || undefined}>{a.contract_hash ? shortAddr(a.contract_hash) : t("ca.noContractHash", "Chưa gắn") }</dd>
                           </div>
                           <div>
                             <dt className="ds-faint">{t("ca.deadline", "Hạn")}</dt>

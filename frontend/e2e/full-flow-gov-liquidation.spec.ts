@@ -242,8 +242,15 @@ test("liquidation: sell motion -> ForSale -> confirm_sale motion -> Sold -> open
   await sel.selectOption((await aopt.getAttribute("value"))!);
   const liqForm = issuerPage.locator("form").filter({ has: issuerPage.getByRole("button", { name: "Mở thanh lý" }) }).first();
   const record = await govAsset(issuerTok);
-  await liqForm.locator('input[name="property_record"]').fill(record.record!);
-  await liqForm.locator('input[name="spv_wallet"]').fill(issuerAddr);
+  // S3/#64 and the SPV prefill make these read-only when the asset data is known; check the value then.
+  const recordInput = liqForm.locator('input[name="property_record"]');
+  await expect(recordInput).not.toHaveValue("");
+  if ((await recordInput.getAttribute("readonly")) === null) await recordInput.fill(record.record!);
+  else expect((await recordInput.inputValue()).toLowerCase()).toBe(record.record!.toLowerCase());
+  const spvInput = liqForm.locator('input[name="spv_wallet"]');
+  await expect(spvInput).not.toHaveValue("");
+  if ((await spvInput.getAttribute("readonly")) === null) await spvInput.fill(issuerAddr);
+  else await expect(spvInput).toHaveValue(/^0x[0-9a-fA-F]{40}$/);
   await liqForm.locator('input[name="proceeds"]').fill(String(valuationUsdc));
   await liqForm.locator('input[name="sale_price"]').fill(String(valuationUsdc));
   const openResp = issuerPage.waitForResponse(

@@ -157,6 +157,10 @@ function AuditorPortal() {
             ) : items.length === 0 ? (
               <p className="ds-faint">{t("roles.auditor.noLogs", "Chưa có bản ghi kiểm toán nào.")}</p>
             ) : (
+              <>
+              <p className="ds-faint text-xs" style={{ marginBottom: 8 }}>
+                {t("auditor.chainTimeNote", "Mốc thời gian của đề xuất quản trị ghi theo giờ chuỗi; trên lab Anvil giờ chuỗi có thể đã được tua nên khác giờ thực.")}
+              </p>
               <table className="ds-table">
                 <thead>
                   <tr>
@@ -187,6 +191,7 @@ function AuditorPortal() {
                   ))}
                 </tbody>
               </table>
+              </>
             )}
           </div>
         </section>

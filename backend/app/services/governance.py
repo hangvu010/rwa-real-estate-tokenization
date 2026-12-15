@@ -7,6 +7,7 @@ confirmations and the executed flag are always re-read live.
 """
 
 from __future__ import annotations
+from app.services.sync_cursor import get_or_create_cursor
 
 import json
 import logging
@@ -382,9 +383,7 @@ def sale_appraisal_status(token_address: str) -> dict | None:
 def _cursor(db: Session, key: str, address: str, start: int) -> ChainSyncCursor:
     row = db.query(ChainSyncCursor).filter(ChainSyncCursor.cursor_key == key).one_or_none()
     if row is None:
-        row = ChainSyncCursor(cursor_key=key, contract_address=address, last_block=start - 1, updated_at=datetime.utcnow())
-        db.add(row)
-        db.flush()
+        row, _created = get_or_create_cursor(db, key, address, start - 1)
     return row
 
 

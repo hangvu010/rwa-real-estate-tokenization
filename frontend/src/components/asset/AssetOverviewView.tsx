@@ -224,7 +224,8 @@ export function AssetOverviewView({
                     ) : (
                       <div className="flex h-[240px] flex-col items-center justify-center gap-2 bg-[var(--ds-sunken)] p-6 text-center">
                         <Building2 className="h-8 w-8 text-[var(--ds-ink-3)]" strokeWidth={1.5} aria-hidden="true" />
-                        <strong className="text-sm text-[var(--ds-ink)]">{activePhoto.filename}</strong>
+                        <strong className="text-sm text-[var(--ds-ink)]">{t("asset.photo.unavailable", "Không hiển thị được ảnh")}</strong>
+                        <span className="ds-faint text-xs">{activePhoto.filename}</span>
                         <span className="ds-hash">SHA-256: {activePhoto.sha256}</span>
                       </div>
                     )}
@@ -363,7 +364,6 @@ export function AssetOverviewView({
           <section className="ds-panel" aria-labelledby="sec-fin">
             <div className="ds-panel-head">
               <h2 id="sec-fin">{t("asset.fin.title")}</h2>
-              <Tag tone="neutral">P1</Tag>
             </div>
             <div className="ds-panel-body ds-stack">
               <Notice>{t("asset.fin.p1Note")}</Notice>
