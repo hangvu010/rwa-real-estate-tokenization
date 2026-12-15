@@ -2,8 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-/** Load data on mount and expose reload(); errors go to onError. */
-export function useData<T>(load: () => Promise<T>, onError?: (e: unknown) => void) {
+/** Load data on mount (and when depKey changes) and expose reload(); errors go to onError. */
+export function useData<T>(load: () => Promise<T>, onError?: (e: unknown) => void, depKey?: string | number) {
   const [data, setData] = useState<T | null>(null);
   const loadRef = useRef(load);
   const errRef = useRef(onError);
@@ -20,7 +20,7 @@ export function useData<T>(load: () => Promise<T>, onError?: (e: unknown) => voi
 
   useEffect(() => {
     void reload();
-  }, [reload]);
+  }, [reload, depKey]);
 
   return { data, reload, setData };
 }

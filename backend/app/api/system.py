@@ -343,13 +343,13 @@ def reconcile(
         )
     )
     db.commit()
-    return {"reconciled_records": after["fixed"], "before": before, "sync_report": inspect(db)}
+    return {"reconciled_records": after["fixed"], "before": before, "sync_report": inspect(db, deadline=time.monotonic() + SYNC_STATUS_BUDGET_SEC)}
 
 
 @router.get("/audit")
 def audit_log(
     limit: int = 200,
-    _: User = Depends(require_role("admin", "compliance")),
+    _: User = Depends(require_role("admin", "compliance", "auditor")),
     db: Session = Depends(get_db),
 ):
     rows = db.query(AuditSign).order_by(AuditSign.id.desc()).limit(max(1, min(limit, 1000))).all()

@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
-# Kiểm tra tối thiểu tuần 1: health + lab whitelist + createAsset + mint-to-issuer + transfer.
+# Kiểm tra tối thiểu: health + lab whitelist + phát hành qua đợt chào bán (P0) + transfer.
 set -euo pipefail
 API="${API_URL:-http://127.0.0.1:8000}"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+# lab_offering / lab_wallet need eth_account: prefer the project venv.
+PY="${PYTHON:-python3}"
+[[ -x "$HERE/../.venv/bin/python" ]] && PY="$HERE/../.venv/bin/python"
 
-python3 - <<PY
-import json, urllib.request
+"$PY" - <<PY
+import json, sys, urllib.request
 
 API = "${API}"
 
@@ -59,31 +63,21 @@ for tok, name, idn in ((inv_a, "Smoke A", "S1"), (inv_b, "Smoke B", "S2")):
     )["id"]
     call("POST", f"/kyc/{kid}/approve?foreign=false", comp)
 
-print("==> createAsset")
-asset = call(
-    "POST",
-    "/assets",
-    iss_token,
-    {
-        "title": "Tuan1 Can Ho",
-        "subtype": "apartment",
-        "location": "Q1",
-        "description": "w1",
-        "symbol": "W1A",
-    },
-)
-print(asset)
-aid = asset["id"]
-token = asset["token_address"]
-assert len(token) == 42, token
+print("==> P0 issuance: dossier -> approved -> tokenize -> offering (investorA 10) -> settle, issuer keeps 990")
+sys.path.insert(0, "${HERE}")
+import lab_offering
 
-print("==> mint 1000 to issuer wallet")
-raw_1000 = str(1000 * 10**18)
-mint = call("POST", f"/assets/{aid}/mint", iss_token, {"to": addr_issuer, "amount": raw_1000})
-print(mint)
+api = lab_offering.Api(API)
+seeded = lab_offering.issue(api, holders={"investorA": 10}, retained=990, title="Tuan1 Can Ho", symbol="W1" + __import__("secrets").token_hex(1).upper())
+print(seeded)
+aid = seeded["asset_id"]
+token = seeded["token_address"]
+assert len(token) == 42, token
 bal_iss = call("GET", f"/assets/{aid}/balance/{addr_issuer}")
-assert bal_iss["balance"] == raw_1000, bal_iss
-print("issuer balance", bal_iss)
+bal_a = call("GET", f"/assets/{aid}/balance/{addr_a}")
+assert bal_iss["balance"] == str(990 * 10**18), bal_iss
+assert bal_a["balance"] == str(10 * 10**18), bal_a
+print("issuer balance", bal_iss, "investorA", bal_a)
 
 print("==> transfer 10 issuer -> investorA")
 raw_10 = str(10 * 10**18)
@@ -91,14 +85,14 @@ xfer = call("POST", f"/assets/{aid}/transfer", iss_token, {"to": addr_a, "amount
 print(xfer)
 bal_iss2 = call("GET", f"/assets/{aid}/balance/{addr_issuer}")
 bal_a = call("GET", f"/assets/{aid}/balance/{addr_a}")
-assert bal_iss2["balance"] == str(990 * 10**18), bal_iss2
-assert bal_a["balance"] == raw_10, bal_a
+assert bal_iss2["balance"] == str(980 * 10**18), bal_iss2
+assert bal_a["balance"] == str(20 * 10**18), bal_a
 
-print("==> transfer 5 A -> B")
+print("==> transfer 5 A -> B (investor wallet signs client-side via lab_wallet)")
 raw_5 = str(5 * 10**18)
-call("POST", f"/assets/{aid}/transfer", inv_a, {"to": addr_b, "amount": raw_5})
+api.as_("investorA", "POST", f"/assets/{aid}/transfer", {"to": addr_b, "amount": raw_5})
 bal_b = call("GET", f"/assets/{aid}/balance/{addr_b}")
 assert bal_b["balance"] == raw_5, bal_b
 
-print(f"OK week1: whitelist issuer + mint-to-issuer + transfer · AssetToken {token}")
+print(f"OK smoke: whitelist + P0 offering issuance + transfer · AssetToken {token}")
 PY

@@ -2,6 +2,7 @@
 
 import { FormEvent, useMemo, useState } from "react";
 import { useShell } from "@/components/AppShell";
+import { SaleAppraisalNotice } from "@/components/governance/SaleAppraisalNotice";
 import { Badge, Card, Empty, Field, Who } from "@/components/ui";
 import {
   governanceApi,
@@ -138,15 +139,10 @@ export function ProposalList({
   onChanged: () => void;
 }) {
   const { notify, fail, refreshUsdc } = useShell();
-  const list = useData(() => governanceApi.proposals(), fail);
+  const list = useData(() => governanceApi.proposals(), fail, refreshKey);
   const { busy, run } = useBusy();
   const [open, setOpen] = useState<number | null>(null);
   const [reason, setReason] = useState<Record<number, string>>({});
-  const [seen, setSeen] = useState(refreshKey);
-  if (seen !== refreshKey) {
-    setSeen(refreshKey);
-    void list.reload();
-  }
 
   const act = (key: string, fn: () => Promise<Proposal>, ok: (p: Proposal) => string) =>
     run(key, async () => {
@@ -157,6 +153,9 @@ export function ProposalList({
         onChanged();
       } catch (err) {
         notify(friendlyError(err), "err");
+        // e.g. 409 duplicate vote: refresh so the list shows "Bạn đã bỏ phiếu" instead of the vote buttons.
+        await list.reload().catch(() => {});
+        onChanged();
       }
     });
 
@@ -270,6 +269,11 @@ export function ProposalList({
                     Đề xuất rao bán này được tạo thẳng trên Governor, thiếu bước kiểm tra giá thẩm định on-chain. Hội đồng quản trị
                     nên phủ quyết bằng multisig (Phủ quyết đề xuất) khi nó đang chờ trong timelock.
                   </p>
+                )}
+                {(p.state === "Queued" || p.state === "Succeeded") && p.sale_appraisal && p.sale_appraisal.ok === false && (
+                  <div className="mt-2">
+                    <SaleAppraisalNotice appraisal={p.sale_appraisal} assetId={p.asset_id} compact />
+                  </div>
                 )}
                 <ol className="mt-2 list-decimal space-y-0.5 pl-5 text-sm text-[var(--ink)]">
                   {p.actions.map((a, i) => (

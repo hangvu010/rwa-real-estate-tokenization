@@ -3,14 +3,18 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { RefreshCw, WifiOff } from "lucide-react";
+import { useLanguage } from "@/context/LanguageContext";
 import { api, type SyncReport } from "@/lib/api";
 
+const CAN_VIEW = ["admin", "compliance", "issuer", "auditor"];
 const CAN_RECONCILE = ["admin", "compliance", "issuer"];
 
 /** Sidebar chip: chain ↔ DB sync status, wired to /system/sync-status. */
 export function SyncHealthBadge({ compact = false, role }: { compact?: boolean; role: string }) {
+  const { t } = useLanguage();
   const [report, setReport] = useState<SyncReport | null>(null);
   const [syncing, setSyncing] = useState(false);
+  const canView = CAN_VIEW.includes(role);
   const canReconcile = CAN_RECONCILE.includes(role);
 
   const load = useCallback(async () => {
@@ -22,13 +26,13 @@ export function SyncHealthBadge({ compact = false, role }: { compact?: boolean; 
   }, []);
 
   useEffect(() => {
-    if (!canReconcile) return;
+    if (!canView) return;
     void load();
     const timer = setInterval(load, 20000);
     return () => clearInterval(timer);
-  }, [canReconcile, load]);
+  }, [canView, load]);
 
-  if (!canReconcile || !report) return null;
+  if (!canView || !report) return null;
   const net = report.chain === "besu" ? "Besu" : "Anvil";
 
   if (report.status === "SYNCED") {
@@ -36,14 +40,14 @@ export function SyncHealthBadge({ compact = false, role }: { compact?: boolean; 
       <Link
         href="/dashboard/sync"
         title={`Chain ${net} & DB đồng bộ (block #${report.block_number})`}
-        className={`flex w-full items-center ${compact ? "justify-center" : "justify-between"} gap-2 rounded-xl border border-[#F4F1EA]/10 bg-[#F4F1EA]/[0.05] px-2.5 py-1.5 text-[11px] text-[#F4F1EA]/80 transition-colors hover:bg-[#F4F1EA]/[0.1]`}
+        className={`ds-sync is-ok${compact ? " is-compact" : ""}`}
       >
         <span className="inline-flex items-center gap-1.5 truncate">
-          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" />
-          {!compact && <span className="truncate font-medium text-[#F4F1EA]">Đã đồng bộ</span>}
+          <span className="ds-sync-dot" aria-hidden="true" />
+          {!compact && <span className="truncate">{t("sync.badge.ok", "Chain và DB khớp")}</span>}
         </span>
         {!compact && (
-          <span className="shrink-0 font-mono text-[10.5px] font-medium text-[#D7BC8D] tabular-nums">
+          <span className="num ds-faint">
             #{report.block_number}
           </span>
         )}
@@ -51,15 +55,21 @@ export function SyncHealthBadge({ compact = false, role }: { compact?: boolean; 
     );
   }
 
-  if (report.status === "DRIFT_DETECTED" && !report.drifts.some((d) => d.fixable)) {
+  if (report.status === "DRIFT_DETECTED" && (!report.drifts.some((d) => d.fixable) || !canReconcile)) {
     return (
       <Link
         href="/dashboard/sync"
         title={`${report.drift_count} sai lệch cần người xử lý`}
-        className="flex w-full items-center gap-1.5 rounded-xl border border-[#B8844A]/35 bg-[#B8844A]/20 px-2.5 py-1.5 text-[11px] font-medium text-[#EED7B2] transition-colors hover:bg-[#B8844A]/30"
+        className="ds-sync is-warn"
       >
-        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#D7BC8D]" />
-        {!compact && <span className="truncate">Cần xem ({report.drift_count})</span>}
+        <span className="ds-sync-dot" aria-hidden="true" />
+        {!compact && (
+          <span className="truncate">
+            {canReconcile
+              ? `${t("sync.badge.review", "Cần xem")} (${report.drift_count})`
+              : `${t("sync.badge.drift", "Lệch chain")} (${report.drift_count})`}
+          </span>
+        )}
       </Link>
     );
   }
@@ -81,15 +91,19 @@ export function SyncHealthBadge({ compact = false, role }: { compact?: boolean; 
           }
         }}
         title={`Phát hiện ${report.drift_count} sai lệch DB ↔ on-chain. Nhấn để đồng bộ cache.`}
-        className="flex w-full items-center justify-between gap-1.5 rounded-xl border border-[#B8844A]/35 bg-[#B8844A]/20 px-2.5 py-1.5 text-[11px] font-medium text-[#EED7B2] transition-colors hover:bg-[#B8844A]/30 cursor-pointer"
+        className="ds-sync is-warn"
       >
         <span className="inline-flex items-center gap-1.5 truncate">
           {syncing ? (
             <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin" strokeWidth={1.75} />
           ) : (
-            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#D7BC8D]" />
+            <span className="ds-sync-dot" aria-hidden="true" />
           )}
-          {!compact && <span className="truncate">{syncing ? "Đang đồng bộ..." : `Lệch chain (${report.drift_count})`}</span>}
+          {!compact && (
+            <span className="truncate">
+              {syncing ? t("sync.badge.syncing", "Đang đồng bộ…") : `${t("sync.badge.drift", "Lệch chain")} (${report.drift_count})`}
+            </span>
+          )}
         </span>
       </button>
     );
@@ -99,7 +113,7 @@ export function SyncHealthBadge({ compact = false, role }: { compact?: boolean; 
     <Link
       href="/dashboard/sync"
       title={`Node ${net} (${report.rpc_url}) không phản hồi`}
-      className="flex w-full items-center gap-1.5 rounded-xl border border-[#A63A3A]/40 bg-[#A63A3A]/20 px-2.5 py-1.5 text-[11px] font-medium text-rose-200"
+      className="ds-sync is-down"
     >
       <WifiOff className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
       {!compact && <span className="truncate">{net} offline</span>}

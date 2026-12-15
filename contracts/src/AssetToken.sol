@@ -4,7 +4,7 @@ pragma solidity ^0.8.24;
 import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import {SeparatedAccessControl} from "./SeparatedAccessControl.sol";
 import {Pausable} from "@openzeppelin/contracts/utils/Pausable.sol";
-import {IdentityRegistry} from "./IdentityRegistry.sol";
+import {IIdentityRegistry} from "./IIdentityRegistry.sol";
 import {IERC5805} from "@openzeppelin/contracts/interfaces/IERC5805.sol";
 import {Checkpoints} from "@openzeppelin/contracts/utils/structs/Checkpoints.sol";
 import {SafeCast} from "@openzeppelin/contracts/utils/math/SafeCast.sol";
@@ -29,8 +29,13 @@ import {SafeCast} from "@openzeppelin/contracts/utils/math/SafeCast.sol";
 ///   from an ISSUER_ROLE wallet such as PrimarySale) cannot leave the buyer's
 ///   wallet until the lock-up ends. A new primary purchase during the lock-up adds
 ///   to the locked amount and restarts the timer for the whole locked amount.
-/// Compliance forcedTransfer bypasses all rules (recovery must always work) but
-/// still keeps holder/foreign accounting exact.
+/// - foreignOnly: NQ05 mode (default false, toggled only by compliance). When enabled,
+///   transfers, mints, and forcedTransfer require the receiver to be a foreign resident
+///   (IdentityRegistry.isForeign), except burns (to == address(0)) and deposits from a
+///   foreign holder into a compliance-approved `trustedEscrow` (e.g. Marketplace) while
+///   keeping the escrow's own IdentityRegistry nationality unchanged.
+/// Compliance forcedTransfer bypasses all other rules (recovery must always work)
+/// while still respecting foreignOnly and keeping holder/foreign accounting exact.
 ///
 /// Holder governance (docs/quan-tri-timelock-multisig.md): the token is its own vote source
 /// (IERC5805, block-number clock). Voting power = balance, checkpointed on every transfer, so
@@ -47,13 +52,20 @@ contract AssetToken is ERC20, SeparatedAccessControl, Pausable, IERC5805 {
 
     bytes32 public constant ISSUER_ROLE = keccak256("ISSUER_ROLE");
     bytes32 public constant PAUSER_ROLE = keccak256("PAUSER_ROLE");
+    /// @notice Offering assets only: held by the OfferingEscrow, the one contract allowed to mint.
+    bytes32 public constant MINTER_ROLE = keccak256("MINTER_ROLE");
+    /// @notice Held only by RedemptionVault: the sole contract allowed to burn (buyback / liquidation).
+    bytes32 public constant BURNER_ROLE = keccak256("BURNER_ROLE");
 
-    IdentityRegistry public immutable identityRegistry;
+    IIdentityRegistry public immutable identityRegistry;
     string public metadataURI;
     /// @notice sha256 of the exact metadata bytes addressed by `metadataURI`.
     bytes32 public metadataHash;
     mapping(address => bool) private _frozen;
     bool private _forcing;
+    /// @dev Set only inside burnFromVault so settlement burns skip pause (trading may be halted
+    /// during liquidation) while still going through `_update` for holder/foreign/vote accounting.
+    bool private _burning;
 
     uint16 public constant BPS = 10_000;
     uint64 public constant MAX_LOCKUP = 3650 days;
@@ -61,10 +73,21 @@ contract AssetToken is ERC20, SeparatedAccessControl, Pausable, IERC5805 {
     uint16 public foreignCapBps = 3000;
     uint32 public maxHolders = 50;
     uint64 public lockupPeriod;
+    /// @notice NQ05 mode: when enabled, only foreign residents (identityRegistry.isForeign) may receive tokens.
+    bool public foreignOnly;
+    /// @notice Secondary-market escrow contracts approved by compliance to hold listed foreign tokens under NQ05.
+    mapping(address => bool) public trustedEscrow;
 
     /// @notice Appraised value of the whole property in raw mUSDC (6 decimals). 0 = not valued yet.
     uint256 public valuation;
     uint64 public valuationUpdatedAt;
+
+    /// @notice Mint rules (spec F3). 0 = legacy asset: the issuer mints freely (old flow, removed when
+    /// sales v2 lands). Set once, by the factory that deployed the token, before anything is minted;
+    /// from then on only MINTER_ROLE (the OfferingEscrow) mints and totalSupply never exceeds it.
+    uint256 public maxSupply;
+    /// @dev The AssetFactory that created this token; the only caller of initSupplyRules.
+    address public immutable deployer;
 
     uint256 public holderCount;
     uint256 public foreignHeld;
@@ -82,6 +105,9 @@ contract AssetToken is ERC20, SeparatedAccessControl, Pausable, IERC5805 {
     event MetadataUpdated(string uri, bytes32 contentHash);
     event ForcedTransfer(address indexed from, address indexed to, uint256 amount);
     event ComplianceRulesUpdated(uint16 foreignCapBps, uint32 maxHolders, uint64 lockupPeriod);
+    event ForeignOnlyUpdated(bool foreignOnly, address indexed actor);
+    event TrustedEscrowUpdated(address indexed escrow, bool allowed, address indexed actor);
+    event SupplyRulesSet(uint256 maxSupply, address minter);
     event TokensLockedUntil(address indexed holder, uint256 lockedAmount, uint64 until);
     event ForeignStatusSynced(address indexed holder, bool foreign);
     event ValuationUpdated(uint256 oldValuation, uint256 newValuation, address indexed issuer);
@@ -89,12 +115,17 @@ contract AssetToken is ERC20, SeparatedAccessControl, Pausable, IERC5805 {
     error NotVerified(address account);
     error AccountFrozen(address account);
     error NotCompliance(address account);
+    error NotForeignResident(address account);
     error ForeignCapExceeded(uint256 foreignAfter, uint256 cap);
     error MaxHoldersReached(uint256 maxHolders);
     error TokensLocked(address holder, uint256 lockedUntil);
     error InvalidRule();
     error InvalidValuation();
     error SelfDelegationOnly();
+    error MaxSupplyExceeded(uint256 supplyAfter, uint256 maxSupply);
+    error NotDeployer();
+    error SupplyRulesAlreadySet();
+    error NotOfferingAsset();
     error ERC5805FutureLookup(uint256 timepoint, uint48 clock);
 
     constructor(
@@ -110,7 +141,8 @@ contract AssetToken is ERC20, SeparatedAccessControl, Pausable, IERC5805 {
         require(admin != address(0) && issuer != address(0), "role=0");
         require(identityRegistry_ != address(0), "registry=0");
 
-        identityRegistry = IdentityRegistry(identityRegistry_);
+        identityRegistry = IIdentityRegistry(identityRegistry_);
+        deployer = msg.sender;
         metadataURI = metadataURI_;
         metadataHash = metadataHash_;
 
@@ -130,8 +162,35 @@ contract AssetToken is ERC20, SeparatedAccessControl, Pausable, IERC5805 {
     }
 
     function _operationalRoles() internal pure override returns (bytes32[] memory roles) {
-        roles = new bytes32[](1);
+        roles = new bytes32[](3);
         roles[0] = ISSUER_ROLE;
+        roles[1] = MINTER_ROLE;
+        roles[2] = BURNER_ROLE;
+    }
+
+    /// @notice Burn `amount` from `from`. Only `BURNER_ROLE` (RedemptionVault). No public/manual burn.
+    /// @dev Design (F3 step 5 / F8): burns always target address(0), which already skips receiver
+    /// compliance in `_update`. Pause is bypassed so redeem/claim still works after an emergency
+    /// trading halt. When `from != msg.sender`, spends ERC-20 allowance (so redeem burns straight
+    /// from the holder without a pause-sensitive transferInto vault). KYC/freeze/lockup on `from`
+    /// are skipped because the vault already gated entry (tender) or the holder explicitly approved
+    /// the burn (redeem). Holder, foreignHeld and vote checkpoints still update via `_update`.
+    function burnFromVault(address from, uint256 amount) external onlyRole(BURNER_ROLE) {
+        if (from != msg.sender) {
+            _spendAllowance(from, msg.sender, amount);
+        }
+        _burning = true;
+        _burn(from, amount);
+        _burning = false;
+    }
+
+    /// @notice Move tokens from the vault (msg.sender) to `to` while skipping pause — used to return
+    /// unaccepted buyback tenders during a trading halt. Only `BURNER_ROLE`.
+    /// Uses `_transfer` so `to == address(0)` reverts (burns must go through `burnFromVault`).
+    function settlementTransfer(address to, uint256 amount) external onlyRole(BURNER_ROLE) {
+        _burning = true;
+        _transfer(msg.sender, to, amount);
+        _burning = false;
     }
 
     function setMetadataURI(string calldata uri) external onlyRole(ISSUER_ROLE) {
@@ -163,7 +222,46 @@ contract AssetToken is ERC20, SeparatedAccessControl, Pausable, IERC5805 {
         return supply == 0 ? 0 : (valuation * 1e18) / supply;
     }
 
-    function mint(address to, uint256 amount) external onlyRole(ISSUER_ROLE) {
+    /// @notice Turn this token into an offering asset: fixed maxSupply, minting only by `minter`.
+    function initSupplyRules(uint256 maxSupply_, address minter) external {
+        if (msg.sender != deployer) revert NotDeployer();
+        if (maxSupply != 0) revert SupplyRulesAlreadySet();
+        require(maxSupply_ > 0 && minter != address(0) && totalSupply() == 0, "bad supply rules");
+        maxSupply = maxSupply_;
+        _grantRole(MINTER_ROLE, minter);
+        emit SupplyRulesSet(maxSupply_, minter);
+    }
+
+    function isOfferingAsset() public view returns (bool) {
+        return maxSupply != 0;
+    }
+
+    /// @notice Legacy assets: ISSUER_ROLE mints. Offering assets: only MINTER_ROLE, up to maxSupply.
+    function mint(address to, uint256 amount) external {
+        if (isOfferingAsset()) {
+            _mintCapped(to, amount);
+        } else {
+            _checkRole(ISSUER_ROLE);
+            _mint(to, amount);
+        }
+    }
+
+    /// @notice Offering escrow mints the owner's retained tokens locked until `until` (owner lock-up).
+    function mintWithLock(address to, uint256 amount, uint64 until) external {
+        if (!isOfferingAsset()) revert NotOfferingAsset();
+        _mintCapped(to, amount);
+        if (lockupPeriod == 0) {
+            if (block.timestamp >= _lockedUntil[to]) _lockedAmount[to] = amount;
+            else _lockedAmount[to] += amount;
+        }
+        if (until > _lockedUntil[to]) _lockedUntil[to] = until;
+        emit TokensLockedUntil(to, _lockedAmount[to], _lockedUntil[to]);
+    }
+
+    function _mintCapped(address to, uint256 amount) internal {
+        _checkRole(MINTER_ROLE);
+        uint256 after_ = totalSupply() + amount;
+        if (after_ > maxSupply) revert MaxSupplyExceeded(after_, maxSupply);
         _mint(to, amount);
     }
 
@@ -185,6 +283,24 @@ contract AssetToken is ERC20, SeparatedAccessControl, Pausable, IERC5805 {
         maxHolders = maxHolders_;
         lockupPeriod = lockupSeconds;
         emit ComplianceRulesUpdated(capBps, maxHolders_, lockupSeconds);
+    }
+
+    /// @notice Compliance toggles NQ05 foreign-only mode.
+    function setForeignOnly(bool enabled) external onlyCompliance {
+        if (foreignOnly == enabled) return;
+        foreignOnly = enabled;
+        emit ForeignOnlyUpdated(enabled, msg.sender);
+    }
+
+    /// @notice Compliance approves or revokes a secondary-market escrow (e.g. Marketplace) that may
+    /// hold tokens listed by foreign holders while `foreignOnly` is active, without marking the escrow
+    /// foreign in the shared IdentityRegistry.
+    function setTrustedEscrow(address escrow, bool allowed) external onlyCompliance {
+        if (escrow == address(0)) revert InvalidRule();
+        if (allowed && escrow.code.length == 0) revert InvalidRule();
+        if (trustedEscrow[escrow] == allowed) return;
+        trustedEscrow[escrow] = allowed;
+        emit TrustedEscrowUpdated(escrow, allowed, msg.sender);
     }
 
     /// @notice Re-count `account` after compliance changed its nationality. Anyone may call.
@@ -230,7 +346,8 @@ contract AssetToken is ERC20, SeparatedAccessControl, Pausable, IERC5805 {
         _unpause();
     }
 
-    /// @notice Compliance recovery (ERC-3643 agent) — bypasses whitelist/frozen/pause checks.
+    /// @notice Compliance recovery (ERC-3643 agent) — bypasses whitelist/frozen/pause/cap/lockup checks,
+    /// but still enforces NQ05 foreignOnly when enabled.
     function forcedTransfer(address from, address to, uint256 amount) external onlyCompliance {
         _forcing = true;
         _update(from, to, amount);
@@ -253,10 +370,14 @@ contract AssetToken is ERC20, SeparatedAccessControl, Pausable, IERC5805 {
         return from == address(0) || hasRole(ISSUER_ROLE, from);
     }
 
-    /// @dev Compliance gate: verified + not frozen + not paused + rules (skipped during forcedTransfer).
+    /// @dev Compliance gate: verified + not frozen + not paused + rules (skipped during forcedTransfer,
+    /// burnFromVault, and settlementTransfer via `_burning`) plus NQ05 foreignOnly check (enforced on
+    /// transfers, mints, and forcedTransfer; burns and foreign-seller deposits into a compliance-approved
+    /// `trustedEscrow` are exempt).
     function _update(address from, address to, uint256 amount) internal override {
         bool forcing = _forcing;
-        if (!forcing) {
+        bool burning = _burning;
+        if (!forcing && !burning) {
             _requireNotPaused();
             if (from != address(0)) {
                 if (_frozen[from]) revert AccountFrozen(from);
@@ -270,6 +391,11 @@ contract AssetToken is ERC20, SeparatedAccessControl, Pausable, IERC5805 {
             if (to != address(0)) {
                 if (_frozen[to]) revert AccountFrozen(to);
                 if (!identityRegistry.isVerified(to)) revert NotVerified(to);
+            }
+        }
+        if (foreignOnly && to != address(0) && !identityRegistry.isForeign(to)) {
+            if (!(from != address(0) && trustedEscrow[to] && identityRegistry.isForeign(from))) {
+                revert NotForeignResident(to);
             }
         }
 
@@ -293,7 +419,7 @@ contract AssetToken is ERC20, SeparatedAccessControl, Pausable, IERC5805 {
             _lockedAmount[from] = balanceOf(from);
         }
 
-        if (!forcing) {
+        if (!forcing && !burning) {
             if (newHolder && maxHolders != 0 && holderCount > maxHolders) revert MaxHoldersReached(maxHolders);
             if (toForeign && !fromForeign) {
                 uint256 cap = foreignCap();

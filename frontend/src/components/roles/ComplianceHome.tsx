@@ -20,6 +20,7 @@ export function ComplianceHome() {
   // No silent default: compliance must choose, except when a wallet that is already
   // whitelisted is re-approved, where the stored on-chain nationality is prefilled.
   const [foreign, setForeign] = useState<Record<string, boolean>>({});
+  const [tiers, setTiers] = useState<Record<string, 1 | 2>>({});
   // Full CCCD, decrypted on demand by the backend (audited as revealCccd).
   const [revealed, setRevealed] = useState<Record<number, string>>({});
   const reveal = (id: number) =>
@@ -73,6 +74,11 @@ export function ComplianceHome() {
       <PageHeader
         title="KYC & whitelist"
         subtitle="Duyệt hồ sơ, whitelist ví on-chain. OCR chỉ gợi ý — bạn quyết định. PII (CCCD) chỉ lưu off-chain, mã hóa AES-256-GCM, không lên IPFS/chain."
+        actions={
+          <Link href="/dashboard/review" className="ds-btn ds-btn-secondary ds-btn-sm">
+            Mở hàng đợi đầy đủ (Selfie, Bảng hỏi, Ví liên kết)
+          </Link>
+        }
       />
       <div className="grid items-start gap-5 lg:grid-cols-5">
         <Card
@@ -116,13 +122,13 @@ export function ComplianceHome() {
                           {k.ocr.mrz_ok ? " · MRZ đạt" : ""}
                         </span>
                         {(k.ocr.warnings || []).length > 0 ? (
-                          <ul className="mt-0.5 list-disc pl-4 break-words text-[#9b2c2c]">
+                          <ul className="mt-0.5 list-disc pl-4 break-words text-[#AD2417]">
                             {k.ocr.warnings.map((w) => (
                               <li key={w.code}>{w.message}</li>
                             ))}
                           </ul>
                         ) : (
-                          <div className="text-[#2f6b3a]">Không có lệch mặt trước / MRZ</div>
+                          <div className="text-[#0D6A5B]">Không có lệch mặt trước / MRZ</div>
                         )}
                         {k.ocr.fields_hash && (
                           <div className="mono mt-0.5 break-all text-[var(--muted)]" data-no-i18n="true">
@@ -135,13 +141,27 @@ export function ComplianceHome() {
                   <div className="flex flex-wrap items-center gap-2">
                     {pick(`k${k.id}`, k.verified ? k.foreign : undefined)}
                     <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() =>
+                        setTiers((prev) => ({
+                          ...prev,
+                          [`k${k.id}`]: (prev[`k${k.id}`] ?? 1) === 1 ? 2 : 1,
+                        }))
+                      }
+                      title="Đổi bậc KYC trước khi duyệt"
+                    >
+                      Bậc {tiers[`k${k.id}`] ?? 1}
+                    </button>
+                    <button
                       className="btn btn-sm"
                       disabled={busy === `ok-${k.id}` || chosen(`k${k.id}`, k.verified ? k.foreign : undefined) === undefined}
                       title={chosen(`k${k.id}`, k.verified ? k.foreign : undefined) === undefined ? "Chọn quốc tịch trước khi duyệt" : undefined}
                       onClick={() => {
                         const f = chosen(`k${k.id}`, k.verified ? k.foreign : undefined);
                         if (f === undefined) return;
-                        void act(`ok-${k.id}`, () => api.approveKyc(k.id, f), `Đã duyệt ${k.full_name}`);
+                        const tier = tiers[`k${k.id}`] ?? 1;
+                        void act(`ok-${k.id}`, () => api.approveKyc(k.id, f, tier), `Đã duyệt ${k.full_name}`);
                       }}
                     >
                       Duyệt
@@ -219,7 +239,7 @@ export function ComplianceHome() {
           className="lg:col-span-5"
           title={
             <span className="inline-flex items-center gap-2">
-              <FileSignature className="h-4 w-4 text-[#B8844A]" strokeWidth={1.75} /> Hồ sơ pháp lý chờ thẩm định (EIP-712)
+              <FileSignature className="h-4 w-4 text-[#2C5584]" strokeWidth={1.75} /> Hồ sơ pháp lý chờ thẩm định (EIP-712)
             </span>
           }
           actions={reviews.data && reviews.data.length > 0 ? <Badge tone="warn">{reviews.data.length}</Badge> : null}

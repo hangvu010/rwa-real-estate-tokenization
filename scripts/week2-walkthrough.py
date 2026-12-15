@@ -23,6 +23,7 @@ import urllib.error
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import lab_mint  # noqa: E402
 import lab_wallet  # noqa: E402
 
 API = os.environ.get("API_URL", "http://127.0.0.1:8000")
@@ -224,7 +225,8 @@ def main() -> None:
 
     print("==> mint 1000 SUN to the issuer")
     raw_1000 = str(1000 * TOKEN)
-    call("POST", f"/assets/{asset_id}/mint", issuer, {"to": addr_issuer, "amount": raw_1000})
+    # Legacy asset fixture: no mint API any more (P0 issues via OfferingEscrow; see lab_offering.py).
+    lab_mint.mint(RPC or lab_chain()[1], asset["token_address"], addr_issuer, int(raw_1000))
     bal_issuer = call("GET", f"/assets/{asset_id}/balance/{addr_issuer}")
     assert bal_issuer["balance"] == raw_1000, bal_issuer
 

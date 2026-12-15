@@ -1,3 +1,4 @@
+import re
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
@@ -8,6 +9,39 @@ from sqlalchemy.orm import Session as OrmSession
 from app.core.config import get_settings
 from app.models.db import Session as DbSession
 from app.models.db import User, get_db
+
+BASE_ROLES = ("admin", "issuer", "compliance", "investor")
+APP_ROLES = ("appraiser", "property_manager", "auditor")
+ALL_ROLES = (*BASE_ROLES, *APP_ROLES)
+
+READ_ONLY_ROLES = frozenset({"auditor"})
+READ_ONLY_HTTP_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+_PERIOD_REPORT_SIGN_RE = re.compile(r"^/operations/period-reports/\d+/sign$")
+
+
+def _is_read_only_write_allowed(request: Request) -> bool:
+    """P2-06: auditor may POST /operations/period-reports/{id}/sign (EIP-712 countersign)."""
+    if request.method.upper() != "POST":
+        return False
+    path = (request.url.path or "").rstrip("/")
+    return bool(_PERIOD_REPORT_SIGN_RE.match(path))
+
+
+def _enforce_read_only(user: User, request: Request) -> None:
+    """Block any non-read-only HTTP method for read-only roles (except /auth/logout, which does not depend on get_current_user).
+
+    P2-06 allows POST .../operations/period-reports/{id}/sign so the auditor can countersign.
+    """
+    if user.role_label not in READ_ONLY_ROLES:
+        return
+    if request.method.upper() in READ_ONLY_HTTP_METHODS:
+        return
+    if _is_read_only_write_allowed(request):
+        return
+    raise HTTPException(
+        status_code=403,
+        detail="Vai trò kiểm toán chỉ có quyền đọc, không được phép thay đổi dữ liệu",
+    )
 
 
 def create_access_token(user: User, db: OrmSession) -> str:
@@ -75,11 +109,14 @@ def get_current_user(request: Request, db: OrmSession = Depends(get_db)) -> User
     user = db.get(User, int(payload["sub"]))
     if not user:
         raise HTTPException(status_code=401, detail="Không tìm thấy tài khoản")
+    _enforce_read_only(user, request)
     return user
 
 
 def require_role(*roles: str):
-    def _dep(user: User = Depends(get_current_user)) -> User:
+    def _dep(request: Request, user: User = Depends(get_current_user)) -> User:
+        # Defense-in-depth when tests override get_current_user directly.
+        _enforce_read_only(user, request)
         if user.role_label not in roles:
             raise HTTPException(status_code=403, detail="Vai trò của bạn không được phép thao tác này")
         return user

@@ -15,8 +15,8 @@ router = APIRouter(prefix="/payments", tags=["payments"])
 
 
 class OtpRequest(BaseModel):
-    tx_type: str  # PRIMARY_BUY | MARKET_BUY
-    target_id: int  # asset id for PRIMARY_BUY, listing chain id for MARKET_BUY
+    tx_type: str  # PRIMARY_BUY | MARKET_BUY | OFFERING_SUBSCRIBE
+    target_id: int  # asset id for PRIMARY_BUY, listing chain id for MARKET_BUY, offering id for OFFERING_SUBSCRIBE
     amount: str  # raw token units
 
 
@@ -56,6 +56,14 @@ def request_otp(
         asset = db.get(RealEstate, row.real_estate_id)
         symbol = asset.symbol if asset else ""
         summary = f"Mua thứ cấp {fmt_tokens(amount, symbol)} (lệnh #{body.target_id}), tổng {fmt_usdc(cost)}."
+    elif body.tx_type == "OFFERING_SUBSCRIBE":
+        from app.models.db import Offering
+
+        o = db.get(Offering, body.target_id)
+        if o is None or o.chain_offering_id is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy đợt chào bán")
+        cost = amount * int(o.price_raw)  # amount = whole tokens
+        summary = f"Đăng ký mua {amount} token đợt chào bán «{o.dossier.title}», ký quỹ {fmt_usdc(cost)}."
     else:
         raise HTTPException(status_code=400, detail="Loại thanh toán không hợp lệ")
     return issue_otp(db, user, body.tx_type, body.target_id, amount, summary) | {"summary": summary, "cost": str(cost)}

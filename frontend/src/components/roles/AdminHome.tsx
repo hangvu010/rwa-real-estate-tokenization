@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useShell } from "@/components/AppShell";
 import { Badge, Card, Empty, PageHeader, Stat } from "@/components/ui";
 import { ExportCsvButton } from "@/components/ui/ExportCsvButton";
@@ -29,7 +30,16 @@ export function AdminHome() {
       <PageHeader
         title="Tổng quan hệ thống"
         subtitle="Admin quản lý vai trò và tạm dừng token; đóng băng / chuyển cưỡng chế thuộc vai trò Tuân thủ."
-        actions={<ExportCsvButton path="/export/assets.csv" filename="assets.csv" onError={(m) => notify(m, "err")} />}
+        actions={
+          <div className="ds-row">
+            {Boolean(c?.pending_listing_review) && (
+              <Link href="/dashboard/review" className="ds-btn ds-btn-primary ds-btn-sm">
+                Duyệt niêm yết ({c?.pending_listing_review})
+              </Link>
+            )}
+            <ExportCsvButton path="/export/assets.csv" filename="assets.csv" onError={(m) => notify(m, "err")} />
+          </div>
+        }
       />
       <div className="mb-5 grid grid-cols-2 gap-3 md:grid-cols-5">
         <Stat label="Bất động sản" value={c?.assets ?? "…"} />
@@ -64,7 +74,11 @@ export function AdminHome() {
             <tbody>
               {data.assets.map((a) => (
                 <tr key={a.id}>
-                  <td className="font-medium">{a.title}</td>
+                  <td className="font-medium">
+                    <Link className="ds-asset-name" href={`/dashboard/assets/${a.id}`}>
+                      {a.title}
+                    </Link>
+                  </td>
                   <td>{SUBTYPE_LABEL[a.subtype] ?? a.subtype}</td>
                   <td className="mono">
                     {a.symbol} · {shortAddr(a.token_address)}

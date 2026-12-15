@@ -86,13 +86,14 @@ SUBMIT_SIG='submitAppraisals((address,uint256,uint256,uint256,uint256,bytes32,by
 # typed-data message (decimal strings) -> the Appraisal tuple cast expects
 tuple_of() { jq -r '.message | "(\(.asset),\(.valueUSDC),\(.aiEstimateUSDC),\(.aiLowUSDC),\(.aiHighUSDC),\(.modelHash),\(.reportHash),\"\(.reportCid)\",\(.issuedAt),\(.validUntil),\(.nonce))"' "$1"; }
 
-step "0. KYC và tài sản mới: issuer mint 1000, chuyển investorA 600"
+step "0. KYC và tài sản mới: issuer nhận 1000 (lab_mint, tài sản legacy), chuyển investorA 600"
 for u in issuer investorA investorB; do call POST "/kyc/whitelist/$(uid $u)?foreign=false" "$COMP" >/dev/null; done
 SYM="P$(openssl rand -hex 2 | tr a-f A-F)"
 DRAFT="$(call POST /assets/drafts "$ISS" "{\"title\":\"Căn hộ định giá $SYM\",\"subtype\":\"apartment\",\"location\":\"Q7, TP.HCM\",\"symbol\":\"$SYM\",\"area_m2\":75}")"
 AID="$(echo "$DRAFT" | jq -r .id)"
 TOKEN="$(call POST "/assets/$AID/tokenize" "$ISS" | jq -r .token_address)"
-call POST "/assets/$AID/mint" "$ISS" "{\"to\":\"$ISS_ADDR\",\"amount\":\"1000000000000000000000\"}" >/dev/null
+# Legacy asset fixture: the mint API is gone (P0 issues via OfferingEscrow), so mint on chain with the lab issuer key.
+python3 "$(dirname "$0")/lab_mint.py" "$TOKEN" "$ISS_ADDR" 1000000000000000000000 --rpc "$RPC" >/dev/null
 call POST "/assets/$AID/transfer" "$ISS" "{\"to\":\"$A_ADDR\",\"amount\":\"600000000000000000000\"}" >/dev/null
 call POST "/assets/$AID/transfer" "$ISS" "{\"to\":\"$B_ADDR\",\"amount\":\"50000000000000000000\"}" >/dev/null
 echo "asset #$AID $SYM token $TOKEN"

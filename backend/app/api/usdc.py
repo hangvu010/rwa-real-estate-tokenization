@@ -1,9 +1,11 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.routing import APIRoute
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from web3 import Web3
 
 from app.api.units import parse_positive_int
+from app.core.config import get_settings
 from app.models.db import User, get_db
 from app.services.auth import get_current_user, require_role
 from app.services.chain import contract, key_for_address, send_address_tx, send_role_tx, top_up_gas
@@ -38,7 +40,24 @@ def balance_of(address: str, _: User = Depends(get_current_user)):
     return {"address": checksum, "balance": str(_balance(checksum)), "decimals": 6}
 
 
-@router.post("/faucet")
+class _LabOnlyRoute(APIRoute):
+    """Gate a route on LAB_MODE before FastAPI parses the request body or auth dependencies."""
+
+    def get_route_handler(self):
+        original = super().get_route_handler()
+
+        async def handler(request: Request):
+            if not get_settings().lab_mode:
+                raise HTTPException(status_code=404, detail="Not Found")
+            return await original(request)
+
+        return handler
+
+
+_lab_router = APIRouter(route_class=_LabOnlyRoute)
+
+
+@_lab_router.post("/faucet", include_in_schema=get_settings().lab_mode)
 def faucet(
     body: FaucetBody,
     user: User = Depends(require_role("issuer", "investor")),
@@ -74,3 +93,6 @@ def faucet(
         "balance": str(_balance(user.address)),
         "tx_hash": tx_hash,
     }
+
+
+router.include_router(_lab_router)

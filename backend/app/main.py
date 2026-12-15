@@ -7,8 +7,12 @@ from fastapi.responses import JSONResponse
 from app.api import (
     admin,
     aml,
+    asset_overview,
     assets,
+    auditor,
     auth,
+    corporate_actions,
+    disclosures,
     dividends,
     export,
     forced,
@@ -17,14 +21,19 @@ from app.api import (
     market,
     notifications,
     ocr,
+    offerings,
+    operations,
+    orderbook,
     payments,
     rules,
     sales,
     signatures,
     system,
+    tickets,
     usdc,
     valuation,
     wallet,
+    workflow,
 )
 from app.core.config import get_settings
 from app.services.chain import ChainError, get_web3, load_deployments
@@ -81,6 +90,15 @@ app.include_router(signatures.router)
 app.include_router(governance.router)
 app.include_router(valuation.router)
 app.include_router(wallet.router)
+app.include_router(workflow.router)
+app.include_router(offerings.router)
+app.include_router(asset_overview.router)
+app.include_router(operations.router)
+app.include_router(orderbook.router)
+app.include_router(corporate_actions.router)
+app.include_router(disclosures.router)
+app.include_router(tickets.router)
+app.include_router(auditor.router)
 
 
 @app.exception_handler(WalletActionRequired)
@@ -118,7 +136,8 @@ def health():
 @app.get("/config")
 def public_config():
     """What the UI needs to show the network: never hardcode chain id / RPC in the frontend."""
-    chain_id = settings.chain_id
+    current = get_settings()
+    chain_id = current.chain_id
     if chain_id is None:
         try:
             chain_id = int(get_web3().eth.chain_id)
@@ -126,12 +145,14 @@ def public_config():
             chain_id = None
     deps = load_deployments()
     return {
-        "chain": settings.chain,
+        "chain": current.chain,
         "chain_id": chain_id,
-        "rpc_url": settings.anvil_rpc_url,
-        "network_name": "Hyperledger Besu QBFT (4 validator)" if settings.chain == "besu" else "Anvil (local EVM)",
+        "rpc_url": current.anvil_rpc_url,
+        "network_name": "Hyperledger Besu QBFT (4 validator)" if current.chain == "besu" else "Anvil (local EVM)",
         "contracts": {k: v for k, v in deps.items() if isinstance(v, str) and v.startswith("0x")},
-        "payment_otp": settings.payment_otp,
+        "payment_otp": current.payment_otp,
         "smtp": smtp_configured(),
         "ipfs": is_up(),
+        "lab_mode": bool(current.lab_mode),
+        "p2p_transfer_enabled": bool(current.p2p_transfer_enabled),
     }

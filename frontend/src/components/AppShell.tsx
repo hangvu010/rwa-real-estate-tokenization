@@ -5,14 +5,15 @@ import { usePathname, useRouter } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import {
   ArrowLeftRight,
-  BadgeDollarSign,
   Bell,
   Building2,
   Calculator,
+  ClipboardCheck,
   Coins,
   FileText,
   Gavel,
   Home,
+  Landmark,
   LayoutDashboard,
   ListChecks,
   LogOut,
@@ -29,6 +30,11 @@ import {
   Users,
   Vote,
   Wallet,
+  Wrench,
+  Banknote,
+  Megaphone,
+  MessageSquareWarning,
+  SearchCheck,
   type LucideIcon,
 } from "lucide-react";
 import { api, type PublicConfig } from "@/lib/api";
@@ -39,10 +45,18 @@ import { LanguageSwitcher } from "@/components/ui/LanguageSwitcher";
 import { NotificationBell, pingNotifications } from "@/components/ui/NotificationBell";
 import { SyncHealthBadge } from "@/components/ui/SyncHealthBadge";
 import { WalletChip } from "@/components/ui/WalletChip";
+import { APP_NAME } from "@/lib/brand";
 
-type Role = "admin" | "compliance" | "issuer" | "investor";
+export type Role =
+  | "admin"
+  | "compliance"
+  | "issuer"
+  | "investor"
+  | "appraiser"
+  | "property_manager"
+  | "auditor";
 
-type NavItem = { href: string; label: string; icon: LucideIcon };
+type NavItem = { href: string; label: string; icon: LucideIcon; labelKey?: string };
 type NavGroup = { title: string; items: NavItem[] };
 
 /** Sidebar per role. The roles stay separated: only compliance sees freeze / forced transfer. */
@@ -53,6 +67,8 @@ const NAV: Record<Role, NavGroup[]> = {
       items: [
         { href: "/dashboard", label: "Tổng quan", icon: LayoutDashboard },
         { href: "/dashboard/roles", label: "Vai trò", icon: Users },
+        { href: "/dashboard/review", label: "Duyệt niêm yết", icon: ClipboardCheck },
+        { href: "/dashboard/offerings", label: "Đợt chào bán", icon: Landmark },
       ],
     },
     {
@@ -60,8 +76,13 @@ const NAV: Record<Role, NavGroup[]> = {
       items: [
         { href: "/dashboard/sync", label: "Đồng bộ Chain–DB", icon: RefreshCcw },
         { href: "/dashboard/audit", label: "Nhật ký kiểm toán", icon: FileText },
+        { href: "/dashboard/auditor", labelKey: "nav.auditor", label: "Kiểm toán", icon: SearchCheck },
         { href: "/dashboard/network", label: "Mạng", icon: Network },
         { href: "/dashboard/dividends", label: "Cổ tức", icon: Coins },
+        { href: "/dashboard/operations", label: "Vận hành tài sản", icon: Wrench },
+        { href: "/dashboard/corporate-actions", labelKey: "nav.corporateActions", label: "Mua lại / thanh lý", icon: Banknote },
+        { href: "/dashboard/disclosures", labelKey: "nav.disclosures", label: "Công bố thông tin", icon: Megaphone },
+        { href: "/dashboard/tickets", labelKey: "nav.tickets", label: "Khiếu nại", icon: MessageSquareWarning },
         { href: "/dashboard/governance", label: "Multisig & biểu quyết", icon: Vote },
         { href: "/dashboard/valuation", label: "Định giá", icon: Calculator },
       ],
@@ -72,10 +93,13 @@ const NAV: Record<Role, NavGroup[]> = {
       title: "Tuân thủ",
       items: [
         { href: "/dashboard", label: "KYC & whitelist", icon: ShieldCheck },
+        { href: "/dashboard/review", label: "Duyệt hồ sơ & KYC", icon: ClipboardCheck },
+        { href: "/dashboard/offerings", label: "Đợt chào bán", icon: Landmark },
         { href: "/dashboard/rules", label: "Luật tuân thủ", icon: Scale },
         { href: "/dashboard/freeze", label: "Đóng băng", icon: Snowflake },
         { href: "/dashboard/forced", label: "Chuyển cưỡng chế", icon: Gavel },
         { href: "/dashboard/aml", label: "Cảnh báo AML", icon: ShieldAlert },
+        { href: "/dashboard/tickets", labelKey: "nav.tickets", label: "Khiếu nại", icon: MessageSquareWarning },
       ],
     },
     {
@@ -95,10 +119,13 @@ const NAV: Record<Role, NavGroup[]> = {
       title: "Phát hành",
       items: [
         { href: "/dashboard", label: "Tài sản", icon: Building2 },
-        { href: "/dashboard/mint", label: "Mint", icon: BadgeDollarSign },
-        { href: "/dashboard/sale", label: "Bán sơ cấp", icon: Store },
+        { href: "/dashboard/offerings", label: "Đợt chào bán", icon: Landmark },
+        { href: "/dashboard/sale", label: "Bán sơ cấp (tài sản cũ)", icon: Store },
         { href: "/dashboard/transfer", label: "Chuyển token", icon: ArrowLeftRight },
-        { href: "/dashboard/dividends", label: "Cổ tức", icon: Coins },
+        { href: "/dashboard/dividends", label: "Phân phối", icon: Coins },
+        { href: "/dashboard/operations", label: "Vận hành tài sản", icon: Wrench },
+        { href: "/dashboard/corporate-actions", labelKey: "nav.corporateActions", label: "Mua lại / thanh lý", icon: Banknote },
+        { href: "/dashboard/disclosures", labelKey: "nav.disclosures", label: "Công bố thông tin", icon: Megaphone },
         { href: "/dashboard/governance", label: "Biểu quyết", icon: Vote },
         { href: "/dashboard/valuation", label: "Định giá", icon: Calculator },
       ],
@@ -116,11 +143,61 @@ const NAV: Record<Role, NavGroup[]> = {
       title: "Đầu tư",
       items: [
         { href: "/dashboard", label: "Danh mục", icon: Wallet },
-        { href: "/dashboard/sale", label: "Sơ cấp", icon: Store },
-        { href: "/dashboard/market", label: "Thị trường", icon: ListChecks },
+        { href: "/dashboard/kyc", label: "KYC & ví liên kết", icon: ShieldCheck },
+        { href: "/dashboard/offerings", label: "Đợt chào bán", icon: Landmark },
+        { href: "/dashboard/sale", label: "Sơ cấp (tài sản cũ)", icon: Store },
+        { href: "/dashboard/trading", label: "Giao dịch", icon: ListChecks },
         { href: "/dashboard/transfer", label: "Chuyển token", icon: ArrowLeftRight },
-        { href: "/dashboard/dividends", label: "Cổ tức", icon: Coins },
+        { href: "/dashboard/dividends", label: "Thu nhập", icon: Coins },
+        { href: "/dashboard/corporate-actions", labelKey: "nav.corporateActions", label: "Mua lại / thanh lý", icon: Banknote },
+        { href: "/dashboard/tickets", labelKey: "nav.tickets", label: "Khiếu nại", icon: MessageSquareWarning },
         { href: "/dashboard/governance", label: "Biểu quyết", icon: Vote },
+        { href: "/dashboard/valuation", label: "Định giá", icon: Calculator },
+        { href: "/dashboard/network", label: "Mạng", icon: Network },
+      ],
+    },
+  ],
+  appraiser: [
+    {
+      title: "Thẩm định",
+      items: [
+        { href: "/dashboard", label: "Hồ sơ cần định giá", icon: ClipboardCheck },
+        { href: "/dashboard/valuation", label: "Định giá", icon: Calculator },
+        { href: "/dashboard/dossiers", label: "Hồ sơ tài sản", icon: Building2 },
+      ],
+    },
+    {
+      title: "Hệ thống",
+      items: [{ href: "/dashboard/network", label: "Mạng", icon: Network }],
+    },
+  ],
+  property_manager: [
+    {
+      title: "Vận hành (P2)",
+      items: [
+        { href: "/dashboard", label: "Tổng quan vận hành", icon: Building2 },
+        { href: "/dashboard/operations", label: "Vận hành tài sản", icon: Wrench },
+        { href: "/dashboard/offerings", label: "Đợt chào bán", icon: Landmark },
+      ],
+    },
+    {
+      title: "Hệ thống",
+      items: [{ href: "/dashboard/network", label: "Mạng", icon: Network }],
+    },
+  ],
+  auditor: [
+    {
+      title: "Kiểm toán (chỉ đọc)",
+      items: [
+        { href: "/dashboard", label: "Tổng quan kiểm toán", icon: LayoutDashboard },
+        { href: "/dashboard/auditor", labelKey: "nav.auditor", label: "Kiểm toán", icon: SearchCheck },
+        { href: "/dashboard/audit", label: "Nhật ký kiểm toán", icon: FileText },
+        { href: "/dashboard/sync", label: "Đồng bộ Chain–DB", icon: RefreshCcw },
+        { href: "/dashboard/dossiers", label: "Hồ sơ phát hành", icon: ClipboardCheck },
+        { href: "/dashboard/offerings", label: "Đợt chào bán", icon: Landmark },
+        { href: "/dashboard/operations", label: "Vận hành tài sản", icon: Wrench },
+        { href: "/dashboard/dividends", label: "Báo cáo kỳ", icon: Coins },
+        { href: "/dashboard/tickets", labelKey: "nav.tickets", label: "Khiếu nại", icon: MessageSquareWarning },
         { href: "/dashboard/valuation", label: "Định giá", icon: Calculator },
         { href: "/dashboard/network", label: "Mạng", icon: Network },
       ],
@@ -132,13 +209,6 @@ const COMMON: NavItem[] = [
   { href: "/dashboard/notifications", label: "Thông báo", icon: Bell },
   { href: "/dashboard/profile", label: "Hồ sơ", icon: UserCircle },
 ];
-
-const ROLE_PILL: Record<Role, string> = {
-  admin: "DEFAULT_ADMIN_ROLE",
-  compliance: "COMPLIANCE_ROLE",
-  issuer: "ISSUER_ROLE",
-  investor: "INVESTOR",
-};
 
 const HOLDS_FUNDS: Role[] = ["issuer", "investor"];
 
@@ -161,14 +231,23 @@ export function useShell() {
   return ctx;
 }
 
-function isActive(path: string, href: string) {
-  return href === "/dashboard" ? path === "/dashboard" : path.startsWith(href);
+function isActive(path: string, href: string, role?: Role) {
+  // An issuer's dossier pages belong to "Tài sản" (/dashboard), the list they open from.
+  if (href === "/dashboard") return path === "/dashboard" || (role === "issuer" && path.startsWith("/dashboard/dossiers"));
+  if (href === "/dashboard/trading") return path.startsWith("/dashboard/trading") || path.startsWith("/dashboard/market");
+  return path.startsWith(href);
 }
 
 function currentLabel(role: Role, path: string): string {
   if (path.startsWith("/dashboard/assets/")) return "Chi tiết tài sản";
-  for (const g of NAV[role]) for (const item of g.items) if (isActive(path, item.href)) return item.label;
-  for (const item of COMMON) if (isActive(path, item.href)) return item.label;
+  if (/^\/dashboard\/offerings\/\d+/.test(path)) return "Chi tiết đợt chào bán";
+  if (/^\/dashboard\/dossiers\/new/.test(path)) return "Hồ sơ phát hành mới";
+  if (/^\/dashboard\/dossiers\/\d+/.test(path)) return "Hồ sơ phát hành";
+  if (path.startsWith("/dashboard/dossiers")) return "Hồ sơ phát hành";
+  if (path.startsWith("/dashboard/kyc")) return "KYC & ví liên kết";
+  if (path.startsWith("/dashboard/trading") || path.startsWith("/dashboard/market")) return "Giao dịch";
+  for (const g of NAV[role] ?? NAV.investor) for (const item of g.items) if (isActive(path, item.href, role)) return item.label;
+  for (const item of COMMON) if (isActive(path, item.href, role)) return item.label;
   return "Tổng quan";
 }
 
@@ -184,6 +263,7 @@ export function AppShell({ allow, children }: { allow?: Role[]; children: ReactN
   const [fauceting, setFauceting] = useState(false);
   const role = (user?.role_label ?? "investor") as Role;
   const holdsFunds = HOLDS_FUNDS.includes(role);
+  const labMode = config?.lab_mode === true;
   const allowed = !allow || allow.includes(role);
 
   const refreshUsdc = useCallback(async () => {
@@ -227,6 +307,7 @@ export function AppShell({ allow, children }: { allow?: Role[]; children: ReactN
   };
 
   const faucet = async () => {
+    if (!labMode) return;
     setFauceting(true);
     try {
       await api.faucet(toRaw("10000", USDC_DECIMALS));
@@ -239,125 +320,114 @@ export function AppShell({ allow, children }: { allow?: Role[]; children: ReactN
     }
   };
 
-  if (loading || !user || !allowed) return <main className="min-h-screen bg-[#F4F1EA]" />;
+  if (loading || !user || !allowed) return <main className="min-h-screen bg-[var(--ds-paper)]" />;
 
   const navItemClass = (active: boolean) =>
-    `mx-2.5 flex items-center gap-3 rounded-xl px-3 py-2 transition-colors ${
-      active
-        ? "bg-[#F4F1EA]/12 font-semibold text-[#F4F1EA] ring-1 ring-[#D7BC8D]/25"
-        : "text-[#F4F1EA]/65 hover:bg-[#F4F1EA]/[0.07] hover:text-[#F4F1EA]"
-    }`;
+    `ds-nav-item${active ? " is-active" : ""}`;
 
   const networkLabel = config
-    ? `${config.network_name}${config.chain_id != null ? ` · chainId ${config.chain_id}` : ""}`
-    : "…";
+    ? `${config.network_name}${config.chain_id != null ? `, chainId ${config.chain_id}` : ""}`
+    : "Đang kết nối…";
+  const p2pOn = config?.p2p_transfer_enabled === true;
 
   return (
     <Ctx.Provider value={{ role, notify, fail, usdcRaw, refreshUsdc, config }}>
-      <div className="flex min-h-screen bg-[#F4F1EA] text-[#141413]">
-        {/* Estate Dark Green Sidebar */}
-        <aside
-          className={`${
-            collapsed ? "w-[72px]" : "w-[264px]"
-          } shrink-0 border-r border-[#F4F1EA]/10 bg-[#1B2A24] text-[#F4F1EA]/70 transition-all duration-200 select-none`}
-        >
+      <div className="flex min-h-screen bg-[var(--ds-paper)] text-[var(--ds-ink)]">
+        <a href="#main" className="ds-skip">Bỏ qua menu</a>
+        <aside className={`ds-side${collapsed ? " is-collapsed" : ""}`} aria-label="Menu chính">
           <div className="sticky top-0 flex h-screen flex-col">
-            <div className="flex items-center justify-between gap-2 border-b border-[#F4F1EA]/10 bg-[#14201B]/60 px-3.5 py-3.5">
-              <Link href="/dashboard" className="flex items-center gap-2.5 overflow-hidden">
-                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#F4F1EA] font-cormorant text-base font-bold italic text-[#1B2A24] shadow-xs">
-                  R
-                </div>
+            <div className="ds-side-head">
+              <Link href="/dashboard" className="ds-brand-link" aria-label={`${APP_NAME}, về tổng quan`}>
+                <span className="ds-brand-mark" aria-hidden="true">Đ</span>
                 {!collapsed && (
-                  <div className="truncate leading-tight">
-                    <span className="block truncate text-sm font-bold tracking-tight text-[#F4F1EA]">
-                      Cổng Bất Động Sản
-                    </span>
-                    <span className="block truncate font-mono text-[10.5px] text-[#D7BC8D]/85" data-no-i18n="true">
-                      {ROLE_PILL[role]}
-                    </span>
-                  </div>
+                  <span className="min-w-0">
+                    <span className="ds-brand-name">{APP_NAME}</span>
+                    <span className="ds-brand-role">{ROLE_LABEL[role]}</span>
+                  </span>
                 )}
               </Link>
               <button
+                type="button"
                 onClick={toggleCollapsed}
-                title={collapsed ? "Mở rộng sidebar" : "Thu gọn sidebar"}
-                className="shrink-0 rounded-lg p-1.5 text-[#F4F1EA]/55 transition-colors hover:bg-[#F4F1EA]/10 hover:text-[#F4F1EA] cursor-pointer"
+                aria-label={collapsed ? "Mở rộng menu" : "Thu gọn menu"}
+                aria-expanded={!collapsed}
+                className="ds-icon-btn"
               >
                 {collapsed ? (
-                  <PanelLeftOpen className="h-4 w-4" strokeWidth={1.75} />
+                  <PanelLeftOpen className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
                 ) : (
-                  <PanelLeftClose className="h-4 w-4" strokeWidth={1.75} />
+                  <PanelLeftClose className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
                 )}
               </button>
             </div>
 
-            <nav className="flex-1 space-y-3.5 overflow-y-auto py-3.5 text-[13px]">
-              {NAV[role].map((group) => (
+            <nav className="flex-1 space-y-4 overflow-y-auto py-4" aria-label="Chức năng">
+              {(NAV[role] ?? NAV.investor).map((group) => {
+                const items = group.items.filter(
+                  (item) => p2pOn || item.href !== "/dashboard/transfer",
+                );
+                if (items.length === 0) return null;
+                return (
                 <div key={group.title} className="space-y-0.5">
-                  {!collapsed && (
-                    <div className="px-4 pb-1 font-mono text-[10px] font-semibold tracking-[0.16em] text-[#F4F1EA]/40 uppercase">
-                      {group.title}
-                    </div>
-                  )}
-                  {group.items.map((item) => {
-                    const active = isActive(path, item.href);
+                  {!collapsed && <div className="ds-nav-title">{group.title}</div>}
+                  {items.map((item) => {
+                    const active = isActive(path, item.href, role);
+                    const label = item.labelKey ? t(item.labelKey, item.label) : item.label;
                     return (
                       <Link
                         key={item.href}
                         href={item.href}
-                        title={item.label}
+                        title={collapsed ? label : undefined}
+                        aria-current={active ? "page" : undefined}
                         className={navItemClass(active)}
                       >
-                        <item.icon
-                          className={`h-4 w-4 shrink-0 ${active ? "text-[#D7BC8D]" : ""}`}
-                          strokeWidth={1.75}
-                        />
-                        {!collapsed && <span className="truncate">{item.label}</span>}
+                        <item.icon className="h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                        {!collapsed ? <span className="truncate">{label}</span> : <span className="sr-only">{label}</span>}
                       </Link>
                     );
                   })}
                 </div>
-              ))}
-              <div className="mt-2 space-y-0.5 border-t border-[#F4F1EA]/10 pt-2.5">
+                );
+              })}
+              <div className="ds-nav-sep space-y-0.5">
                 {COMMON.map((item) => {
-                  const active = isActive(path, item.href);
+                  const active = isActive(path, item.href, role);
                   return (
-                    <Link key={item.href} href={item.href} title={item.label} className={navItemClass(active)}>
-                      <item.icon
-                        className={`h-4 w-4 shrink-0 ${active ? "text-[#D7BC8D]" : ""}`}
-                        strokeWidth={1.75}
-                      />
-                      {!collapsed && <span className="truncate">{item.label}</span>}
+                    <Link
+                      key={item.href}
+                      href={item.href}
+                      title={collapsed ? item.label : undefined}
+                      aria-current={active ? "page" : undefined}
+                      className={navItemClass(active)}
+                    >
+                      <item.icon className="h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                      {!collapsed ? <span className="truncate">{item.label}</span> : <span className="sr-only">{item.label}</span>}
                     </Link>
                   );
                 })}
-                <Link href="/" title="Trang giới thiệu" className={navItemClass(false)}>
-                  <Home className="h-4 w-4 shrink-0" strokeWidth={1.75} />
-                  {!collapsed && <span className="truncate">Trang giới thiệu</span>}
+                <Link href="/" title={collapsed ? "Trang giới thiệu" : undefined} className={navItemClass(false)}>
+                  <Home className="h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  {!collapsed ? <span className="truncate">Trang giới thiệu</span> : <span className="sr-only">Trang giới thiệu</span>}
                 </Link>
                 <button
                   type="button"
-                  title="Đăng xuất"
+                  title={collapsed ? "Đăng xuất" : undefined}
                   onClick={async () => {
                     await logout();
                     router.push("/login");
                   }}
-                  className={`w-[calc(100%-1.25rem)] cursor-pointer ${navItemClass(false)}`}
+                  className={`${navItemClass(false)} w-[calc(100%-1rem)]`}
                 >
-                  <LogOut className="h-4 w-4 shrink-0" strokeWidth={1.75} />
-                  {!collapsed && <span>Đăng xuất</span>}
+                  <LogOut className="h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  {!collapsed ? <span>Đăng xuất</span> : <span className="sr-only">Đăng xuất</span>}
                 </button>
               </div>
             </nav>
 
-            <div className="space-y-2 border-t border-[#F4F1EA]/10 bg-[#14201B]/60 p-3 text-[11px] text-[#F4F1EA]/65">
+            <div className="ds-side-foot">
               <SyncHealthBadge compact={collapsed} role={role} />
-              <div
-                className="flex items-center gap-2 px-1 font-medium text-emerald-300"
-                title={config ? `RPC ${config.rpc_url}` : undefined}
-                data-no-i18n="true"
-              >
-                <span className={`h-2 w-2 shrink-0 rounded-full ${config ? "animate-pulse bg-emerald-400" : "bg-[#F4F1EA]/30"}`} />
+              <div className="ds-net" title={config ? `RPC ${config.rpc_url}` : undefined} data-no-i18n="true">
+                <span className={`ds-net-dot${config ? " is-up" : ""}`} aria-hidden="true" />
                 {!collapsed && <span className="truncate">{networkLabel}</span>}
               </div>
             </div>
@@ -365,30 +435,29 @@ export function AppShell({ allow, children }: { allow?: Role[]; children: ReactN
         </aside>
 
         <div className="flex min-w-0 flex-1 flex-col">
-          <header className="sticky top-0 z-30 flex flex-wrap items-center justify-between gap-3 border-b border-[#1B2A24]/10 bg-[#F4F1EA]/90 px-6 py-2.5 backdrop-blur-md lg:flex-nowrap">
-            <div className="flex min-w-0 items-center gap-1.5 overflow-hidden font-mono text-[11px] font-semibold tracking-[0.12em] uppercase">
-              <span className="hidden whitespace-nowrap text-[#141413]/45 md:inline">Bảng điều khiển</span>
-              <span className="hidden font-normal text-[#B8844A]/70 md:inline">/</span>
-              <span className="hidden whitespace-nowrap text-[#141413]/45 md:inline">{ROLE_LABEL[role]}</span>
-              <span className="hidden font-normal text-[#B8844A]/70 md:inline">/</span>
-              <span className="truncate whitespace-nowrap text-[#141413]">{currentLabel(role, path)}</span>
-            </div>
+          <header className="ds-top">
+            <nav aria-label="Vị trí" className="ds-top-crumbs">
+              <span className="hidden md:inline">{ROLE_LABEL[role]}</span>
+              <span className="hidden md:inline" aria-hidden="true">/</span>
+              <span className="ds-top-here">{currentLabel(role, path)}</span>
+            </nav>
 
             <div className="ml-auto flex shrink-0 items-center gap-2.5">
               {holdsFunds && (
-                <div className="inline-flex items-center gap-2 rounded-xl border border-[#1B2A24]/12 bg-white px-3 py-1.5 text-xs tabular-nums shadow-xs">
-                  <span className="font-medium text-[#141413]/55">mUSDC:</span>
-                  <span className="font-mono font-semibold text-[#141413]">
-                    {usdcRaw == null ? "…" : usdc(usdcRaw, false)}
-                  </span>
-                  <button
-                    onClick={faucet}
-                    disabled={fauceting}
-                    title="Nhận 10.000 MockUSDC thử nghiệm"
-                    className="rounded-full bg-[#1B2A24]/8 px-2.5 py-0.5 text-[11px] font-semibold text-[#1B2A24] transition-colors hover:bg-[#1B2A24] hover:text-[#F4F1EA] disabled:opacity-50 cursor-pointer"
-                  >
-                    + Nạp thử
-                  </button>
+                <div className="ds-chip">
+                  <span className="ds-faint">mUSDC</span>
+                  <span className="num font-semibold">{usdcRaw == null ? "…" : usdc(usdcRaw, false)}</span>
+                  {labMode && (
+                    <button
+                      type="button"
+                      onClick={faucet}
+                      disabled={fauceting}
+                      title="Nhận 10.000 MockUSDC thử nghiệm"
+                      className="ds-chip-btn"
+                    >
+                      Nạp thử
+                    </button>
+                  )}
                 </div>
               )}
               {role === "investor" && (
@@ -396,48 +465,36 @@ export function AppShell({ allow, children }: { allow?: Role[]; children: ReactN
               )}
               <LanguageSwitcher />
               <NotificationBell />
-              <Link
-                href="/dashboard/profile"
-                className="flex items-center gap-2 rounded-xl border border-[#1B2A24]/12 bg-white px-2.5 py-1 shadow-xs transition-colors hover:border-[#B8844A]/50 hover:bg-[#FAF8F4]"
-              >
-                <span className="grid h-7 w-7 place-items-center rounded-full bg-[#1B2A24] text-[10.5px] font-bold text-[#D7BC8D]">
+              <Link href="/dashboard/profile" className="ds-chip ds-chip-link">
+                <span className="ds-avatar" aria-hidden="true">
                   {user.display_name.slice(0, 1).toUpperCase()}
                 </span>
-                <span className="hidden text-right leading-tight sm:block">
-                  <span className="block text-[12px] font-semibold text-[#141413]">{user.display_name}</span>
-                  <span className="block text-[10px] text-[#141413]/55">
-                    {ROLE_LABEL[role]} · <span className="mono">{shortAddr(user.address)}</span>
+                <span className="hidden text-left leading-tight sm:block">
+                  <span className="block text-[13px] font-semibold">{user.display_name}</span>
+                  <span className="block text-[12px] ds-faint">
+                    {ROLE_LABEL[role]}, <span className="mono">{shortAddr(user.address)}</span>
                   </span>
                 </span>
               </Link>
             </div>
           </header>
 
-          <main className="mx-auto w-full max-w-[1420px] flex-1 px-6 py-7 lg:px-8">{children}</main>
+          <main id="main" className="mx-auto w-full max-w-[1420px] flex-1 px-6 py-7 lg:px-8">{children}</main>
 
-          <footer className="flex flex-wrap items-center justify-center gap-2 border-t border-[#1B2A24]/10 bg-[#EAE5DA]/50 px-6 py-3 text-center text-[11px] text-[#141413]/55">
-            <ShieldAlert className="h-3.5 w-3.5 text-[#B8844A]" strokeWidth={1.75} />
+          <footer className="ds-foot">
+            <ShieldAlert className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
             <span>{t("footer.disclaimerBody")}</span>
             {config && (
-              <span className="mono text-[#1B2A24]/75" data-no-i18n="true">
-                {config.network_name} · {config.rpc_url}
+              <span className="mono" data-no-i18n="true">
+                {config.network_name}, {config.rpc_url}
               </span>
             )}
           </footer>
         </div>
 
-        {toast && (
-          <div
-            role="status"
-            className={`fixed right-5 bottom-5 z-50 max-w-sm rounded-xl px-4 py-3 text-[13px] font-medium shadow-xl ${
-              toast.kind === "ok"
-                ? "border border-[#B8844A]/35 bg-[#1B2A24] text-[#F4F1EA]"
-                : "bg-[#A63A3A] text-white"
-            }`}
-          >
-            {toast.text}
-          </div>
-        )}
+        <div role="status" aria-live="polite" className={toast ? `ds-toast ${toast.kind === "ok" ? "is-ok" : "is-err"}` : "sr-only"}>
+          {toast?.text}
+        </div>
       </div>
     </Ctx.Provider>
   );

@@ -39,8 +39,9 @@ export function RangeBar({
   const ap = appraised ? Number(appraised) : null;
   const min = Math.min(lo90, ap ?? lo90) * 0.92;
   const max = Math.max(hi90, ap ?? hi90) * 1.05;
-  const at = (v: number) => `${((v - min) / (max - min)) * 100}%`;
-  const width = (a: number, b: number) => `${((b - a) / (max - min)) * 100}%`;
+  const span = max - min || 1;
+  const at = (v: number) => `${((v - min) / span) * 100}%`;
+  const width = (a: number, b: number) => `${((b - a) / span) * 100}%`;
   return (
     <div>
       <div className="relative h-9" role="img" aria-label={`Khoảng 80%: ${usdcWhole(lo)} đến ${usdcWhole(hi)}`}>

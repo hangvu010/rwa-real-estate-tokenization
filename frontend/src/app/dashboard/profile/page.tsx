@@ -1,9 +1,12 @@
 "use client";
 
+import Link from "next/link";
 import { FormEvent } from "react";
 import { AppShell, useShell } from "@/components/AppShell";
+import { LinkedWalletsPanel } from "@/components/LinkedWalletsPanel";
 import { Badge, Card, Empty, Field, PageHeader } from "@/components/ui";
 import { ExportCsvButton } from "@/components/ui/ExportCsvButton";
+import { useLanguage } from "@/context/LanguageContext";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { ROLE_LABEL, isoTime, shortAddr } from "@/lib/format";
@@ -12,6 +15,7 @@ import { useBusy, useData } from "@/lib/useData";
 function ProfilePage() {
   const { user, refresh } = useAuth();
   const { role, notify, fail, config } = useShell();
+  const { t } = useLanguage();
   const { busy, run } = useBusy();
   const payment = useData(api.paymentConfig, fail).data;
   const receipts = useData(api.receipts, fail).data;
@@ -45,6 +49,17 @@ function ProfilePage() {
       />
       <div className="grid items-start gap-5 lg:grid-cols-3">
         <Card title="Thông tin">
+          {role === "investor" && (
+            <div className="mb-3 rounded border border-[var(--line)] bg-[var(--ds-surface,transparent)] p-3 text-[13px]">
+              <div className="font-medium">{t("kyc.profile.card", "Onboarding KYC")}</div>
+              <p className="mt-1 text-[var(--muted)]">
+                {t("kyc.profile.hint", "Hoàn tất wizard 5 bước: hồ sơ, giấy tờ, selfie, bảng hỏi, ví.")}
+              </p>
+              <Link className="btn btn-sm mt-2 inline-flex" href="/dashboard/kyc">
+                {t("kyc.profile.open", "Mở wizard KYC")}
+              </Link>
+            </div>
+          )}
           <dl className="grid gap-3 text-[13px]">
             <div>
               <dt className="label">Tên hiển thị</dt>
@@ -91,11 +106,15 @@ function ProfilePage() {
         <Card title="Email & xác thực thanh toán">
           <form className="grid gap-3" onSubmit={onSave}>
             <Field label="Email">
-              <input className="input" name="email" type="email" defaultValue={user.email ?? ""} placeholder="ban@example.com" />
+              <input className="input" name="email" type="email" defaultValue={user.email ?? ""} placeholder="ban@example.com" disabled={role === "auditor"} />
             </Field>
-            <button className="btn" type="submit" disabled={busy === "save"}>
-              {busy === "save" ? "Đang lưu…" : "Lưu"}
-            </button>
+            {role === "auditor" ? (
+              <p className="text-xs text-[var(--muted)]">Tài khoản kiểm toán chỉ có quyền đọc, không thể cập nhật email.</p>
+            ) : (
+              <button className="btn" type="submit" disabled={busy === "save"}>
+                {busy === "save" ? "Đang lưu…" : "Lưu"}
+              </button>
+            )}
           </form>
           {payment && (
             <div className="mt-4 space-y-1.5 border-t border-[var(--line)] pt-3 text-xs text-[var(--muted)]">
@@ -130,6 +149,11 @@ function ProfilePage() {
           )}
         </Card>
       </div>
+      {role === "investor" && (
+        <div className="mt-5">
+          <LinkedWalletsPanel />
+        </div>
+      )}
     </>
   );
 }

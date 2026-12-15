@@ -24,7 +24,7 @@ from app.core.config import get_settings
 from app.models.db import AiValuation, Appraisal, RealEstate, User, get_db
 from app.services import ipfs
 from app.services.auth import get_current_user, require_role
-from app.services.chain import ChainError, asset_token, get_web3, send_address_tx, send_role_tx
+from app.services.chain import ChainError, asset_token, get_web3, send_address_tx, send_role_tx, top_up_gas
 from app.services.valuation import features as F
 from app.services.valuation import oracle as O
 from app.services.valuation.model import get_model
@@ -108,7 +108,7 @@ class EstimateBody(BaseModel):
     inputs: dict
 
 
-def run_estimate(db: Session, user: User | None, body: EstimateBody) -> AiValuation:
+def _run_estimate(db: Session, user: User | None, body: EstimateBody) -> tuple[AiValuation, dict]:
     model = get_model()
     if body.asset_id is not None:
         _asset(body.asset_id, db)
@@ -132,18 +132,25 @@ def run_estimate(db: Session, user: User | None, body: EstimateBody) -> AiValuat
     db.add(row)
     db.commit()
     db.refresh(row)
-    return row
+    return row, pred
+
+
+def run_estimate(db: Session, user: User | None, body: EstimateBody) -> AiValuation:
+    return _run_estimate(db, user, body)[0]
 
 
 @router.post("/estimate")
-def estimate(body: EstimateBody, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    row = run_estimate(db, user, body)
-    pred_extra = get_model().predict(body.inputs)
+def estimate(
+    body: EstimateBody,
+    user: User = Depends(require_role("admin", "issuer", "compliance", "appraiser")),
+    db: Session = Depends(get_db),
+):
+    row, pred = _run_estimate(db, user, body)
     return _ai_out(row) | {
-        "low90_vnd": str(pred_extra["low90_vnd"]),
-        "high90_vnd": str(pred_extra["high90_vnd"]),
-        "baseline_vnd": str(pred_extra["baseline_vnd"]),
-        "interval": pred_extra["interval"],
+        "low90_vnd": str(pred["low90_vnd"]),
+        "high90_vnd": str(pred["high90_vnd"]),
+        "baseline_vnd": str(pred["baseline_vnd"]),
+        "interval": pred["interval"],
     }
 
 
@@ -369,7 +376,11 @@ def _attach_signature(db: Session, row: Appraisal, signature: str) -> Appraisal:
 
 
 @router.post("/appraisals/prepare")
-def prepare(body: PrepareBody, db: Session = Depends(get_db), _: User = Depends(get_current_user)):
+def prepare(
+    body: PrepareBody,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_role("admin", "issuer", "compliance", "appraiser")),
+):
     """External wallet flow: returns the EIP-712 typed data to sign (eth_signTypedData_v4 / cast wallet sign --data)."""
     if not body.appraiser:
         raise HTTPException(status_code=400, detail="Thiếu địa chỉ thẩm định viên")
@@ -382,7 +393,12 @@ class SignatureBody(BaseModel):
 
 
 @router.post("/appraisals/{appraisal_id}/signature")
-def attach_signature(appraisal_id: int, body: SignatureBody, db: Session = Depends(get_db), _: User = Depends(get_current_user)):
+def attach_signature(
+    appraisal_id: int,
+    body: SignatureBody,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_role("admin", "issuer", "compliance", "appraiser")),
+):
     row = db.get(Appraisal, appraisal_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Không tìm thấy bản thẩm định")
@@ -392,7 +408,7 @@ def attach_signature(appraisal_id: int, body: SignatureBody, db: Session = Depen
 
 
 @router.post("/appraisals/sign")
-def lab_sign(body: PrepareBody, db: Session = Depends(get_db), _: User = Depends(require_role("admin", "issuer", "compliance"))):
+def lab_sign(body: PrepareBody, db: Session = Depends(get_db), _: User = Depends(require_role("admin", "issuer", "compliance", "appraiser"))):
     """Lab flow: the server signs with the appraiser's lab key, as the appraiser's own wallet would."""
     labs = O.lab_appraisers()
     if body.appraiser_index is None or not (0 <= body.appraiser_index < len(labs)):
@@ -411,7 +427,12 @@ class RelayBody(BaseModel):
 
 
 @router.post("/assets/{asset_id}/relay")
-def relay(asset_id: int, body: RelayBody | None = None, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def relay(
+    asset_id: int,
+    body: RelayBody | None = None,
+    user: User = Depends(require_role("admin", "issuer", "compliance", "appraiser", "investor")),
+    db: Session = Depends(get_db),
+):
     """Submit signed appraisals (newest per appraiser) to ValuationOracle. Anyone may relay."""
     o = _guard(O.oracle)
     asset = _asset(asset_id, db)
@@ -435,6 +456,11 @@ def relay(asset_id: int, body: RelayBody | None = None, user: User = Depends(get
         raise HTTPException(status_code=409, detail=f"Cần ít nhất {params['min_appraisers']} thẩm định viên khác nhau, mới có {len(batch)}")
     tuples = [tuple(O.message(r).values()) for r in batch]
     sigs = [bytes.fromhex(r.signature.removeprefix("0x")) for r in batch]
+    # Lab only: a relayer wallet (e.g. the appraiser) with no ETH cannot pay gas; top it up first.
+    try:
+        top_up_gas(user.address)
+    except Exception:  # noqa: BLE001 - best effort; the relay itself reports a failure
+        pass
     try:
         tx = send_address_tx(user.address, user.role_label, user.id, "valuation:submitAppraisals", "ValuationOracle", o.functions.submitAppraisals(tuples, sigs), db)
     except ChainError as exc:

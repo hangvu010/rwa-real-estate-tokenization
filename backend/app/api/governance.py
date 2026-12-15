@@ -16,6 +16,7 @@ from eth_account import Account
 from eth_account.messages import encode_typed_data
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from web3 import Web3
 
@@ -31,6 +32,7 @@ from app.models.db import (
     get_db,
 )
 from app.services import governance as gov
+from app.services import governance_motions as motions
 from app.services.auth import get_current_user, require_role
 from app.services.chain import (
     asset_token,
@@ -41,6 +43,7 @@ from app.services.chain import (
     send_role_tx,
 )
 from app.services.notify import notify_role, user_by_address
+from app.services.wallet import submitted_tx_hashes
 
 router = APIRouter(prefix="/governance", tags=["governance"])
 
@@ -67,6 +70,39 @@ def _ga(asset_id: int, db: Session) -> GovernanceAsset:
     if ga is None:
         raise HTTPException(status_code=409, detail="Tài sản này chưa bật biểu quyết (issuer bấm \"Bật biểu quyết\" trước)")
     return ga
+
+
+def _wire_governor_marketplace(ga: GovernanceAsset, *, user: User, db: Session) -> str | None:
+    """Admin setMarketplace when factory did not auto-wire. Soft-skip if chain/ABI unavailable.
+
+    `send_role_tx` → `record_tx` already commits the AuditSign row.
+    """
+    import logging
+
+    log = logging.getLogger("rwa.governance")
+    try:
+        market_addr = load_deployments().get("Marketplace")
+        if not market_addr:
+            return None
+        gov_c = contract("AssetGovernor", address=ga.governor_address)
+        try:
+            current = gov_c.functions.marketplace().call()
+        except Exception as exc:  # noqa: BLE001 — old ABI without marketplace()/setMarketplace
+            log.warning("Marketplace wire skipped (no marketplace() on governor): %s", exc)
+            return None
+        if current and int(current, 16) != 0:
+            return None
+        return send_role_tx(
+            role="admin",
+            user_id=user.id if user.role_label == "admin" else None,
+            action="governance:setMarketplace",
+            contract_name="AssetGovernor",
+            fn=gov_c.functions.setMarketplace(Web3.to_checksum_address(market_addr)),
+            db=db,
+        )
+    except Exception as exc:  # noqa: BLE001 — unit tests / offline lab must not 500 on enable
+        log.warning("Marketplace wire skipped: %s", exc)
+        return None
 
 
 def _receipt(tx_hash: str):
@@ -135,8 +171,8 @@ def overview(user: User = Depends(get_current_user), db: Session = Depends(get_d
 @router.get("/assets")
 def list_assets(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     _guard(gov.require_available)
-    _sync(db)
-    asset_factory = contract("AssetFactory")
+    if user.role_label != "auditor":
+        _sync(db)
     out = []
     for row in db.query(RealEstate).filter(RealEstate.token_address.isnot(None)).order_by(RealEstate.id).all():
         ga = db.query(GovernanceAsset).filter(GovernanceAsset.real_estate_id == row.id).one_or_none()
@@ -146,7 +182,7 @@ def list_assets(user: User = Depends(get_current_user), db: Session = Depends(ge
             "symbol": row.symbol,
             "token_address": row.token_address,
             "enabled": ga is not None,
-            "supports_votes": bool(asset_factory.functions.isAsset(Web3.to_checksum_address(row.token_address)).call()),
+            "supports_votes": gov.token_supports_votes(row.token_address),
         }
         if ga is not None:
             item.update(gov.asset_live(ga))
@@ -156,7 +192,10 @@ def list_assets(user: User = Depends(get_current_user), db: Session = Depends(ge
                 token = asset_token(row.token_address)
                 item["my_votes"] = str(int(token.functions.getVotes(Web3.to_checksum_address(user.address)).call()))
         out.append(item)
-    db.commit()
+    if user.role_label != "auditor":
+        db.commit()
+    else:
+        db.rollback()
     return out
 
 
@@ -164,21 +203,23 @@ def list_assets(user: User = Depends(get_current_user), db: Session = Depends(ge
 def enable_governance(asset_id: int, user: User = Depends(require_role("issuer", "admin")), db: Session = Depends(get_db)):
     _guard(gov.require_available)
     row = _asset_row(asset_id, db)
+    issuer_id = getattr(row, "issuer_id", None)
+    if user.role_label == "issuer" and issuer_id is not None and issuer_id != user.id:
+        raise HTTPException(status_code=403, detail="Chỉ đơn vị phát hành của tài sản này mới bật được biểu quyết")
     existing = db.query(GovernanceAsset).filter(GovernanceAsset.real_estate_id == row.id).one_or_none()
     if existing:
         return {"asset_id": row.id, "already": True, **gov.asset_live(existing)}
     token = Web3.to_checksum_address(row.token_address)
-    if not contract("AssetFactory").functions.isAsset(token).call():
-        raise HTTPException(
-            status_code=409,
-            detail="Tài sản này được tạo bởi AssetFactory cũ (chưa có phiếu bầu theo snapshot), không bật biểu quyết được. "
-            "Tạo tài sản mới, hoặc reset lab (bash scripts/demo-reset.sh).",
+
+    def _pick_and_create():
+        factory_key, f = gov.gov_factory_for_token(token)
+        tx = send_address_tx(
+            address=user.address, role_label=user.role_label, user_id=user.id, action="governance:enable",
+            contract_name=factory_key, fn=f.functions.createGovernance(token), db=db,
         )
-    f = gov.gov_factory()
-    tx = send_address_tx(
-        address=user.address, role_label=user.role_label, user_id=user.id, action="governance:enable",
-        contract_name="AssetGovernanceFactory", fn=f.functions.createGovernance(token), db=db,
-    )
+        return f, tx
+
+    f, tx = _guard(_pick_and_create)
     from web3.logs import DISCARD
 
     rcpt = _receipt(tx)
@@ -187,12 +228,20 @@ def enable_governance(asset_id: int, user: User = Depends(require_role("issuer",
         a = ev["args"]
         ga = gov.upsert_governance_asset(
             db, asset=a["asset"], governor=a["governor"], timelock=a["timelock"], record=a["record"],
-            tx=tx, block=int(rcpt["blockNumber"]),
+            tx=tx, block=int(rcpt["blockNumber"]), factory_address=f.address,
         )
     db.commit()
     if ga is None:
         raise HTTPException(status_code=500, detail="Không đọc được sự kiện GovernanceCreated")
-    return {"asset_id": row.id, "tx_hash": tx, "gas_used": int(rcpt["gasUsed"]), **gov.asset_live(ga)}
+
+    # P2-04: ensure escrow votes are wired (factory auto-wires when marketplace was set at deploy;
+    # labs that enabled governance before that still get an admin setMarketplace here).
+    wire_tx = _wire_governor_marketplace(ga, user=user, db=db)
+
+    out = {"asset_id": row.id, "tx_hash": tx, "gas_used": int(rcpt["gasUsed"]), **gov.asset_live(ga)}
+    if wire_tx:
+        out["marketplace_tx_hash"] = wire_tx
+    return out
 
 
 class AmountBody(BaseModel):
@@ -203,6 +252,10 @@ class AmountBody(BaseModel):
 def fund_treasury(asset_id: int, body: AmountBody, user: User = Depends(require_role("issuer")), db: Session = Depends(get_db)):
     """Issuer moves rental income into the asset's treasury (its timelock). Only a passed proposal
     can spend it afterwards."""
+    row = _asset_row(asset_id, db)
+    issuer_id = getattr(row, "issuer_id", None)
+    if issuer_id is not None and issuer_id != user.id:
+        raise HTTPException(status_code=403, detail="Chỉ đơn vị phát hành của tài sản này mới nạp quỹ được")
     ga = _ga(asset_id, db)
     amount = parse_positive_int(body.amount, "amount")
     usdc = contract("MockUSDC")
@@ -275,7 +328,7 @@ def propose(body: ProposeBody, user: User = Depends(require_role("investor", "is
     g = gov.governor_of(ga)
     description = _description(body)
     pid = int(g.functions.hashProposal(targets, values, calldatas, Web3.keccak(text=description)).call())
-    if int(g.functions.proposalSnapshot(pid).call()) != 0:
+    if not submitted_tx_hashes() and int(g.functions.proposalSnapshot(pid).call()) != 0:
         raise HTTPException(status_code=409, detail="Đã có đề xuất y hệt (cùng tiêu đề, nội dung và hành động)")
     tx = send_address_tx(
         address=user.address, role_label=user.role_label, user_id=user.id, action="governance:propose",
@@ -336,6 +389,8 @@ def _proposal_out(db: Session, row: GovernanceProposal, user: User | None, with_
             guarded = True
         elif a.get("type") == "set_status" and a.get("status") == "ForSale" and not guarded:
             out["missing_valuation_guard"] = True
+    if guarded:
+        out["sale_appraisal"] = gov.sale_appraisal_status(ga.token_address)
     if with_votes:
         votes = db.query(GovernanceVote).filter(GovernanceVote.proposal_row_id == row.id).order_by(GovernanceVote.id).all()
         out["votes"] = []
@@ -359,25 +414,35 @@ def _proposal_out(db: Session, row: GovernanceProposal, user: User | None, with_
 @router.get("/proposals")
 def list_proposals(asset_id: int | None = None, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     _guard(gov.require_available)
-    _sync(db)
+    if user.role_label != "auditor":
+        _sync(db)
     q = db.query(GovernanceProposal)
     if asset_id is not None:
         q = q.filter(GovernanceProposal.real_estate_id == asset_id)
+    # Exclude P2-07 off-chain motion placeholders (`motion:…`) from the on-chain list.
+    q = q.filter(~GovernanceProposal.proposal_id.like("motion:%"))
     rows = q.order_by(GovernanceProposal.id.desc()).limit(100).all()
     out = [_proposal_out(db, r, user) for r in rows]
-    db.commit()
+    if user.role_label != "auditor":
+        db.commit()
+    else:
+        db.rollback()
     return out
 
 
 @router.get("/proposals/{row_id}")
 def get_proposal(row_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     _guard(gov.require_available)
-    _sync(db)
+    if user.role_label != "auditor":
+        _sync(db)
     row = db.get(GovernanceProposal, row_id)
     if not row:
         raise HTTPException(status_code=404, detail="Không tìm thấy đề xuất")
     out = _proposal_out(db, row, user, with_votes=True)
-    db.commit()
+    if user.role_label != "auditor":
+        db.commit()
+    else:
+        db.rollback()
     return out
 
 
@@ -398,14 +463,25 @@ def vote(row_id: int, body: VoteBody, user: User = Depends(require_role("investo
     if state != "Active":
         msg = "Đề xuất chưa mở bỏ phiếu (đang chờ khối snapshot)" if state == "Pending" else f"Đề xuất không còn mở bỏ phiếu (trạng thái {state})"
         raise HTTPException(status_code=409, detail=msg)
+    # Non-custodial retry: the wallet already mined this vote, so hasVoted is true; the submitted
+    # hash is verified against this exact call in send_address_tx below.
+    if not submitted_tx_hashes() and user.address and g.functions.hasVoted(pid, gov.cs(user.address)).call() is True:
+        raise HTTPException(status_code=409, detail=DUPLICATE_VOTE_MSG)
     support = gov.SUPPORT[body.support]
     fn = g.functions.castVoteWithReason(pid, support, body.reason) if body.reason else g.functions.castVote(pid, support)
     tx = send_address_tx(
         address=user.address, role_label=user.role_label, user_id=user.id, action=f"governance:vote:{body.support}",
         contract_name="AssetGovernor", fn=fn, db=db,
     )
-    _apply_governor_receipt(db, ga, tx)
+    try:
+        _apply_governor_receipt(db, ga, tx)
+    except IntegrityError:
+        # The vote is already on-chain and cached (e.g. a concurrent sync indexed the same VoteCast).
+        db.rollback()
     return {"tx_hash": tx, "gas_used": int(_receipt(tx)["gasUsed"]), **_proposal_out(db, row, user)}
+
+
+DUPLICATE_VOTE_MSG = "Bạn đã bỏ phiếu cho đề xuất này rồi (You have already voted on this proposal)"
 
 
 def _proposal_call_args(row: GovernanceProposal):
@@ -421,15 +497,20 @@ def _keyed_sender(user: User):
 
 
 @router.post("/proposals/{row_id}/queue")
-def queue(row_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def queue(
+    row_id: int,
+    user: User = Depends(require_role("admin", "compliance", "issuer", "investor")),
+    db: Session = Depends(get_db),
+):
     row = db.get(GovernanceProposal, row_id)
     if not row:
         raise HTTPException(status_code=404, detail="Không tìm thấy đề xuất")
     ga = db.query(GovernanceAsset).filter(GovernanceAsset.governor_address == row.governor_address).one()
     g = gov.governor_of(ga)
-    state = gov.STATES[int(g.functions.state(int(row.proposal_id)).call())]
-    if state != "Succeeded":
-        raise HTTPException(status_code=409, detail=f"Chỉ xếp hàng được đề xuất đã thông qua (hiện tại: {state})")
+    if not submitted_tx_hashes():
+        state = gov.STATES[int(g.functions.state(int(row.proposal_id)).call())]
+        if state != "Succeeded":
+            raise HTTPException(status_code=409, detail=f"Chỉ xếp hàng được đề xuất đã thông qua (hiện tại: {state})")
     tx = send_address_tx(
         address=_keyed_sender(user), role_label=user.role_label, user_id=user.id, action="governance:queue",
         contract_name="AssetGovernor", fn=g.functions.queue(*_proposal_call_args(row)), db=db,
@@ -439,20 +520,43 @@ def queue(row_id: int, user: User = Depends(get_current_user), db: Session = Dep
 
 
 @router.post("/proposals/{row_id}/execute")
-def execute(row_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def execute(
+    row_id: int,
+    user: User = Depends(require_role("admin", "compliance", "issuer", "investor")),
+    db: Session = Depends(get_db),
+):
     row = db.get(GovernanceProposal, row_id)
     if not row:
         raise HTTPException(status_code=404, detail="Không tìm thấy đề xuất")
     ga = db.query(GovernanceAsset).filter(GovernanceAsset.governor_address == row.governor_address).one()
     g = gov.governor_of(ga)
     pid = int(row.proposal_id)
-    state = gov.STATES[int(g.functions.state(pid).call())]
-    if state != "Queued":
-        raise HTTPException(status_code=409, detail=f"Chỉ thực thi được đề xuất đã xếp hàng (hiện tại: {state})")
-    eta = int(g.functions.proposalEta(pid).call())
-    now = int(get_web3().eth.get_block("latest")["timestamp"])
-    if now < eta:
-        raise HTTPException(status_code=409, detail=f"Chưa hết thời gian khóa của timelock: còn {eta - now} giây")
+    if not submitted_tx_hashes():
+        state = gov.STATES[int(g.functions.state(pid).call())]
+        if state != "Queued":
+            raise HTTPException(status_code=409, detail=f"Chỉ thực thi được đề xuất đã xếp hàng (hiện tại: {state})")
+        eta = int(g.functions.proposalEta(pid).call())
+        now = int(get_web3().eth.get_block("latest")["timestamp"])
+        if now < eta:
+            raise HTTPException(status_code=409, detail=f"Chưa hết thời gian khóa của timelock: còn {eta - now} giây")
+        actions = json.loads(row.actions_json or "[]")
+        if any(a.get("type") == "require_fresh_appraisal" for a in actions):
+            appr = gov.sale_appraisal_status(ga.token_address)
+            if appr and appr.get("ok") is False:
+                why = {
+                    "missing": "tài sản chưa có bản thẩm định nào trên oracle",
+                    "expired": "bản thẩm định gần nhất đã hết hạn",
+                    "flagged": "bản thẩm định gần nhất đang bị gắn cờ",
+                }.get(appr.get("reason"), "không có bản thẩm định còn hạn")
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        f"Chưa thực thi được đề xuất rao bán: {why} (Tài sản chưa có bản thẩm định còn hạn). "
+                        "Hãy nhờ thẩm định viên ký và nộp bản thẩm định mới ở trang Định giá, rồi thực thi lại. "
+                        "/ Cannot execute the sale proposal: the asset has no fresh appraisal. "
+                        "Record a new appraisal on the Valuation page, then execute again."
+                    ),
+                )
     tx = send_address_tx(
         address=_keyed_sender(user), role_label=user.role_label, user_id=user.id, action="governance:execute",
         contract_name="AssetGovernor", fn=g.functions.execute(*_proposal_call_args(row)), db=db,
@@ -464,8 +568,140 @@ def execute(row_id: int, user: User = Depends(get_current_user), db: Session = D
 
 
 @router.post("/sync")
-def sync(_: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def sync(
+    _: User = Depends(require_role("admin", "compliance", "issuer", "investor")),
+    db: Session = Depends(get_db),
+):
     return _guard(lambda: gov.sync_governance(db))
+
+
+# =========================================================================== P2-07 business motions
+
+
+def _motion_guard(fn):
+    try:
+        return fn()
+    except motions.MotionError as exc:
+        detail: dict | str
+        if exc.code:
+            detail = {"code": exc.code, "message": str(exc)}
+        else:
+            detail = str(exc)
+        raise HTTPException(status_code=exc.status, detail=detail) from exc
+    except gov.GovernanceError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+
+
+class MotionCreateBody(BaseModel):
+    asset_id: int
+    template: Literal[
+        "sell_asset",
+        "major_renovation",
+        "change_manager",
+        "change_rent",
+        "accept_buyback",
+        "new_issuance",
+        "confirm_sale",
+    ]
+    title: str = Field(min_length=4, max_length=160)
+    body: str = Field(default="", max_length=4000)
+    payload: dict = Field(default_factory=dict)
+
+
+class MotionCommentBody(BaseModel):
+    body: str = Field(min_length=2, max_length=4000)
+
+
+@router.post("/motions")
+def create_motion(body: MotionCreateBody, user: User = Depends(require_role("investor", "issuer")), db: Session = Depends(get_db)):
+    row = _motion_guard(
+        lambda: motions.create_motion(
+            db,
+            asset_id=body.asset_id,
+            user=user,
+            template=body.template,
+            title=body.title,
+            body=body.body,
+            payload=body.payload,
+        )
+    )
+    return motions.motion_out(db, row, user)
+
+
+@router.get("/motions")
+def list_motions(asset_id: int | None = None, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    rows = _motion_guard(lambda: motions.list_motions(db, asset_id=asset_id, actor=user))
+    return [motions.motion_out(db, r, user) for r in rows]
+
+
+@router.get("/motions/{row_id}")
+def get_motion(row_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    row = _motion_guard(lambda: motions.get_motion(db, row_id, actor=user))
+    return motions.motion_out(db, row, user)
+
+
+@router.post("/motions/{row_id}/submit")
+def submit_motion(row_id: int, user: User = Depends(require_role("investor", "issuer")), db: Session = Depends(get_db)):
+    row = _motion_guard(lambda: motions.submit_motion(db, row_id, user))
+    return motions.motion_out(db, row, user)
+
+
+@router.post("/motions/{row_id}/second")
+def second_motion(row_id: int, user: User = Depends(require_role("investor", "issuer")), db: Session = Depends(get_db)):
+    row = _motion_guard(lambda: motions.second_motion(db, row_id, user))
+    return motions.motion_out(db, row, user)
+
+
+@router.get("/motions/{row_id}/comments")
+def get_motion_comments(row_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    rows = _motion_guard(lambda: motions.list_comments(db, row_id))
+    return [motions.comment_out(db, c) for c in rows]
+
+
+@router.post("/motions/{row_id}/comments")
+def post_motion_comment(
+    row_id: int,
+    body: MotionCommentBody,
+    user: User = Depends(require_role("investor", "issuer", "admin", "compliance")),
+    db: Session = Depends(get_db),
+):
+    c = _motion_guard(lambda: motions.add_comment(db, row_id, user, body.body))
+    return motions.comment_out(db, c)
+
+
+@router.post("/motions/{row_id}/open-voting")
+def open_motion_voting(
+    row_id: int,
+    user: User = Depends(require_role("investor", "issuer")),
+    db: Session = Depends(get_db),
+):
+    if not user.address:
+        raise HTTPException(status_code=400, detail="Tài khoản chưa gắn ví")
+    row = db.get(GovernanceProposal, row_id)
+    if not row or not row.template:
+        raise HTTPException(status_code=404, detail="Không tìm thấy đề xuất nghiệp vụ")
+    ga = db.query(GovernanceAsset).filter(GovernanceAsset.governor_address == row.governor_address).one()
+
+    def send_tx(fn):
+        return send_address_tx(
+            address=user.address,
+            role_label=user.role_label,
+            user_id=user.id,
+            action="governance:proposeTyped",
+            contract_name="AssetGovernor",
+            fn=fn,
+            db=db,
+        )
+
+    def apply_receipt(tx: str):
+        _apply_governor_receipt(db, ga, tx)
+
+    result_row, tx = _motion_guard(
+        lambda: motions.open_voting(db, row_id, user, send_tx=send_tx, apply_receipt=apply_receipt)
+    )
+    out = motions.motion_out(db, result_row, user)
+    out["tx_hash"] = tx
+    return out
 
 
 # =========================================================================== lab time travel
@@ -477,7 +713,10 @@ class AdvanceBody(BaseModel):
 
 
 @router.post("/lab/advance")
-def lab_advance(body: AdvanceBody, _: User = Depends(get_current_user)):
+def lab_advance(
+    body: AdvanceBody,
+    _: User = Depends(require_role("admin", "compliance", "issuer", "investor")),
+):
     """Anvil only: mine blocks / move time forward so a voting period or a timelock delay can pass
     in a demo. Besu runs on real time (2 s per block), there you just wait."""
     if get_settings().chain != "anvil":
@@ -502,6 +741,8 @@ def _admin_targets_for_role(db: Session, role: str) -> tuple[list[tuple[str, obj
     targets: list[tuple[str, object]] = [("AssetFactory", contract("AssetFactory")), ("PrimarySale", contract("PrimarySale"))]
     if deps.get("AssetFactoryLegacy"):
         targets.append(("AssetFactoryLegacy", contract("AssetFactory", deps["AssetFactoryLegacy"])))
+    if deps.get("OfferingAssetFactory"):
+        targets.append(("OfferingAssetFactory", contract("AssetFactory", deps["OfferingAssetFactory"])))
     for r in db.query(RealEstate).filter(RealEstate.token_address.isnot(None)).order_by(RealEstate.id).all():
         targets.append((f"AssetToken:{r.symbol}", asset_token(r.token_address)))
     return targets, "ISSUER_ROLE"
@@ -647,10 +888,15 @@ def _build_multisig_action(db: Session, body: MultisigActionBody) -> dict:
             body.quorum_percent if body.quorum_percent is not None else current["quorum_percent"],
             body.timelock_delay_seconds if body.timelock_delay_seconds is not None else current["timelock_delay_seconds"],
         )
-        f = gov.gov_factory()
-        to, data, tl_info = _schedule_on_admin_timelock([f.address], [_data(f.functions.setConfig(cfg))])
+        # Apply the same config to every governance factory (legacy + offering).
+        targets, payloads = [], []
+        for _key, addr in gov.gov_factory_addresses():
+            f = gov.at("AssetGovernanceFactory", addr)
+            targets.append(f.address)
+            payloads.append(_data(f.functions.setConfig(cfg)))
+        to, data, tl_info = _schedule_on_admin_timelock(targets, payloads)
         desc = "Đổi cấu hình biểu quyết cho tài sản bật biểu quyết từ nay (qua timelock)"
-        meta = {"config": [str(x) for x in cfg]}
+        meta = {"config": [str(x) for x in cfg], "factories": len(targets)}
     elif body.action == "cancel_proposal":
         row = db.get(GovernanceProposal, body.proposal_row_id or 0)
         if not row:
@@ -692,9 +938,10 @@ def _multisig_out(db: Session, row: MultisigTransaction) -> dict:
 
 
 @router.get("/multisig/transactions")
-def list_multisig(_: User = Depends(require_role("admin", "compliance", "issuer")), db: Session = Depends(get_db)):
+def list_multisig(user: User = Depends(require_role("admin", "compliance", "issuer", "auditor")), db: Session = Depends(get_db)):
     _guard(gov.require_available)
-    _sync(db)
+    if user.role_label != "auditor":
+        _sync(db)
     ms = gov.multisig()
     rows = (
         db.query(MultisigTransaction)
@@ -704,7 +951,10 @@ def list_multisig(_: User = Depends(require_role("admin", "compliance", "issuer"
         .all()
     )
     out = [_multisig_out(db, r) for r in rows]
-    db.commit()
+    if user.role_label != "auditor":
+        db.commit()
+    else:
+        db.rollback()
     return out
 
 
@@ -885,7 +1135,7 @@ def handover(admin: User = Depends(require_role("admin")), db: Session = Depends
                     send(name, c.functions.grantRole(pauser, ms), "grant PAUSER_ROLE -> AdminMultisig")
             except Exception:  # noqa: BLE001
                 pass
-        if name == "AssetFactory":
+        if name in ("AssetFactory", "OfferingAssetFactory"):
             if c.functions.admin().call() != tl or c.functions.assetPauser().call() != ms:
                 send(name, c.functions.setAssetRoles(tl, ms), "setAssetRoles(AdminTimelock, AdminMultisig)")
     # 2. renounce

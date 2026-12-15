@@ -3,20 +3,11 @@
 import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowRight, KeyRound, UserPlus } from "lucide-react";
-import { AuthBrandPanel } from "@/components/AuthBrandPanel";
+import { ArrowRight } from "lucide-react";
+import { AuthFrame } from "@/components/AuthBrandPanel";
 import { api, type LabUser, type PublicConfig } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { ROLE_LABEL, friendlyError, shortAddr } from "@/lib/format";
-import { LanguageSwitcher } from "@/components/ui/LanguageSwitcher";
-import { StatusBadge, type BadgeVariant } from "@/components/ui/StatusBadge";
-
-const ROLE_BADGE_VARIANT: Record<string, BadgeVariant> = {
-  admin: "purple",
-  issuer: "warning",
-  compliance: "info",
-  investor: "success",
-};
 
 export default function LoginPage() {
   const [accounts, setAccounts] = useState<LabUser[]>([]);
@@ -37,11 +28,14 @@ export default function LoginPage() {
   }, [user, router]);
 
   useEffect(() => {
+    api.config().then(setConfig).catch(() => setConfig(null));
     api
       .accounts()
       .then(setAccounts)
-      .catch((e: unknown) => setError(friendlyError(e)));
-    api.config().then(setConfig).catch(() => setConfig(null));
+      .catch(() => {
+        // Outside LAB_MODE, GET /auth/accounts intentionally returns 404.
+        setAccounts([]);
+      });
   }, []);
 
   async function pick(a: LabUser) {
@@ -63,6 +57,7 @@ export default function LoginPage() {
     e.preventDefault();
     const fd = new FormData(e.currentTarget);
     const username = String(fd.get("username") || "").trim();
+    if (!username) return;
     setBusy(username);
     setError("");
     try {
@@ -75,81 +70,69 @@ export default function LoginPage() {
 
   const lab = accounts.filter((a) => !a.self_registered);
   const registered = accounts.filter((a) => a.self_registered);
+  const labMode = config ? config.lab_mode : accounts.length > 0;
+  const showSelect = labMode && registered.length > 0;
 
   return (
-    <main className="grid min-h-screen bg-[#F4F1EA] text-[#141413] lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
-      <AuthBrandPanel config={config} />
-      <section className="flex flex-col px-5 py-7 sm:px-10">
-        <div className="flex items-center justify-between gap-3">
-          <Link href="/" className="font-mono text-xs font-medium text-[#141413]/60 transition-colors hover:text-[#1B2A24]">
-            ← Về trang chủ
-          </Link>
-          <LanguageSwitcher />
-        </div>
+    <AuthFrame
+      config={config}
+      nav={
+        <Link href="/" className="ds-btn ds-btn-quiet ds-btn-sm">
+          Trang giới thiệu
+        </Link>
+      }
+    >
+      <h1>Đăng nhập</h1>
+      <p className="ds-muted" style={{ marginTop: 6 }}>
+        {labMode
+          ? "Tài khoản lab vào thẳng bằng một lần bấm; tài khoản nhà đầu tư tự đăng ký dùng mật khẩu."
+          : "Đăng nhập bằng tên tài khoản và mật khẩu đã đăng ký."}
+      </p>
 
-        <div className="mx-auto w-full max-w-lg flex-1 py-8">
-          <div className="mb-1 font-mono text-[11px] font-semibold tracking-[0.2em] text-[#B8844A] uppercase">
-            Cổng xác thực vai trò
+      {error && (
+        <p className="ds-err-box" role="alert" style={{ marginTop: 16 }}>
+          {error}
+        </p>
+      )}
+
+      {(labMode && (lab.length > 0 || config == null)) && (
+        <section className="ds-panel" style={{ marginTop: 24 }} aria-labelledby="lab-accounts">
+          <div className="ds-panel-head" style={{ flexDirection: "column", alignItems: "flex-start", gap: 4 }}>
+            <h2 id="lab-accounts">Tài khoản lab</h2>
+            <span className="ds-faint">Lab: đăng nhập bằng mật khẩu; giao dịch được ký bằng ví trên trình duyệt</span>
           </div>
-          <h1 className="text-2xl font-bold tracking-tight text-[#141413]">
-            Đăng nhập{" "}
-            <span className="font-cormorant italic font-semibold text-[#B8844A]">tài khoản</span>
-          </h1>
-          <p className="mt-1.5 text-[13px] leading-relaxed text-[#141413]/65">
-            Chọn nhanh tài khoản trải nghiệm lab (khóa ví được backend giữ hộ) hoặc đăng nhập bằng mật khẩu nếu bạn đã tự đăng ký.
-          </p>
-
-          {error && (
-            <p className="mt-4 rounded-xl border border-[#A63A3A]/20 bg-[#FBF0F0] px-3.5 py-2.5 text-[13px] text-[#A63A3A]">
-              {error}
-            </p>
-          )}
-
-          <div className="mt-6 font-mono text-[10.5px] font-semibold tracking-[0.16em] text-[#141413]/55 uppercase">
-            Tài khoản lab trải nghiệm nhanh
-          </div>
-          <div className="card mt-2 divide-y divide-[#1B2A24]/10 overflow-hidden">
+          <ul className="ds-acct-list">
             {lab.map((a) => (
-              <button
-                key={a.id}
-                disabled={!!busy}
-                onClick={() => void pick(a)}
-                className="group flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left transition-colors hover:bg-[#F4F1EA]/70 disabled:opacity-60 cursor-pointer"
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[#1B2A24] text-[13px] font-bold text-[#D7BC8D] transition-transform group-hover:scale-105">
+              <li key={a.id}>
+                <button type="button" disabled={!!busy} onClick={() => void pick(a)} className="ds-acct">
+                  <span className="ds-avatar" aria-hidden="true">
                     {a.display_name.slice(0, 1)}
                   </span>
-                  <div className="min-w-0">
-                    <div className="truncate font-semibold text-[#141413]">{a.display_name}</div>
-                    <div className="mono text-[#141413]/55">{shortAddr(a.address)}</div>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <StatusBadge variant={ROLE_BADGE_VARIANT[a.role_label] ?? "neutral"} dot>
-                    {busy === a.username ? "…" : ROLE_LABEL[a.role_label] ?? a.role_label}
-                  </StatusBadge>
-                  <ArrowRight className="h-3.5 w-3.5 text-[#141413]/35 transition-transform group-hover:translate-x-0.5 group-hover:text-[#B8844A]" />
-                </div>
-              </button>
+                  <span className="ds-acct-who">
+                    <strong>{a.display_name}</strong>
+                    <span className="ds-hash ds-faint">{shortAddr(a.address)}</span>
+                  </span>
+                  <span className="ds-tag ds-tone-neutral">{busy === a.username ? "Đang vào…" : (ROLE_LABEL[a.role_label] ?? a.role_label)}</span>
+                  <ArrowRight className="ds-acct-go" aria-hidden="true" strokeWidth={1.5} />
+                </button>
+              </li>
             ))}
-          </div>
+            {lab.length === 0 && !error && <li className="ds-empty">Đang tải tài khoản…</li>}
+          </ul>
+        </section>
+      )}
 
-          <div className="mt-6 font-mono text-[10.5px] font-semibold tracking-[0.16em] text-[#141413]/55 uppercase">
-            Đăng nhập bằng mật khẩu
-          </div>
-          <form className="card mt-2 grid gap-3.5 p-5" onSubmit={onPassword}>
-            <label className="block">
-              <span className="label">Tên đăng nhập</span>
-              <select
-                className="input"
-                name="username"
-                value={needPassword ?? ""}
-                onChange={(e) => setNeedPassword(e.target.value)}
-                required
-              >
+      <form className="ds-panel" style={{ marginTop: 16 }} onSubmit={onPassword} aria-labelledby="pw-login">
+        <div className="ds-panel-head">
+          <h2 id="pw-login">Đăng nhập bằng mật khẩu</h2>
+        </div>
+        <div className="ds-panel-body ds-stack">
+          <div className="ds-field">
+            <label htmlFor="username">Tài khoản</label>
+            {showSelect ? (
+              <select id="username" className="ds-input" name="username" value={needPassword ?? ""} onChange={(e) => setNeedPassword(e.target.value)} required>
                 <option value="" disabled>
-                  {registered.length ? "Chọn tài khoản đã đăng ký" : "Chưa có tài khoản tự đăng ký"}
+                  Chọn tài khoản đã đăng ký
                 </option>
                 {registered.map((a) => (
                   <option key={a.id} value={a.username}>
@@ -157,28 +140,36 @@ export default function LoginPage() {
                   </option>
                 ))}
               </select>
-            </label>
-            <label className="block">
-              <span className="label">Mật khẩu</span>
-              <div className="relative">
-                <KeyRound className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#141413]/40" strokeWidth={1.75} />
-                <input className="input pl-9" name="password" type="password" required autoComplete="current-password" />
-              </div>
-            </label>
-            <button className="btn" type="submit" disabled={!!busy || !needPassword}>
-              {busy && busy === needPassword ? "Đang đăng nhập…" : "Đăng nhập"}
-            </button>
-          </form>
-
-          <Link
-            href="/register"
-            className="mt-5 flex items-center justify-center gap-2 rounded-2xl border border-dashed border-[#B8844A]/50 bg-white/60 px-4 py-3.5 text-[13px] font-semibold text-[#1B2A24] transition-colors hover:border-[#1B2A24]/40 hover:bg-white"
-          >
-            <UserPlus className="h-4 w-4 text-[#B8844A]" strokeWidth={1.75} />
-            Chưa có tài khoản? Đăng ký nhà đầu tư
-          </Link>
+            ) : (
+              <input
+                id="username"
+                className="ds-input"
+                name="username"
+                type="text"
+                autoComplete="username"
+                placeholder="Tên đăng nhập…"
+                value={needPassword ?? ""}
+                onChange={(e) => setNeedPassword(e.target.value)}
+                required
+              />
+            )}
+          </div>
+          <div className="ds-field">
+            <label htmlFor="password">Mật khẩu</label>
+            <input id="password" className="ds-input" name="password" type="password" required autoComplete="current-password" />
+          </div>
+          <button className="ds-btn ds-btn-primary ds-block" type="submit" disabled={!!busy || !(needPassword ?? "").trim()}>
+            {busy && busy === needPassword ? "Đang đăng nhập…" : "Đăng nhập"}
+          </button>
         </div>
-      </section>
-    </main>
+      </form>
+
+      <p className="ds-muted" style={{ marginTop: 20 }}>
+        Chưa có tài khoản?{" "}
+        <Link href="/register" className="ds-link">
+          Đăng ký nhà đầu tư
+        </Link>
+      </p>
+    </AuthFrame>
   );
 }

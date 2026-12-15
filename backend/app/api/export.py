@@ -17,6 +17,7 @@ from app.models.db import (
     AuditSign,
     DividendDistribution,
     DividendPayout,
+    LinkedWallet,
     MarketListing,
     PrimarySaleRow,
     RealEstate,
@@ -72,7 +73,7 @@ def export_assets(user: User = Depends(get_current_user), db: Session = Depends(
 
 
 @router.get("/audit.csv")
-def export_audit(_: User = Depends(require_role("admin", "compliance")), db: Session = Depends(get_db)):
+def export_audit(_: User = Depends(require_role("admin", "compliance", "auditor")), db: Session = Depends(get_db)):
     names = {u.id: u.username for u in db.query(User).all()}
     rows = db.query(AuditSign).order_by(AuditSign.id).all()
     return _csv(
@@ -118,7 +119,7 @@ def export_listings(_: User = Depends(get_current_user), db: Session = Depends(g
 @router.get("/holders/{asset_id}.csv")
 def export_holders(
     asset_id: int,
-    _: User = Depends(require_role("issuer", "compliance")),
+    _: User = Depends(require_role("admin", "issuer", "compliance", "auditor")),
     db: Session = Depends(get_db),
 ):
     row = db.get(RealEstate, asset_id)
@@ -141,7 +142,7 @@ def export_holders(
 @router.get("/dividends/{dist_id}.csv")
 def export_dividend(
     dist_id: int,
-    user: User = Depends(require_role("issuer", "admin", "compliance")),
+    user: User = Depends(require_role("issuer", "admin", "compliance", "auditor")),
     db: Session = Depends(get_db),
 ):
     d = db.get(DividendDistribution, dist_id)
@@ -160,9 +161,19 @@ def export_dividend(
 
 @router.get("/my-dividends.csv")
 def export_my_dividends(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    addrs = [Web3.to_checksum_address(user.address)]
+    linked = (
+        db.query(LinkedWallet)
+        .filter(LinkedWallet.user_id == user.id, LinkedWallet.status == "approved")
+        .all()
+    )
+    for lw in linked:
+        cs = Web3.to_checksum_address(lw.address)
+        if cs not in addrs:
+            addrs.append(cs)
     rows = (
         db.query(DividendPayout)
-        .filter(DividendPayout.investor_address == Web3.to_checksum_address(user.address))
+        .filter(DividendPayout.investor_address.in_(addrs))
         .order_by(DividendPayout.id)
         .all()
     )
@@ -177,14 +188,15 @@ def export_my_dividends(user: User = Depends(get_current_user), db: Session = De
 
 
 @router.get("/aml-alerts.csv")
-def export_aml_alerts(_: User = Depends(require_role("compliance", "admin")), db: Session = Depends(get_db)):
+def export_aml_alerts(_: User = Depends(require_role("compliance", "admin", "auditor")), db: Session = Depends(get_db)):
     rows = db.query(AmlAlert).order_by(AmlAlert.id).all()
     names = {u.address.lower(): u.username for u in db.query(User).all()}
     out = []
     for r in rows:
         out.append([
             r.id, r.status, f"{r.risk_score:.2f}", r.kind, r.wallet, names.get((r.wallet or "").lower(), ""),
-            r.counterparty or "", r.real_estate_id or "", r.amount or "", r.cost or "",
+            r.counterparty or "", r.real_estate_id or "", _dec(r.amount, 18) if r.amount else "",
+            _dec(r.cost, 6) if r.cost else "",
             r.rule_flags, r.model_version, r.tx_hash, r.report_hash or "", r.anchor_tx_hash or "",
             _iso(r.created_at), r.note or "",
         ])

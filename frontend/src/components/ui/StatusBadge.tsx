@@ -12,27 +12,27 @@ interface StatusBadgeProps {
 
 const VARIANT_CLASSES: Record<BadgeVariant, { pill: string; dot: string }> = {
   success: {
-    pill: "bg-[#E9F4EF] text-[#1E6B52] ring-[#1E6B52]/20",
-    dot: "bg-[#1E6B52]",
+    pill: "bg-[#E1F0EC] text-[#0D6A5B] ring-[#0D6A5B]/20",
+    dot: "bg-[#0D6A5B]",
   },
   warning: {
-    pill: "bg-[#F8EFE2] text-[#8F622C] ring-[#B8844A]/30",
-    dot: "bg-[#B8844A]",
+    pill: "bg-[#F9EED9] text-[#8A5300] ring-[#2C5584]/30",
+    dot: "bg-[#2C5584]",
   },
   danger: {
-    pill: "bg-[#FBF0F0] text-[#A63A3A] ring-[#A63A3A]/20",
-    dot: "bg-[#A63A3A]",
+    pill: "bg-[#FBE7E4] text-[#AD2417] ring-[#AD2417]/20",
+    dot: "bg-[#AD2417]",
   },
   info: {
-    pill: "bg-[#EEF2F0] text-[#1B2A24] ring-[#1B2A24]/18",
-    dot: "bg-[#1B2A24]",
+    pill: "bg-[#E4ECF6] text-[#142030] ring-[#142030]/18",
+    dot: "bg-[#142030]",
   },
   neutral: {
-    pill: "bg-[#EAE5DA] text-[#141413]/75 ring-[#141413]/12",
-    dot: "bg-[#141413]/45",
+    pill: "bg-[#E4E8ED] text-[#142030]/75 ring-[#142030]/12",
+    dot: "bg-[#142030]/45",
   },
   purple: {
-    pill: "bg-[#F3EDF5] text-[#5C3D6E] ring-[#5C3D6E]/20",
+    pill: "bg-[#E4ECF6] text-[#5C3D6E] ring-[#5C3D6E]/20",
     dot: "bg-[#5C3D6E]",
   },
 };

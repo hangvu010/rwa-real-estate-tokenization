@@ -4,7 +4,7 @@ import { FormEvent, useCallback, useEffect, useState } from "react";
 import { AppShell, useShell } from "@/components/AppShell";
 import { Badge, Card, Empty, Field, PageHeader, Stat, Who } from "@/components/ui";
 import { api, type AssetRules } from "@/lib/api";
-import { ROLE_LABEL, duration, pct, tokens } from "@/lib/format";
+import { ROLE_LABEL, duration, pct, shortAddr, tokens } from "@/lib/format";
 import { useBusy, useData } from "@/lib/useData";
 
 const UNITS: { value: number; label: string }[] = [
@@ -24,7 +24,7 @@ function Meter({ value, max }: { value: number; max: number }) {
   const ratio = max <= 0 ? (value > 0 ? 1 : 0) : Math.min(value / max, 1);
   const over = max <= 0 ? value > 0 : value > max;
   return (
-    <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[#eceeea]">
+    <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[#E4E8ED]">
       <div
         className="h-full rounded-full"
         style={{ width: `${ratio * 100}%`, background: over ? "var(--danger)" : "var(--accent)" }}
@@ -99,6 +99,37 @@ function RulesPage() {
       }
     });
 
+  const toggleForeignOnly = () => {
+    if (!rules) return;
+    const target = rules.asset_id;
+    const nextVal = !rules.foreign_only;
+    void run("nq05", async () => {
+      try {
+        const next = await api.setForeignOnly(target, nextVal);
+        setRules(next);
+        notify(nextVal ? "Đã bật chế độ NQ05 (chỉ nhà đầu tư nước ngoài)" : "Đã tắt chế độ NQ05");
+      } catch (err) {
+        fail(err);
+      }
+    });
+  };
+
+  const toggleTrustedEscrow = () => {
+    if (!rules?.trusted_escrow) return;
+    const target = rules.asset_id;
+    const { address, allowed } = rules.trusted_escrow;
+    const nextVal = !allowed;
+    void run("escrow", async () => {
+      try {
+        const next = await api.setTrustedEscrow(target, address, nextVal);
+        setRules(next);
+        notify(nextVal ? "Đã bật ví ký quỹ tin cậy (Trusted Escrow)" : "Đã tắt ví ký quỹ tin cậy");
+      } catch (err) {
+        fail(err);
+      }
+    });
+  };
+
   const asset = assets.data?.find((a) => a.id === (rules?.asset_id ?? assetId));
   const lock = splitLockup(rules?.lockup_seconds ?? 0);
   const people = (wallets.data ?? []).filter((w) => w.role_label === "investor" || w.role_label === "issuer");
@@ -153,7 +184,7 @@ function RulesPage() {
             <Stat
               label="Khóa sau mua sơ cấp"
               value={duration(rules.lockup_seconds)}
-              hint={`Tổng cung ${tokens(rules.total_supply, asset?.symbol)}`}
+              hint={`Tổng cung còn lưu hành ${tokens(rules.total_supply, asset?.symbol)}`}
             />
           </div>
 
@@ -216,6 +247,55 @@ function RulesPage() {
                   Mô hình giản lược theo Luật Nhà ở 2023 (Điều 19): người nước ngoài sở hữu tối đa 30% số căn hộ của
                   một tòa chung cư. Hợp đồng token tự chặn mọi giao dịch vi phạm.
                 </p>
+
+                <div className="mt-2 space-y-3 border-t border-[var(--line)] pt-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-medium text-[var(--ink)]">
+                        Chế độ NQ05 (chỉ nhà đầu tư nước ngoài)
+                      </div>
+                      <div className="text-xs text-[var(--muted)]">
+                        {rules.foreign_only ? (
+                          <Badge tone="info">Đang bật</Badge>
+                        ) : rules.foreign_cap_bps < 10000 ? (
+                          "Cần nâng trần sở hữu nước ngoài lên 100% trước khi bật"
+                        ) : (
+                          "Đang tắt (giao dịch thông thường)"
+                        )}
+                      </div>
+                    </div>
+                    <button
+                      className="btn btn-ghost btn-sm"
+                      type="button"
+                      disabled={busy === "nq05" || (!rules.foreign_only && rules.foreign_cap_bps < 10000)}
+                      onClick={toggleForeignOnly}
+                    >
+                      {busy === "nq05" ? "Đang lưu…" : rules.foreign_only ? "Tắt NQ05" : "Bật NQ05"}
+                    </button>
+                  </div>
+
+                  {rules.trusted_escrow && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--line)] pt-3">
+                      <div className="min-w-0">
+                        <div className="text-xs font-medium text-[var(--ink)]">
+                          Ví ký quỹ tin cậy (Trusted Escrow)
+                        </div>
+                        <div className="mono text-xs text-[var(--muted)]" title={rules.trusted_escrow.address}>
+                          {shortAddr(rules.trusted_escrow.address)} ·{" "}
+                          {rules.trusted_escrow.allowed ? <Badge tone="ok">Được miễn kiểm tra NQ05 khi nhận token</Badge> : <Badge tone="warn">Chưa cấp miễn trừ NQ05</Badge>}
+                        </div>
+                      </div>
+                      <button
+                        className="btn btn-ghost btn-sm"
+                        type="button"
+                        disabled={busy === "escrow"}
+                        onClick={toggleTrustedEscrow}
+                      >
+                        {busy === "escrow" ? "Đang lưu…" : rules.trusted_escrow.allowed ? "Thu hồi" : "Cho phép"}
+                      </button>
+                    </div>
+                  )}
+                </div>
               </form>
             </Card>
 

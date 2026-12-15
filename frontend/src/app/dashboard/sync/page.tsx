@@ -19,6 +19,7 @@ const DRIFT_LABEL: Record<string, string> = {
   listing_cache_mismatch: "Cache lệnh thị trường lệch",
   kyc_not_whitelisted: "KYC duyệt nhưng chưa whitelist",
   whitelisted_without_kyc: "Whitelist nhưng KYC không còn hiệu lực",
+  inspect_incomplete: "Kiểm tra chưa hoàn tất (quá thời gian)",
 };
 
 function show(v: unknown): string {
@@ -58,7 +59,7 @@ function SyncPage() {
             <button className="btn btn-ghost" disabled={!!busy} onClick={() => void report.reload()}>
               <RefreshCcw className="h-3.5 w-3.5" strokeWidth={1.75} /> Kiểm tra lại
             </button>
-            {role !== "investor" && (
+            {["admin", "compliance", "issuer"].includes(role) && (
               <button className="btn" disabled={!!busy || !r || fixable === 0} onClick={() => void reconcile()}>
                 {busy === "reconcile" ? "Đang đồng bộ…" : `Đồng bộ cache (${fixable})`}
               </button>
@@ -73,15 +74,15 @@ function SyncPage() {
             !r ? (
               "…"
             ) : r.status === "SYNCED" ? (
-              <span className="inline-flex items-center gap-1.5 text-[#1E6B52]">
+              <span className="inline-flex items-center gap-1.5 text-[#0D6A5B]">
                 <CheckCircle2 className="h-5 w-5" strokeWidth={1.75} /> Đồng bộ
               </span>
             ) : r.status === "OFFLINE" ? (
-              <span className="inline-flex items-center gap-1.5 text-[#A63A3A]">
+              <span className="inline-flex items-center gap-1.5 text-[#AD2417]">
                 <WifiOff className="h-5 w-5" strokeWidth={1.75} /> Mất kết nối
               </span>
             ) : (
-              <span className="inline-flex items-center gap-1.5 text-[#8F622C]">
+              <span className="inline-flex items-center gap-1.5 text-[#8A5300]">
                 <TriangleAlert className="h-5 w-5" strokeWidth={1.75} /> Có sai lệch
               </span>
             )
@@ -160,7 +161,7 @@ function SyncPage() {
 
 export default function Page() {
   return (
-    <AppShell allow={["admin", "compliance", "issuer"]}>
+    <AppShell allow={["admin", "compliance", "issuer", "auditor"]}>
       <SyncPage />
     </AppShell>
   );

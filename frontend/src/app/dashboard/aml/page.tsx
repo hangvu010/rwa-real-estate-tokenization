@@ -3,8 +3,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { AppShell, useShell } from "@/components/AppShell";
 import { Badge, Card, Empty, PageHeader, Who } from "@/components/ui";
+import { KycRevokeCheckbox, KycRevokeResult } from "@/components/KycRevokeOption";
 import { ExportCsvButton } from "@/components/ui/ExportCsvButton";
-import { api, type AmlAlert } from "@/lib/api";
+import { api, type AmlAlert, type KycRevocationResult } from "@/lib/api";
 import { dateTime, isoTime, shortAddr, tokens, usdc } from "@/lib/format";
 import { useBusy, useData } from "@/lib/useData";
 
@@ -48,6 +49,9 @@ function AmlPage() {
   );
   const [selected, setSelected] = useState<AmlAlert | null>(null);
   const [note, setNote] = useState("");
+  const [revokeKyc, setRevokeKyc] = useState(false);
+  const [revokeConfirm, setRevokeConfirm] = useState(false);
+  const [revokeResult, setRevokeResult] = useState<KycRevocationResult | null>(null);
   const { busy, run } = useBusy();
 
   const items = useMemo(() => list.data?.items ?? [], [list.data]);
@@ -83,6 +87,37 @@ function AmlPage() {
         fail(e);
       }
     });
+
+  const freezeFromAlert = () => {
+    if (!current) return;
+    if (revokeKyc && !revokeConfirm) {
+      setRevokeConfirm(true);
+      return;
+    }
+    const id = current.id;
+    const withRevoke = revokeKyc;
+    void run("freeze", async () => {
+      try {
+        const row = await api.amlFreeze(id, note, withRevoke);
+        const rev = row.kyc_revocation ?? null;
+        setRevokeResult(rev);
+        notify(
+          rev && !rev.ok
+            ? "Đã đóng băng ví, nhưng thu hồi KYC chưa hoàn tất"
+            : rev
+              ? "Đã đóng băng ví và thu hồi KYC (ONCHAINID)"
+              : "Đã đóng băng ví (setFrozen) và neo quyết định on-chain",
+        );
+        setSelected(row);
+        setNote("");
+        setRevokeKyc(false);
+        setRevokeConfirm(false);
+        await refresh();
+      } catch (e) {
+        fail(e);
+      }
+    });
+  };
 
   const act = (key: string, fn: () => Promise<AmlAlert>, ok: string) =>
     run(key, async () => {
@@ -140,12 +175,25 @@ function AmlPage() {
           </>
         }
       />
+      {list.data?.model && !list.data.model.model_loaded && (
+        <div className="mb-4 rounded-md border border-[#b45309] bg-[#fef3c7] px-4 py-3 text-sm text-[#142030]" role="alert" data-testid="aml-model-status">
+          Mô hình Isolation Forest chưa nạp được (scikit-learn {list.data.model.sklearn_version}). Cảnh báo chỉ dựa trên
+          rule đỏ; hãy kiểm tra phiên bản scikit-learn hoặc huấn luyện lại bằng scripts/train_aml.py.{" "}
+          {list.data.model.error}
+        </div>
+      )}
+      {list.data?.model?.model_loaded && (
+        <p className="mb-4 text-xs text-[#142030]/60" data-testid="aml-model-status">
+          Mô hình Isolation Forest đã nạp ({list.data.model.model_version}, scikit-learn{" "}
+          {list.data.model.sklearn_version}).
+        </p>
+      )}
       <div className="grid items-start gap-5 lg:grid-cols-5">
         <Card
           className="lg:col-span-3"
           title="Hàng đợi rủi ro"
           flush
-          actions={<span className="text-xs text-[#141413]/50">{items.length} cảnh báo</span>}
+          actions={<span className="text-xs text-[#142030]/50">{items.length} cảnh báo</span>}
         >
           {!list.data ? (
             <Empty>Đang tải…</Empty>
@@ -167,10 +215,19 @@ function AmlPage() {
                 {items.map((row) => (
                   <tr
                     key={row.id}
-                    className={`cursor-pointer ${current?.id === row.id ? "bg-[#EAE5DA]/80" : ""}`}
+                    className={`cursor-pointer ${current?.id === row.id ? "bg-[#E4E8ED]/80" : ""}`}
+                    tabIndex={0}
+                    aria-selected={current?.id === row.id}
                     onClick={() => {
                       setSelected(row);
                       setNote(row.note ?? "");
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        setSelected(row);
+                        setNote(row.note ?? "");
+                      }
                     }}
                   >
                     <td>
@@ -201,16 +258,16 @@ function AmlPage() {
               <div className="flex flex-wrap items-center gap-2">
                 <Badge tone={scoreTone(current.risk_score)}>Điểm {current.risk_score.toFixed(1)} / 100</Badge>
                 <Badge tone={STATUS_TONE[current.status] ?? "plain"}>{STATUS_LABEL[current.status] ?? current.status}</Badge>
-                <span className="text-xs text-[#141413]/50">{current.model_version}</span>
+                <span className="text-xs text-[#142030]/50">{current.model_version}</span>
               </div>
               <dl className="grid grid-cols-[8.5rem_1fr] gap-x-3 gap-y-1.5 text-[13px]">
-                <dt className="text-[#141413]/50">Loại</dt>
+                <dt className="text-[#142030]/50">Loại</dt>
                 <dd>{KIND_LABEL[current.kind] ?? current.kind}</dd>
-                <dt className="text-[#141413]/50">Ví</dt>
+                <dt className="text-[#142030]/50">Ví</dt>
                 <dd>
                   <Who name={current.wallet_name || shortAddr(current.wallet)} address={current.wallet} />
                 </dd>
-                <dt className="text-[#141413]/50">Đối tác</dt>
+                <dt className="text-[#142030]/50">Đối tác</dt>
                 <dd>
                   {current.counterparty ? (
                     <Who name={current.counterparty_name || shortAddr(current.counterparty)} address={current.counterparty} />
@@ -218,33 +275,33 @@ function AmlPage() {
                     "—"
                   )}
                 </dd>
-                <dt className="text-[#141413]/50">Tài sản</dt>
+                <dt className="text-[#142030]/50">Tài sản</dt>
                 <dd>{current.title ? `${current.title} (${current.symbol})` : (current.symbol ?? "—")}</dd>
-                <dt className="text-[#141413]/50">Số lượng</dt>
+                <dt className="text-[#142030]/50">Số lượng</dt>
                 <dd>{tokens(current.amount, current.symbol ?? "")}</dd>
-                <dt className="text-[#141413]/50">Giá trị</dt>
+                <dt className="text-[#142030]/50">Giá trị</dt>
                 <dd>{current.cost ? usdc(current.cost) : "—"}</dd>
-                <dt className="text-[#141413]/50">Thời điểm</dt>
+                <dt className="text-[#142030]/50">Thời điểm</dt>
                 <dd>{current.block_timestamp ? dateTime(current.block_timestamp) : "—"}</dd>
-                <dt className="text-[#141413]/50">Giao dịch</dt>
+                <dt className="text-[#142030]/50">Giao dịch</dt>
                 <dd className="break-all font-mono text-[11px]">{current.tx_hash}</dd>
               </dl>
 
               <div>
                 <h3 className="mb-1.5 text-[13px] font-semibold">Rule đã kích hoạt</h3>
                 {current.rule_flags.length === 0 ? (
-                  <p className="text-[13px] text-[#141413]/60">Không có rule đỏ; Isolation Forest đánh dấu điểm bất thường.</p>
+                  <p className="text-[13px] text-[#142030]/60">Không có rule đỏ; Isolation Forest đánh dấu điểm bất thường.</p>
                 ) : (
                   <ul className="space-y-1.5">
                     {current.rule_flags.map((f) => (
-                      <li key={f.code} className="rounded-md border border-[#EAE5DA] bg-[#F4F1EA] px-2.5 py-1.5">
+                      <li key={f.code} className="rounded-md border border-[#E4E8ED] bg-[#EEF1F4] px-2.5 py-1.5">
                         <div className="flex items-center gap-2">
                           <Badge tone={f.severity === "high" ? "bad" : f.severity === "medium" ? "warn" : "plain"}>
                             {f.severity}
                           </Badge>
                           <span className="font-medium">{f.label}</span>
                         </div>
-                        <p className="mt-0.5 text-[12px] text-[#141413]/70">{f.detail}</p>
+                        <p className="mt-0.5 text-[12px] text-[#142030]/70">{f.detail}</p>
                       </li>
                     ))}
                   </ul>
@@ -254,7 +311,7 @@ function AmlPage() {
               <div>
                 <h3 className="mb-1.5 text-[13px] font-semibold">Top 5 đặc trưng (z-score)</h3>
                 {current.contributions.length === 0 ? (
-                  <p className="text-[13px] text-[#141413]/60">Chưa có thống kê train để giải thích.</p>
+                  <p className="text-[13px] text-[#142030]/60">Chưa có thống kê train để giải thích.</p>
                 ) : (
                   <table className="table text-[12px]">
                     <thead>
@@ -281,11 +338,11 @@ function AmlPage() {
 
               {current.report_hash && (
                 <div className="text-[12px]">
-                  <div className="text-[#141413]/50">reportHash (keccak256)</div>
+                  <div className="text-[#142030]/50">reportHash (keccak256)</div>
                   <div className="break-all font-mono text-[11px]">{current.report_hash}</div>
                   {current.anchor_tx_hash && (
                     <>
-                      <div className="mt-1 text-[#141413]/50">Neo on-chain (RiskAnchor)</div>
+                      <div className="mt-1 text-[#142030]/50">Neo on-chain (RiskAnchor)</div>
                       <div className="break-all font-mono text-[11px]">{current.anchor_tx_hash}</div>
                     </>
                   )}
@@ -293,14 +350,14 @@ function AmlPage() {
               )}
 
               {current.reviewer && (
-                <p className="text-[12px] text-[#141413]/60">
+                <p className="text-[12px] text-[#142030]/60">
                   {current.reviewer} · {isoTime(current.reviewed_at)} {current.note ? `· ${current.note}` : ""}
                 </p>
               )}
 
               {current.status === "open" || current.status === "escalated" ? (
-                <div className="space-y-2 border-t border-[#EAE5DA] pt-3">
-                  <label className="block text-[12px] text-[#141413]/60">
+                <div className="space-y-2 border-t border-[#E4E8ED] pt-3">
+                  <label className="block text-[12px] text-[#142030]/60">
                     Ghi chú quyết định
                     <textarea
                       className="input mt-1 min-h-[4.5rem] w-full"
@@ -310,6 +367,24 @@ function AmlPage() {
                       placeholder="Lý do bỏ qua, nâng cấp hoặc đóng băng"
                     />
                   </label>
+                  <KycRevokeCheckbox
+                    id="aml-revoke-kyc"
+                    checked={revokeKyc}
+                    disabled={busy != null}
+                    onChange={(v) => {
+                      setRevokeKyc(v);
+                      setRevokeConfirm(false);
+                    }}
+                  />
+                  {revokeConfirm && (
+                    <p
+                      role="alert"
+                      className="rounded-md border border-[var(--danger)] px-3 py-2 text-sm text-[var(--danger)]"
+                    >
+                      Xác nhận thu hồi KYC: ví này sẽ bị chặn trên mọi tài sản cho đến khi làm lại KYC. Mở băng sau
+                      này không khôi phục KYC. Bấm «Xác nhận thu hồi» để tiếp tục.
+                    </p>
+                  )}
                   <div className="flex flex-wrap gap-2">
                     <button
                       className="btn btn-sm"
@@ -334,18 +409,13 @@ function AmlPage() {
                     <button
                       className="btn btn-danger btn-sm"
                       disabled={busy != null}
-                      onClick={() =>
-                        void act(
-                          "freeze",
-                          () => api.amlFreeze(current.id, note),
-                          "Đã đóng băng ví (setFrozen) và neo quyết định on-chain",
-                        )
-                      }
+                      onClick={freezeFromAlert}
                     >
-                      {busy === "freeze" ? "…" : "Đóng băng ví"}
+                      {busy === "freeze" ? "…" : revokeConfirm ? "Xác nhận thu hồi" : "Đóng băng ví"}
                     </button>
                   </div>
-                  <p className="text-[11px] text-[#141413]/50">Không tự đóng băng. Mỗi quyết định được neo hash lên RiskAnchor.</p>
+                  <KycRevokeResult result={revokeResult} />
+                  <p className="text-[11px] text-[#142030]/50">Không tự đóng băng. Mỗi quyết định được neo hash lên RiskAnchor.</p>
                 </div>
               ) : null}
             </div>

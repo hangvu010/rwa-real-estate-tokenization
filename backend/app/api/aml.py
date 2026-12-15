@@ -25,6 +25,11 @@ class ReviewBody(BaseModel):
     note: str = Field(default="", max_length=500)
 
 
+class FreezeBody(ReviewBody):
+    # Opt-in: also revoke the flagged wallet's KYC (ONCHAINID claims + legacy whitelist).
+    revoke_kyc: bool = False
+
+
 def _asset_symbol(db: Session, asset_id: int | None) -> tuple[str | None, str | None]:
     if not asset_id:
         return None, None
@@ -163,7 +168,7 @@ def list_alerts(
     status: str | None = None,
     kind: str | None = None,
     limit: int = 200,
-    _: User = Depends(require_role("compliance")),
+    _: User = Depends(require_role("compliance", "auditor")),
     db: Session = Depends(get_db),
 ):
     q = db.query(AmlAlert)
@@ -173,13 +178,15 @@ def list_alerts(
         q = q.filter(AmlAlert.kind == kind)
     rows = q.order_by(AmlAlert.risk_score.desc(), AmlAlert.id.desc()).limit(max(1, min(limit, 1000))).all()
     open_n = db.query(AmlAlert).filter(AmlAlert.status == "open").count()
-    return {"open": open_n, "items": [_payload(r, db) for r in rows]}
+    from app.services.aml.model import model_status
+
+    return {"open": open_n, "items": [_payload(r, db) for r in rows], "model": model_status()}
 
 
 @router.get("/alerts/{alert_id}")
 def get_alert(
     alert_id: int,
-    _: User = Depends(require_role("compliance")),
+    _: User = Depends(require_role("compliance", "auditor")),
     db: Session = Depends(get_db),
 ):
     row = db.get(AmlAlert, alert_id)
@@ -189,10 +196,10 @@ def get_alert(
 
 
 def _review(row: AmlAlert, officer: User, body: ReviewBody, status: str, decision: int, db: Session) -> AmlAlert:
-    if row.status != "open" and status != "frozen":
-        # Allow freeze after escalate; otherwise a closed alert stays closed.
-        if row.status in ("dismissed", "frozen"):
-            raise HTTPException(status_code=400, detail=f"Cảnh báo đã ở trạng thái «{row.status}»")
+    if row.status in ("dismissed", "frozen"):
+        raise HTTPException(status_code=400, detail=f"Cảnh báo đã xử lý ({row.status})")
+    if status != "frozen" and row.status != "open":
+        raise HTTPException(status_code=400, detail=f"Cảnh báo đã ở trạng thái «{row.status}»")
     row.status = status
     row.reviewer_id = officer.id
     row.reviewed_at = datetime.utcnow()
@@ -238,7 +245,7 @@ def escalate_alert(
 @router.post("/alerts/{alert_id}/freeze")
 def freeze_from_alert(
     alert_id: int,
-    body: ReviewBody,
+    body: FreezeBody,
     officer: User = Depends(require_role("compliance")),
     db: Session = Depends(get_db),
 ):
@@ -246,6 +253,8 @@ def freeze_from_alert(
     row = db.get(AmlAlert, alert_id)
     if not row:
         raise HTTPException(status_code=404, detail="Không tìm thấy cảnh báo AML")
+    if row.status in ("dismissed", "frozen"):
+        raise HTTPException(status_code=400, detail=f"Cảnh báo đã xử lý ({row.status})")
     if not row.token_address or not row.wallet:
         raise HTTPException(status_code=400, detail="Cảnh báo thiếu địa chỉ token hoặc ví để đóng băng")
     token = asset_token(row.token_address)
@@ -271,6 +280,31 @@ def freeze_from_alert(
             tx_hash=freeze_tx,
         )
     row = _review(row, officer, body, "frozen", DECISION_FROZEN, db)
+    from app.api.auditor import record_enforcement
+
+    note = (body.note or "").strip()
+    reason = {
+        "reason_code": "AML_SUSPICION",
+        "reason_text": f"Cảnh báo AML #{row.id}" + (f": {note}" if note else ""),
+        "basis_doc_sha256": "",
+        "basis_doc_uri": "",
+        "legacy": False,
+    }
+    record_enforcement(
+        db,
+        kind="freeze",
+        asset_id=asset.id if asset else None,
+        target_user_id=target.id if target else None,
+        actor=officer,
+        reason=reason,
+        tx_hash=freeze_tx,
+    )
     data = _payload(row, db)
     data["freeze_tx_hash"] = freeze_tx
+    if body.revoke_kyc:
+        from app.services.enforcement import revoke_kyc_on_enforcement
+
+        data["kyc_revocation"] = revoke_kyc_on_enforcement(
+            db, target=target, wallet=addr, actor=officer, asset_id=asset.id if asset else None, reason=reason
+        )
     return data

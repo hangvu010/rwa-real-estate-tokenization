@@ -84,12 +84,13 @@ step "0. KYC: issuer, investorA, investorB vào whitelist"
 for u in issuer investorA investorB; do call POST "/kyc/whitelist/$(uid $u)?foreign=false" "$COMP" >/dev/null; done
 echo "ok"
 
-step "1. Tài sản mới: issuer mint 1000, chuyển investorA 600, investorB 300 (issuer giữ 100 chưa bán)"
+step "1. Tài sản mới: issuer nhận 1000 (lab_mint, tài sản legacy), chuyển investorA 600, investorB 300 (issuer giữ 100 chưa bán)"
 SYM="V$(openssl rand -hex 2 | tr a-f A-F)"
 DRAFT="$(call POST /assets/drafts "$ISS" "{\"title\":\"Chung cư biểu quyết $SYM\",\"subtype\":\"apartment\",\"location\":\"Q7, TP.HCM\",\"symbol\":\"$SYM\"}")"
 AID="$(echo "$DRAFT" | jq -r .id)"
 TOKEN="$(call POST "/assets/$AID/tokenize" "$ISS" | jq -r .token_address)"
-call POST "/assets/$AID/mint" "$ISS" "{\"to\":\"$ISS_ADDR\",\"amount\":\"1000000000000000000000\"}" >/dev/null
+# Legacy asset fixture: the mint API is gone (P0 issues via OfferingEscrow), so mint on chain with the lab issuer key.
+python3 "$(dirname "$0")/lab_mint.py" "$TOKEN" "$ISS_ADDR" 1000000000000000000000 --rpc "$RPC" >/dev/null
 TX="$(call POST "/assets/$AID/transfer" "$ISS" "{\"to\":\"$A_ADDR\",\"amount\":\"600000000000000000000\"}" | jq -r .tx_hash)"
 gas_tx "transfer (issuer -> holder, lần đầu, có checkpoint phiếu)" "$TX"
 TX="$(call POST "/assets/$AID/transfer" "$ISS" "{\"to\":\"$B_ADDR\",\"amount\":\"300000000000000000000\"}" | jq -r .tx_hash)"

@@ -16,8 +16,11 @@ from __future__ import annotations
 import os
 import secrets
 import unittest
+from tests.live_wallet import legacy_transfer
+from app.core.config import LAB_DEFAULTS
 
 from tests.test_compliance_rules import TOKEN, USDC, _call
+from tests.lab_seed import mint_legacy
 
 
 class LiveGovernance(unittest.TestCase):
@@ -61,10 +64,10 @@ class LiveGovernance(unittest.TestCase):
         status, tok = _call("POST", f"/assets/{draft['id']}/tokenize", token=iss)
         assert status == 200, tok
         cls.aid = draft["id"]
-        status, body = _call("POST", f"/assets/{cls.aid}/mint", {"to": cls.acc["issuer"]["address"], "amount": str(1000 * TOKEN)}, iss)
-        assert status == 200, body
+        cls.tok_addr = tok["token_address"]
+        mint_legacy(tok["token_address"], cls.acc["issuer"]["address"], 1000 * TOKEN)
         for name, qty in (("investorA", 600), ("investorB", 300)):
-            status, body = _call("POST", f"/assets/{cls.aid}/transfer", {"to": cls.acc[name]["address"], "amount": str(qty * TOKEN)}, iss)
+            status, body = legacy_transfer(tok["token_address"], LAB_DEFAULTS["issuer_private_key"], cls.acc[name]["address"], qty * TOKEN)
             assert status == 200, body
         _call("POST", "/usdc/faucet", {"amount": str(10_000 * USDC)}, iss)
         cls.contractor = "0x" + secrets.token_hex(20)
@@ -128,7 +131,7 @@ class LiveGovernance(unittest.TestCase):
 
         self._advance(blocks=2)
         # tokens moved after the snapshot: A sends 100 to B, both keep snapshot weights
-        status, body = _call("POST", f"/assets/{aid}/transfer", {"to": self.acc["investorB"]["address"], "amount": str(100 * TOKEN)}, a)
+        status, body = legacy_transfer(self.tok_addr, LAB_DEFAULTS["investor_a_private_key"], self.acc["investorB"]["address"], 100 * TOKEN)
         self.assertEqual(status, 200, body)
 
         # unverified voter
@@ -141,19 +144,20 @@ class LiveGovernance(unittest.TestCase):
         status, body = _call("POST", f"/kyc/whitelist/{cid}?foreign=false", token=self.t["compliance"])
         self.assertEqual(status, 200, body)
         # frozen voter
-        status, body = _call("POST", "/kyc/freeze", {"asset_id": aid, "user_id": cid, "frozen": True}, self.t["compliance"])
+        status, body = _call("POST", "/kyc/freeze", {"asset_id": aid, "user_id": cid, "frozen": True, "reason_code": "OTHER", "reason_text": "Live test freeze or unfreeze reason", "basis_doc_sha256": "beac364c8ed8065c8654a45da61400dd92a951bd36bf3c6a7adbaa3688ba89d2"}, self.t["compliance"])
         self.assertEqual(status, 200, body)
         status, body = _call("POST", f"/governance/proposals/{pid}/vote", {"support": "against"}, b)
         self.assertEqual(status, 400, body)
         self.assertIn("đóng băng", body["detail"])
-        status, body = _call("POST", "/kyc/freeze", {"asset_id": aid, "user_id": cid, "frozen": False}, self.t["compliance"])
+        status, body = _call("POST", "/kyc/freeze", {"asset_id": aid, "user_id": cid, "frozen": False, "reason_code": "OTHER", "reason_text": "Live test freeze or unfreeze reason", "basis_doc_sha256": "beac364c8ed8065c8654a45da61400dd92a951bd36bf3c6a7adbaa3688ba89d2"}, self.t["compliance"])
         self.assertEqual(status, 200, body)
 
         status, v = _call("POST", f"/governance/proposals/{pid}/vote", {"support": "for", "reason": "Thang máy hỏng 2 lần/tháng"}, a)
         self.assertEqual(status, 200, v)
         self.assertEqual((v["my_votes"], v["my_has_voted"]), (str(600 * TOKEN), True))  # snapshot weight, not today's 500
         status, body = _call("POST", f"/governance/proposals/{pid}/vote", {"support": "against"}, a)
-        self.assertEqual(status, 400, body)  # double vote
+        self.assertEqual(status, 409, body)  # double vote (409 since #62)
+        self.assertIn("đã bỏ phiếu", body["detail"])
         status, v = _call("POST", f"/governance/proposals/{pid}/vote", {"support": "against"}, b)
         self.assertEqual(status, 200, v)
         self.assertEqual(v["my_votes"], str(300 * TOKEN))  # not today's 400

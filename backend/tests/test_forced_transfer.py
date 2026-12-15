@@ -19,6 +19,7 @@ from app.models.db import get_db
 from app.services import chain as chain_mod
 from app.services.auth import get_current_user
 from test_compliance_rules import TOKEN, _call
+from tests.lab_seed import mint_legacy  # noqa: E402
 
 USERS = {
     1: SimpleNamespace(id=1, role_label="admin", address="0x" + "a1" * 20, username="admin", display_name="Admin"),
@@ -47,6 +48,10 @@ class ForcedTransferApi(unittest.TestCase):
         app.dependency_overrides[get_db] = lambda: FakeDb()
         self.as_role(3)
         self.asset = SimpleNamespace(id=1, token_address="0x" + "77" * 20, symbol="SUN")
+        # These cases cover the legacy registry check; ONCHAINID is covered in test_kyc_revoke_unit.
+        p = patch("app.api.forced.onchainid.available", return_value=False)
+        p.start()
+        self.addCleanup(p.stop)
 
     def tearDown(self):
         app.dependency_overrides.clear()
@@ -117,6 +122,8 @@ class ForcedTransferApi(unittest.TestCase):
         with patch("app.api.forced._asset_or_404", return_value=self.asset), patch(
             "app.api.forced.asset_token", return_value=token
         ), patch("app.api.forced._on_chain_verified", return_value=True), patch(
+            "app.api.forced.onchainid.available", return_value=False
+        ), patch(
             "app.api.forced.send_role_tx", return_value="0x" + "ab" * 32
         ) as send:
             res = self.post(reason="  Mất   khóa ví  ")
@@ -185,10 +192,7 @@ class LiveForcedTransfer(unittest.TestCase):
         )
         assert status == 200, asset
         cls.asset_id = asset["id"]
-        status, body = _call(
-            "POST", f"/assets/{cls.asset_id}/mint", {"to": cls.acc["investorA"]["address"], "amount": str(10 * TOKEN)}, cls.t["issuer"]
-        )
-        assert status == 200, body
+        mint_legacy(asset["token_address"], cls.acc["investorA"]["address"], 10 * TOKEN)
 
     def _balances(self):
         _, rows = _call("GET", f"/kyc/freezes/{self.asset_id}", token=self.t["compliance"])
@@ -197,7 +201,7 @@ class LiveForcedTransfer(unittest.TestCase):
     def test_recover_tokens_from_frozen_wallet(self):
         comp = self.t["compliance"]
         a, b = self.acc["investorA"]["id"], self.acc["investorB"]["id"]
-        status, body = _call("POST", "/kyc/freeze", {"asset_id": self.asset_id, "user_id": a, "frozen": True}, comp)
+        status, body = _call("POST", "/kyc/freeze", {"asset_id": self.asset_id, "user_id": a, "frozen": True, "reason_code": "OTHER", "reason_text": "Live test freeze or unfreeze reason", "basis_doc_sha256": "beac364c8ed8065c8654a45da61400dd92a951bd36bf3c6a7adbaa3688ba89d2"}, comp)
         self.assertEqual(status, 200, body)
         try:
             body = {"asset_id": self.asset_id, "from_user_id": a, "to_user_id": b, "amount": str(4 * TOKEN), "reason": "Mất khóa ví (test)"}
@@ -217,7 +221,7 @@ class LiveForcedTransfer(unittest.TestCase):
             self.assertEqual(log[0]["reason"], "Mất khóa ví (test)")
             self.assertEqual(log[0]["tx_hash"], res["tx_hash"])
         finally:
-            _call("POST", "/kyc/freeze", {"asset_id": self.asset_id, "user_id": a, "frozen": False}, comp)
+            _call("POST", "/kyc/freeze", {"asset_id": self.asset_id, "user_id": a, "frozen": False, "reason_code": "OTHER", "reason_text": "Live test freeze or unfreeze reason", "basis_doc_sha256": "beac364c8ed8065c8654a45da61400dd92a951bd36bf3c6a7adbaa3688ba89d2"}, comp)
 
 
 if __name__ == "__main__":

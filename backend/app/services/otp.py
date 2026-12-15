@@ -15,7 +15,7 @@ from app.core.config import get_settings
 from app.models.db import PaymentOtp, User
 from app.services.mailer import mask_email, send_email, smtp_configured
 
-TX_TYPES = {"PRIMARY_BUY", "MARKET_BUY"}
+TX_TYPES = {"PRIMARY_BUY", "MARKET_BUY", "OFFERING_SUBSCRIBE"}
 
 
 def otp_required(user: User) -> bool:

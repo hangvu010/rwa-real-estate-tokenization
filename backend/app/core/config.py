@@ -99,6 +99,11 @@ class Settings(BaseSettings):
     # not a live exchange rate: change it in .env (VALUATION_VND_PER_USDC).
     valuation_vnd_per_usdc: int = 26_000
 
+    # P0 workflow: an offering must be announced at least this many days before it opens (NQ05,
+    # mirrors OfferingEscrow.noticePeriod). None = 15 days, or 0 in lab mode (the lab chain is
+    # deployed with OFFERING_NOTICE_SECONDS=0), so backend and chain agree.
+    offering_notice_days: int | None = None
+
     # Besu network panel (GET /system/network): RPC of each lab node, validator1..validator5 in order.
     # scripts/besu-up.sh opens these on localhost (Docker and native). Only read when LAB_CHAIN=besu.
     besu_node_rpc_urls: str = (
@@ -111,6 +116,17 @@ class Settings(BaseSettings):
     valuation_sale_band: float = 0.20
     # Marketplace (secondary) listings: warning only beyond this band (free market between holders).
     valuation_market_band: float = 0.30
+
+    # OrderSettlement (P2-02 secondary order book DvP)
+    order_settlement_address: str = ""
+    order_settlement_operator_key: str = ""
+
+    # P2-04: off-market P2P AssetToken transfers (POST /assets/{id}/transfer). Default off — use the
+    # order book / Marketplace instead; when on, still goes through AssetToken._update compliance.
+    p2p_transfer_enabled: bool = False
+
+    # P3-04: first Compliance response SLA for complaint tickets (hours).
+    ticket_sla_hours: int = 48
 
     # AES-256-GCM key for CCCD numbers: 32 bytes as 64 hex chars or base64. Empty = derived from
     # JWT_SECRET (HKDF-SHA256), fine for the lab, never for production.
@@ -158,7 +174,13 @@ class Settings(BaseSettings):
                     setattr(self, attr, value)
             if self.lab_show_otp is None:
                 self.lab_show_otp = True
+            if self.offering_notice_days is None:
+                self.offering_notice_days = 0
+            if not self.order_settlement_operator_key:
+                self.order_settlement_operator_key = self.issuer_private_key
             return self
+        if self.offering_notice_days is None:
+            self.offering_notice_days = 15
         if self.lab_show_otp is None:
             self.lab_show_otp = False
         if self.lab_custodial_signing:
@@ -167,7 +189,8 @@ class Settings(BaseSettings):
         if self.jwt_secret and (self.jwt_secret == LAB_JWT_SECRET or len(self.jwt_secret) < 32):
             problems.append("JWT_SECRET must be a random value of at least 32 characters")
         for attr in ("admin_private_key", "issuer_private_key", "compliance_private_key", "investor_a_private_key",
-                     "investor_b_private_key", "extra_lab_keys", "board_private_keys", "appraiser_private_keys"):
+                     "investor_b_private_key", "extra_lab_keys", "board_private_keys", "appraiser_private_keys",
+                     "order_settlement_operator_key"):
             keys = [k.strip().lower() for k in getattr(self, attr).split(",") if k.strip()]
             if any(k in ANVIL_PUBLIC_KEYS for k in keys):
                 problems.append(f"{attr.upper()} is a public Anvil test key")

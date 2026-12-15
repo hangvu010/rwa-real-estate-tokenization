@@ -6,12 +6,15 @@ import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol
 import {AccessControl} from "@openzeppelin/contracts/access/AccessControl.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
+import {SafeCast} from "@openzeppelin/contracts/utils/math/SafeCast.sol";
+import {Checkpoints} from "@openzeppelin/contracts/utils/structs/Checkpoints.sol";
 import {AssetToken} from "./AssetToken.sol";
 import {IdentityRegistry} from "./IdentityRegistry.sol";
 
 /// @title Marketplace — fixed-price secondary market for AssetToken, with escrow
-/// @notice `list` moves the tokens into this contract; `buy` pays the seller (minus the fee) and
-/// delivers from escrow in the same transaction (atomic DvP); `cancel` returns what is left.
+/// @notice `list` moves the tokens into this contract; `buy` pays the seller (minus the fee and
+/// TNCN tax) and delivers from escrow in the same transaction (atomic DvP); `cancel` returns what
+/// is left.
 ///
 /// Compliance: AssetToken._update checks sender and receiver on every move, so this contract must
 /// be on the IdentityRegistry whitelist (Compliance adds it at deploy) and never frozen. The
@@ -20,16 +23,24 @@ import {IdentityRegistry} from "./IdentityRegistry.sol";
 /// escrow -> buyer leg. Locked (lock-up) tokens cannot be listed: the escrow transfer reverts.
 ///
 /// Fee: `feeBps` of the payment (rounded down), capped at MAX_FEE_BPS, set by DEFAULT_ADMIN_ROLE and
-/// paid to `feeRecipient` out of the seller's proceeds. The rate is fixed per listing when it is
-/// created, so a later fee change never alters an order already on the book.
+/// paid to `feeRecipient` out of the seller's proceeds. TNCN tax (`taxBps`, default 10 bps = 0.1%
+/// after deploy `setTax`, capped at MAX_TAX_BPS) goes to `taxWallet`. Both rates are fixed per
+/// listing when it is created, so a later fee/tax change never alters an order already on the book.
+///
+/// Escrow votes: listed tokens sit at this address, so AssetToken voting power moves here. This
+/// contract mirrors the escrowed amount per seller in Checkpoints (same clock as AssetToken) so
+/// AssetGovernor can still count those votes for the seller via `escrowedVotesOf`.
 ///
 /// `pricePerToken` is MockUSDC raw units (6 decimals) for 1 whole asset token (1e18 raw).
 contract Marketplace is AccessControl, ReentrancyGuard {
     using SafeERC20 for IERC20;
+    using Checkpoints for Checkpoints.Trace208;
 
     uint256 public constant ASSET_UNIT = 1e18;
     uint256 public constant BPS = 10_000;
     uint16 public constant MAX_FEE_BPS = 500; // 5 %
+    uint16 public constant DEFAULT_TAX_BPS = 10; // 0.1 % TNCN (set at deploy)
+    uint16 public constant MAX_TAX_BPS = 100; // 1 %
 
     IERC20 public immutable paymentToken;
     IdentityRegistry public immutable identityRegistry;
@@ -41,15 +52,20 @@ contract Marketplace is AccessControl, ReentrancyGuard {
         uint256 pricePerToken;
         bool active;
         uint16 feeBps;
+        uint16 taxBps;
     }
 
     uint256 public nextListingId;
-    mapping(uint256 => Listing) public listings;
+    mapping(uint256 => Listing) private _listings;
     /// @notice Tokens held in escrow per AssetToken (sum of active listings' amountRemaining).
     mapping(address => uint256) public escrowed;
+    /// @dev asset => seller => escrowed amount checkpoints (block number clock, like AssetToken).
+    mapping(address => mapping(address => Checkpoints.Trace208)) private _escrowVotes;
 
     address public feeRecipient;
     uint16 public feeBps;
+    address public taxWallet;
+    uint16 public taxBps;
 
     event Listed(
         uint256 indexed listingId,
@@ -68,6 +84,8 @@ contract Marketplace is AccessControl, ReentrancyGuard {
     event Cancelled(uint256 indexed listingId, address indexed seller, uint256 remaining);
     event FeeCharged(uint256 indexed listingId, address indexed recipient, uint256 fee);
     event FeeUpdated(address indexed recipient, uint16 feeBps);
+    event TaxWithheld(uint256 indexed listingId, address indexed seller, address taxWallet, uint256 amount);
+    event TaxUpdated(address indexed taxWallet, uint16 taxBps);
 
     error NotVerified(address account);
     error AccountFrozen(address account);
@@ -78,11 +96,14 @@ contract Marketplace is AccessControl, ReentrancyGuard {
     error BadAmount();
     error FeeTooHigh(uint256 bps, uint256 max);
     error BadFeeRecipient();
+    error TaxTooHigh(uint256 bps, uint256 max);
+    error BadTaxWallet();
     error EscrowMismatch(uint256 received, uint256 expected);
     error InsufficientPayment(uint256 have, uint256 need);
     error InsufficientAllowance(uint256 have, uint256 need);
     error InsufficientAssetBalance(uint256 have, uint256 need);
     error InsufficientAssetAllowance(uint256 have, uint256 need);
+    error ERC5805FutureLookup(uint256 timepoint, uint48 clock);
 
     constructor(address paymentToken_, address identityRegistry_, address admin_, address feeRecipient_, uint16 feeBps_) {
         require(paymentToken_ != address(0) && identityRegistry_ != address(0) && admin_ != address(0), "addr=0");
@@ -90,9 +111,13 @@ contract Marketplace is AccessControl, ReentrancyGuard {
         identityRegistry = IdentityRegistry(identityRegistry_);
         _grantRole(DEFAULT_ADMIN_ROLE, admin_);
         _setFee(feeBps_, feeRecipient_);
+        // taxBps stays 0 (storage default) until admin/deploy calls setTax(DEFAULT_TAX_BPS, …)
+        // so legacy tests that expect fee-only settlement stay green; Deploy.s.sol sets 10 bps.
+        // slither-disable-next-line missing-zero-check (feeRecipient_ already validated in _setFee)
+        taxWallet = feeRecipient_;
     }
 
-    // ---------------------------------------------------------------- fee
+    // ---------------------------------------------------------------- fee / tax
 
     function setFee(uint16 feeBps_, address recipient) external onlyRole(DEFAULT_ADMIN_ROLE) {
         _setFee(feeBps_, recipient);
@@ -106,7 +131,19 @@ contract Marketplace is AccessControl, ReentrancyGuard {
         emit FeeUpdated(recipient, feeBps_);
     }
 
-    /// @notice Fee on a payment of `cost` at `bps` (rounded down, in the seller's favour).
+    function setTax(uint16 taxBps_, address taxWallet_) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        _setTax(taxBps_, taxWallet_);
+    }
+
+    function _setTax(uint16 taxBps_, address taxWallet_) internal {
+        if (taxBps_ > MAX_TAX_BPS) revert TaxTooHigh(taxBps_, MAX_TAX_BPS);
+        if (taxWallet_ == address(0)) revert BadTaxWallet();
+        taxBps = taxBps_;
+        taxWallet = taxWallet_;
+        emit TaxUpdated(taxWallet_, taxBps_);
+    }
+
+    /// @notice Fee/tax on a payment of `cost` at `bps` (rounded down, in the seller's favour).
     function feeOf(uint256 cost, uint256 bps) public pure returns (uint256) {
         return cost * bps / BPS;
     }
@@ -115,6 +152,41 @@ contract Marketplace is AccessControl, ReentrancyGuard {
     function quote(uint256 amount, uint256 pricePerToken) public pure returns (uint256) {
         if (amount == 0 || pricePerToken == 0) return 0;
         return Math.mulDiv(amount, pricePerToken, ASSET_UNIT, Math.Rounding.Ceil);
+    }
+
+    /// @notice Backward-compatible public getter (6 fields). Tax is via `listingTaxBps`.
+    function listings(uint256 id)
+        external
+        view
+        returns (
+            address seller,
+            address assetToken,
+            uint256 amountRemaining,
+            uint256 pricePerToken,
+            bool active,
+            uint16 feeBps_
+        )
+    {
+        Listing storage listing = _listings[id];
+        return (
+            listing.seller,
+            listing.assetToken,
+            listing.amountRemaining,
+            listing.pricePerToken,
+            listing.active,
+            listing.feeBps
+        );
+    }
+
+    function listingTaxBps(uint256 id) external view returns (uint16) {
+        return _listings[id].taxBps;
+    }
+
+    /// @notice Escrowed amount attributed to `seller` for `asset` at a past block (AssetToken clock).
+    function escrowedVotesOf(address asset, address seller, uint256 timepoint) external view returns (uint256) {
+        uint48 current = SafeCast.toUint48(block.number);
+        if (timepoint >= current) revert ERC5805FutureLookup(timepoint, current);
+        return _escrowVotes[asset][seller].upperLookupRecent(SafeCast.toUint48(timepoint));
     }
 
     // ---------------------------------------------------------------- orders
@@ -133,15 +205,17 @@ contract Marketplace is AccessControl, ReentrancyGuard {
         if (allowance < amount) revert InsufficientAssetAllowance(allowance, amount);
 
         id = ++nextListingId;
-        listings[id] = Listing({
+        _listings[id] = Listing({
             seller: msg.sender,
             assetToken: assetToken,
             amountRemaining: amount,
             pricePerToken: pricePerToken,
             active: true,
-            feeBps: feeBps
+            feeBps: feeBps,
+            taxBps: taxBps
         });
         escrowed[assetToken] += amount;
+        _writeEscrowVotes(assetToken, msg.sender, true, amount);
         emit Listed(id, msg.sender, assetToken, amount, pricePerToken);
 
         uint256 before = asset.balanceOf(address(this));
@@ -152,7 +226,7 @@ contract Marketplace is AccessControl, ReentrancyGuard {
 
     /// @notice Buy `amount` raw units (full or partial). Payment and delivery happen in this tx.
     function buy(uint256 id, uint256 amount) external nonReentrant {
-        Listing storage listing = listings[id];
+        Listing storage listing = _listings[id];
         if (!listing.active) revert ListingInactive();
         if (amount == 0 || amount > listing.amountRemaining) revert BadAmount();
 
@@ -171,17 +245,24 @@ contract Marketplace is AccessControl, ReentrancyGuard {
         uint256 payAllow = paymentToken.allowance(msg.sender, address(this));
         if (payAllow < cost) revert InsufficientAllowance(payAllow, cost);
         uint256 fee = feeOf(cost, listing.feeBps);
+        uint256 tax = feeOf(cost, listing.taxBps);
         address recipient = feeRecipient;
+        address taxTo = taxWallet;
 
         listing.amountRemaining -= amount;
         if (listing.amountRemaining == 0) listing.active = false;
         uint256 remaining = listing.amountRemaining;
         escrowed[asset] -= amount;
+        _writeEscrowVotes(asset, seller, false, amount);
 
-        paymentToken.safeTransferFrom(msg.sender, seller, cost - fee);
+        paymentToken.safeTransferFrom(msg.sender, seller, cost - fee - tax);
         if (fee > 0) {
             paymentToken.safeTransferFrom(msg.sender, recipient, fee);
             emit FeeCharged(id, recipient, fee);
+        }
+        if (tax > 0) {
+            paymentToken.safeTransferFrom(msg.sender, taxTo, tax);
+            emit TaxWithheld(id, seller, taxTo, tax);
         }
         IERC20(asset).safeTransfer(msg.sender, amount);
 
@@ -191,7 +272,7 @@ contract Marketplace is AccessControl, ReentrancyGuard {
     /// @notice Close the listing and return the unsold tokens to the seller. The token's own rules
     /// still apply to the return leg (a frozen or de-whitelisted seller waits for Compliance).
     function cancel(uint256 id) external nonReentrant {
-        Listing storage listing = listings[id];
+        Listing storage listing = _listings[id];
         if (!listing.active) revert ListingInactive();
         if (msg.sender != listing.seller) revert NotSeller();
         uint256 remaining = listing.amountRemaining;
@@ -199,7 +280,16 @@ contract Marketplace is AccessControl, ReentrancyGuard {
         listing.active = false;
         listing.amountRemaining = 0;
         escrowed[asset] -= remaining;
+        _writeEscrowVotes(asset, msg.sender, false, remaining);
         emit Cancelled(id, msg.sender, remaining);
         IERC20(asset).safeTransfer(msg.sender, remaining);
+    }
+
+    function _writeEscrowVotes(address asset, address seller, bool add, uint256 amount) internal {
+        Checkpoints.Trace208 storage ckpt = _escrowVotes[asset][seller];
+        uint256 oldVotes = ckpt.latest();
+        uint256 newVotes = add ? oldVotes + amount : oldVotes - amount;
+        // Return value unused (same as AssetToken._writeVotes); unused-return is excluded in slither.config.json.
+        ckpt.push(SafeCast.toUint48(block.number), SafeCast.toUint208(newVotes));
     }
 }

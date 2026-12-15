@@ -19,8 +19,11 @@ contract GovernorDeployer {
         uint256 proposalThreshold,
         uint256 quorumPercent
     ) external returns (address) {
+        // msg.sender is AssetGovernanceFactory: it may call setMarketplace after deploy.
         return address(
-            new AssetGovernor(name, asset, timelock, votingDelay, votingPeriod, proposalThreshold, quorumPercent)
+            new AssetGovernor(
+                name, asset, timelock, votingDelay, votingPeriod, proposalThreshold, quorumPercent, msg.sender
+            )
         );
     }
 }

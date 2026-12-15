@@ -372,13 +372,17 @@ if [[ "$govf_rc" -ne 0 ]]; then
   echo "==> deploy governance (AssetGovernanceFactory, AdminMultisig 2-of-3, AdminTimelock)"
   registry="$(json_addr "$DEPLOY_JSON" IdentityRegistry)"
   factory="$(json_addr "$DEPLOY_JSON" AssetFactory)"
+  offering_factory="$(json_addr "$DEPLOY_JSON" OfferingAssetFactory || true)"
   cd "$ROOT/contracts"
   forge build
   extra=()
   [[ "$CHAIN" == besu ]] && extra+=(--slow)
   gov_out="$ROOT/deployments/.governance-$CHAIN.json"
-  IDENTITY_REGISTRY="$registry" ASSET_FACTORY="$factory" GOVERNANCE_OUT="$gov_out" \
-    forge script script/DeployGovernance.s.sol:DeployGovernance \
+  market="$(json_addr "$DEPLOY_JSON" Marketplace || true)"
+  env_args=(IDENTITY_REGISTRY="$registry" ASSET_FACTORY="$factory" GOVERNANCE_OUT="$gov_out")
+  [[ -n "$offering_factory" ]] && env_args+=(OFFERING_ASSET_FACTORY="$offering_factory")
+  [[ -n "$market" ]] && env_args+=(MARKETPLACE="$market")
+  env "${env_args[@]}" forge script script/DeployGovernance.s.sol:DeployGovernance \
     --rpc-url "$ANVIL_RPC" --broadcast --non-interactive "${extra[@]}" -vv
   cd "$ROOT"
   "$PY" -c 'import json, sys
@@ -393,6 +397,50 @@ for k, v in new.items():
   rm -f "$gov_out"
 else
   echo "==> SKIP governance: $govf has code"
+fi
+
+# P1-02: second AssetGovernanceFactory bound to OfferingAssetFactory (dossier / offering tokens).
+# Runs when the main governance suite already exists but OfferingAssetGovernanceFactory is missing.
+offering_govf="$(json_addr "$DEPLOY_JSON" OfferingAssetGovernanceFactory || true)"
+offering_govf_rc=1
+if [[ -n "$offering_govf" ]]; then
+  contract_has_code "$offering_govf" && offering_govf_rc=0 || offering_govf_rc=$?
+  [[ "$offering_govf_rc" -eq 2 ]] && exit 1
+fi
+offering_factory="$(json_addr "$DEPLOY_JSON" OfferingAssetFactory || true)"
+if [[ "$offering_govf_rc" -ne 0 && -n "$offering_factory" ]]; then
+  echo "==> deploy OfferingAssetGovernanceFactory (governance for OfferingAssetFactory tokens)"
+  cd "$ROOT/contracts"
+  forge build
+  extra=()
+  [[ "$CHAIN" == besu ]] && extra+=(--slow)
+  gov_out="$ROOT/deployments/.offering-governance-$CHAIN.json"
+  market="$(json_addr "$DEPLOY_JSON" Marketplace || true)"
+  env_args=(
+    OFFERING_ASSET_FACTORY="$offering_factory"
+    GOVERNOR_DEPLOYER="$(json_addr "$DEPLOY_JSON" GovernorDeployer)"
+    TIMELOCK_DEPLOYER="$(json_addr "$DEPLOY_JSON" TimelockDeployer)"
+    ADMIN_MULTISIG="$(json_addr "$DEPLOY_JSON" AdminMultisig)"
+    GOVERNANCE_OUT="$gov_out"
+  )
+  [[ -n "$market" ]] && env_args+=(MARKETPLACE="$market")
+  env "${env_args[@]}" forge script script/DeployGovernance.s.sol:DeployOfferingGovernance \
+    --rpc-url "$ANVIL_RPC" --broadcast --non-interactive "${extra[@]}" -vv
+  cd "$ROOT"
+  "$PY" -c 'import json, sys
+path, frag = sys.argv[1], sys.argv[2]
+data = json.load(open(path))
+new = json.load(open(frag))
+data.update(new)
+json.dump(data, open(path, "w"), indent=2)
+open(path, "a").write("\n")
+for k, v in new.items():
+    print("   ", k, v)' "$DEPLOY_JSON" "$gov_out"
+  rm -f "$gov_out"
+elif [[ -z "$offering_factory" ]]; then
+  echo "==> SKIP OfferingAssetGovernanceFactory: no OfferingAssetFactory in $DEPLOY_JSON"
+else
+  echo "==> SKIP OfferingAssetGovernanceFactory: $offering_govf has code"
 fi
 
 # Appraiser oracle (added after governance): a lab deployed earlier keeps its contracts and data;
@@ -424,6 +472,45 @@ print("    ValuationOracle", data["ValuationOracle"])' "$DEPLOY_JSON" "$valo_out
   rm -f "$valo_out"
 else
   echo "==> SKIP ValuationOracle: $valo has code"
+fi
+
+# P3-01/P3-02: RedemptionVault (buyback / liquidation) + whitelist in legacy and ONCHAINID registries.
+rvault="$(json_addr "$DEPLOY_JSON" RedemptionVault || true)"
+rvault_rc=1
+if [[ -n "$rvault" ]]; then
+  contract_has_code "$rvault" && rvault_rc=0 || rvault_rc=$?
+  [[ "$rvault_rc" -eq 2 ]] && exit 1
+fi
+if [[ "$rvault_rc" -ne 0 ]]; then
+  echo "==> deploy RedemptionVault (buyback & liquidation vault)"
+  usdc_addr="$(json_addr "$DEPLOY_JSON" MockUSDC)"
+  registry="$(json_addr "$DEPLOY_JSON" IdentityRegistry || true)"
+  claim_reg="$(json_addr "$DEPLOY_JSON" ClaimIdentityRegistry || true)"
+  id_factory="$(json_addr "$DEPLOY_JSON" IdentityFactory || true)"
+  claim_issuer="$(json_addr "$DEPLOY_JSON" ClaimIssuer || true)"
+  cd "$ROOT/contracts"
+  forge build
+  extra=()
+  [[ "$CHAIN" == besu ]] && extra+=(--slow)
+  rvault_out="$ROOT/deployments/.redemption-vault-$CHAIN.txt"
+  env_args=(MOCK_USDC="$usdc_addr" REDEMPTION_VAULT_OUT="$rvault_out")
+  [[ -n "$registry" ]] && env_args+=(IDENTITY_REGISTRY="$registry")
+  [[ -n "$claim_reg" ]] && env_args+=(CLAIM_IDENTITY_REGISTRY="$claim_reg")
+  [[ -n "$id_factory" ]] && env_args+=(IDENTITY_FACTORY="$id_factory")
+  [[ -n "$claim_issuer" ]] && env_args+=(CLAIM_ISSUER="$claim_issuer")
+  env "${env_args[@]}" forge script script/DeployRedemptionVault.s.sol:DeployRedemptionVault \
+    --rpc-url "$CHAIN_RPC" --broadcast --non-interactive "${extra[@]}" -vv
+  cd "$ROOT"
+  "$PY" -c 'import json, sys
+path, addr_file = sys.argv[1], sys.argv[2]
+data = json.load(open(path))
+data["RedemptionVault"] = open(addr_file).read().strip()
+json.dump(data, open(path, "w"), indent=2)
+open(path, "a").write("\n")
+print("    RedemptionVault", data["RedemptionVault"])' "$DEPLOY_JSON" "$rvault_out"
+  rm -f "$rvault_out"
+else
+  echo "==> SKIP RedemptionVault: $rvault has code"
 fi
 
 IPFS_API="${IPFS_API_URL:-http://127.0.0.1:5001}"
@@ -499,10 +586,21 @@ echo "==> next.js"
 if [[ -f "$RUN/web.pid" ]] && kill -0 "$(cat "$RUN/web.pid")" 2>/dev/null; then
   echo "Frontend already running"
 else
+  if [[ "${DEMO_WEB_PROD:-0}" == 1 ]]; then
+    (
+      cd "$ROOT/frontend"
+      export NEXT_PUBLIC_API_URL="${NEXT_PUBLIC_API_URL:-http://127.0.0.1:${API_PORT:-8000}}"
+      export NEXT_PUBLIC_ANVIL_RPC="$CHAIN_RPC"
+      ./node_modules/.bin/next build >"$RUN/web-build.log" 2>&1
+    )
+  fi
   (
     cd "$ROOT/frontend"
     export NEXT_PUBLIC_API_URL="${NEXT_PUBLIC_API_URL:-http://127.0.0.1:${API_PORT:-8000}}"
     export NEXT_PUBLIC_ANVIL_RPC="$CHAIN_RPC"
+    if [[ "${DEMO_WEB_PROD:-0}" == 1 ]]; then
+      exec ./node_modules/.bin/next start --hostname 127.0.0.1 --port "${WEB_PORT:-3000}"
+    fi
     exec npm run dev -- --hostname 127.0.0.1 --port "${WEB_PORT:-3000}"
   ) >"$RUN/web.log" 2>&1 &
   echo $! >"$RUN/web.pid"
@@ -510,14 +608,21 @@ fi
 
 # Compile the main pages now, so the first login in the browser does not wait
 # on (or get interrupted by) `next dev` compiling /dashboard.
-echo "==> warming up pages"
-for _ in $(seq 1 60); do
-  curl -fs -o /dev/null "http://127.0.0.1:${WEB_PORT:-3000}/login" && break
-  sleep 1
-done
-for page in /dashboard /dashboard/roles /dashboard/rules /dashboard/freeze /dashboard/forced /dashboard/aml /dashboard/mint /dashboard/sale /dashboard/market /dashboard/transfer /dashboard/governance /dashboard/valuation; do
-  curl -fs -o /dev/null --max-time 120 "http://127.0.0.1:${WEB_PORT:-3000}$page" || true
-done
+if [[ "${DEMO_WEB_PROD:-0}" == 1 ]]; then
+  for _ in $(seq 1 30); do
+    curl -fs -o /dev/null "http://127.0.0.1:${WEB_PORT:-3000}/login" && break
+    sleep 1
+  done
+else
+  echo "==> warming up pages"
+  for _ in $(seq 1 60); do
+    curl -fs -o /dev/null "http://127.0.0.1:${WEB_PORT:-3000}/login" && break
+    sleep 1
+  done
+  for page in /register /dashboard /dashboard/roles /dashboard/rules /dashboard/freeze /dashboard/forced /dashboard/aml /dashboard/sale /dashboard/market /dashboard/transfer /dashboard/governance /dashboard/valuation /dashboard/dividends /dashboard/trading /dashboard/offerings /dashboard/offerings/1 /dashboard/assets/1 /dashboard/dossiers/new /dashboard/dossiers/1 /dashboard/operations /dashboard/corporate-actions /dashboard/disclosures /dashboard/tickets /dashboard/auditor; do
+    curl -fs -o /dev/null --max-time 120 "http://127.0.0.1:${WEB_PORT:-3000}$page" || true
+  done
+fi
 
 echo
 echo "Lab is up:"

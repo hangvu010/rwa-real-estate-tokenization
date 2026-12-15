@@ -7,6 +7,7 @@ confirmations and the executed flag are always re-read live.
 """
 
 from __future__ import annotations
+from app.services.sync_cursor import get_or_create_cursor
 
 import json
 import logging
@@ -86,6 +87,64 @@ def gov_factory():
     return contract("AssetGovernanceFactory")
 
 
+def offering_gov_factory():
+    """Second AssetGovernanceFactory bound to OfferingAssetFactory (deployments key)."""
+    addr = deployed().get("OfferingAssetGovernanceFactory")
+    if not addr:
+        raise GovernanceError(
+            "Lab chưa có OfferingAssetGovernanceFactory (biểu quyết cho tài sản chào bán). "
+            "Khởi động lại lab: bash scripts/demo-down.sh && bash scripts/demo-up.sh",
+            status=409,
+        )
+    # Same ABI as AssetGovernanceFactory; address comes from the dedicated deployment key.
+    return contract("AssetGovernanceFactory", addr)
+
+
+def asset_factory_at(address: str | None = None):
+    return contract("AssetFactory", address)
+
+
+def token_supports_votes(token: str) -> bool:
+    """True if the token was created by the current AssetFactory or OfferingAssetFactory.
+
+    Legacy factories (AssetFactoryLegacy) lack vote checkpoints; those tokens stay false.
+    """
+    token = cs(token)
+    if asset_factory_at().functions.isAsset(token).call():
+        return True
+    offering = deployed().get("OfferingAssetFactory")
+    if offering and asset_factory_at(offering).functions.isAsset(token).call():
+        return True
+    return False
+
+
+def gov_factory_for_token(token: str) -> tuple[str, object]:
+    """Return (deployments_key, factory_contract) that may createGovernance for `token`."""
+    token = cs(token)
+    deps = deployed()
+    if asset_factory_at().functions.isAsset(token).call():
+        return "AssetGovernanceFactory", gov_factory()
+    offering = deps.get("OfferingAssetFactory")
+    if offering and asset_factory_at(offering).functions.isAsset(token).call():
+        return "OfferingAssetGovernanceFactory", offering_gov_factory()
+    raise GovernanceError(
+        "Tài sản này được tạo bởi AssetFactory cũ (chưa có phiếu bầu theo snapshot), không bật biểu quyết được. "
+        "Tạo tài sản mới, hoặc reset lab (bash scripts/demo-reset.sh).",
+        status=409,
+    )
+
+
+def gov_factory_addresses() -> list[tuple[str, str]]:
+    """(deployments_key, address) for every governance factory present in deployments."""
+    deps = deployed()
+    out: list[tuple[str, str]] = []
+    if deps.get("AssetGovernanceFactory"):
+        out.append(("AssetGovernanceFactory", cs(deps["AssetGovernanceFactory"])))
+    if deps.get("OfferingAssetGovernanceFactory"):
+        out.append(("OfferingAssetGovernanceFactory", cs(deps["OfferingAssetGovernanceFactory"])))
+    return out
+
+
 def multisig():
     return contract("AdminMultisig")
 
@@ -138,6 +197,10 @@ def handover_targets(db: Session) -> list[tuple[str, object]]:
         ("PrimarySale", contract("PrimarySale")),
         ("AssetGovernanceFactory", gov_factory()),
     ]
+    if deps.get("OfferingAssetGovernanceFactory"):
+        out.append(("OfferingAssetGovernanceFactory", offering_gov_factory()))
+    if deps.get("OfferingAssetFactory"):
+        out.append(("OfferingAssetFactory", contract("AssetFactory", deps["OfferingAssetFactory"])))
     if deps.get("ValuationOracle"):
         out.append(("ValuationOracle", contract("ValuationOracle")))
     if deps.get("AssetFactoryLegacy"):
@@ -145,10 +208,6 @@ def handover_targets(db: Session) -> list[tuple[str, object]]:
     for row in db.query(RealEstate).filter(RealEstate.token_address.isnot(None)).order_by(RealEstate.id).all():
         out.append((f"AssetToken:{row.symbol}", asset_token(row.token_address)))
     return out
-
-
-def _has_fn(c, name: str) -> bool:
-    return any(item.get("type") == "function" and item.get("name") == name for item in c.abi)
 
 
 def handover_status(db: Session) -> dict:
@@ -243,8 +302,10 @@ def decode_actions(ga: GovernanceAsset, targets: list[str], calldatas: list[str]
         ga.record_address.lower(): at("PropertyRecord", ga.record_address),
         ga.governor_address.lower(): governor_of(ga),
     }
-    if deployed().get("ValuationOracle"):
-        known[deployed()["ValuationOracle"].lower()] = contract("ValuationOracle")
+    # at() checksums like contract(); prefer it so unit tests that patch at() stay offline.
+    oracle_addr = deployed().get("ValuationOracle")
+    if oracle_addr:
+        known[oracle_addr.lower()] = at("ValuationOracle", oracle_addr)
     out = []
     for t, data in zip(targets, calldatas):
         c = known.get(t.lower())
@@ -279,15 +340,46 @@ def _jsonable(v):
     return v
 
 
+def sale_appraisal_status(token_address: str) -> dict | None:
+    """Sale precondition (ValuationOracle.requireFreshAppraisal) as data for the UI.
+
+    Returns None when the lab has no ValuationOracle (no guard is prepended then).
+    """
+    if not deployed().get("ValuationOracle"):
+        return None
+    from app.services.valuation import oracle as O
+
+    try:
+        latest = O.latest(token_address)
+        now = int(O.head_timestamp())
+    except Exception as exc:  # noqa: BLE001 - RPC trouble must not break the governance page
+        log.warning("appraisal status unavailable: %s", exc)
+        return {"required": True, "ok": None, "reason": "unavailable"}
+    if not latest:
+        return {"required": True, "ok": False, "reason": "missing", "fresh": False, "flagged": False,
+                "valid_until": None, "value_usdc": None, "now": now}
+    fresh = bool(latest.get("fresh"))
+    flagged = bool(latest.get("flagged"))
+    reason = "ok" if fresh and not flagged else ("flagged" if fresh else "expired")
+    return {
+        "required": True,
+        "ok": fresh and not flagged,
+        "reason": reason,
+        "fresh": fresh,
+        "flagged": flagged,
+        "valid_until": latest.get("valid_until"),
+        "value_usdc": latest.get("value_usdc"),
+        "now": now,
+    }
+
+
 # --------------------------------------------------------------------------- indexer
 
 
 def _cursor(db: Session, key: str, address: str, start: int) -> ChainSyncCursor:
     row = db.query(ChainSyncCursor).filter(ChainSyncCursor.cursor_key == key).one_or_none()
     if row is None:
-        row = ChainSyncCursor(cursor_key=key, contract_address=address, last_block=start - 1, updated_at=datetime.utcnow())
-        db.add(row)
-        db.flush()
+        row, _created = get_or_create_cursor(db, key, address, start - 1)
     return row
 
 
@@ -306,25 +398,50 @@ def _hx(v) -> str:
     return "0x" + text.removeprefix("0x")
 
 
-def upsert_governance_asset(db: Session, *, asset: str, governor: str, timelock: str, record: str, tx: str | None, block: int | None) -> GovernanceAsset | None:
+def upsert_governance_asset(
+    db: Session,
+    *,
+    asset: str,
+    governor: str,
+    timelock: str,
+    record: str,
+    tx: str | None,
+    block: int | None,
+    factory_address: str | None = None,
+) -> GovernanceAsset | None:
     re_row = db.query(RealEstate).filter(RealEstate.token_address == cs(asset)).one_or_none()
     if re_row is None:
         return None
     row = db.query(GovernanceAsset).filter(GovernanceAsset.real_estate_id == re_row.id).one_or_none()
     if row is None:
+        factory = cs(factory_address) if factory_address else gov_factory().address
         row = GovernanceAsset(
             real_estate_id=re_row.id,
             token_address=cs(asset),
             governor_address=cs(governor),
             timelock_address=cs(timelock),
             record_address=cs(record),
-            factory_address=gov_factory().address,
+            factory_address=factory,
             create_tx=tx,
             create_block=block,
         )
         db.add(row)
         db.flush()
     return row
+
+
+def is_chain_proposal_id(proposal_id: str | None) -> bool:
+    """True for on-chain Governor ids; false for P2-07 off-chain placeholders (`motion:…`)."""
+    if not proposal_id:
+        return False
+    text = str(proposal_id)
+    if text.startswith("motion:"):
+        return False
+    try:
+        int(text)
+    except ValueError:
+        return False
+    return True
 
 
 def _proposal_row(db: Session, ga: GovernanceAsset, proposal_id: int) -> GovernanceProposal | None:
@@ -341,10 +458,26 @@ def apply_governor_event(db: Session, ga: GovernanceAsset, name: str, ev) -> Non
     block = int(ev["blockNumber"])
     if name == "ProposalCreated":
         pid = int(args["proposalId"])
-        if _proposal_row(db, ga, pid):
-            return
+        existing = _proposal_row(db, ga, pid)
         targets = [cs(t) for t in args["targets"]]
         calldatas = ["0x" + bytes(c).hex() for c in args["calldatas"]]
+        if existing is not None:
+            # Motion row rebound after a successful proposeTyped (same id kept): fill chain fields.
+            if not existing.create_tx:
+                existing.create_tx = tx
+                existing.create_block = block
+                existing.vote_start = int(args["voteStart"])
+                existing.vote_end = int(args["voteEnd"])
+                existing.proposer = cs(args["proposer"])
+                existing.description = args["description"] or existing.description
+                if not existing.targets_json or existing.targets_json == "[]":
+                    existing.targets_json = json.dumps(targets)
+                    existing.values_json = json.dumps([str(v) for v in args["values"]])
+                    existing.calldatas_json = json.dumps(calldatas)
+                    existing.actions_json = json.dumps(decode_actions(ga, targets, calldatas))
+                existing.updated_at = datetime.utcnow()
+                db.flush()
+            return
         db.add(
             GovernanceProposal(
                 real_estate_id=ga.real_estate_id,
@@ -410,19 +543,31 @@ def sync_governance(db: Session) -> dict:
     head = int(w3.eth.block_number)
     stats = {"assets": 0, "events": 0, "multisig": 0}
 
-    f = gov_factory()
-    cur = _cursor(db, f"GovernanceCreated:{f.address}", f.address, 0)
-    for ev in _logs(f.events.GovernanceCreated(), int(cur.last_block) + 1, head):
-        a = ev["args"]
-        if upsert_governance_asset(
-            db, asset=a["asset"], governor=a["governor"], timelock=a["timelock"], record=a["record"],
-            tx=_hx(ev["transactionHash"]), block=int(ev["blockNumber"]),
-        ):
-            stats["assets"] += 1
-    cur.last_block = head
-    cur.updated_at = datetime.utcnow()
+    factory_addrs = {addr for _, addr in gov_factory_addresses()}
+    for _key, addr in gov_factory_addresses():
+        f = at("AssetGovernanceFactory", addr)
+        cur = _cursor(db, f"GovernanceCreated:{f.address}", f.address, 0)
+        for ev in _logs(f.events.GovernanceCreated(), int(cur.last_block) + 1, head):
+            a = ev["args"]
+            if upsert_governance_asset(
+                db,
+                asset=a["asset"],
+                governor=a["governor"],
+                timelock=a["timelock"],
+                record=a["record"],
+                tx=_hx(ev["transactionHash"]),
+                block=int(ev["blockNumber"]),
+                factory_address=f.address,
+            ):
+                stats["assets"] += 1
+        cur.last_block = head
+        cur.updated_at = datetime.utcnow()
 
-    for ga in db.query(GovernanceAsset).filter(GovernanceAsset.factory_address == f.address).all():
+    # Index governors from every known factory (and any row whose factory_address matches).
+    ga_rows = db.query(GovernanceAsset).all()
+    for ga in ga_rows:
+        if factory_addrs and cs(ga.factory_address) not in factory_addrs:
+            continue
         g = governor_of(ga)
         start = int(ga.create_block or 0)
         collected = []
@@ -482,6 +627,24 @@ def record_multisig_submitted(db: Session, ev, action: str = "custom", action_js
 
 
 def proposal_live(ga: GovernanceAsset, row: GovernanceProposal, voter: str | None) -> dict:
+    if not is_chain_proposal_id(row.proposal_id):
+        # Off-chain motion placeholder — never call the Governor with `motion:…`.
+        return {
+            "state": row.state or "Pending",
+            "for_votes": row.for_votes or "0",
+            "against_votes": row.against_votes or "0",
+            "abstain_votes": row.abstain_votes or "0",
+            "quorum": "0",
+            "votable_supply_at_snapshot": "0",
+            "quorum_reached": False,
+            "snapshot_block": int(row.vote_start or 0),
+            "deadline_block": int(row.vote_end or 0),
+            "current_block": 0,
+            "blocks_until_start": 0,
+            "blocks_until_end": 0,
+            "eta": row.eta,
+            "now": int(datetime.utcnow().timestamp()),
+        }
     w3 = get_web3()
     g = governor_of(ga)
     pid = int(row.proposal_id)

@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from web3 import Web3
 
 from app.api.units import fmt_tokens, fmt_usdc, parse_positive_int
-from app.models.db import DocumentSignature, PrimarySaleRow, RealEstate, User, get_db
+from app.models.db import AssetDossier, DocumentSignature, PrimarySaleRow, RealEstate, User, get_db
 from app.services.auth import get_current_user, require_role
 from app.services.chain import asset_token, contract, ensure_allowance, revert_detail, send_address_tx
 from app.services.notify import notify, notify_address
@@ -136,6 +136,11 @@ def open_sale(
     asset = _require_asset(body.asset_id, db)
     if asset.issuer_id != issuer.id:
         raise HTTPException(status_code=403, detail="Chỉ nhà phát hành của tài sản mới được mở bán")
+    # Assets issued through a P0 dossier are sold only through OfferingEscrow (soft cap, escrow, refunds).
+    if db.query(AssetDossier.id).filter(AssetDossier.real_estate_id == asset.id).first() is not None:
+        raise HTTPException(status_code=409, detail={
+            "code": "use_offering",
+            "message": "Tài sản này phát hành qua hồ sơ P0; chỉ bán sơ cấp qua đợt chào bán (OfferingEscrow)."})
     # Price vs the appraiser oracle first: a price far from a fresh appraisal is refused outright.
     valuation_check = _valuation_gate(asset, parse_positive_int(body.price_per_token, "price_per_token"))
     # EIP-712: the current legal deed must carry Issuer + Compliance signatures on DocumentRegistry.
