@@ -59,6 +59,8 @@ COMPLIANCE_PRIVATE_KEY=... forge script script/MigrateIdentity.s.sol --rpc-url $
 | `POST /kyc/nationality` | `setForeign` | claim RESIDENCY mới (trước khi đồng bộ token) | cập nhật cư trú |
 | `POST /kyc/unwhitelist/{user}` | gỡ | thu hồi chữ ký 3 claim tại ClaimIssuer | → `revoked` |
 
+**Thu hồi KYC khi xử lý vi phạm (tuỳ chọn).** `POST /kyc/freeze` và `POST /compliance/aml/alerts/{id}/freeze` nhận thêm `revoke_kyc: true` (chỉ khi đóng băng, không áp dụng khi mở băng; giao diện có ô tick «Thu hồi KYC (ONCHAINID)» kèm bước xác nhận). Khi bật, sau khi đóng băng thành công backend thu hồi chữ ký 3 claim trên ClaimIssuer, gỡ ví khỏi whitelist IdentityRegistry cũ (để tài sản cũ, Marketplace và cổ tức cũng bị chặn), chuyển hồ sơ KYC sang `revoked` và ghi `enforcement_actions` loại `claim_revoke`. Thao tác lặp lại được an toàn; nếu đóng băng xong mà thu hồi lỗi, API vẫn trả 200 kèm `kyc_revocation.partial = true` và thông báo song ngữ thay vì lỗi 500. Người bị thu hồi KYC vẫn rút vốn được qua thanh lý hoặc mua lại, vì `burnFromVault` bỏ qua các kiểm tra tuân thủ; mở băng không khôi phục KYC, nhà đầu tư phải làm lại KYC. Chuyển giao cưỡng chế không tự thu hồi KYC, nhưng ví nhận giờ phải được xác minh cả trên `ClaimIdentityRegistry` (khi ONCHAINID đã triển khai) lẫn registry cũ.
+
 `GET /kyc/status` trả thêm `onchainid` (identity, verified, tier, country, foreign) đúng như OfferingEscrow nhìn thấy. Marketplace cũng được cấp ONCHAINID trong `Deploy.s.sol` để giữ token của tài sản chào bán khi niêm yết.
 
 ## Luồng bán v2 trong backend (PR p0-sales-v2)

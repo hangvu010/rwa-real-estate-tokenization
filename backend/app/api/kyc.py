@@ -1869,6 +1869,8 @@ class FreezeBody(BaseModel):
     reason: str | None = None
     basis_doc_sha256: str = ""
     basis_doc_uri: str = ""
+    # Opt-in: also revoke the investor's KYC (ONCHAINID claims + legacy whitelist). Freeze only.
+    revoke_kyc: bool = False
 
 
 @router.post("/freeze")
@@ -1930,7 +1932,7 @@ def set_frozen(
         notify(db, target.id, "freeze", f"Ví được mở băng với {row.symbol}",
                f"Ví của bạn đã giao dịch lại được với tài sản «{row.title}». Lý do: {reason['reason_text']}",
                tx_hash=tx_hash)
-    return {
+    result = {
         "asset_id": row.id,
         "user_id": target.id,
         "address": addr,
@@ -1940,3 +1942,10 @@ def set_frozen(
         "reason_text": reason["reason_text"],
         "basis_doc_sha256": reason["basis_doc_sha256"],
     }
+    if body.frozen and body.revoke_kyc:
+        from app.services.enforcement import revoke_kyc_on_enforcement
+
+        result["kyc_revocation"] = revoke_kyc_on_enforcement(
+            db, target=target, wallet=addr, actor=reviewer, asset_id=row.id, reason=reason
+        )
+    return result

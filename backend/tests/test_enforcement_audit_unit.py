@@ -103,6 +103,9 @@ class EnforcementAuditUnitTest(unittest.TestCase):
         self.db.refresh(asset)
         self.asset = asset
         self.asset_id = asset.id
+        claims = patch("app.api.forced.onchainid.available", return_value=False)
+        claims.start()
+        self.addCleanup(claims.stop)
 
     def headers(self, username: str) -> dict[str, str]:
         return {"Authorization": f"Bearer {self.tokens[username]}"}

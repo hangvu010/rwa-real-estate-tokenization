@@ -871,6 +871,21 @@ export const UI_STRINGS: Record<string, { vi: string; en: string }> = {
   "enf.frozen": { vi: "Đã đóng băng", en: "Frozen" },
   "enf.unfrozen": { vi: "Đã mở băng", en: "Unfrozen" },
   "enf.confirmFreeze": { vi: "Xác nhận đóng băng", en: "Confirm freeze" },
+  "revoke.label": { vi: "Thu hồi KYC (ONCHAINID)", en: "Revoke KYC (ONCHAINID)" },
+  "revoke.help": {
+    vi: "Thu hồi claim KYC trên ONCHAINID và gỡ ví khỏi whitelist: chặn nhà đầu tư trên mọi tài sản; vẫn rút vốn được qua thanh lý/mua lại.",
+    en: "Revoke the KYC claims on ONCHAINID and remove the wallet from the whitelist: blocks the investor on every asset; they can still exit via liquidation/buyback.",
+  },
+  "revoke.confirm": {
+    vi: "Xác nhận thu hồi KYC: ví này sẽ bị chặn trên mọi tài sản cho đến khi làm lại KYC. Mở băng sau này không khôi phục KYC. Bấm «Xác nhận thu hồi» để tiếp tục.",
+    en: "Confirm KYC revocation: this wallet will be blocked on every asset until KYC is redone. Unfreezing later does not restore KYC. Click “Confirm revocation” to continue.",
+  },
+  "revoke.confirmBtn": { vi: "Xác nhận thu hồi", en: "Confirm revocation" },
+  "revoke.okTitle": { vi: "Kết quả thu hồi KYC", en: "KYC revocation result" },
+  "revoke.partialTitle": {
+    vi: "Đóng băng thành công, thu hồi KYC chưa hoàn tất",
+    en: "Freeze succeeded, KYC revocation incomplete",
+  },
   "enf.confirmUnfreeze": { vi: "Xác nhận mở băng", en: "Confirm unfreeze" },
   "enf.reasonCode": { vi: "Mã lý do", en: "Reason code" },
   "enf.reasonText": { vi: "Mô tả", en: "Description" },

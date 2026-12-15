@@ -18,7 +18,8 @@ from app.api.kyc import _asset_or_404, _on_chain_verified
 from app.api.units import fmt_tokens, parse_positive_int
 from app.models.db import AuditSign, User, get_db
 from app.services.auth import require_role
-from app.services.chain import asset_token, send_role_tx
+from app.services import onchainid
+from app.services.chain import asset_token, contract, send_role_tx
 from app.services.notify import notify
 
 router = APIRouter(prefix="/compliance", tags=["compliance"])
@@ -85,6 +86,18 @@ def forced_transfer(
     # forcedTransfer skips every on-chain check, so the receiver is checked here.
     if not _on_chain_verified(dst_addr):
         raise HTTPException(status_code=400, detail="Ví nhận chưa được KYC / whitelist, không thể nhận token")
+    # Revoked KYC claims leave the wallet unverified on ONCHAINID even if the legacy list lags.
+    if onchainid.available():
+        try:
+            claims_ok = bool(contract("ClaimIdentityRegistry").functions.isVerified(dst_addr).call())
+        except Exception:  # noqa: BLE001 - cannot confirm the receiver's KYC: refuse
+            claims_ok = False
+        if not claims_ok:
+            raise HTTPException(
+                status_code=400,
+                detail="Ví nhận chưa có KYC hợp lệ trên ONCHAINID (claim đã bị thu hồi hoặc chưa cấp), "
+                "không thể nhận token",
+            )
     if bool(token.functions.isFrozen(dst_addr).call()):
         raise HTTPException(status_code=400, detail="Ví nhận đang bị đóng băng với tài sản này")
 

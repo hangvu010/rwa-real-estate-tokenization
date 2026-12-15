@@ -3,8 +3,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { AppShell, useShell } from "@/components/AppShell";
 import { Badge, Card, Empty, PageHeader, Who } from "@/components/ui";
+import { KycRevokeCheckbox, KycRevokeResult } from "@/components/KycRevokeOption";
 import { ExportCsvButton } from "@/components/ui/ExportCsvButton";
-import { api, type AmlAlert } from "@/lib/api";
+import { api, type AmlAlert, type KycRevocationResult } from "@/lib/api";
 import { dateTime, isoTime, shortAddr, tokens, usdc } from "@/lib/format";
 import { useBusy, useData } from "@/lib/useData";
 
@@ -48,6 +49,9 @@ function AmlPage() {
   );
   const [selected, setSelected] = useState<AmlAlert | null>(null);
   const [note, setNote] = useState("");
+  const [revokeKyc, setRevokeKyc] = useState(false);
+  const [revokeConfirm, setRevokeConfirm] = useState(false);
+  const [revokeResult, setRevokeResult] = useState<KycRevocationResult | null>(null);
   const { busy, run } = useBusy();
 
   const items = useMemo(() => list.data?.items ?? [], [list.data]);
@@ -83,6 +87,37 @@ function AmlPage() {
         fail(e);
       }
     });
+
+  const freezeFromAlert = () => {
+    if (!current) return;
+    if (revokeKyc && !revokeConfirm) {
+      setRevokeConfirm(true);
+      return;
+    }
+    const id = current.id;
+    const withRevoke = revokeKyc;
+    void run("freeze", async () => {
+      try {
+        const row = await api.amlFreeze(id, note, withRevoke);
+        const rev = row.kyc_revocation ?? null;
+        setRevokeResult(rev);
+        notify(
+          rev && !rev.ok
+            ? "Đã đóng băng ví, nhưng thu hồi KYC chưa hoàn tất"
+            : rev
+              ? "Đã đóng băng ví và thu hồi KYC (ONCHAINID)"
+              : "Đã đóng băng ví (setFrozen) và neo quyết định on-chain",
+        );
+        setSelected(row);
+        setNote("");
+        setRevokeKyc(false);
+        setRevokeConfirm(false);
+        await refresh();
+      } catch (e) {
+        fail(e);
+      }
+    });
+  };
 
   const act = (key: string, fn: () => Promise<AmlAlert>, ok: string) =>
     run(key, async () => {
@@ -332,6 +367,24 @@ function AmlPage() {
                       placeholder="Lý do bỏ qua, nâng cấp hoặc đóng băng"
                     />
                   </label>
+                  <KycRevokeCheckbox
+                    id="aml-revoke-kyc"
+                    checked={revokeKyc}
+                    disabled={busy != null}
+                    onChange={(v) => {
+                      setRevokeKyc(v);
+                      setRevokeConfirm(false);
+                    }}
+                  />
+                  {revokeConfirm && (
+                    <p
+                      role="alert"
+                      className="rounded-md border border-[var(--danger)] px-3 py-2 text-sm text-[var(--danger)]"
+                    >
+                      Xác nhận thu hồi KYC: ví này sẽ bị chặn trên mọi tài sản cho đến khi làm lại KYC. Mở băng sau
+                      này không khôi phục KYC. Bấm «Xác nhận thu hồi» để tiếp tục.
+                    </p>
+                  )}
                   <div className="flex flex-wrap gap-2">
                     <button
                       className="btn btn-sm"
@@ -356,17 +409,12 @@ function AmlPage() {
                     <button
                       className="btn btn-danger btn-sm"
                       disabled={busy != null}
-                      onClick={() =>
-                        void act(
-                          "freeze",
-                          () => api.amlFreeze(current.id, note),
-                          "Đã đóng băng ví (setFrozen) và neo quyết định on-chain",
-                        )
-                      }
+                      onClick={freezeFromAlert}
                     >
-                      {busy === "freeze" ? "…" : "Đóng băng ví"}
+                      {busy === "freeze" ? "…" : revokeConfirm ? "Xác nhận thu hồi" : "Đóng băng ví"}
                     </button>
                   </div>
+                  <KycRevokeResult result={revokeResult} />
                   <p className="text-[11px] text-[#142030]/50">Không tự đóng băng. Mỗi quyết định được neo hash lên RiskAnchor.</p>
                 </div>
               ) : null}

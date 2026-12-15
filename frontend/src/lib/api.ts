@@ -880,6 +880,8 @@ export const api = {
     reason_text: string;
     basis_doc_sha256?: string;
     basis_doc_uri?: string;
+    /** Freeze only: also revoke the investor's KYC (ONCHAINID claims + legacy whitelist). */
+    revoke_kyc?: boolean;
   }) =>
     request<{
       frozen: boolean;
@@ -887,6 +889,7 @@ export const api = {
       reason_code: string;
       reason_text: string;
       basis_doc_sha256: string;
+      kyc_revocation?: KycRevocationResult;
     }>("/kyc/freeze", { method: "POST", body: JSON.stringify(body) }),
   forcedTransfer: (body: ForcedTransferBody) =>
     request<ForcedTransferResult>("/compliance/forced-transfer", { method: "POST", body: JSON.stringify(body) }),
@@ -939,11 +942,14 @@ export const api = {
     request<AmlAlert>(`/compliance/aml/alerts/${id}/dismiss`, { method: "POST", body: JSON.stringify({ note }) }),
   amlEscalate: (id: number, note = "") =>
     request<AmlAlert>(`/compliance/aml/alerts/${id}/escalate`, { method: "POST", body: JSON.stringify({ note }) }),
-  amlFreeze: (id: number, note = "") =>
-    request<AmlAlert & { freeze_tx_hash?: string }>(`/compliance/aml/alerts/${id}/freeze`, {
-      method: "POST",
-      body: JSON.stringify({ note }),
-    }),
+  amlFreeze: (id: number, note = "", revokeKyc = false) =>
+    request<AmlAlert & { freeze_tx_hash?: string; kyc_revocation?: KycRevocationResult }>(
+      `/compliance/aml/alerts/${id}/freeze`,
+      {
+        method: "POST",
+        body: JSON.stringify({ note, revoke_kyc: revokeKyc }),
+      },
+    ),
   setPaused: (assetId: number, paused: boolean) =>
     request<{ asset_id: number; paused: boolean; tx_hash: string | null }>(
       `/admin/assets/${assetId}/${paused ? "pause" : "unpause"}`,
@@ -1426,6 +1432,22 @@ export type ForcedTransferLog = {
   to?: string;
   amount?: string;
   reason?: string;
+};
+
+/** Result of the opt-in KYC revocation after a freeze (freeze succeeded even when partial). */
+export type KycRevocationResult = {
+  requested: boolean;
+  ok: boolean;
+  partial: boolean;
+  wallet: string;
+  claim_tx_hashes: string[];
+  whitelist_tx_hash: string | null;
+  tx_hashes: string[];
+  profile_status: string | null;
+  already_revoked: boolean;
+  message_vi: string;
+  message_en: string;
+  error: string | null;
 };
 
 export type FreezeRow = {
