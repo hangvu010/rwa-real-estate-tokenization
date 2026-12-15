@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import unittest
 
+from tests.lab_seed import mint_legacy
+
 from app.services.chain import REVERT_SELECTORS, revert_detail
 from doc_signing_helpers import ack_and_buy, sign_deed
 from test_compliance_rules import TOKEN, USDC, _call
@@ -56,13 +58,7 @@ class LiveFrozenSeller(unittest.TestCase):
         )
         assert status == 200, asset
         cls.asset_id = asset["id"]
-        status, body = _call(
-            "POST",
-            f"/assets/{cls.asset_id}/mint",
-            {"to": cls.acc["issuer"]["address"], "amount": str(100 * TOKEN)},
-            cls.t["issuer"],
-        )
-        assert status == 200, body
+        mint_legacy(asset["token_address"], cls.acc["issuer"]["address"], 100 * TOKEN)
         sign_deed(_call, cls.asset_id, cls.t["issuer"], cls.t["compliance"])
         _call("POST", "/usdc/faucet", {"amount": str(1000 * USDC)}, cls.t["investorA"])
 
@@ -70,7 +66,8 @@ class LiveFrozenSeller(unittest.TestCase):
         status, body = _call(
             "POST",
             "/kyc/freeze",
-            {"asset_id": self.asset_id, "user_id": self.acc[name]["id"], "frozen": frozen},
+            {"asset_id": self.asset_id, "user_id": self.acc[name]["id"], "frozen": frozen,
+             "reason_code": "OTHER", "reason_text": "Live test freeze or unfreeze reason", "basis_doc_sha256": "beac364c8ed8065c8654a45da61400dd92a951bd36bf3c6a7adbaa3688ba89d2"},
             self.t["compliance"],
         )
         self.assertEqual(status, 200, body)

@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import secrets
 import unittest
+from tests.live_wallet import legacy_transfer
+from app.core.config import LAB_DEFAULTS
 import urllib.error
 import urllib.request
 
@@ -100,6 +102,7 @@ class LiveTeammatePort(unittest.TestCase):
         self.assertTrue(tok["token_address"])
         self.assertTrue(tok["valuation_tx_hash"])
         type(self).asset_id = draft["id"]
+        type(self).token_address = tok["token_address"]
         status, body = _call("DELETE", f"/assets/{draft['id']}", token=iss)
         self.assertEqual(status, 409, body)
 
@@ -136,9 +139,7 @@ class LiveTeammatePort(unittest.TestCase):
     def test_4_dividends_pro_rata_from_snapshot(self):
         aid, iss = self.asset_id, self.t["issuer"]
         for name, qty in (("investorA", 300), ("investorB", 100)):
-            status, body = _call(
-                "POST", f"/assets/{aid}/transfer", {"to": self.acc[name]["address"], "amount": str(qty * TOKEN)}, iss
-            )
+            status, body = legacy_transfer(self.token_address, LAB_DEFAULTS["issuer_private_key"], self.acc[name]["address"], qty * TOKEN)
             self.assertEqual(status, 200, body)
         _call("POST", "/usdc/faucet", {"amount": str(10_000 * USDC)}, iss)
         status, plan = _call("GET", f"/dividends/preview?asset_id={aid}&total_amount={1000 * USDC}", token=iss)

@@ -203,7 +203,7 @@ class LiveSweepFixes(unittest.TestCase):
             self.skipTest("admin pause moved to the multisig (see test_governance_live)")
         try:
             _call("POST", f"/admin/assets/{self.asset_id}/pause", token=admin)
-            _call("POST", "/kyc/freeze", {"asset_id": self.asset_id, "user_id": uid, "frozen": True}, comp)
+            _call("POST", "/kyc/freeze", {"asset_id": self.asset_id, "user_id": uid, "frozen": True, "reason_code": "OTHER", "reason_text": "Live test freeze or unfreeze reason", "basis_doc_sha256": "beac364c8ed8065c8654a45da61400dd92a951bd36bf3c6a7adbaa3688ba89d2"}, comp)
             status, flags = _call("GET", "/kyc/my-flags", token=inv)
             self.assertEqual(status, 200, flags)
             mine = next(f for f in flags if f["asset_id"] == self.asset_id)
@@ -211,7 +211,7 @@ class LiveSweepFixes(unittest.TestCase):
             self.assertTrue(mine["frozen"])
         finally:
             _call("POST", f"/admin/assets/{self.asset_id}/unpause", token=admin)
-            _call("POST", "/kyc/freeze", {"asset_id": self.asset_id, "user_id": uid, "frozen": False}, comp)
+            _call("POST", "/kyc/freeze", {"asset_id": self.asset_id, "user_id": uid, "frozen": False, "reason_code": "OTHER", "reason_text": "Live test freeze or unfreeze reason", "basis_doc_sha256": "beac364c8ed8065c8654a45da61400dd92a951bd36bf3c6a7adbaa3688ba89d2"}, comp)
         _, flags = _call("GET", "/kyc/my-flags", token=inv)
         mine = next(f for f in flags if f["asset_id"] == self.asset_id)
         self.assertFalse(mine["paused"] or mine["frozen"])

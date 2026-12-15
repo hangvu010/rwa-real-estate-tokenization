@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import unittest
 
+from tests.lab_seed import mint_legacy
+
 from web3 import Web3
 
 from app.core.config import get_settings
@@ -42,11 +44,7 @@ class LiveDocumentSigning(unittest.TestCase):
         )
         assert status == 200, asset
         cls.asset_id = asset["id"]
-        status, body = _call(
-            "POST", f"/assets/{cls.asset_id}/mint", {"to": cls.acc["issuer"]["address"], "amount": str(100 * TOKEN)},
-            cls.t["issuer"],
-        )
-        assert status == 200, body
+        mint_legacy(asset["token_address"], cls.acc["issuer"]["address"], 100 * TOKEN)
         status, res = _call("POST", f"/assets/{cls.asset_id}/documents/deed", None, cls.t["issuer"])
         assert status == 200, res
         cls.deed = res["document"]
@@ -103,7 +101,7 @@ class LiveDocumentSigning(unittest.TestCase):
         status, body = self._sign("compliance_review", "compliance")  # lab key path
         self.assertEqual(status, 200, body)
         self.assertTrue(body["signatures"]["complete"])
-        self.assertEqual(body["signature"]["signed_via"], "lab")
+        self.assertEqual(body["signature"]["signed_via"], "server")  # issuer/compliance keys are server-held operator keys
 
         status, detail = _call("GET", f"/assets/{self.asset_id}", token=self.t["investorA"])
         self.assertTrue(detail["doc_signing"]["deed_signed"])
