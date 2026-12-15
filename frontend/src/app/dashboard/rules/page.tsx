@@ -184,7 +184,7 @@ function RulesPage() {
             <Stat
               label="Khóa sau mua sơ cấp"
               value={duration(rules.lockup_seconds)}
-              hint={`Tổng cung ${tokens(rules.total_supply, asset?.symbol)}`}
+              hint={`Tổng cung còn lưu hành ${tokens(rules.total_supply, asset?.symbol)}`}
             />
           </div>
 
@@ -282,7 +282,7 @@ function RulesPage() {
                         </div>
                         <div className="mono text-xs text-[var(--muted)]" title={rules.trusted_escrow.address}>
                           {shortAddr(rules.trusted_escrow.address)} ·{" "}
-                          {rules.trusted_escrow.allowed ? <Badge tone="ok">Đã cho phép</Badge> : <Badge tone="bad">Chưa cho phép</Badge>}
+                          {rules.trusted_escrow.allowed ? <Badge tone="ok">Được miễn kiểm tra NQ05 khi nhận token</Badge> : <Badge tone="warn">Chưa cấp miễn trừ NQ05</Badge>}
                         </div>
                       </div>
                       <button

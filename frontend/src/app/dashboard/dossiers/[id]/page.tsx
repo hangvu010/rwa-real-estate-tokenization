@@ -326,7 +326,7 @@ function DossierPage() {
                     </li>
                   ))}
                 </ul>
-                <dl className="ds-dl">
+                <dl className="ds-dl ds-dl-summary">
                   <dt>{t("wizard.summary.price")}</dt>
                   <dd className="num">{musdc(completeness?.price_raw ?? String(DEFAULT_PRICE_MUSDC * 1e6))} mUSDC</dd>
                   <dt>{t("wizard.summary.nq05")}</dt>
@@ -565,11 +565,11 @@ function CreateOfferingForm({
         <Field id="co-tier2" label={t("wizard.field.tier2")}>
           <input id="co-tier2" name="tier2" className="ds-input num" type="number" min="0" required defaultValue={td.tier2_max_tokens ?? 0} />
         </Field>
-        <Field id="co-opens" label={t("wizard.field.opens")}>
-          <input id="co-opens" name="opens" className="ds-input" type="datetime-local" required defaultValue={defaults.opens} />
+        <Field id="co-opens" label={t("wizard.field.opens")} hint={t("wizard.field.dtHint", "Ngày/tháng/năm, giờ 24h (theo giờ máy)")}>
+          <input id="co-opens" name="opens" className="ds-input" type="datetime-local" lang="vi-VN" required defaultValue={defaults.opens} />
         </Field>
-        <Field id="co-closes" label={t("wizard.field.closes")}>
-          <input id="co-closes" name="closes" className="ds-input" type="datetime-local" required defaultValue={defaults.closes} />
+        <Field id="co-closes" label={t("wizard.field.closes")} hint={t("wizard.field.dtHint", "Ngày/tháng/năm, giờ 24h (theo giờ máy)")}>
+          <input id="co-closes" name="closes" className="ds-input" type="datetime-local" lang="vi-VN" required defaultValue={defaults.closes} />
         </Field>
         <Field id="co-fee" label={t("wizard.field.fee")}>
           <input id="co-fee" name="fee_bps" className="ds-input num" type="number" min="0" max="1000" defaultValue={td.fee_bps ?? 150} />
@@ -1029,8 +1029,8 @@ function StepValuation({ d, editable, busy, onPrev, onFail, onSave }: {
                 <span>mUSDC</span>
               </div>
             </Field>
-            <Field id={`ap-until-${i}`} label={t("wizard.field.validUntil")}>
-              <input id={`ap-until-${i}`} className="ds-input" type="datetime-local" value={utcToLocalInput(r.valid_until || null)} disabled={!editable} onChange={(e) => setRows(rows.map((x, j) => j === i ? { ...x, valid_until: e.target.value ? localToUtcIso(e.target.value) : "" } : x))} />
+            <Field id={`ap-until-${i}`} label={t("wizard.field.validUntil")} hint={t("wizard.field.dtHint", "Ngày/tháng/năm, giờ 24h (theo giờ máy)")}>
+              <input id={`ap-until-${i}`} className="ds-input" type="datetime-local" lang="vi-VN" value={utcToLocalInput(r.valid_until || null)} disabled={!editable} onChange={(e) => setRows(rows.map((x, j) => j === i ? { ...x, valid_until: e.target.value ? localToUtcIso(e.target.value) : "" } : x))} />
             </Field>
             <Field id={`ap-sig-${i}`} label={t("wizard.field.eip712")}>
               <input id={`ap-sig-${i}`} className="ds-input ds-hash" required maxLength={200} value={r.signature} disabled={!editable} onChange={(e) => setRows(rows.map((x, j) => j === i ? { ...x, signature: e.target.value } : x))} />
@@ -1248,11 +1248,11 @@ function StepTerms({ d, editable, busy, onPrev, onSave }: {
         <Field id="tier2" label={t("wizard.field.tier2")}>
           <input id="tier2" name="tier2" className="ds-input num" type="number" min="0" required defaultValue={td.tier2_max_tokens ?? ""} disabled={!editable} />
         </Field>
-        <Field id="opens" label={t("wizard.field.opens")}>
-          <input id="opens" name="opens" className="ds-input" type="datetime-local" required defaultValue={defaults.opens} disabled={!editable} />
+        <Field id="opens" label={t("wizard.field.opens")} hint={t("wizard.field.dtHint", "Ngày/tháng/năm, giờ 24h (theo giờ máy)")}>
+          <input id="opens" name="opens" className="ds-input" type="datetime-local" lang="vi-VN" required defaultValue={defaults.opens} disabled={!editable} />
         </Field>
-        <Field id="closes" label={t("wizard.field.closes")}>
-          <input id="closes" name="closes" className="ds-input" type="datetime-local" required defaultValue={defaults.closes} disabled={!editable} />
+        <Field id="closes" label={t("wizard.field.closes")} hint={t("wizard.field.dtHint", "Ngày/tháng/năm, giờ 24h (theo giờ máy)")}>
+          <input id="closes" name="closes" className="ds-input" type="datetime-local" lang="vi-VN" required defaultValue={defaults.closes} disabled={!editable} />
         </Field>
         <Field id="fee_bps" label={t("wizard.field.fee")}>
           <input id="fee_bps" name="fee_bps" className="ds-input num" type="number" min="0" max="1000" defaultValue={td.fee_bps ?? 150} disabled={!editable} />
@@ -1434,8 +1434,8 @@ function ReviewPanel({ d, reload, act, busy, notify }: {
                   <span>mUSDC</span>
                 </div>
               </Field>
-              <Field id="valid_until" label="Chứng thư còn hạn đến">
-                <input id="valid_until" name="valid_until" className="ds-input" type="datetime-local" defaultValue={utcToLocalInput(d.valuation_valid_until)} disabled={!canReview} />
+              <Field id="valid_until" label="Chứng thư còn hạn đến" hint={t("wizard.field.dtHint", "Ngày/tháng/năm, giờ 24h (theo giờ máy)")}>
+                <input id="valid_until" name="valid_until" className="ds-input" type="datetime-local" lang="vi-VN" defaultValue={utcToLocalInput(d.valuation_valid_until)} disabled={!canReview} />
               </Field>
             </div>
             <label className="ds-checkrow">

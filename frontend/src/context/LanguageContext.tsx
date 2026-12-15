@@ -4,6 +4,8 @@ import React, { createContext, useCallback, useContext, useEffect, useRef, useSt
 import { AppLang, EN_PHRASE_MAP, UI_STRINGS, VI_PURE_MAP } from "@/i18n/translations";
 import { APP_NAME } from "@/lib/brand";
 
+const EN_EXACT: Array<[string, string]> = [...EN_PHRASE_MAP].sort((a, b) => b[0].length - a[0].length);
+
 interface LanguageContextType {
   lang: AppLang;
   setLang: (next: AppLang) => void;
@@ -19,6 +21,7 @@ interface CompiledRule {
   src: string;
   dst: string;
   regex: RegExp | null;
+  single?: boolean;
 }
 
 function escapeRegExp(s: string): string {
@@ -28,21 +31,20 @@ function escapeRegExp(s: string): string {
 function compileRules(pairs: Array<[string, string]>): CompiledRule[] {
   const sorted = [...pairs].sort((a, b) => b[0].length - a[0].length);
   return sorted.map(([src, dst]) => {
-    // Với từ đơn ngắn chỉ gồm chữ cái (ASCII hoặc tiếng Việt ngắn <= 6 ký tự), kiểm tra ranh giới từ để không cắt giữa chừng từ khác
-    const isShortPureAsciiWord = /^[A-Za-z]{2,12}$/.test(src);
-    const isVeryShortWord = src.length <= 4 && !/[\s/:.()[\]]/.test(src);
-    if (isShortPureAsciiWord) {
+    // S7: a single word (ASCII or Vietnamese, any length) only matches as a whole word, so
+    // "Không" no longer turns "Không vướng" into "No vướng" and "quyền" leaves "quyền lợi" alone
+    // unless a longer phrase covers it. \b is ASCII-only, so use Unicode letter boundaries.
+    const core = src.trim();
+    // Short entries (one or two words, e.g. "Không có" -> "None", "Pháp lý" -> "Legal status")
+    // are treated the same way: only an exact whole-text match translates them.
+    const words = core.split(/\s+/).filter(Boolean);
+    const singleWord = words.length > 0 && words.length <= 2 && words.every((w) => /^[\p{L}]+$/u.test(w)) && core === src;
+    if (singleWord) {
       return {
         src,
         dst,
-        regex: new RegExp(`\\b${escapeRegExp(src)}\\b`, "g"),
-      };
-    }
-    if (isVeryShortWord) {
-      return {
-        src,
-        dst,
-        regex: new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(src)}(?![\\p{L}\\p{N}])`, "gu"),
+        single: true,
+        regex: new RegExp(`(?<![\p{L}\p{N}])${escapeRegExp(src)}(?![\p{L}\p{N}])`, "gu"),
       };
     }
     return { src, dst, regex: null };
@@ -67,8 +69,16 @@ function translateString(raw: string, lang: AppLang): string {
   if (shouldSkipText(raw)) return raw;
   const rules = lang === "en" ? COMPILED_EN_RULES : COMPILED_VI_RULES;
   let out = raw;
+  // Pass 1: exact whole-text match wins (a label that is exactly one dictionary entry).
+  const exact = raw.trim();
+  for (const [srcExact, dstExact] of lang === "en" ? EN_EXACT : []) {
+    if (exact === srcExact) return raw.replace(exact, dstExact);
+  }
   for (const rule of rules) {
     if (!out.includes(rule.src)) continue;
+    // S7: short entries (one or two words) never replace inside a longer sentence; that produced mixed
+    // strings such as "View đợt chào bán" or "House Bè". Longer phrases still apply.
+    if (rule.single && raw.trim() !== rule.src) continue;
     if (rule.regex) {
       out = out.replace(rule.regex, rule.dst);
     } else {

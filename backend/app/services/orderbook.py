@@ -15,6 +15,7 @@ Responsibilities:
 """
 
 from __future__ import annotations
+from app.services.sync_cursor import get_or_create_cursor
 
 import logging
 import secrets
@@ -1300,13 +1301,9 @@ def _cursor(db: Session, address: str) -> ChainSyncCursor:
     row = db.query(ChainSyncCursor).filter(ChainSyncCursor.cursor_key == CURSOR_KEY).one_or_none()
     if row is None or (row.contract_address or "").lower() != address.lower():
         if row is None:
-            row = ChainSyncCursor(
-                cursor_key=CURSOR_KEY,
-                contract_address=address,
-                last_block=-1,
-                updated_at=datetime.utcnow(),
-            )
-            db.add(row)
+            row, created = get_or_create_cursor(db, CURSOR_KEY, address, -1)
+            if not created and (row.contract_address or "").lower() == address.lower():
+                return row
         row.contract_address = address
         row.last_block = -1
     return row

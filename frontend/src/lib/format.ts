@@ -75,7 +75,9 @@ const REVERTS: [string, string][] = [
   ["0xe2517d3f", "Ví không có quyền thực hiện"],
   ["0x0e4bdb37", "Ví quản trị không được giữ vai trò nghiệp vụ"],
   ["0xc06a830f", "Chỉ ví tuân thủ được thực hiện"],
-  ["0xe450d38c", "Số dư token không đủ"],
+  // ERC20InsufficientBalance(sender, balance, needed): raised by MockUSDC as well as the asset token,
+  // so the generic wording must not claim it is the asset token (S5 leftover).
+  ["0xe450d38c", "Số dư không đủ (token hoặc mUSDC)"],
   ["0xb99e2ab7", "Số dư mUSDC không đủ"],
   ["0x24033fa7", "Đợt bán đã đóng"],
   ["0x749b5939", "Số lượng không hợp lệ"],

@@ -196,7 +196,7 @@ test("issuer wizard: dossier, review, tokenize, terms, schedule on chain", async
   await page.getByLabel("Tổng cung tối đa").fill(String(SUPPLY));
   await page.getByLabel("Tên pháp nhân SPV").fill(`SPV ${title}`);
   await page.getByLabel("Mã số doanh nghiệp").fill("0312345678");
-  await page.getByLabel("Vốn điều lệ (raw)").fill("1000000000");
+  await page.getByLabel("Vốn điều lệ (đơn vị nhỏ nhất của mUSDC, 6 số lẻ)").fill("1000000000");
   await page.getByLabel("Người đại diện").fill("Nguyen Van A");
   const spvFiles = page.locator(".ds-drop").filter({ hasText: /Điều lệ SPV|Hợp đồng chuyển nhượng|GCN mới đứng tên SPV/ });
   for (let i = 0; i < 3; i++) {
