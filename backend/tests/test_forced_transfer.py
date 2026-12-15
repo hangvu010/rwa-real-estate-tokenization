@@ -201,7 +201,7 @@ class LiveForcedTransfer(unittest.TestCase):
     def test_recover_tokens_from_frozen_wallet(self):
         comp = self.t["compliance"]
         a, b = self.acc["investorA"]["id"], self.acc["investorB"]["id"]
-        status, body = _call("POST", "/kyc/freeze", {"asset_id": self.asset_id, "user_id": a, "frozen": True}, comp)
+        status, body = _call("POST", "/kyc/freeze", {"asset_id": self.asset_id, "user_id": a, "frozen": True, "reason_code": "OTHER", "reason_text": "Live test freeze or unfreeze reason", "basis_doc_sha256": "beac364c8ed8065c8654a45da61400dd92a951bd36bf3c6a7adbaa3688ba89d2"}, comp)
         self.assertEqual(status, 200, body)
         try:
             body = {"asset_id": self.asset_id, "from_user_id": a, "to_user_id": b, "amount": str(4 * TOKEN), "reason": "Mất khóa ví (test)"}
@@ -221,7 +221,7 @@ class LiveForcedTransfer(unittest.TestCase):
             self.assertEqual(log[0]["reason"], "Mất khóa ví (test)")
             self.assertEqual(log[0]["tx_hash"], res["tx_hash"])
         finally:
-            _call("POST", "/kyc/freeze", {"asset_id": self.asset_id, "user_id": a, "frozen": False}, comp)
+            _call("POST", "/kyc/freeze", {"asset_id": self.asset_id, "user_id": a, "frozen": False, "reason_code": "OTHER", "reason_text": "Live test freeze or unfreeze reason", "basis_doc_sha256": "beac364c8ed8065c8654a45da61400dd92a951bd36bf3c6a7adbaa3688ba89d2"}, comp)
 
 
 if __name__ == "__main__":

@@ -9,6 +9,8 @@ from __future__ import annotations
 import json
 import os
 import unittest
+from app.core.config import LAB_DEFAULTS
+from tests.live_wallet import legacy_transfer
 import urllib.error
 import urllib.request
 from types import SimpleNamespace
@@ -76,16 +78,11 @@ API = os.environ.get("LAB_API_URL", "http://127.0.0.1:8000")
 
 
 def _call(method: str, path: str, body=None, token: str | None = None):
-    headers = {"content-type": "application/json"}
-    if token:
-        headers["authorization"] = f"Bearer {token}"
-    data = None if body is None else json.dumps(body).encode()
-    req = urllib.request.Request(f"{API}{path}", data=data, headers=headers, method=method)
-    try:
-        with urllib.request.urlopen(req, timeout=120) as r:
-            return r.status, json.loads(r.read())
-    except urllib.error.HTTPError as exc:
-        return exc.code, json.loads(exc.read() or b"{}")
+    # Non-custodial lab: complete 409 wallet_action_required by signing with the lab investor key,
+    # like the browser wallet / E2E apiWithWallet.
+    from tests.live_wallet import call_with_wallet
+
+    return call_with_wallet(method, path, body, token)
 
 
 def admin_handed_over(admin_token: str) -> bool:
@@ -191,9 +188,10 @@ class LiveComplianceRules(unittest.TestCase):
         self.assertEqual(status, 400, body)
         self.assertIn(SEL_LOCK, body["detail"])
         to_b = self.acc["investorB"]["address"]
-        status, body = _call(
-            "POST", f"/assets/{self.asset_id}/transfer", {"to": to_b, "amount": str(TOKEN)}, self.t["investorA"]
-        )
+        # Off-market P2P is disabled by default (P2-04), so send the same token transfer on chain,
+        # signed by investorA's public lab key, and check the lockup revert.
+        _, asset = _call("GET", f"/assets/{self.asset_id}", token=self.t["investorA"])
+        status, body = legacy_transfer(asset["token_address"], LAB_DEFAULTS["investor_a_private_key"], to_b, TOKEN)
         self.assertEqual(status, 400, body)
         self.assertIn(SEL_LOCK, body["detail"])
 

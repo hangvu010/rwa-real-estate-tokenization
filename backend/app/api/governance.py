@@ -463,7 +463,9 @@ def vote(row_id: int, body: VoteBody, user: User = Depends(require_role("investo
     if state != "Active":
         msg = "Đề xuất chưa mở bỏ phiếu (đang chờ khối snapshot)" if state == "Pending" else f"Đề xuất không còn mở bỏ phiếu (trạng thái {state})"
         raise HTTPException(status_code=409, detail=msg)
-    if user.address and g.functions.hasVoted(pid, gov.cs(user.address)).call() is True:
+    # Non-custodial retry: the wallet already mined this vote, so hasVoted is true; the submitted
+    # hash is verified against this exact call in send_address_tx below.
+    if not submitted_tx_hashes() and user.address and g.functions.hasVoted(pid, gov.cs(user.address)).call() is True:
         raise HTTPException(status_code=409, detail=DUPLICATE_VOTE_MSG)
     support = gov.SUPPORT[body.support]
     fn = g.functions.castVoteWithReason(pid, support, body.reason) if body.reason else g.functions.castVote(pid, support)

@@ -14,6 +14,8 @@ from __future__ import annotations
 import secrets
 import time
 import unittest
+from tests.live_wallet import legacy_transfer
+from app.core.config import LAB_DEFAULTS
 
 from eth_account import Account
 
@@ -63,7 +65,7 @@ class LiveValuation(unittest.TestCase):
         cls.aid = draft["id"]
         cls.token = tok["token_address"]
         mint_legacy(cls.token, cls.acc["issuer"]["address"], 1000 * TOKEN)
-        status, body = _call("POST", f"/assets/{cls.aid}/transfer", {"to": cls.acc["investorA"]["address"], "amount": str(600 * TOKEN)}, iss)
+        status, body = legacy_transfer(cls.token, LAB_DEFAULTS["issuer_private_key"], cls.acc["investorA"]["address"], 600 * TOKEN)
         assert status == 200, body
         _, ap = _call("GET", "/valuation/appraisers", token=iss)
         cls.lab = ap["lab"]
@@ -183,7 +185,7 @@ class LiveValuation(unittest.TestCase):
         res = self._relay("issuer")
         self.assertTrue(res["onchain"]["flagged"])
         status, body = _call("POST", f"/governance/proposals/{pid}/execute", token=a)
-        self.assertEqual(status, 400, body)
+        self.assertEqual(status, 409, body)  # unmet sale precondition (changed from 400 in #62)
         self.assertIn("gắn cờ", body["detail"])
         # second opinion: two appraisers agree -> unflagged -> execute goes through
         self._tick()

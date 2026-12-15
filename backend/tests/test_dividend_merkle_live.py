@@ -13,8 +13,12 @@ from __future__ import annotations
 
 import secrets
 import unittest
+from app.core.config import LAB_DEFAULTS
+from tests.live_wallet import legacy_transfer
+from app.core.config import LAB_DEFAULTS
 
 from tests.test_compliance_rules import TOKEN, USDC, _call
+from tests.lab_seed import mint_legacy
 
 
 class LiveMerkleDividends(unittest.TestCase):
@@ -54,10 +58,10 @@ class LiveMerkleDividends(unittest.TestCase):
         status, tok = _call("POST", f"/assets/{draft['id']}/tokenize", token=iss)
         assert status == 200, tok
         cls.aid = draft["id"]
-        status, body = _call("POST", f"/assets/{cls.aid}/mint", {"to": cls.acc["issuer"]["address"], "amount": str(1000 * TOKEN)}, iss)
-        assert status == 200, body
+        cls.tok_addr = tok["token_address"]
+        mint_legacy(tok["token_address"], cls.acc["issuer"]["address"], 1000 * TOKEN)
         for name, qty in (("investorA", 300), ("investorB", 100)):
-            status, body = _call("POST", f"/assets/{cls.aid}/transfer", {"to": cls.acc[name]["address"], "amount": str(qty * TOKEN)}, iss)
+            status, body = legacy_transfer(tok["token_address"], LAB_DEFAULTS["issuer_private_key"], cls.acc[name]["address"], qty * TOKEN)
             assert status == 200, body
         _call("POST", "/usdc/faucet", {"amount": str(10_000 * USDC)}, iss)
 
@@ -87,7 +91,7 @@ class LiveMerkleDividends(unittest.TestCase):
         type(self).dist = dist
 
         # Transfers after the snapshot do not change the entitlement (snapshot attack).
-        status, body = _call("POST", f"/assets/{aid}/transfer", {"to": b_addr, "amount": str(200 * TOKEN)}, iss)
+        status, body = legacy_transfer(self.tok_addr, LAB_DEFAULTS["issuer_private_key"], b_addr, 200 * TOKEN)
         self.assertEqual(status, 200, body)
 
         _, mine = _call("GET", "/dividends/mine", token=self.t["investorA"])
@@ -109,7 +113,8 @@ class LiveMerkleDividends(unittest.TestCase):
         status, pr = _call("GET", f"/dividends/{dist['id']}/proof", token=self.t["investorB"])
         self.assertEqual(status, 200, pr)
         dd = contract("DividendDistributor")
-        acct = Account.from_key(key_for_address(b_addr))
+        # Non-custodial lab: the server does not hold investor keys; B signs with its public lab key.
+        acct = Account.from_key(key_for_address(b_addr) or LAB_DEFAULTS["investor_b_private_key"])
         fn = dd.functions.claim(pr["distribution_id"], pr["account"], int(pr["amount"]), pr["proof"])
         tx = fn.build_transaction({"from": acct.address, "nonce": self.w3.eth.get_transaction_count(acct.address, "pending"),
                                    "chainId": self.w3.eth.chain_id, "gas": 300_000})
