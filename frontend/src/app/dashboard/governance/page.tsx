@@ -244,7 +244,7 @@ function GovernancePage() {
           <Rules ov={ready} />
           {canVote && (
             <div className="flex flex-wrap items-center gap-3">
-              <Link className="ds-btn" href="/dashboard/governance/new">
+              <Link className="ds-btn ds-btn-primary" href="/dashboard/governance/new">
                 {t("gov.motion.createCta", "Tạo đề xuất theo mẫu")}
               </Link>
               <span className="text-xs text-[var(--muted)]">

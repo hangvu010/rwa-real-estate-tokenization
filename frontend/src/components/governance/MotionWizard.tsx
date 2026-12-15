@@ -213,7 +213,7 @@ export function MotionWizard() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <p className="text-xs uppercase tracking-wide text-[var(--muted)]">
+          <p className="text-xs text-[var(--muted)]">
             {t("gov.motion.wizard.eyebrow", "Biểu quyết nghiệp vụ")}
           </p>
           <h1 className="text-xl font-semibold text-[var(--ink)]">
@@ -435,11 +435,11 @@ export function MotionWizard() {
           </button>
         )}
         {step < 3 ? (
-          <button type="button" className="ds-btn" onClick={goNext}>
+          <button type="button" className="ds-btn ds-btn-primary" onClick={goNext}>
             {t("gov.motion.next", "Tiếp")}
           </button>
         ) : (
-          <button type="button" className="ds-btn" disabled={!!busy || !template || !assetId} onClick={submit}>
+          <button type="button" className="ds-btn ds-btn-primary" disabled={!!busy || !template || !assetId} onClick={submit}>
             {busy ? t("gov.motion.signing", "Đang tạo…") : t("gov.motion.sign", "Tạo & nộp đề xuất")}
           </button>
         )}

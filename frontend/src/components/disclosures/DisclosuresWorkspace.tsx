@@ -276,7 +276,7 @@ export function DisclosuresWorkspace() {
                 <span>{t("disc.halt", "Tạm dừng giao dịch thứ cấp")}</span>
               </label>
             ) : null}
-            <button className="ds-btn" type="submit" disabled={busy === "create-disc"}>
+            <button className="ds-btn ds-btn-primary" type="submit" disabled={busy === "create-disc"}>
               {busy === "create-disc" ? t("common.loading", "Đang tải…") : t("disc.createBtn", "Lưu nháp")}
             </button>
           </form>

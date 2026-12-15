@@ -34,7 +34,7 @@ export const UI_STRINGS: Record<string, { vi: string; en: string }> = {
   "common.no": { vi: "Không", en: "No" },
 
   // P1-04 KYC onboarding wizard
-  "kyc.title": { vi: "Onboarding KYC", en: "KYC onboarding" },
+  "kyc.title": { vi: "Đăng ký KYC", en: "KYC onboarding" },
   "kyc.stepsAria": { vi: "Các bước onboarding KYC", en: "KYC onboarding steps" },
   "kyc.claimsAria": { vi: "Tiến độ cấp KYC và claim", en: "KYC level and claim progress" },
   "kyc.claimsTitle": { vi: "Cấp KYC & claim ONCHAINID", en: "KYC level & ONCHAINID claims" },
@@ -123,7 +123,7 @@ export const UI_STRINGS: Record<string, { vi: string; en: string }> = {
   "kyc.q.src.business": { vi: "Kinh doanh", en: "Business" },
   "kyc.q.src.other": { vi: "Khác", en: "Other" },
   "kyc.backProfile": { vi: "← Về hồ sơ tài khoản", en: "← Back to account profile" },
-  "kyc.profile.card": { vi: "Onboarding KYC", en: "KYC onboarding" },
+  "kyc.profile.card": { vi: "Đăng ký KYC", en: "KYC onboarding" },
   "kyc.profile.hint": {
     vi: "Hoàn tất wizard 5 bước: hồ sơ, giấy tờ, selfie, bảng hỏi, ví.",
     en: "Complete the 5-step wizard: profile, ID, selfie, questionnaire, wallet.",

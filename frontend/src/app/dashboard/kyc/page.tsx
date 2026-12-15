@@ -53,12 +53,26 @@ function residencyLabel(code: number | null | undefined, t: (k: string, f?: stri
   return String(code);
 }
 
+function kycStatusLabel(status: string, t: (k: string, f?: string) => string): string {
+  const labels: Record<string, [string, string]> = {
+    approved: ["kyc.status.approved", "Đã duyệt"],
+    pending: ["kyc.status.pending", "Chờ duyệt"],
+    rejected: ["kyc.status.rejected", "Bị từ chối"],
+    expired: ["kyc.status.expired", "Hết hạn"],
+    revoked: ["kyc.status.revoked", "Đã thu hồi"],
+    removed: ["kyc.status.removed", "Đã gỡ"],
+    none: ["kyc.status.none", "Chưa đăng ký"],
+  };
+  const hit = labels[status];
+  return hit ? t(hit[0], hit[1]) : status;
+}
+
 function ClaimsBar({ claims, t }: { claims: KycOnboarding["claims"]; t: (k: string, f?: string) => string }) {
   const items = [
     {
       label: t("kyc.claim.kyc", "KYC"),
       ok: claims.kyc || claims.kyc_status === "approved",
-      value: claims.kyc_status || (claims.verified ? "approved" : "none"),
+      value: kycStatusLabel(claims.kyc_status || (claims.verified ? "approved" : "none"), t),
     },
     { label: t("kyc.claim.tier", "Bậc"), ok: claims.tier > 0, value: tierLabel(claims.tier, t) },
     {
