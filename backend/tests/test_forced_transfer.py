@@ -48,6 +48,10 @@ class ForcedTransferApi(unittest.TestCase):
         app.dependency_overrides[get_db] = lambda: FakeDb()
         self.as_role(3)
         self.asset = SimpleNamespace(id=1, token_address="0x" + "77" * 20, symbol="SUN")
+        # These cases cover the legacy registry check; ONCHAINID is covered in test_kyc_revoke_unit.
+        p = patch("app.api.forced.onchainid.available", return_value=False)
+        p.start()
+        self.addCleanup(p.stop)
 
     def tearDown(self):
         app.dependency_overrides.clear()
@@ -118,6 +122,8 @@ class ForcedTransferApi(unittest.TestCase):
         with patch("app.api.forced._asset_or_404", return_value=self.asset), patch(
             "app.api.forced.asset_token", return_value=token
         ), patch("app.api.forced._on_chain_verified", return_value=True), patch(
+            "app.api.forced.onchainid.available", return_value=False
+        ), patch(
             "app.api.forced.send_role_tx", return_value="0x" + "ab" * 32
         ) as send:
             res = self.post(reason="  Mất   khóa ví  ")

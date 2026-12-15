@@ -3,8 +3,9 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { AppShell, useShell } from "@/components/AppShell";
 import { Badge, Card, Empty, Field, PageHeader, Who } from "@/components/ui";
+import { KycRevokeCheckbox, KycRevokeResult } from "@/components/KycRevokeOption";
 import { useLanguage } from "@/context/LanguageContext";
-import { api, ENFORCEMENT_REASON_CODES, type FreezeRow } from "@/lib/api";
+import { api, ENFORCEMENT_REASON_CODES, type FreezeRow, type KycRevocationResult } from "@/lib/api";
 import { ROLE_LABEL, tokens } from "@/lib/format";
 import { useBusy, useData } from "@/lib/useData";
 
@@ -29,6 +30,9 @@ function FreezePage() {
   const [basisSha, setBasisSha] = useState("");
   const [basisUri, setBasisUri] = useState("");
   const [basisUriTouched, setBasisUriTouched] = useState(false);
+  const [revokeKyc, setRevokeKyc] = useState(false);
+  const [revokeConfirm, setRevokeConfirm] = useState(false);
+  const [revokeResult, setRevokeResult] = useState<{ name: string; result: KycRevocationResult } | null>(null);
   const { busy, run } = useBusy();
   const current = useRef<number | null>(null);
   current.current = assetId;
@@ -80,6 +84,8 @@ function FreezePage() {
     setBasisSha("");
     setBasisUri("");
     setBasisUriTouched(false);
+    setRevokeKyc(false);
+    setRevokeConfirm(false);
   }
 
   function onConfirm(e: FormEvent) {
@@ -87,10 +93,15 @@ function FreezePage() {
     if (pending == null || assetId == null) return;
     const target = assetId;
     const row = pending;
+    if (!row.frozen && revokeKyc && !revokeConfirm) {
+      setRevokeConfirm(true);
+      return;
+    }
+    const withRevoke = !row.frozen && revokeKyc;
     void run(`f-${row.user_id}`, async () => {
       const symbol = assets.data?.find((a) => a.id === target)?.symbol ?? "";
       try {
-        await api.setFrozen({
+        const res = await api.setFrozen({
           asset_id: target,
           user_id: row.user_id,
           frozen: !row.frozen,
@@ -98,7 +109,9 @@ function FreezePage() {
           reason_text: reasonText,
           basis_doc_sha256: basisSha || undefined,
           basis_doc_uri: basisUri || undefined,
+          revoke_kyc: withRevoke || undefined,
         });
+        setRevokeResult(res.kyc_revocation ? { name: row.display_name, result: res.kyc_revocation } : null);
         notify(
           `${row.frozen ? t("enf.unfrozen", "Đã mở băng") : t("enf.frozen", "Đã đóng băng")} ${row.display_name} · ${symbol}`,
         );
@@ -131,6 +144,12 @@ function FreezePage() {
           </select>
         }
       />
+      {revokeResult && (
+        <div className="mb-4 grid gap-1">
+          <p className="text-sm">{revokeResult.name}</p>
+          <KycRevokeResult result={revokeResult.result} />
+        </div>
+      )}
       <Card title={asset ? `${asset.title} · ${asset.symbol}` : t("enf.asset", "Tài sản")} flush>
         {assets.data && assets.data.length === 0 ? (
           <Empty>{t("enf.noToken", "Chưa có token")}</Empty>
@@ -241,6 +260,28 @@ function FreezePage() {
                   SHA-256 {basisSha}
                 </p>
               )}
+              {!pending.frozen && (
+                <KycRevokeCheckbox
+                  id="freeze-revoke-kyc"
+                  checked={revokeKyc}
+                  disabled={busy != null}
+                  onChange={(v) => {
+                    setRevokeKyc(v);
+                    setRevokeConfirm(false);
+                  }}
+                />
+              )}
+              {revokeConfirm && (
+                <p
+                  role="alert"
+                  className="rounded-md border border-[var(--danger)] px-3 py-2 text-sm text-[var(--danger)]"
+                >
+                  {t(
+                    "revoke.confirm",
+                    "Xác nhận thu hồi KYC: ví này sẽ bị chặn trên mọi tài sản cho đến khi làm lại KYC. Mở băng sau này không khôi phục KYC. Bấm «Xác nhận thu hồi» để tiếp tục.",
+                  )}
+                </p>
+              )}
               <Field label={t("enf.basisUri", "URI căn cứ (tuỳ chọn)")}>
                 <input
                   className="input"
@@ -261,7 +302,7 @@ function FreezePage() {
                   className={pending.frozen ? "btn" : "btn btn-danger"}
                   disabled={busy === `f-${pending.user_id}` || (basisRequired && !basisSha)}
                 >
-                  {t("enf.confirm", "Xác nhận")}
+                  {revokeConfirm ? t("revoke.confirmBtn", "Xác nhận thu hồi") : t("enf.confirm", "Xác nhận")}
                 </button>
               </div>
             </div>

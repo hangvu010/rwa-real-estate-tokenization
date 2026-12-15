@@ -25,6 +25,11 @@ class ReviewBody(BaseModel):
     note: str = Field(default="", max_length=500)
 
 
+class FreezeBody(ReviewBody):
+    # Opt-in: also revoke the flagged wallet's KYC (ONCHAINID claims + legacy whitelist).
+    revoke_kyc: bool = False
+
+
 def _asset_symbol(db: Session, asset_id: int | None) -> tuple[str | None, str | None]:
     if not asset_id:
         return None, None
@@ -240,7 +245,7 @@ def escalate_alert(
 @router.post("/alerts/{alert_id}/freeze")
 def freeze_from_alert(
     alert_id: int,
-    body: ReviewBody,
+    body: FreezeBody,
     officer: User = Depends(require_role("compliance")),
     db: Session = Depends(get_db),
 ):
@@ -275,6 +280,31 @@ def freeze_from_alert(
             tx_hash=freeze_tx,
         )
     row = _review(row, officer, body, "frozen", DECISION_FROZEN, db)
+    from app.api.auditor import record_enforcement
+
+    note = (body.note or "").strip()
+    reason = {
+        "reason_code": "AML_SUSPICION",
+        "reason_text": f"Cảnh báo AML #{row.id}" + (f": {note}" if note else ""),
+        "basis_doc_sha256": "",
+        "basis_doc_uri": "",
+        "legacy": False,
+    }
+    record_enforcement(
+        db,
+        kind="freeze",
+        asset_id=asset.id if asset else None,
+        target_user_id=target.id if target else None,
+        actor=officer,
+        reason=reason,
+        tx_hash=freeze_tx,
+    )
     data = _payload(row, db)
     data["freeze_tx_hash"] = freeze_tx
+    if body.revoke_kyc:
+        from app.services.enforcement import revoke_kyc_on_enforcement
+
+        data["kyc_revocation"] = revoke_kyc_on_enforcement(
+            db, target=target, wallet=addr, actor=officer, asset_id=asset.id if asset else None, reason=reason
+        )
     return data
