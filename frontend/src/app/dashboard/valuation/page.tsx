@@ -16,7 +16,8 @@ import {
   type ValuationInputs,
 } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { USDC_DECIMALS, dateTime, duration, fromRaw, shortAddr, toRaw, usdc } from "@/lib/format";
+import { USDC_DECIMALS, dateTime, duration, friendlyError, fromRaw, shortAddr, toRaw, usdc } from "@/lib/format";
+import { useLanguage } from "@/context/LanguageContext";
 import { useBusy, useData } from "@/lib/useData";
 
 type Tone = "plain" | "ok" | "bad" | "warn" | "info";
@@ -368,9 +369,21 @@ function SignPanel({
 function PendingPanel({ asset, rows, now, minAppraisers, readOnly = false, onDone }: { asset: ValuationAsset; rows: AppraisalRow[]; now: number; minAppraisers: number; readOnly?: boolean; onDone: () => void }) {
   const { fail, notify } = useShell();
   const { busy, run } = useBusy();
+  const { lang } = useLanguage();
+  const tRelay = lang === "en"
+    ? {
+        failed: "Could not submit to ValuationOracle",
+        gas: "the relaying wallet has no ETH for gas. Use the lab faucet (Nạp thử) or ask the issuer to submit.",
+      }
+    : {
+        failed: "Không nộp được lên ValuationOracle",
+        gas: "ví nộp không có ETH để trả phí gas. Hãy dùng Nạp thử hoặc nhờ issuer nộp.",
+      };
   const pending = rows.filter((r) => r.status === "pending");
+  const [relayError, setRelayError] = useState<string | null>(null);
   const relay = () =>
     run("relay", async () => {
+      setRelayError(null);
       try {
         const r = await valuationApi.relay(asset.asset_id);
         notify(
@@ -379,6 +392,13 @@ function PendingPanel({ asset, rows, now, minAppraisers, readOnly = false, onDon
         );
         onDone();
       } catch (err) {
+        const msg = friendlyError(err);
+        const gas = /gas|insufficient funds|không đủ eth/i.test(err instanceof Error ? err.message : String(err));
+        setRelayError(
+          gas
+            ? `${msg} — ${tRelay.gas}`
+            : msg,
+        );
         fail(err);
       }
     });
@@ -394,6 +414,11 @@ function PendingPanel({ asset, rows, now, minAppraisers, readOnly = false, onDon
       }
       flush
     >
+      {relayError && (
+        <p role="alert" className="mx-4 mt-3 rounded-md bg-[var(--danger-soft)] px-3 py-2 text-sm text-[var(--danger)]">
+          {tRelay.failed}: {relayError}
+        </p>
+      )}
       {rows.length === 0 ? (
         <Empty>Chưa có bản thẩm định nào.</Empty>
       ) : (

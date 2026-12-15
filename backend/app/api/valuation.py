@@ -24,7 +24,7 @@ from app.core.config import get_settings
 from app.models.db import AiValuation, Appraisal, RealEstate, User, get_db
 from app.services import ipfs
 from app.services.auth import get_current_user, require_role
-from app.services.chain import ChainError, asset_token, get_web3, send_address_tx, send_role_tx
+from app.services.chain import ChainError, asset_token, get_web3, send_address_tx, send_role_tx, top_up_gas
 from app.services.valuation import features as F
 from app.services.valuation import oracle as O
 from app.services.valuation.model import get_model
@@ -456,6 +456,11 @@ def relay(
         raise HTTPException(status_code=409, detail=f"Cần ít nhất {params['min_appraisers']} thẩm định viên khác nhau, mới có {len(batch)}")
     tuples = [tuple(O.message(r).values()) for r in batch]
     sigs = [bytes.fromhex(r.signature.removeprefix("0x")) for r in batch]
+    # Lab only: a relayer wallet (e.g. the appraiser) with no ETH cannot pay gas; top it up first.
+    try:
+        top_up_gas(user.address)
+    except Exception:  # noqa: BLE001 - best effort; the relay itself reports a failure
+        pass
     try:
         tx = send_address_tx(user.address, user.role_label, user.id, "valuation:submitAppraisals", "ValuationOracle", o.functions.submitAppraisals(tuples, sigs), db)
     except ChainError as exc:

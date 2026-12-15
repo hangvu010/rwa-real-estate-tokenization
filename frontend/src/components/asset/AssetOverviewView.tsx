@@ -29,6 +29,8 @@ const STATUS_TONE: Record<string, Tone> = {
   upcoming: "review",
   offering: "live",
   trading: "good",
+  for_sale: "review",
+  sold: "closed",
   liquidating: "action",
   closed: "closed",
   failed: "bad",
@@ -106,6 +108,7 @@ export function AssetOverviewView({
   }, [data.id]);
 
   const { header, action, investment, financials, legal, valuation, documents, market, governance, risks } = data;
+  const lifecycleEnded = ["sold", "liquidating", "closed"].includes(header.display_status);
   const photos = header.photos ?? [];
   const activePhoto = photos[activePhotoIdx] ?? photos[0] ?? null;
   const subtypeLabel =
@@ -894,11 +897,26 @@ export function AssetOverviewView({
         <aside className="ds-panel ds-sticky ds-buybox" aria-labelledby="sec-action">
           <div className="ds-panel-head">
             <h2 id="sec-action">
-              {mode === "public" ? t("asset.action.publicTitle") : t("asset.action.title")}
+              {lifecycleEnded
+                ? t("asset.action.lifecycleTitle", "Tình trạng tài sản")
+                : mode === "public"
+                  ? t("asset.action.publicTitle")
+                  : t("asset.action.title")}
             </h2>
             <AssetStatusBadge status={header.display_status} />
           </div>
           <div className="ds-panel-body ds-stack">
+            {lifecycleEnded && (
+              <p className="ds-muted text-sm" role="status">
+                {header.display_status === "sold"
+                  ? t("asset.action.soldNote", "Tài sản đã bán. Không còn chào bán hay giao dịch; người giữ token nhận tiền qua thanh lý.")
+                  : header.display_status === "liquidating"
+                    ? t("asset.action.liquidatingNote", "Tài sản đang thanh lý. Người giữ token đổi token lấy tiền tại mục Mua lại / thanh lý.")
+                    : t("asset.action.closedNote", "Tài sản đã đóng sau thanh lý.")}
+              </p>
+            )}
+            {!lifecycleEnded && (
+            <>
             <dl className="ds-dl">
               <dt>{t("asset.action.price")}</dt>
               <dd className="num">
@@ -1052,6 +1070,8 @@ export function AssetOverviewView({
                   {t("asset.action.registerCta")}
                 </Link>
               </div>
+            )}
+            </>
             )}
           </div>
         </aside>

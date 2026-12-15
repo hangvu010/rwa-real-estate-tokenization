@@ -60,8 +60,12 @@ export function CorporateActionsWorkspace() {
 
   const isStaff = user?.role_label === "issuer" || user?.role_label === "admin";
   const isAdmin = user?.role_label === "admin";
+  const allActions = listQ.data ?? [];
+  const failedActions = allActions.filter((a) => a.status === "failed");
+  const visibleActions = allActions.filter((a) => a.status !== "failed");
   const hasSwept = (listQ.data ?? []).some((a) => a.kind === "liquidation" && a.status === "swept");
   const dossierState = overviewQ.data?.header?.dossier_state ?? null;
+  const recordAddress = overviewQ.data?.governance?.record_address ?? null;
   const canCloseAsset = hasSwept && dossierState === "liquidating";
   const actionableStatuses = new Set(["funding", "open", "finalized"]);
 
@@ -130,7 +134,13 @@ export function CorporateActionsWorkspace() {
         form.reset();
         await listQ.reload();
       } catch (ex) {
-        setErr(friendlyError(ex));
+        const msg = friendlyError(ex);
+        setErr(
+          msg === "Số dư token không đủ" || /0xe450d38c/i.test(ex instanceof Error ? ex.message : String(ex))
+            ? t("ca.liqUsdcShort", "Số dư mUSDC của ví không đủ để nạp tiền thanh lý. Hãy nạp thêm mUSDC (Nạp thử) hoặc giảm số tiền thanh lý.")
+            : msg,
+        );
+        await listQ.reload();
       }
     });
   }
@@ -290,7 +300,27 @@ export function CorporateActionsWorkspace() {
             <div className="ds-panel-body ds-stack">
               <label className="ds-field">
                 <span>{t("ca.propertyRecord", "Địa chỉ sổ địa chính (PropertyRecord)")}</span>
-                <input className="ds-input" name="property_record" required placeholder="0x…" />
+                <input
+                  className="ds-input mono"
+                  name="property_record"
+                  required
+                  placeholder="0x…"
+                  key={`record-${assetId ?? ""}-${recordAddress ?? ""}`}
+                  defaultValue={recordAddress ?? ""}
+                  readOnly={!!recordAddress}
+                />
+                {recordAddress ? (
+                  <span className="ds-faint text-xs">
+                    {t("ca.propertyRecordAuto", "Tự điền từ tài sản đã chọn.")}{" "}
+                    <button
+                      type="button"
+                      className="ds-link underline"
+                      onClick={() => void navigator.clipboard?.writeText(recordAddress)}
+                    >
+                      {t("ca.copy", "Sao chép")}
+                    </button>
+                  </span>
+                ) : null}
               </label>
               <label className="ds-field">
                 <span>{t("ca.spvWallet", "Ví SPV")}</span>
@@ -342,11 +372,27 @@ export function CorporateActionsWorkspace() {
           <h2 className="text-base font-medium">{t("ca.listTitle", "Sự kiện trên sổ cái")}</h2>
         </div>
         <div className="ds-panel-body">
+          {failedActions.length > 0 && (
+            <details className="mb-3 text-sm">
+              <summary className="cursor-pointer text-[var(--muted)]">
+                {t("ca.failedAttempts", "Lần mở không thành công")} ({failedActions.length}) —{" "}
+                {t("ca.failedAttemptsHint", "không có giao dịch nào lên sổ cái, không ảnh hưởng các đợt khác")}
+              </summary>
+              <ul className="mt-2 grid gap-1 text-xs text-[var(--muted)]">
+                {failedActions.map((a) => (
+                  <li key={a.id}>
+                    #{a.id} · {a.kind === "buyback" ? t("ca.kindBuyback", "Mua lại") : t("ca.kindLiq", "Thanh lý")} ·{" "}
+                    {t("ca.status.failedAttempt", "Không thành công (chưa mở)")}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
           {(listQ.data ?? []).length === 0 ? (
             <p className="ds-empty">{t("ca.empty", "Chưa có sự kiện mua lại / thanh lý.")}</p>
           ) : (
             <ul className="ds-stack" style={{ gap: 12 }}>
-              {(listQ.data ?? []).map((a) => (
+              {visibleActions.map((a) => (
                 <li key={a.id} className="ds-panel" style={{ boxShadow: "none", border: "1px solid var(--ds-line)" }}>
                   <div className="ds-panel-body ds-stack">
                     <div className="flex flex-wrap items-center gap-2 justify-between">
