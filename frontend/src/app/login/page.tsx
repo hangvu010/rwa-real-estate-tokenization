@@ -97,7 +97,7 @@ export default function LoginPage() {
 
       {(labMode && (lab.length > 0 || config == null)) && (
         <section className="ds-panel" style={{ marginTop: 24 }} aria-labelledby="lab-accounts">
-          <div className="ds-panel-head">
+          <div className="ds-panel-head" style={{ flexDirection: "column", alignItems: "flex-start", gap: 4 }}>
             <h2 id="lab-accounts">Tài khoản lab</h2>
             <span className="ds-faint">Lab: đăng nhập bằng mật khẩu; giao dịch được ký bằng ví trên trình duyệt</span>
           </div>

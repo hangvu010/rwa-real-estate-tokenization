@@ -221,7 +221,7 @@ export function MotionDetail({ motionId }: { motionId: number }) {
         {m.stage === "draft" && m.is_author && (
           <button
             type="button"
-            className="ds-btn"
+            className="ds-btn ds-btn-primary"
             disabled={!!busy}
             onClick={() =>
               act("submit", () => governanceApi.submitMotion(m.id), t("gov.motion.submitted", "Đã nộp đề xuất"))
@@ -233,7 +233,7 @@ export function MotionDetail({ motionId }: { motionId: number }) {
         {m.can_second && (
           <button
             type="button"
-            className="ds-btn"
+            className="ds-btn ds-btn-primary"
             disabled={!!busy}
             onClick={() =>
               act("second", () => governanceApi.secondMotion(m.id), t("gov.motion.seconded", "Đã ủng hộ đề xuất"))
@@ -245,7 +245,7 @@ export function MotionDetail({ motionId }: { motionId: number }) {
         {m.can_open_voting && (
           <button
             type="button"
-            className="ds-btn"
+            className="ds-btn ds-btn-primary"
             disabled={!!busy}
             onClick={() =>
               act(
