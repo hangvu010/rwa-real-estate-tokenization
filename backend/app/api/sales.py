@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from web3 import Web3
 
 from app.api.units import fmt_tokens, fmt_usdc, parse_positive_int
+from app.core.i18n import tr
 from app.models.db import AssetDossier, DocumentSignature, PrimarySaleRow, RealEstate, User, get_db
 from app.services.auth import get_current_user, require_role
 from app.services.chain import asset_token, contract, ensure_allowance, revert_detail, send_address_tx
@@ -33,7 +34,7 @@ class BuySaleBody(BaseModel):
 def _require_asset(asset_id: int, db: Session) -> RealEstate:
     row = db.get(RealEstate, asset_id)
     if not row or not row.token_address:
-        raise HTTPException(status_code=404, detail="Không tìm thấy tài sản hoặc token")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy tài sản hoặc token.", "Property or token not found."))
     return row
 
 
@@ -122,7 +123,10 @@ def _valuation_gate(asset: RealEstate, price: int) -> dict | None:
     if check.get("level") == "outside" and s.valuation_sale_gate == "block":
         raise HTTPException(
             status_code=400,
-            detail=f"{check['message']}. Đặt giá gần giá thẩm định hơn, hoặc xin thẩm định lại trước khi mở bán.",
+            detail=tr(
+                f"{check['message']}. Vui lòng đặt giá gần giá thẩm định hơn hoặc thực hiện thẩm định lại trước khi mở bán.",
+                f"{check['message']}. Please set a price closer to the appraised value or obtain a new appraisal first.",
+            ),
         )
     return check
 
@@ -135,12 +139,22 @@ def open_sale(
 ):
     asset = _require_asset(body.asset_id, db)
     if asset.issuer_id != issuer.id:
-        raise HTTPException(status_code=403, detail="Chỉ nhà phát hành của tài sản mới được mở bán")
+        raise HTTPException(
+            status_code=403,
+            detail=tr("Chỉ đơn vị phát hành của tài sản mới được mở bán.", "Only the property issuer can open a primary sale."),
+        )
     # Assets issued through a P0 dossier are sold only through OfferingEscrow (soft cap, escrow, refunds).
     if db.query(AssetDossier.id).filter(AssetDossier.real_estate_id == asset.id).first() is not None:
-        raise HTTPException(status_code=409, detail={
-            "code": "use_offering",
-            "message": "Tài sản này phát hành qua hồ sơ P0; chỉ bán sơ cấp qua đợt chào bán (OfferingEscrow)."})
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "use_offering",
+                "message": tr(
+                    "Tài sản này được tạo qua hồ sơ phát hành và chỉ được mở bán qua quy trình Đợt chào bán chính thức.",
+                    "This property was issued through a dossier and must be sold through a formal primary offering.",
+                ),
+            },
+        )
     # Price vs the appraiser oracle first: a price far from a fresh appraisal is refused outright.
     valuation_check = _valuation_gate(asset, parse_positive_int(body.price_per_token, "price_per_token"))
     # EIP-712: the current legal deed must carry Issuer + Compliance signatures on DocumentRegistry.
@@ -161,9 +175,9 @@ def open_sale(
     if balance < amount:
         raise HTTPException(
             status_code=400,
-            detail=(
-                f"Ví phát hành chỉ có {fmt_tokens(balance, asset.symbol)}, ít hơn số mở bán "
-                f"{fmt_tokens(amount, asset.symbol)}. Hãy mint thêm trước."
+            detail=tr(
+                f"Ví phát hành chỉ có {fmt_tokens(balance, asset.symbol)}, ít hơn số lượng mở bán {fmt_tokens(amount, asset.symbol)}. Vui lòng phát hành thêm token trước.",
+                f"Issuer wallet holds {fmt_tokens(balance, asset.symbol)}, which is less than the sale amount {fmt_tokens(amount, asset.symbol)}. Please issue more tokens first.",
             ),
         )
     ensure_allowance(
@@ -232,9 +246,12 @@ def buy_sale(
     token_addr = Web3.to_checksum_address(asset.token_address)
     seller, price, _receiver, inventory, is_open = sale.functions.sales(token_addr).call()
     if not is_open:
-        raise HTTPException(status_code=400, detail="Đợt bán đã đóng")
+        raise HTTPException(status_code=400, detail=tr("Đợt bán này đã đóng.", "This sale has closed."))
     if amount > int(inventory):
-        raise HTTPException(status_code=400, detail=f"Đợt bán chỉ còn {fmt_tokens(inventory, asset.symbol)}")
+        raise HTTPException(
+            status_code=400,
+            detail=tr(f"Đợt bán chỉ còn {fmt_tokens(inventory, asset.symbol)}.", f"Only {fmt_tokens(inventory, asset.symbol)} remaining in this sale."),
+        )
     # Same order as PrimarySale.buy: name the frozen party before any payment check.
     token = asset_token(asset.token_address)
     if _is_frozen(token, seller):
@@ -247,7 +264,10 @@ def buy_sale(
     if usdc_bal < cost:
         raise HTTPException(
             status_code=400,
-            detail=f"Cần {fmt_usdc(cost)}, ví chỉ có {fmt_usdc(usdc_bal)}. Hãy nhận thêm mUSDC trước.",
+            detail=tr(
+                f"Cần {fmt_usdc(cost)}, nhưng ví của bạn chỉ có {fmt_usdc(usdc_bal)}. Vui lòng nạp thêm mUSDC trước.",
+                f"Requires {fmt_usdc(cost)}, but your wallet only has {fmt_usdc(usdc_bal)}. Please top up mUSDC first.",
+            ),
         )
     # EIP-712 PurchaseAck (read the signed deed, this amount, this price) before OTP and payment.
     ack = consume_purchase_ack(asset, user, amount, int(price), db)
@@ -305,15 +325,38 @@ def finish_primary_buy(db: Session, user: User, tx_hash: str, ctx: dict) -> dict
         row.updated_at = datetime.utcnow()
         db.commit()
     bought = f"{fmt_tokens(amount, asset.symbol)} của «{asset.title}» với giá {fmt_usdc(cost)}"
-    notify(db, user.id, "trade", f"Mua sơ cấp {asset.symbol} thành công", f"Bạn đã mua {bought}.", tx_hash=tx_hash,
-           link=f"/dashboard/assets/{asset.id}")
-    notify_address(db, seller, "trade", f"Đợt bán {asset.symbol} có giao dịch mới",
-                   f"{user.display_name} đã mua {bought}.", tx_hash=tx_hash, link="/dashboard/sale")
+    bought_en = f"{fmt_tokens(amount, asset.symbol)} of '{asset.title}' for {fmt_usdc(cost)}"
+    notify(
+        db,
+        user.id,
+        "trade",
+        f"Mua sơ cấp {asset.symbol} thành công",
+        f"Bạn đã mua {bought}.",
+        title_en=f"Primary purchase confirmed: {asset.symbol}",
+        message_en=f"You purchased {bought_en}.",
+        tx_hash=tx_hash,
+        link=f"/dashboard/assets/{asset.id}",
+    )
+    notify_address(
+        db,
+        seller,
+        "trade",
+        f"Đợt bán {asset.symbol} có giao dịch mới",
+        f"{user.display_name} đã mua {bought}.",
+        title_en=f"New primary sale order: {asset.symbol}",
+        message_en=f"{user.display_name} purchased {bought_en}.",
+        tx_hash=tx_hash,
+        link="/dashboard/sale",
+    )
     send_receipt(
         db,
         user,
-        title=f"Mua sơ cấp {asset.symbol}",
-        lines=[f"Tài sản: {asset.title}", f"Số lượng: {fmt_tokens(amount, asset.symbol)}", f"Thanh toán: {fmt_usdc(cost)}"],
+        title=tr(f"Mua sơ cấp {asset.symbol}", f"Primary purchase: {asset.symbol}"),
+        lines=[
+            tr(f"Tài sản: {asset.title}", f"Property: {asset.title}"),
+            tr(f"Số lượng: {fmt_tokens(amount, asset.symbol)}", f"Quantity: {fmt_tokens(amount, asset.symbol)}"),
+            tr(f"Thanh toán: {fmt_usdc(cost)}", f"Total paid: {fmt_usdc(cost)}"),
+        ],
         tx_hash=tx_hash,
     )
     return {
@@ -337,7 +380,10 @@ def close_sale(
 ):
     asset = _require_asset(asset_id, db)
     if asset.issuer_id != issuer.id:
-        raise HTTPException(status_code=403, detail="Chỉ nhà phát hành của tài sản mới được đóng đợt bán")
+        raise HTTPException(
+            status_code=403,
+            detail=tr("Chỉ đơn vị phát hành của tài sản mới được đóng đợt bán.", "Only the property issuer can close this sale."),
+        )
     sale = contract("PrimarySale")
     tx_hash = send_address_tx(
         address=issuer.address,

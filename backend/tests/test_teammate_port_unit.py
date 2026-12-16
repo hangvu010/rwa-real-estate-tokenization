@@ -181,7 +181,7 @@ class Registration(DbCase):
         body = {**self.BODY, "username": "user9", "email": "u9@example.com"}
         res = self.client.post("/auth/register", json=body)
         self.assertEqual(res.status_code, 409)
-        self.assertIn("#5–#9", res.json()["detail"])
+        self.assertIn("hết ví thử nghiệm", res.json()["detail"])
 
     def test_reveal_cccd_is_compliance_only_and_audited(self):
         self.client.post("/auth/register", json=self.BODY)
@@ -240,7 +240,7 @@ class PaymentOtpFlow(DbCase):
         self.assertTrue(otp_service.check_otp(self.db, user, **kw, otp_code=code))
         with self.assertRaises(HTTPException) as ctx:
             otp_service.check_otp(self.db, user, **kw, otp_code=code)
-        self.assertIn("đã dùng", ctx.exception.detail)
+        self.assertIn("đã được sử dụng", ctx.exception.detail)
 
     def test_missing_code_and_lockout_and_expiry(self):
         user = self._user("vana@example.com")

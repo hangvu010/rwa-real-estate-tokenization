@@ -12,6 +12,7 @@ from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
+from app.core.i18n import tr
 from app.models.db import PaymentOtp, User
 from app.services.mailer import mask_email, send_email, smtp_configured
 
@@ -33,7 +34,10 @@ def _hash(salt: str, code: str) -> str:
 
 def issue_otp(db: Session, user: User, tx_type: str, target_id: int, amount: int, summary: str) -> dict:
     if tx_type not in TX_TYPES:
-        raise HTTPException(status_code=400, detail="Loại thanh toán không hợp lệ")
+        raise HTTPException(
+            status_code=400,
+            detail=tr("Loại thanh toán không hợp lệ.", "Invalid payment type."),
+        )
     s = get_settings()
     now = datetime.utcnow()
     # A new code replaces any earlier pending one of this user.
@@ -66,11 +70,14 @@ def issue_otp(db: Session, user: User, tx_type: str, target_id: int, amount: int
             user_id=user.id,
             to=email,
             kind="otp",
-            subject="Mã OTP xác nhận thanh toán RWA",
-            body=(
+            subject=tr("Mã OTP xác nhận thanh toán Địa Số", "Địa Số payment confirmation OTP"),
+            body=tr(
                 f"Mã OTP của bạn: {code}\n\n{summary}\n\n"
                 f"Mã hết hạn sau {s.otp_ttl_seconds // 60} phút và chỉ dùng được một lần. "
-                "Không chia sẻ mã này cho bất kỳ ai."
+                "Không chia sẻ mã này cho bất kỳ ai.",
+                f"Your OTP code: {code}\n\n{summary}\n\n"
+                f"This code expires in {s.otp_ttl_seconds // 60} minutes and can only be used once. "
+                "Never share this code with anyone.",
             ),
         )
     out = {
@@ -102,30 +109,51 @@ def check_otp(
         if otp_required(user):
             raise HTTPException(
                 status_code=428,
-                detail="Thanh toán cần mã OTP: hãy yêu cầu mã rồi nhập 6 chữ số để xác nhận",
+                detail=tr(
+                    "Giao dịch cần mã OTP: vui lòng lấy mã và nhập 6 chữ số để xác nhận.",
+                    "OTP verification required: please request a 6-digit code to confirm payment.",
+                ),
             )
         return False
     s = get_settings()
     row = db.query(PaymentOtp).filter(PaymentOtp.public_id == (otp_id or "")).one_or_none()
     if row is None or row.user_id != user.id:
-        raise HTTPException(status_code=400, detail="Mã OTP không tồn tại, hãy yêu cầu mã mới")
+        raise HTTPException(
+            status_code=400,
+            detail=tr("Mã OTP không tồn tại. Vui lòng yêu cầu mã mới.", "OTP code not found. Please request a new code."),
+        )
     if row.status != "pending":
-        raise HTTPException(status_code=400, detail="Mã OTP đã dùng hoặc đã bị hủy, hãy yêu cầu mã mới")
+        raise HTTPException(
+            status_code=400,
+            detail=tr("Mã OTP đã được sử dụng hoặc đã bị hủy. Vui lòng yêu cầu mã mới.", "This OTP has already been used or cancelled. Please request a new code."),
+        )
     if datetime.utcnow() > row.expires_at:
         row.status = "expired"
         db.commit()
-        raise HTTPException(status_code=400, detail="Mã OTP đã hết hạn, hãy yêu cầu mã mới")
+        raise HTTPException(
+            status_code=400,
+            detail=tr("Mã OTP đã hết hạn. Vui lòng yêu cầu mã mới.", "This OTP has expired. Please request a new code."),
+        )
     if row.tx_type != tx_type or row.target_id != target_id or row.amount != str(amount):
-        raise HTTPException(status_code=400, detail="Mã OTP không khớp với giao dịch này, hãy yêu cầu mã mới")
+        raise HTTPException(
+            status_code=400,
+            detail=tr("Mã OTP không khớp với giao dịch này. Vui lòng yêu cầu mã mới.", "This OTP does not match the current transaction. Please request a new code."),
+        )
     if not hmac.compare_digest(row.code_hash, _hash(row.salt, (otp_code or "").strip())):
         row.attempts += 1
         left = s.otp_max_attempts - row.attempts
         if left <= 0:
             row.status = "locked"
             db.commit()
-            raise HTTPException(status_code=400, detail="Nhập sai OTP quá số lần cho phép, mã đã bị khóa")
+            raise HTTPException(
+                status_code=400,
+                detail=tr("Bạn đã nhập sai OTP quá số lần cho phép. Mã đã bị khóa.", "Too many incorrect OTP attempts. This code is now locked."),
+            )
         db.commit()
-        raise HTTPException(status_code=400, detail=f"Mã OTP không đúng, còn {left} lần thử")
+        raise HTTPException(
+            status_code=400,
+            detail=tr(f"Mã OTP không đúng. Bạn còn {left} lần thử.", f"Incorrect OTP code. {left} attempts remaining."),
+        )
     row.status = "used"
     db.commit()
     return True
@@ -135,5 +163,23 @@ def send_receipt(db: Session, user: User, *, title: str, lines: list[str], tx_ha
     email = getattr(user, "email", None)
     if not email:
         return
-    body = "\n".join([title, "", *lines, "", f"Mã giao dịch (tx hash): {tx_hash}", "", "RWA Bất động sản (lab)"])
-    send_email(db, user_id=user.id, to=email, kind="receipt", subject=f"Biên lai: {title}", body=body, tx_hash=tx_hash)
+    body = "\n".join(
+        [
+            title,
+            "",
+            *lines,
+            "",
+            tr(f"Mã giao dịch: {tx_hash}", f"Transaction reference: {tx_hash}"),
+            "",
+            tr("Địa Số — Nền tảng Đầu tư Bất động sản Số hóa", "Địa Số — Digital Real Estate Investment Platform"),
+        ]
+    )
+    send_email(
+        db,
+        user_id=user.id,
+        to=email,
+        kind="receipt",
+        subject=tr(f"Biên lai: {title}", f"Receipt: {title}"),
+        body=body,
+        tx_hash=tx_hash,
+    )

@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useEffect, useRef } from "react";
 import { CheckCheck } from "lucide-react";
 import { AppShell, useShell } from "@/components/AppShell";
 import { Card, Empty, PageHeader } from "@/components/ui";
@@ -12,10 +13,18 @@ import { useData } from "@/lib/useData";
 
 function NotificationsPage() {
   const { role, fail } = useShell();
-  const { lang } = useLanguage();
+  const { lang, t } = useLanguage();
   const isReadOnly = role === "auditor";
   const list = useData(() => api.notifications(100), fail);
   const d = list.data;
+
+  const prevLangRef = useRef(lang);
+  useEffect(() => {
+    if (prevLangRef.current !== lang) {
+      prevLangRef.current = lang;
+      void list.reload();
+    }
+  }, [lang, list]);
 
   const markAll = async () => {
     try {
@@ -36,21 +45,21 @@ function NotificationsPage() {
   return (
     <>
       <PageHeader
-        title="Thông báo"
-        subtitle="KYC, đóng băng, giao dịch, cổ tức và định giá liên quan tới tài khoản của bạn."
+        title={t("notifPage.title")}
+        subtitle={t("notifPage.sub")}
         actions={
           !isReadOnly && d && d.unread_count > 0 ? (
             <button className="btn btn-ghost" onClick={() => void markAll()}>
-              <CheckCheck className="h-3.5 w-3.5" strokeWidth={1.75} /> Đánh dấu đã đọc ({d.unread_count})
+              <CheckCheck className="h-3.5 w-3.5" strokeWidth={1.75} /> {t("notifPage.markAllCount", { count: d.unread_count })}
             </button>
           ) : null
         }
       />
       <Card flush>
         {!d ? (
-          <Empty>Đang tải…</Empty>
+          <Empty>{t("common.loading")}</Empty>
         ) : d.items.length === 0 ? (
-          <Empty>Chưa có thông báo nào cho tài khoản này.</Empty>
+          <Empty>{t("notif.empty")}</Empty>
         ) : (
           <ul className="divide-y divide-[var(--line)]">
             {d.items.map((n) => (
@@ -70,7 +79,7 @@ function NotificationsPage() {
                   <p className="mt-0.5 text-[13px] text-[#142030]/65">{n.message}</p>
                   {n.tx_hash && (
                     <div className="mono mt-1 text-[var(--muted)]" title={n.tx_hash}>
-                      tx {shortAddr(n.tx_hash)}
+                      {t("common.tx")}: {shortAddr(n.tx_hash)}
                     </div>
                   )}
                   {n.link && (
@@ -83,7 +92,7 @@ function NotificationsPage() {
                         }}
                         className="ds-link text-xs"
                       >
-                        Mở trang liên quan →
+                        {t("notifPage.openRelated")}
                       </Link>
                     </div>
                   )}

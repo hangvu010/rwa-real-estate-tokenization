@@ -82,7 +82,7 @@ function TicketDetailView() {
           body,
           internal: canWrite ? internal : false,
         });
-        notify(t("ticket.sent", "Đã gửi tin nhắn"));
+        notify(t("ticket.sent"));
         form.reset();
         setInternal(false);
         await detailQ.reload();
@@ -97,13 +97,13 @@ function TicketDetailView() {
     if (!ticket || !toState) return;
     setActionErr("");
     if ((toState === "resolved" || toState === "escalated") && !reason.trim()) {
-      setActionErr(t("ticket.needReason", "Cần ghi lý do"));
+      setActionErr(t("ticket.needReason"));
       return;
     }
     try {
       await run("transition", async () => {
         await api.transitionTicket(ticket.id, { to: toState, reason: reason.trim() });
-        notify(t("ticket.transitioned", "Đã cập nhật trạng thái"));
+        notify(t("ticket.transitioned"));
         setReason("");
         setToState("");
         await detailQ.reload();
@@ -119,7 +119,7 @@ function TicketDetailView() {
     try {
       await run("assign", async () => {
         await api.assignTicket(ticket.id, user.id);
-        notify(t("ticket.assigned", "Đã gán người xử lý"));
+        notify(t("ticket.assigned"));
         await detailQ.reload();
       });
     } catch (ex) {
@@ -133,7 +133,7 @@ function TicketDetailView() {
     try {
       await run("reopen", async () => {
         await api.reopenTicket(ticket.id);
-        notify(t("ticket.reopened", "Đã mở lại phiếu"));
+        notify(t("ticket.reopened"));
         await detailQ.reload();
       });
     } catch (ex) {
@@ -142,13 +142,13 @@ function TicketDetailView() {
   }
 
   if (!validId) {
-    return <p className="ds-error">{t("ticket.invalidId", "Mã phiếu không hợp lệ")}</p>;
+    return <p className="ds-error">{t("ticket.invalidId")}</p>;
   }
   if (loadErr) {
-    return <p className="ds-error">{loadErr || t("ticket.notFound", "Không tìm thấy phiếu khiếu nại")}</p>;
+    return <p className="ds-error">{loadErr || t("ticket.notFound")}</p>;
   }
   if (!ticket) {
-    return <p className="ds-empty">{t("common.loading", "Đang tải…")}</p>;
+    return <p className="ds-empty">{t("ops.common.loading")}</p>;
   }
 
   return (
@@ -156,13 +156,11 @@ function TicketDetailView() {
       <PageHead
         title={ticket.public_code}
         sub={ticket.subject}
-        crumbs={
-          <Link href="/dashboard/tickets">{t("ticket.title", "Khiếu nại")}</Link>
-        }
+        crumbs={<Link href="/dashboard/tickets">{t("ticket.title")}</Link>}
         tags={
           <>
             <Tag tone={stateTone(ticket.state)}>{t(`ticket.state.${ticket.state}`, ticket.state)}</Tag>
-            {ticket.overdue && <Tag tone="bad">{t("ticket.overdue", "Quá hạn")}</Tag>}
+            {ticket.overdue && <Tag tone="bad">{t("ticket.overdue")}</Tag>}
             <Tag tone="neutral">{t(`ticket.cat.${ticket.category}`, ticket.category)}</Tag>
           </>
         }
@@ -171,21 +169,21 @@ function TicketDetailView() {
       <section className="ds-panel" style={{ marginBottom: 16 }}>
         <dl className="ds-stack" style={{ gap: 8, margin: 0 }}>
           <div>
-            <dt className="ds-muted">{t("ticket.body", "Nội dung")}</dt>
+            <dt className="ds-muted">{t("ticket.body")}</dt>
             <dd style={{ whiteSpace: "pre-wrap" }}>{ticket.body}</dd>
           </div>
           <div className="ds-row" style={{ gap: 24, flexWrap: "wrap" }}>
             <div>
-              <dt className="ds-muted">{t("ticket.slaDue", "Hạn phản hồi")}</dt>
+              <dt className="ds-muted">{t("ticket.slaDue")}</dt>
               <dd className="num">{isoTime(ticket.sla_due_at)}</dd>
             </div>
             <div>
-              <dt className="ds-muted">{t("ticket.firstResponse", "Phản hồi lần đầu")}</dt>
+              <dt className="ds-muted">{t("ticket.firstResponse")}</dt>
               <dd className="num">{isoTime(ticket.first_response_at) || "—"}</dd>
             </div>
             {ticket.assignee_id != null && (
               <div>
-                <dt className="ds-muted">{t("ticket.assignee", "Người xử lý")}</dt>
+                <dt className="ds-muted">{t("ticket.assignee")}</dt>
                 <dd className="num">#{ticket.assignee_id}</dd>
               </div>
             )}
@@ -197,12 +195,12 @@ function TicketDetailView() {
         <section className="ds-panel" style={{ marginBottom: 16 }}>
           <div className="ds-row" style={{ gap: 12, flexWrap: "wrap", alignItems: "end" }}>
             <Button variant="secondary" disabled={!!busy} onClick={() => void onAssign()}>
-              {t("ticket.assign", "Gán cho tôi")}
+              {t("ticket.assign")}
             </Button>
             {nextStates.length > 0 && (
               <form onSubmit={onTransition} className="ds-row" style={{ gap: 8, flexWrap: "wrap", alignItems: "end" }}>
                 <label className="ds-field">
-                  <span>{t("ticket.transition", "Chuyển trạng thái")}</span>
+                  <span>{t("ticket.transition")}</span>
                   <select
                     className="ds-input"
                     value={toState}
@@ -218,20 +216,18 @@ function TicketDetailView() {
                   </select>
                 </label>
                 <label className="ds-field">
-                  <span>{t("ticket.reason", "Lý do")}</span>
+                  <span>{t("ticket.reason")}</span>
                   <input
                     className="ds-input"
                     value={reason}
                     onChange={(e) => setReason(e.target.value)}
                     placeholder={
-                      toState === "resolved" || toState === "escalated"
-                        ? t("ticket.needReason", "Cần ghi lý do")
-                        : ""
+                      toState === "resolved" || toState === "escalated" ? t("ticket.needReason") : ""
                     }
                   />
                 </label>
                 <Button type="submit" variant="primary" disabled={!!busy || !toState}>
-                  {t("ticket.applyTransition", "Áp dụng")}
+                  {t("ticket.applyTransition")}
                 </Button>
               </form>
             )}
@@ -243,17 +239,17 @@ function TicketDetailView() {
       {isInvestor && ticket.state === "resolved" && (
         <section className="ds-panel" style={{ marginBottom: 16 }}>
           <Button variant="secondary" disabled={!!busy} onClick={() => void onReopen()}>
-            {t("ticket.reopen", "Mở lại phiếu")}
+            {t("ticket.reopen")}
           </Button>
           {actionErr && <p className="ds-error" style={{ marginTop: 12 }}>{actionErr}</p>}
         </section>
       )}
 
       <section className="ds-panel" style={{ marginBottom: 16 }}>
-        <h2 style={{ marginTop: 0 }}>{t("ticket.thread", "Luồng trao đổi")}</h2>
+        <h2 style={{ marginTop: 0 }}>{t("ticket.thread")}</h2>
         <div className="ds-stack" style={{ gap: 12 }}>
           {(ticket.messages ?? []).length === 0 ? (
-            <p className="ds-muted">{t("ticket.threadEmpty", "Chưa có tin nhắn trao đổi.")}</p>
+            <p className="ds-muted">{t("ticket.threadEmpty")}</p>
           ) : (
             (ticket.messages ?? []).map((m) => (
               <article
@@ -266,14 +262,17 @@ function TicketDetailView() {
                 <div className="ds-row" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
                   <span className="num ds-muted">#{m.author_id}</span>
                   <span className="num ds-muted">{isoTime(m.created_at)}</span>
-                  {m.internal && <Tag tone="legal">{t("ticket.internalTag", "Nội bộ")}</Tag>}
+                  {m.internal && <Tag tone="legal">{t("ticket.internalTag")}</Tag>}
                 </div>
                 <p style={{ whiteSpace: "pre-wrap", marginBottom: 4 }}>{m.body}</p>
                 {m.attachment_sha256 ? (
-                  <p className="ds-muted num" style={{ margin: 0 }}>
-                    sha256 {shortAddr(`0x${m.attachment_sha256}`)}
-                    {m.attachment_uri ? ` · ${m.attachment_uri}` : ""}
-                  </p>
+                  <details className="text-xs ds-muted">
+                    <summary className="cursor-pointer">{t("ops.techDetails")}</summary>
+                    <p className="ds-muted num" style={{ margin: "4px 0 0" }}>
+                      {t("ticket.proofLabel")}: {shortAddr(`0x${m.attachment_sha256}`)}
+                      {m.attachment_uri ? ` · ${m.attachment_uri}` : ""}
+                    </p>
+                  </details>
                 ) : null}
               </article>
             ))
@@ -283,10 +282,10 @@ function TicketDetailView() {
 
       {(isInvestor || canWrite) && (
         <section className="ds-panel">
-          <h2 style={{ marginTop: 0 }}>{t("ticket.reply", "Trả lời")}</h2>
+          <h2 style={{ marginTop: 0 }}>{t("ticket.reply")}</h2>
           <form onSubmit={onReply} className="ds-stack" style={{ gap: 12 }}>
             <label className="ds-field">
-              <span>{t("ticket.body", "Nội dung")}</span>
+              <span>{t("ticket.body")}</span>
               <textarea className="ds-input" name="body" rows={3} required />
             </label>
             {canWrite && (
@@ -296,12 +295,12 @@ function TicketDetailView() {
                   checked={internal}
                   onChange={(e) => setInternal(e.target.checked)}
                 />
-                <span>{t("ticket.internalNote", "Ghi chú nội bộ")}</span>
+                <span>{t("ticket.internalNote")}</span>
               </label>
             )}
             {replyErr && <p className="ds-error">{replyErr}</p>}
             <Button type="submit" variant="primary" disabled={!!busy}>
-              {t("ticket.send", "Gửi")}
+              {t("ticket.send")}
             </Button>
           </form>
         </section>

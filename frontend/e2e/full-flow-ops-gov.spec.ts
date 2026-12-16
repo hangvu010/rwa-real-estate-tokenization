@@ -96,7 +96,7 @@ test("operations: record income/expense, create period report, Issuer+Auditor si
   const signBtn = issuerPage.getByRole("button", { name: "Ký báo cáo" }).first();
   await expect(signBtn).toBeVisible({ timeout: 30_000 });
   await signBtn.click();
-  await expect(issuerPage.getByText("Issuer đã ký").first()).toBeVisible({ timeout: 90_000 });
+  await expect(issuerPage.getByText("Đơn vị phát hành đã ký").first()).toBeVisible({ timeout: 90_000 });
 
   const auditorPage = await pageAs(browser, "Kiểm toán Lab", LAB_KEYS.auditor);
   await auditorPage.goto("/dashboard/dividends");
@@ -123,7 +123,7 @@ test("operations: record income/expense, create period report, Issuer+Auditor si
   const distBtn = issuerPage.getByRole("button", { name: /Tạo phân phối từ báo cáo|Phân phối từ báo cáo/ }).first();
   await expect(distBtn).toBeVisible({ timeout: 30_000 });
   await distBtn.click();
-  await expect(issuerPage.getByText(/Đã nạp .* NĐT|vào DividendDistributor/i).first()).toBeVisible({
+  await expect(issuerPage.getByText(/Đã nạp .* vào quỹ cổ tức/i).first()).toBeVisible({
     timeout: 120_000,
   });
 
@@ -153,7 +153,7 @@ test("governance: major renovation motion → submit → second → discussion c
   const tplBtn = author.getByRole("button", { name: /Cải tạo lớn/i }).first();
   await expect(tplBtn).toBeVisible({ timeout: 60_000 });
   await tplBtn.click();
-  await author.getByRole("button", { name: /^Tiếp$/ }).click();
+  await author.getByRole("button", { name: /^Tiếp tục$/ }).click();
 
   // Step 2: asset, title, body, renovation fields
   const assetSel = author.locator("select").first();
@@ -167,7 +167,7 @@ test("governance: major renovation motion → submit → second → discussion c
   await author.getByLabel(/Ngân sách/i).fill("1000");
   await author.getByLabel(/Báo giá/i).fill("1000");
   await author.getByLabel(/Ví nhận chi từ quỹ/i).fill(new Wallet(LAB_KEYS.issuer).address);
-  await author.getByRole("button", { name: /^Tiếp$/ }).click();
+  await author.getByRole("button", { name: /^Tiếp tục$/ }).click();
 
   // Step 3: create + submit
   const submitBtn = author.getByRole("button", { name: /Tạo & nộp đề xuất/i });
@@ -203,7 +203,7 @@ test("governance: major renovation motion → submit → second → discussion c
   const openBtn = page.getByRole("button", { name: /^Mở bỏ phiếu$/ });
   await expect(openBtn).toBeVisible({ timeout: 30_000 });
   await openBtn.click();
-  await expect(page.getByText(/Đã mở bỏ phiếu on-chain/i).first()).toBeVisible({ timeout: 90_000 });
+  await expect(page.getByText(/Đã mở kỳ bỏ phiếu/i).first()).toBeVisible({ timeout: 90_000 });
   const afterOpen = await api<{ stage: string; proposal_id: string | null }>(
     "GET",
     `/governance/motions/${motionId}`,

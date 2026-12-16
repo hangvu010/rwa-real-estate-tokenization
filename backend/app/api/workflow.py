@@ -15,6 +15,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
+from app.core.i18n import tr
 from app.models.db import AssetDossier, DossierDocument, InvestorProfile, Offering, Spv, StateTransition, User, get_db
 from app.services import audit_anchor
 from app.services import offerings as offering_svc
@@ -120,7 +121,7 @@ def _dossier(db: Session, d: AssetDossier, user: User, full: bool = False) -> di
 def _get_dossier(db: Session, did: int, user: User) -> AssetDossier:
     d = db.get(AssetDossier, did)
     if d is None or (user.role_label == "issuer" and d.issuer_id != user.id):
-        raise HTTPException(status_code=404, detail="Không tìm thấy hồ sơ")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy hồ sơ tài sản.", "Property dossier not found."))
     return d
 
 
@@ -273,12 +274,18 @@ def patch_dossier(did: int, body: DossierPatch, user: User = Depends(require_rol
                   db: Session = Depends(get_db)):
     d = _get_dossier(db, did, user)
     if d.state not in EDITABLE:
-        raise HTTPException(status_code=409, detail="Hồ sơ đang được xét duyệt, không sửa được")
+        raise HTTPException(
+            status_code=409,
+            detail=tr("Hồ sơ đang trong quá trình xét duyệt nên không thể chỉnh sửa.", "This dossier is under review and cannot be edited."),
+        )
     data = body.model_dump(exclude_unset=True)
     if "owner_legal" in data and data["owner_legal"] is not None:
         unknown = set(data["owner_legal"]) - set(wf.OWNER_LEGAL_KEYS)
         if unknown:
-            raise HTTPException(status_code=422, detail=f"Mục pháp lý không hợp lệ: {sorted(unknown)}")
+            raise HTTPException(
+                status_code=422,
+                detail=tr(f"Mục pháp lý không hợp lệ: {sorted(unknown)}", f"Invalid legal checklist fields: {sorted(unknown)}"),
+            )
         data["owner_legal"] = {**(d.owner_legal or {}), **data["owner_legal"]}
     if "terms_draft" in data and data["terms_draft"] is not None:
         terms = dict(data["terms_draft"])
@@ -296,7 +303,10 @@ def patch_dossier(did: int, body: DossierPatch, user: User = Depends(require_rol
 def put_spv(did: int, body: SpvIn, user: User = Depends(require_role("issuer")), db: Session = Depends(get_db)):
     d = _get_dossier(db, did, user)
     if d.state not in EDITABLE:
-        raise HTTPException(status_code=409, detail="Hồ sơ đang được xét duyệt, không sửa được")
+        raise HTTPException(
+            status_code=409,
+            detail=tr("Hồ sơ đang trong quá trình xét duyệt nên không thể chỉnh sửa.", "This dossier is under review and cannot be edited."),
+        )
     if d.spv is None:
         d.spv = Spv(dossier_id=d.id, status="pending", **body.model_dump())
     else:
@@ -313,11 +323,17 @@ def put_legal_review(did: int, body: LegalReviewIn, user: User = Depends(require
                      db: Session = Depends(get_db)):
     d = _get_dossier(db, did, user)
     if d.state != "legal_review":
-        raise HTTPException(status_code=409, detail="Hồ sơ không ở bước thẩm định pháp lý")
+        raise HTTPException(
+            status_code=409,
+            detail=tr("Hồ sơ không ở bước thẩm định pháp lý.", "This dossier is not currently in legal review."),
+        )
     if body.legal_checklist is not None:
         unknown = set(body.legal_checklist) - set(wf.LEGAL_CHECKLIST)
         if unknown:
-            raise HTTPException(status_code=422, detail=f"Mục kiểm tra không hợp lệ: {sorted(unknown)}")
+            raise HTTPException(
+                status_code=422,
+                detail=tr(f"Mục kiểm tra không hợp lệ: {sorted(unknown)}", f"Invalid review checklist items: {sorted(unknown)}"),
+            )
         d.legal_checklist = {**(d.legal_checklist or {}), **{k: v.model_dump() for k, v in body.legal_checklist.items()}}
     if body.valuation_raw is not None:
         d.valuation_raw = body.valuation_raw
@@ -325,7 +341,10 @@ def put_legal_review(did: int, body: LegalReviewIn, user: User = Depends(require
         d.valuation_valid_until = body.valuation_valid_until.replace(tzinfo=None)
     if body.spv_status is not None:
         if d.spv is None:
-            raise HTTPException(status_code=409, detail="Hồ sơ chưa có SPV")
+            raise HTTPException(
+                status_code=409,
+                detail=tr("Hồ sơ chưa có thông tin pháp nhân sở hữu tài sản (SPV).", "This dossier does not have an Asset Entity (SPV) yet."),
+            )
         d.spv.status = body.spv_status
     db.commit()
     return _dossier(db, d, user)
@@ -340,7 +359,11 @@ def move_dossier(did: int, body: TransitionIn, user: User = Depends(require_role
         if missing:
             raise HTTPException(
                 status_code=409,
-                detail={"code": "wizard_incomplete", "message": "Hồ sơ wizard chưa đủ 7 bước", "missing": missing},
+                detail={
+                    "code": "wizard_incomplete",
+                    "message": tr("Hồ sơ phát hành chưa hoàn thiện đủ 7 bước.", "All 7 dossier steps must be completed before submitting."),
+                    "missing": missing,
+                },
             )
     try:
         wf.transition(db, d, body.to, user, **body.model_dump(exclude={"to", "wizard"}))
@@ -361,7 +384,10 @@ def put_appraisals(did: int, body: AppraisalsIn, user: User = Depends(require_ro
                    db: Session = Depends(get_db)):
     d = _get_dossier(db, did, user)
     if d.state not in EDITABLE:
-        raise HTTPException(status_code=409, detail="Hồ sơ đang được xét duyệt, không sửa được")
+        raise HTTPException(
+            status_code=409,
+            detail=tr("Hồ sơ đang trong quá trình xét duyệt nên không thể chỉnh sửa.", "This dossier is under review and cannot be edited."),
+        )
     rows = []
     for a in body.appraisals:
         item = a.model_dump()
@@ -391,7 +417,7 @@ def list_dossier_documents(did: int, user: User = Depends(require_role("issuer",
 def _add_doc(db: Session, d: AssetDossier, *, kind: str, filename: str, sha256: str,
              content_type: str, size_bytes: int, cid: str = "") -> DossierDocument:
     if kind not in DOC_KINDS:
-        raise HTTPException(status_code=422, detail="Loại tài liệu không hợp lệ")
+        raise HTTPException(status_code=422, detail=tr("Loại tài liệu không hợp lệ.", "Invalid document type."))
     row = DossierDocument(
         dossier_id=d.id, kind=kind, filename=safe_filename(filename),
         cid=cid or f"meta-{sha256[:24]}", sha256=sha256,
@@ -409,7 +435,10 @@ def register_dossier_document(did: int, body: DocMetaIn, user: User = Depends(re
     """Register a dossier attachment by sha256 (browser hashes the file; IPFS cid optional)."""
     d = _get_dossier(db, did, user)
     if d.state not in EDITABLE:
-        raise HTTPException(status_code=409, detail="Hồ sơ đang được xét duyệt, không sửa được")
+        raise HTTPException(
+            status_code=409,
+            detail=tr("Hồ sơ đang trong quá trình xét duyệt nên không thể chỉnh sửa.", "This dossier is under review and cannot be edited."),
+        )
     return _doc(_add_doc(
         db, d, kind=body.kind, filename=body.filename, sha256=body.sha256,
         content_type=body.content_type, size_bytes=body.size_bytes, cid=body.cid,
@@ -426,12 +455,15 @@ async def upload_dossier_document(
 ):
     d = _get_dossier(db, did, user)
     if d.state not in EDITABLE:
-        raise HTTPException(status_code=409, detail="Hồ sơ đang được xét duyệt, không sửa được")
+        raise HTTPException(
+            status_code=409,
+            detail=tr("Hồ sơ đang trong quá trình xét duyệt nên không thể chỉnh sửa.", "This dossier is under review and cannot be edited."),
+        )
     data = await file.read()
     if not data:
-        raise HTTPException(status_code=400, detail="Tệp rỗng")
+        raise HTTPException(status_code=400, detail=tr("Tệp tải lên đang bị rỗng.", "Uploaded file is empty."))
     if len(data) > MAX_UPLOAD_BYTES:
-        raise HTTPException(status_code=400, detail="Tệp vượt quá 8MB")
+        raise HTTPException(status_code=400, detail=tr("Tệp tải lên vượt quá giới hạn 8MB.", "Uploaded file exceeds the 8MB size limit."))
     digest = hashlib.sha256(data).hexdigest()
     cid = ""
     try:
@@ -459,14 +491,17 @@ def delete_dossier_document(
 ):
     d = _get_dossier(db, did, user)
     if d.state not in EDITABLE:
-        raise HTTPException(status_code=409, detail="Hồ sơ đang được xét duyệt, không sửa được")
+        raise HTTPException(
+            status_code=409,
+            detail=tr("Hồ sơ đang trong quá trình xét duyệt nên không thể chỉnh sửa.", "This dossier is under review and cannot be edited."),
+        )
     doc = (
         db.query(DossierDocument)
         .filter(DossierDocument.id == doc_id, DossierDocument.dossier_id == d.id)
         .one_or_none()
     )
     if doc is None:
-        raise HTTPException(status_code=404, detail="Không tìm thấy tài liệu")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy tài liệu.", "Document not found."))
     db.delete(doc)
     db.commit()
     return {"deleted": doc_id}
@@ -524,7 +559,7 @@ def create_offering(did: int, body: OfferingIn, user: User = Depends(require_rol
 def _get_offering(db: Session, oid: int, user: User) -> Offering:
     o = db.get(Offering, oid)
     if o is None or (user.role_label == "issuer" and o.dossier.issuer_id != user.id):
-        raise HTTPException(status_code=404, detail="Không tìm thấy đợt chào bán")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy đợt chào bán.", "Offering not found."))
     return o
 
 
@@ -593,7 +628,7 @@ def move_my_kyc(body: TransitionIn, user: User = Depends(require_role("investor"
 def _investor(db: Session, uid: int) -> InvestorProfile:
     u = db.get(User, uid)
     if u is None or u.role_label != "investor":
-        raise HTTPException(status_code=404, detail="Không tìm thấy nhà đầu tư")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy nhà đầu tư.", "Investor not found."))
     return wf.investor_profile(db, uid)
 
 
@@ -602,7 +637,7 @@ def get_kyc(uid: int, user: User = Depends(require_role(*STAFF, "auditor")), db:
     if user.role_label == "auditor":
         u = db.get(User, uid)
         if u is None or u.role_label != "investor":
-            raise HTTPException(status_code=404, detail="Không tìm thấy nhà đầu tư")
+            raise HTTPException(status_code=404, detail=tr("Không tìm thấy nhà đầu tư.", "Investor not found."))
         p = db.query(InvestorProfile).filter(InvestorProfile.user_id == uid).first()
         if p is None:
             return {

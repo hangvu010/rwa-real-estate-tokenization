@@ -9,13 +9,13 @@ import { ExportCsvButton } from "@/components/ui/ExportCsvButton";
 import { useLanguage } from "@/context/LanguageContext";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { ROLE_LABEL, isoTime, shortAddr } from "@/lib/format";
+import { isoTime, roleLabel, shortAddr } from "@/lib/format";
 import { useBusy, useData } from "@/lib/useData";
 
 function ProfilePage() {
   const { user, refresh } = useAuth();
   const { role, notify, fail, config } = useShell();
-  const { t } = useLanguage();
+  const { lang, t } = useLanguage();
   const { busy, run } = useBusy();
   const payment = useData(api.paymentConfig, fail).data;
   const receipts = useData(api.receipts, fail).data;
@@ -27,7 +27,7 @@ function ProfilePage() {
       try {
         await api.updateProfile({ email: email || null });
         await refresh();
-        notify(email ? "Đã lưu email: giao dịch mua sẽ cần OTP" : "Đã xóa email");
+        notify(email ? t("profile.emailSaved") : t("profile.emailCleared"));
       } catch (err) {
         fail(err);
       }
@@ -40,108 +40,123 @@ function ProfilePage() {
   return (
     <>
       <PageHeader
-        title="Hồ sơ tài khoản"
+        title={t("profile.title")}
         actions={
           holdsFunds ? (
-            <ExportCsvButton path="/export/my-activity.csv" filename="my-activity.csv" label="Xuất lịch sử giao dịch" onError={(m) => notify(m, "err")} />
+            <ExportCsvButton
+              path="/export/my-activity.csv"
+              filename="my-activity.csv"
+              label={t("profile.exportActivity")}
+              onError={(m) => notify(m, "err")}
+            />
           ) : null
         }
       />
       <div className="grid items-start gap-5 lg:grid-cols-3">
-        <Card title="Thông tin">
+        <Card title={t("profile.cardInfo")}>
           {role === "investor" && (
             <div className="mb-3 rounded border border-[var(--line)] bg-[var(--ds-surface,transparent)] p-3 text-[13px]">
-              <div className="font-medium">{t("kyc.profile.card", "Onboarding KYC")}</div>
-              <p className="mt-1 text-[var(--muted)]">
-                {t("kyc.profile.hint", "Hoàn tất wizard 5 bước: hồ sơ, giấy tờ, selfie, bảng hỏi, ví.")}
-              </p>
+              <div className="font-medium">{t("kyc.profile.card")}</div>
+              <p className="mt-1 text-[var(--muted)]">{t("kyc.profile.hint")}</p>
               <Link className="btn btn-sm mt-2 inline-flex" href="/dashboard/kyc">
-                {t("kyc.profile.open", "Mở wizard KYC")}
+                {t("kyc.profile.open")}
               </Link>
             </div>
           )}
           <dl className="grid gap-3 text-[13px]">
             <div>
-              <dt className="label">Tên hiển thị</dt>
+              <dt className="label">{t("profile.displayName")}</dt>
               <dd className="font-medium">{user.display_name}</dd>
             </div>
             <div>
-              <dt className="label">Tên đăng nhập</dt>
+              <dt className="label">{t("profile.username")}</dt>
               <dd className="mono">{user.username}</dd>
             </div>
             <div>
-              <dt className="label">Vai trò</dt>
+              <dt className="label">{t("profile.role")}</dt>
               <dd>
-                <Badge tone="info">{ROLE_LABEL[role]}</Badge>
+                <Badge tone="info">{roleLabel(role, lang)}</Badge>
               </dd>
             </div>
             <div>
-              <dt className="label">Ví</dt>
+              <dt className="label">{t("profile.wallet")}</dt>
               <dd className="mono break-all">{user.address}</dd>
             </div>
             {user.full_name && (
               <div>
-                <dt className="label">Họ tên KYC</dt>
+                <dt className="label">{t("profile.kycName")}</dt>
                 <dd>{user.full_name}</dd>
               </div>
             )}
             {user.cccd_masked && (
               <div>
-                <dt className="label">CCCD (đã mã hóa)</dt>
+                <dt className="label">{t("profile.kycId")}</dt>
                 <dd className="mono">{user.cccd_masked}</dd>
               </div>
             )}
             {config && (
               <div>
-                <dt className="label">Mạng</dt>
-                <dd>
-                  {config.network_name}
-                  {config.chain_id != null ? ` · chainId ${config.chain_id}` : ""}
+                <dt className="label">{t("profile.network")}</dt>
+                <dd title={config.network_name}>
+                  {t("common.demoEnv")}
+                  {config.chain_id != null ? ` · ID ${config.chain_id}` : ""}
                 </dd>
               </div>
             )}
           </dl>
         </Card>
 
-        <Card title="Email & xác thực thanh toán">
+        <Card title={t("profile.cardEmail")}>
           <form className="grid gap-3" onSubmit={onSave}>
-            <Field label="Email">
-              <input className="input" name="email" type="email" defaultValue={user.email ?? ""} placeholder="ban@example.com" disabled={role === "auditor"} />
+            <Field label={t("profile.emailLabel")}>
+              <input
+                className="input"
+                name="email"
+                type="email"
+                defaultValue={user.email ?? ""}
+                placeholder={t("register.emailPh")}
+                disabled={role === "auditor"}
+              />
             </Field>
             {role === "auditor" ? (
-              <p className="text-xs text-[var(--muted)]">Tài khoản kiểm toán chỉ có quyền đọc, không thể cập nhật email.</p>
+              <p className="text-xs text-[var(--muted)]">{t("profile.auditorReadOnly")}</p>
             ) : (
               <button className="btn" type="submit" disabled={busy === "save"}>
-                {busy === "save" ? "Đang lưu…" : "Lưu"}
+                {busy === "save" ? t("common.saving") : t("common.save")}
               </button>
             )}
           </form>
           {payment && (
             <div className="mt-4 space-y-1.5 border-t border-[var(--line)] pt-3 text-xs text-[var(--muted)]">
               <div>
-                OTP khi mua:{" "}
-                {payment.otp_required ? <Badge tone="ok">Bật</Badge> : <Badge>Tắt</Badge>} (chế độ {payment.otp_mode})
+                {t("profile.otpWhenBuying")}{" "}
+                {payment.otp_required ? <Badge tone="ok">{t("profile.otpOn")}</Badge> : <Badge>{t("profile.otpOff")}</Badge>}
               </div>
               <div>
-                Gửi email: {payment.smtp ? <Badge tone="ok">SMTP</Badge> : <Badge tone="warn">Lab (không gửi thật, ghi log)</Badge>}
+                {t("profile.emailDelivery")}{" "}
+                {payment.smtp ? (
+                  <Badge tone="ok">{t("profile.emailSmtp")}</Badge>
+                ) : (
+                  <Badge tone="warn">{t("profile.emailDemo")}</Badge>
+                )}
               </div>
             </div>
           )}
         </Card>
 
-        <Card title="Biên nhận thanh toán" flush>
+        <Card title={t("profile.cardReceipts")} flush>
           {!receipts ? (
-            <Empty>Đang tải…</Empty>
+            <Empty>{t("common.loading")}</Empty>
           ) : receipts.length === 0 ? (
-            <Empty>Chưa có biên nhận</Empty>
+            <Empty>{t("profile.noReceipts")}</Empty>
           ) : (
             <ul className="divide-y divide-[var(--line)]">
               {receipts.map((r) => (
                 <li key={r.id} className="px-4 py-2.5 text-[13px]">
                   <div className="font-medium">{r.subject}</div>
                   <div className="text-xs text-[var(--muted)]">
-                    {isoTime(r.created_at)} · {r.delivery === "smtp" ? "đã gửi email" : "lab (log)"}
-                    {r.tx_hash ? ` · tx ${shortAddr(r.tx_hash)}` : ""}
+                    {isoTime(r.created_at, lang)} · {r.delivery === "smtp" ? t("profile.deliveryEmail") : t("profile.deliveryDemo")}
+                    {r.tx_hash ? ` · ${shortAddr(r.tx_hash)}` : ""}
                   </div>
                 </li>
               ))}

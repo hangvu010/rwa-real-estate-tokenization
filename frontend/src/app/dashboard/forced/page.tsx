@@ -3,13 +3,20 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { AppShell, useShell } from "@/components/AppShell";
 import { Badge, Card, Empty, Field, PageHeader, Who } from "@/components/ui";
-import { useLanguage } from "@/context/LanguageContext";
+import { useLanguage, type TranslateParams } from "@/context/LanguageContext";
 import { api, ENFORCEMENT_REASON_CODES, type ForcedTransferLog, type FreezeRow } from "@/lib/api";
-import { ROLE_LABEL, TOKEN_DECIMALS, shortAddr, toRaw, tokens } from "@/lib/format";
+import { TOKEN_DECIMALS, shortAddr, toRaw, tokens } from "@/lib/format";
 import { useBusy, useData } from "@/lib/useData";
 
-async function sha256Hex(file: File): Promise<string> {
-  if (!globalThis.crypto?.subtle) throw new Error("crypto.subtle unavailable");
+type TFn = (key: string, paramsOrFallback?: string | TranslateParams, fallback?: string) => string;
+
+function roleText(role: string, t: TFn): string {
+  const known = ["admin", "compliance", "issuer", "investor", "appraiser", "property_manager", "auditor"];
+  return known.includes(role) ? t(`admin.role.${role}`) : role;
+}
+
+async function sha256Hex(file: File, unavailableMsg: string): Promise<string> {
+  if (!globalThis.crypto?.subtle) throw new Error(unavailableMsg);
   const buf = await file.arrayBuffer();
   const digest = await crypto.subtle.digest("SHA-256", buf);
   return Array.from(new Uint8Array(digest))
@@ -17,7 +24,7 @@ async function sha256Hex(file: File): Promise<string> {
     .join("");
 }
 
-/** Compliance recovery (ERC-3643 forcedTransfer): lost key, court order, inheritance. */
+/** Compliance recovery transfer: lost wallet access, court order, or inheritance. */
 function ForcedPage() {
   const { t, lang } = useLanguage();
   const { notify, fail } = useShell();
@@ -79,7 +86,7 @@ function ForcedPage() {
       return;
     }
     try {
-      setBasisSha(await sha256Hex(file));
+      setBasisSha(await sha256Hex(file, t("comp.freeze.cryptoUnavailable")));
       if (!basisUriTouched) setBasisUri(`file://${file.name}`);
     } catch (e) {
       fail(e);
@@ -95,7 +102,7 @@ function ForcedPage() {
     const qty = String(fd.get("amount") || "");
     void run("forced", async () => {
       try {
-        const res = await api.forcedTransfer({
+        await api.forcedTransfer({
           asset_id: target,
           from_user_id: Number(fd.get("from")),
           to_user_id: Number(fd.get("to")),
@@ -105,7 +112,7 @@ function ForcedPage() {
           basis_doc_sha256: basisSha || undefined,
           basis_doc_uri: basisUri || undefined,
         });
-        notify(`${t("enf.forcedNotify", "Đã chuyển cưỡng chế")} ${qty} ${asset?.symbol ?? ""} · tx ${shortAddr(res.tx_hash)}`);
+        notify(t("comp.forced.notify", { amount: qty, symbol: asset?.symbol ?? "" }));
         form.reset();
         setFromId("");
         setBasisSha("");
@@ -126,14 +133,14 @@ function ForcedPage() {
   return (
     <>
       <PageHeader
-        title={t("enf.forcedTitle", "Chuyển giao cưỡng chế")}
+        title={t("comp.forced.title")}
         actions={
           <select
             className="input w-72"
             value={assetId ?? ""}
             onChange={(e) => setAssetId(Number(e.target.value))}
             disabled={busy != null}
-            aria-label={t("enf.asset", "Tài sản")}
+            aria-label={t("comp.enf.asset")}
           >
             {(assets.data ?? []).map((a) => (
               <option key={a.id} value={a.id}>
@@ -143,55 +150,56 @@ function ForcedPage() {
           </select>
         }
       />
-      <p className="mb-4 max-w-3xl text-sm text-[var(--muted)]">
-        {t(
-          "enf.forcedHint",
-          "Dùng khi nhà đầu tư mất khóa ví, có quyết định của tòa án hoặc thừa kế. Bắt buộc mã lý do và văn bản căn cứ (trừ mã được miễn).",
-        )}
-      </p>
+      <p className="mb-4 max-w-3xl text-sm text-[var(--muted)]">{t("comp.forced.hint")}</p>
       {assets.data && assets.data.length === 0 ? (
         <Card>
-          <Empty>{t("enf.noToken", "Chưa có token")}</Empty>
+          <Empty>{t("comp.enf.noToken")}</Empty>
         </Card>
       ) : (
         <div className="grid items-start gap-5 lg:grid-cols-3">
-          <Card title={t("enf.forcedOrder", "Lệnh chuyển")} className="lg:col-span-1">
+          <Card title={t("comp.forced.orderCard")} className="lg:col-span-1">
             <form className="grid gap-3" onSubmit={onSubmit} key={assetId ?? "none"}>
-              <Field label={t("enf.fromWallet", "Ví nguồn")}>
+              <Field label={t("comp.forced.fromWallet")}>
                 <select
                   className="input"
                   name="from"
                   required
                   value={fromId}
                   onChange={(e) => setFromId(e.target.value)}
-                  aria-label={t("enf.fromWallet", "Ví nguồn")}
+                  aria-label={t("comp.forced.fromWallet")}
                 >
                   <option value="" disabled>
                     {rows
                       ? sources.length
-                        ? t("enf.pickHolding", "Chọn ví đang giữ token")
-                        : t("enf.noHolding", "Không ví nào giữ token")
-                      : t("enf.loading", "Đang tải…")}
+                        ? t("comp.forced.pickHolding")
+                        : t("comp.forced.noHolding")
+                      : t("admin.loading")}
                   </option>
                   {sources.map((r) => (
                     <option key={r.user_id} value={r.user_id}>
                       {r.display_name} · {tokens(r.balance, asset?.symbol)}
-                      {r.frozen ? ` · ${t("enf.frozenBadge", "đóng băng")}` : ""}
+                      {r.frozen ? ` · ${t("comp.enf.frozenBadge")}` : ""}
                     </option>
                   ))}
                 </select>
               </Field>
-              <Field label={t("enf.toWallet", "Ví nhận")}>
-                <select className="input" name="to" required defaultValue="" aria-label={t("enf.toWallet", "Ví nhận")}>
+              <Field label={t("comp.forced.toWallet")}>
+                <select
+                  className="input"
+                  name="to"
+                  required
+                  defaultValue=""
+                  aria-label={t("comp.forced.toWallet")}
+                >
                   <option value="" disabled>
-                    {t("enf.pickWallet", "Chọn ví")}
+                    {t("comp.forced.pickWallet")}
                   </option>
                   {holders
                     .filter((r) => String(r.user_id) !== fromId)
                     .map((r) => (
                       <option key={r.user_id} value={r.user_id}>
-                        {r.display_name} · {ROLE_LABEL[r.role_label] ?? r.role_label}
-                        {r.frozen ? ` · ${t("enf.frozenBadge", "đóng băng")}` : ""}
+                        {r.display_name} · {roleText(r.role_label, t)}
+                        {r.frozen ? ` · ${t("comp.enf.frozenBadge")}` : ""}
                       </option>
                     ))}
                 </select>
@@ -199,8 +207,8 @@ function ForcedPage() {
               <Field
                 label={
                   from
-                    ? `${t("enf.amount", "Số lượng")} (${t("enf.amountMax", "tối đa")} ${tokens(from.balance, asset?.symbol)})`
-                    : t("enf.amount", "Số lượng")
+                    ? t("comp.forced.amountMax", { max: tokens(from.balance, asset?.symbol) })
+                    : t("comp.forced.amount")
                 }
               >
                 <input
@@ -209,50 +217,53 @@ function ForcedPage() {
                   required
                   inputMode="decimal"
                   placeholder="10"
-                  aria-label={t("enf.amount", "Số lượng")}
+                  aria-label={t("comp.forced.amount")}
                 />
               </Field>
-              <Field label={t("enf.reasonCode", "Mã lý do")}>
+              <Field label={t("comp.enf.reasonCode")}>
                 <select
                   className="input"
                   value={reasonCode}
                   onChange={(e) => setReasonCode(e.target.value)}
                   required
-                  aria-label={t("enf.reasonCode", "Mã lý do")}
+                  aria-label={t("comp.enf.reasonCode")}
                 >
                   {ENFORCEMENT_REASON_CODES.map((c) => (
                     <option key={c.code} value={c.code}>
-                      {lang === "en" ? c.label_en : c.label_vi} ({c.code})
+                      {lang === "en" ? c.label_en : c.label_vi}
                     </option>
                   ))}
                 </select>
               </Field>
-              <Field label={t("enf.reasonText", "Mô tả")}>
+              <Field label={t("comp.enf.reasonText")}>
                 <textarea
                   className="input min-h-20"
                   name="reason"
                   required
                   minLength={reasonCode === "OTHER" ? 20 : 5}
                   maxLength={300}
-                  placeholder={t("enf.reasonPlaceholder", "VD: Nhà đầu tư mất khóa ví, đã xác minh danh tính")}
-                  aria-label={t("enf.reasonText", "Mô tả")}
+                  placeholder={t("comp.forced.reasonPlaceholder")}
+                  aria-label={t("comp.enf.reasonText")}
                 />
               </Field>
-              <Field label={t("enf.basisFile", "Văn bản căn cứ")}>
+              <Field label={t("comp.enf.basisFile")}>
                 <input
                   type="file"
                   className="input"
                   onChange={(e) => void onBasisFile(e.target.files?.[0] ?? null)}
                   required={basisRequired && !basisSha}
-                  aria-label={t("enf.basisFile", "Văn bản căn cứ")}
+                  aria-label={t("comp.enf.basisFile")}
                 />
               </Field>
               {basisSha && (
-                <p className="ds-faint ds-hash mono text-xs" title={basisSha}>
-                  SHA-256 {basisSha}
-                </p>
+                <details className="text-xs text-[var(--muted)]">
+                  <summary className="cursor-pointer select-none">{t("admin.techDetails")}</summary>
+                  <p className="ds-faint ds-hash mono mt-1" title={basisSha}>
+                    {t("admin.docHash")}: {basisSha}
+                  </p>
+                </details>
               )}
-              <Field label={t("enf.basisUri", "URI căn cứ (tuỳ chọn)")}>
+              <Field label={t("comp.enf.basisUri")}>
                 <input
                   className="input"
                   value={basisUri}
@@ -260,7 +271,7 @@ function ForcedPage() {
                     setBasisUriTouched(true);
                     setBasisUri(e.target.value);
                   }}
-                  placeholder="ipfs://…"
+                  placeholder={t("comp.enf.basisUriPlaceholder")}
                 />
               </Field>
               <button
@@ -268,22 +279,29 @@ function ForcedPage() {
                 type="submit"
                 disabled={busy === "forced" || !rows || (basisRequired && !basisSha)}
               >
-                {busy === "forced" ? t("enf.forcing", "Đang chuyển…") : t("enf.forceSubmit", "Chuyển cưỡng chế")}
+                {busy === "forced" ? t("comp.forced.submitting") : t("comp.forced.submit")}
               </button>
             </form>
           </Card>
           <div className="grid gap-5 lg:col-span-2">
-            <Card title={asset ? `${t("enf.balances", "Số dư")} · ${asset.symbol}` : t("enf.balances", "Số dư")} flush>
+            <Card
+              title={
+                asset
+                  ? t("comp.forced.balancesAsset", { symbol: asset.symbol })
+                  : t("comp.forced.balances")
+              }
+              flush
+            >
               {!rows ? (
-                <Empty>{t("enf.loading", "Đang tải…")}</Empty>
+                <Empty>{t("admin.loading")}</Empty>
               ) : (
                 <table className="table">
                   <thead>
                     <tr>
-                      <th>{t("enf.wallet", "Ví")}</th>
-                      <th>{t("enf.role", "Vai trò")}</th>
-                      <th className="text-right">{t("enf.balance", "Số dư")}</th>
-                      <th>{t("enf.status", "Trạng thái")}</th>
+                      <th>{t("comp.enf.wallet")}</th>
+                      <th>{t("comp.enf.role")}</th>
+                      <th className="text-right">{t("comp.enf.balance")}</th>
+                      <th>{t("comp.enf.status")}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -292,13 +310,13 @@ function ForcedPage() {
                         <td>
                           <Who name={r.display_name} address={r.address} />
                         </td>
-                        <td>{ROLE_LABEL[r.role_label] ?? r.role_label}</td>
+                        <td>{roleText(r.role_label, t)}</td>
                         <td className="text-right tabular-nums">{tokens(r.balance, asset?.symbol)}</td>
                         <td>
                           {r.frozen ? (
-                            <Badge tone="bad">{t("enf.frozenBadge", "Đóng băng")}</Badge>
+                            <Badge tone="bad">{t("comp.enf.frozenBadge")}</Badge>
                           ) : (
-                            <Badge tone="ok">{t("enf.normalBadge", "Bình thường")}</Badge>
+                            <Badge tone="ok">{t("comp.enf.activeBadge")}</Badge>
                           )}
                         </td>
                       </tr>
@@ -307,32 +325,36 @@ function ForcedPage() {
                 </table>
               )}
             </Card>
-            <Card title={t("enf.forcedLog", "Nhật ký chuyển cưỡng chế")} flush>
+            <Card title={t("comp.forced.logTitle")} flush>
               {!log ? (
-                <Empty>{t("enf.loading", "Đang tải…")}</Empty>
+                <Empty>{t("admin.loading")}</Empty>
               ) : log.length === 0 ? (
-                <Empty>{t("enf.noForced", "Chưa có lệnh nào cho tài sản này")}</Empty>
+                <Empty>{t("comp.forced.noLog")}</Empty>
               ) : (
                 <table className="table">
                   <thead>
                     <tr>
-                      <th>{t("enf.time", "Thời gian")}</th>
-                      <th>{t("enf.fromTo", "Từ → Đến")}</th>
-                      <th className="text-right">{t("enf.amount", "Số lượng")}</th>
-                      <th>{t("enf.reasonText", "Lý do")}</th>
-                      <th>Tx</th>
+                      <th>{t("comp.forced.col.time")}</th>
+                      <th>{t("comp.forced.col.fromTo")}</th>
+                      <th className="text-right">{t("comp.forced.amount")}</th>
+                      <th>{t("comp.forced.col.reason")}</th>
+                      <th>{t("admin.txId")}</th>
                     </tr>
                   </thead>
                   <tbody>
                     {log.map((l) => (
                       <tr key={l.id}>
-                        <td className="whitespace-nowrap">{new Date(l.created_at).toLocaleString("vi-VN")}</td>
+                        <td className="whitespace-nowrap">
+                          {new Date(l.created_at).toLocaleString(lang === "en" ? "en-US" : "vi-VN")}
+                        </td>
                         <td>
                           {nameOf(l.from)} → {nameOf(l.to)}
                         </td>
                         <td className="text-right tabular-nums">{tokens(l.amount ?? "0", l.symbol)}</td>
                         <td className="max-w-64">{l.reason}</td>
-                        <td className="mono">{shortAddr(l.tx_hash)}</td>
+                        <td className="mono" title={l.tx_hash}>
+                          {shortAddr(l.tx_hash)}
+                        </td>
                       </tr>
                     ))}
                   </tbody>

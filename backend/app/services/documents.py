@@ -9,6 +9,7 @@ import unicodedata
 from pathlib import PurePosixPath
 from urllib.parse import quote, unquote
 
+from app.core.i18n import tr
 from app.models.db import PropertyDocument, RealEstate
 from app.services import ipfs
 from app.services.chain import asset_token, send_role_tx
@@ -141,7 +142,10 @@ def verification(asset: RealEstate) -> dict:
         "error": None,
     }
     if not cid or onchain_hash == bytes(32):
-        result["error"] = "Token chưa có metadata CID/sha256."
+        result["error"] = tr(
+            "Tài sản chưa có thông tin hồ sơ xác thực.",
+            "This asset does not have verified document metadata yet.",
+        )
         return result
     try:
         blob = ipfs.cat(cid)
@@ -160,10 +164,16 @@ def verification(asset: RealEstate) -> dict:
     try:
         meta = json.loads(blob.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError):
-        result["error"] = "Metadata CID không phải JSON."
+        result["error"] = tr(
+            "Dữ liệu mô tả hồ sơ không đúng định dạng JSON.",
+            "Document metadata is not valid JSON.",
+        )
         return result
     if not isinstance(meta, dict):
-        result["error"] = "Metadata CID không phải JSON object."
+        result["error"] = tr(
+            "Dữ liệu mô tả hồ sơ không hợp lệ.",
+            "Document metadata has an invalid structure.",
+        )
         return result
     result["metadata"] = meta
 

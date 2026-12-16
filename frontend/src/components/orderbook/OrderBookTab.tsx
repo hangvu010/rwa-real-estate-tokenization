@@ -284,7 +284,7 @@ export function OrderBookTab({ initialAssetId }: { initialAssetId?: number | nul
         chainId,
         rpcUrl,
       });
-      notify(t("trading.form.approvedOk").replace("{asset}", label));
+      notify(t("trading.form.approvedOk", { asset: label }));
       await refreshAllowance();
     } catch (err) {
       fail(err);
@@ -321,14 +321,15 @@ export function OrderBookTab({ initialAssetId }: { initialAssetId?: number | nul
       const revertedCount = res.fills.filter((f) => f.status === "reverted").length;
       if (settledCount > 0) {
         notify(
-          t("trading.form.submittedMatched")
-            .replace("{id}", String(res.order.id))
-            .replace("{count}", String(settledCount)),
+          t("trading.form.submittedMatched", {
+            id: res.order.id,
+            count: settledCount,
+          }),
         );
       } else if (revertedCount > 0 || res.order.error_code) {
-        notify(t("trading.form.submittedReverted").replace("{id}", String(res.order.id)), "err");
+        notify(t("trading.form.submittedReverted", { id: res.order.id }), "err");
       } else {
-        notify(t("trading.form.submittedOpen").replace("{id}", String(res.order.id)));
+        notify(t("trading.form.submittedOpen", { id: res.order.id }));
       }
       setAmountInput("");
       await Promise.all([reloadAll(), refreshAllowance()]);
@@ -428,9 +429,10 @@ export function OrderBookTab({ initialAssetId }: { initialAssetId?: number | nul
               </dd>
               {priceBand?.reference_price_raw && (
                 <span className="ds-faint text-xs">
-                  {t("trading.fig.bandDetail")
-                    .replace("{pct}", String(priceBand.band_pct))
-                    .replace("{ref}", usdc(priceBand.reference_price_raw))}
+                  {t("trading.fig.bandDetail", {
+                    pct: priceBand.band_pct,
+                    ref: usdc(priceBand.reference_price_raw),
+                  })}
                 </span>
               )}
             </div>
@@ -449,7 +451,7 @@ export function OrderBookTab({ initialAssetId }: { initialAssetId?: number | nul
                 {pct(feeBps)} / {pct(taxBps)}
               </dd>
               <span className="ds-faint text-xs">
-                {t("trading.fig.feeTaxDetail").replace("{fee}", pct(feeBps)).replace("{tax}", pct(taxBps))}
+                {t("trading.fig.feeTaxDetail", { fee: pct(feeBps), tax: pct(taxBps) })}
               </span>
             </div>
           </dl>
@@ -691,10 +693,11 @@ export function OrderBookTab({ initialAssetId }: { initialAssetId?: number | nul
               <div className="ds-err-box flex items-start gap-2 text-xs" role="alert">
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                 <span>
-                  {t("trading.form.outOfBand")
-                    .replace("{price}", `${priceInput} mUSDC`)
-                    .replace("{min}", usdc(priceBand.min_price_raw))
-                    .replace("{max}", usdc(priceBand.max_price_raw))}
+                  {t("trading.form.outOfBand", {
+                    price: `${priceInput} mUSDC`,
+                    min: usdc(priceBand.min_price_raw),
+                    max: usdc(priceBand.max_price_raw),
+                  })}
                 </span>
               </div>
             )}
@@ -719,7 +722,7 @@ export function OrderBookTab({ initialAssetId }: { initialAssetId?: number | nul
                 <span className="num font-semibold">{quote ? usdc(quote.costRaw.toString()) : "—"}</span>
               </div>
               <div className="flex items-center justify-between">
-                <span className="ds-muted">{t("trading.form.platformFee").replace("{pct}", pct(feeBps))}</span>
+                <span className="ds-muted">{t("trading.form.platformFee", { pct: pct(feeBps) })}</span>
                 <span className="num">
                   {quote ? usdc(quote.feeRaw.toString()) : "—"}
                   {side === "buy" && (
@@ -729,7 +732,7 @@ export function OrderBookTab({ initialAssetId }: { initialAssetId?: number | nul
               </div>
               {side === "sell" && (
                 <div className="flex items-center justify-between">
-                  <span className="ds-muted">{t("trading.form.tncnTax").replace("{pct}", pct(taxBps))}</span>
+                  <span className="ds-muted">{t("trading.form.tncnTax", { pct: pct(taxBps) })}</span>
                   <span className="num">{quote ? usdc(quote.taxRaw.toString()) : "—"}</span>
                 </div>
               )}
@@ -748,19 +751,16 @@ export function OrderBookTab({ initialAssetId }: { initialAssetId?: number | nul
               <div className="ds-sunken ds-stack border border-[var(--ds-amber)]" style={{ gap: 10 }}>
                 <strong className="text-xs text-[var(--ds-amber)]">{t("trading.form.approveTitle")}</strong>
                 <p className="ds-muted text-xs">
-                  {t("trading.form.approveDesc")
-                    .replace(
-                      "{current}",
+                  {t("trading.form.approveDesc", {
+                    current:
                       side === "buy"
                         ? usdc((allowance ?? BigInt(0)).toString())
                         : `${tokens((allowance ?? BigInt(0)).toString())} ${allowanceLabel}`,
-                    )
-                    .replace(
-                      "{needed}",
+                    needed:
                       side === "buy"
                         ? usdc(requiredAllowance.toString())
                         : `${tokens(requiredAllowance.toString())} ${allowanceLabel}`,
-                    )}
+                  })}
                 </p>
                 <Button
                   variant="secondary"
@@ -770,7 +770,7 @@ export function OrderBookTab({ initialAssetId }: { initialAssetId?: number | nul
                 >
                   {approving
                     ? t("trading.form.approving")
-                    : t("trading.form.approveBtn").replace("{asset}", allowanceLabel)}
+                    : t("trading.form.approveBtn", { asset: allowanceLabel })}
                 </Button>
               </div>
             )}

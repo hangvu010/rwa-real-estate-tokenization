@@ -65,25 +65,19 @@ export function OperationsWorkspace() {
 
   return (
     <div className="ds-stack">
-      <PageHead
-        title={t("ops.title", "Vận hành tài sản")}
-        sub={t(
-          "ops.subtitle",
-          "Hợp đồng thuê, sổ thu chi và sự cố bảo trì — mỗi dòng có chứng từ hash.",
-        )}
-      />
+      <PageHead title={t("ops.title")} sub={t("ops.subtitle")} />
 
-      <section className="ds-panel" aria-label={t("ops.assetLabel", "Tài sản")}>
+      <section className="ds-panel" aria-label={t("ops.assetLabel")}>
         <div className="ds-panel-body ds-stack">
           <label className="ds-field">
-            <span>{t("ops.assetLabel", "Tài sản")}</span>
+            <span>{t("ops.assetLabel")}</span>
             <select
               className="ds-input"
               value={assetId ?? ""}
               onChange={(e) => onSelectAsset(e.target.value ? Number(e.target.value) : null)}
             >
               {tokenized.length === 0 ? (
-                <option value="">{t("ops.noAssets", "Chưa có tài sản token hóa")}</option>
+                <option value="">{t("ops.noAssets")}</option>
               ) : (
                 tokenized.map((a) => (
                   <option key={a.id} value={a.id}>
@@ -93,19 +87,17 @@ export function OperationsWorkspace() {
               )}
             </select>
           </label>
-          {!canWrite && (
-            <p className="ds-muted text-[13px]">{t("ops.readOnly", "Chế độ chỉ đọc")}</p>
-          )}
+          {!canWrite && <p className="ds-muted text-[13px]">{t("ops.readOnly")}</p>}
         </div>
       </section>
 
       <div className="ds-panel">
-        <div className="ds-tabs" role="tablist" aria-label={t("ops.title", "Vận hành tài sản")}>
+        <div className="ds-tabs" role="tablist" aria-label={t("ops.title")}>
           {(
             [
-              ["leases", t("ops.tab.leases", "Hợp đồng thuê")],
-              ["ledger", t("ops.tab.ledger", "Sổ thu chi")],
-              ["incidents", t("ops.tab.incidents", "Sự cố và bảo trì")],
+              ["leases", t("ops.tab.leases")],
+              ["ledger", t("ops.tab.ledger")],
+              ["incidents", t("ops.tab.incidents")],
             ] as const
           ).map(([id, label]) => (
             <button
@@ -124,7 +116,7 @@ export function OperationsWorkspace() {
       </div>
 
       {!assetId || !selected ? (
-        <p className="ds-empty">{t("ops.pickAsset", "Chọn một tài sản để xem vận hành.")}</p>
+        <p className="ds-empty">{t("ops.pickAsset")}</p>
       ) : tab === "leases" ? (
         <div id="panel-leases" role="tabpanel" aria-labelledby="tab-leases">
           <LeasesTab key={assetId} assetId={assetId} canWrite={canWrite} onNotify={notify} onFail={fail} />

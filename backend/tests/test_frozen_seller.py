@@ -24,11 +24,11 @@ class SaleRevertMapping(unittest.TestCase):
         for sel in (SEL_SELLER_FROZEN, SEL_SELLER_NOT_VERIFIED, SEL_BUYER_FROZEN):
             self.assertIn(sel, REVERT_SELECTORS)
 
-    def test_details_are_vietnamese_and_keep_selector(self):
+    def test_details_are_vietnamese_and_omit_raw_selector(self):
         text = revert_detail("SellerFrozen(address)")
         self.assertIn("bên bán", text)
-        self.assertIn(SEL_SELLER_FROZEN, text)
-        self.assertIn("đóng băng", revert_detail("BuyerFrozen(address)"))
+        self.assertNotIn(SEL_SELLER_FROZEN, text)
+        self.assertIn("tạm khóa", revert_detail("BuyerFrozen(address)"))
 
 
 class LiveFrozenSeller(unittest.TestCase):

@@ -45,7 +45,7 @@ export function MyOrdersTable({
       const td = await api.cancelOrderTypedData(order.id);
       const signature = await signTypedData(td.signer, td.typed_data);
       await api.cancelOrder(order.id, signature);
-      notify(t("trading.myOrders.cancelledOk").replace("{id}", String(order.id)));
+      notify(t("trading.myOrders.cancelledOk", { id: order.id }));
       await onChanged();
     } catch (err) {
       fail(err);

@@ -21,6 +21,7 @@ from app.api import offerings as offering_api
 from app.api.rules import rule_state
 from app.api.signatures import current_deed, document_signatures
 from app.core.config import get_settings
+from app.core.i18n import tr
 from app.models.db import (
     AiValuation,
     Appraisal,
@@ -89,9 +90,9 @@ def _market_block(db: Session, row: RealEstate, dossier: AssetDossier | None, ac
         "trading_halted": bool(halt and halt.halted),
         "last_trade_price_raw": last_fill.price_raw if last_fill is not None else None,
         "message": (
-            "Sổ lệnh EIP-712 đang mở cho tài sản này."
+            tr("Sổ lệnh giao dịch đang mở cho tài sản này.", "Secondary order book trading is open for this property.")
             if enabled
-            else "Sổ lệnh chưa mở cho tài sản này."
+            else tr("Sổ lệnh giao dịch chưa mở cho tài sản này.", "Secondary order book trading is not open for this property yet.")
         ),
     }
 
@@ -470,7 +471,10 @@ def _investor_eligibility(
             {
                 "code": "kyc_expired",
                 "severity": "error",
-                "message": "Hồ sơ KYC đã hết hạn, vui lòng xác thực lại trước khi mua.",
+                "message": tr(
+                    "Hồ sơ KYC của bạn đã hết hạn. Vui lòng xác minh lại trước khi mua.",
+                    "Your KYC verification has expired. Please renew it before investing.",
+                ),
             }
         )
     elif not verified or tier < 1:
@@ -478,7 +482,10 @@ def _investor_eligibility(
             {
                 "code": "kyc_not_verified",
                 "severity": "error",
-                "message": "Tài khoản chưa hoàn tất KYC / chưa có danh tính ONCHAINID hợp lệ.",
+                "message": tr(
+                    "Tài khoản của bạn chưa hoàn tất KYC hoặc chưa có hồ sơ định danh số hợp lệ.",
+                    "Your account has not completed KYC verification or lacks an active Digital Identity.",
+                ),
             }
         )
     elif offering is not None and limit_tokens <= 0:
@@ -486,7 +493,10 @@ def _investor_eligibility(
             {
                 "code": "kyc_tier_insufficient",
                 "severity": "error",
-                "message": f"Bậc KYC {tier} chưa đủ điều kiện tham gia đợt này (cần nâng cấp bậc KYC).",
+                "message": tr(
+                    f"Hạng KYC {tier} chưa đủ điều kiện tham gia đợt này (cần nâng hạng KYC).",
+                    f"KYC Tier {tier} is not eligible for this offering (a tier upgrade is required).",
+                ),
             }
         )
 
@@ -496,9 +506,15 @@ def _investor_eligibility(
                 "code": "residency_claim_missing",
                 "severity": "error" if foreign_only else "warning",
                 "message": (
-                    "Đợt chào bán áp dụng NQ05 yêu cầu claim cư trú (RESIDENCY) nhưng hồ sơ của bạn chưa có claim này."
+                    tr(
+                        "Đợt chào bán chỉ dành cho NĐT nước ngoài và yêu cầu xác nhận thông tin cư trú, nhưng hồ sơ của bạn chưa có thông tin này.",
+                        "This Foreign Investors Only offering requires verified residency status, which is missing from your profile.",
+                    )
                     if foreign_only
-                    else "Hồ sơ của bạn chưa có claim cư trú (RESIDENCY) trên ONCHAINID; nên bổ sung để đủ điều kiện mọi đợt chào bán."
+                    else tr(
+                        "Hồ sơ định danh số của bạn chưa có thông tin cư trú; bạn nên bổ sung để đủ điều kiện tham gia mọi đợt chào bán.",
+                        "Your Digital Identity does not include residency information yet; please update it to qualify for all offerings.",
+                    )
                 ),
             }
         )
@@ -507,7 +523,10 @@ def _investor_eligibility(
             {
                 "code": "nq05_foreign_only",
                 "severity": "error",
-                "message": "Tài sản/đợt chào bán bật NQ05: chỉ nhà đầu tư nước ngoài được phép đăng ký mua.",
+                "message": tr(
+                    "Tài sản/đợt chào bán này chỉ dành cho NĐT nước ngoài.",
+                    "This property/offering is restricted to Foreign Investors Only.",
+                ),
             }
         )
 
@@ -541,7 +560,10 @@ def _investor_eligibility(
             {
                 "code": "kyc_limit_reached",
                 "severity": "error",
-                "message": "Bạn đã dùng hết hạn mức mua theo bậc KYC cho đợt chào bán này.",
+                "message": tr(
+                    "Bạn đã sử dụng hết hạn mức mua theo hạng KYC cho đợt chào bán này.",
+                    "You have reached your KYC tier purchase limit for this offering.",
+                ),
             }
         )
     sale_open = bool(offering is not None and offering.state == "open")
@@ -647,9 +669,9 @@ def _documents_block(
             category = "inspection" if doc.kind == "inspection" else ("legal" if is_sensitive_doc else "supporting")
             if is_sensitive_doc and not include_sensitive:
                 safe_name = (
-                    "Bản scan Giấy chứng nhận (đã ẩn tệp gốc)"
+                    tr("Bản scan Giấy chứng nhận (đã ẩn tệp gốc)", "Property certificate scan (original file hidden)")
                     if doc.kind == "certificate"
-                    else "Tài liệu pháp lý chủ sở hữu (đã ẩn tệp gốc)"
+                    else tr("Tài liệu pháp lý chủ sở hữu (đã ẩn tệp gốc)", "Owner legal documents (original file hidden)")
                 )
                 items.append(
                     {
@@ -685,9 +707,9 @@ def _documents_block(
         spv = dossier.spv
         if spv is not None:
             for key, label, digest in (
-                ("spv_charter", "Điều lệ SPV", spv.charter_sha256),
-                ("management_transfer", "Hợp đồng chuyển nhượng / quản lý tài sản", spv.transfer_contract_sha256),
-                ("spv_certificate", "GCN đứng tên SPV", spv.spv_certificate_sha256),
+                ("spv_charter", tr("Điều lệ pháp nhân sở hữu tài sản (SPV)", "Asset Entity (SPV) charter"), spv.charter_sha256),
+                ("management_transfer", tr("Hợp đồng chuyển nhượng / quản lý tài sản", "Property transfer & management agreement"), spv.transfer_contract_sha256),
+                ("spv_certificate", tr("Giấy chứng nhận đứng tên pháp nhân sở hữu (SPV)", "Property certificate held by Asset Entity (SPV)"), spv.spv_certificate_sha256),
             ):
                 if digest:
                     items.append(
@@ -878,38 +900,56 @@ def _risks_block(foreign_only: bool, offering: Offering | None) -> dict[str, Any
     items = [
         {
             "code": "spv_legal_structure",
-            "title": "Quyền lợi thông qua SPV",
-            "detail": "Token đại diện cho quyền lợi kinh tế và quyền biểu quyết gắn với tài sản do SPV đứng tên sở hữu, không thay thế trực tiếp trích lục địa chính cá nhân.",
+            "title": tr("Quyền lợi thông qua pháp nhân sở hữu tài sản (SPV)", "Ownership through Asset Entity (SPV)"),
+            "detail": tr(
+                "Token đại diện cho quyền lợi kinh tế và quyền biểu quyết gắn với bất động sản do pháp nhân sở hữu tài sản (SPV) đứng tên, không thay thế trực tiếp sổ đỏ cá nhân.",
+                "Tokens represent economic rights and voting power linked to the property held by the Asset Entity (SPV), rather than direct individual land title.",
+            ),
         },
         {
             "code": "liquidity_risk",
-            "title": "Rủi ro thanh khoản thứ cấp",
-            "detail": "Giao dịch thứ cấp phụ thuộc nhu cầu thị trường và chỉ thực hiện được giữa các ví đã hoàn tất KYC/ONCHAINID trên chuỗi.",
+            "title": tr("Rủi ro thanh khoản thứ cấp", "Secondary market liquidity risk"),
+            "detail": tr(
+                "Giao dịch thứ cấp phụ thuộc nhu cầu thị trường và chỉ thực hiện được giữa các tài khoản đã hoàn tất xác minh KYC và hồ sơ định danh số.",
+                "Secondary trading depends on market demand and is only permitted between accounts with verified KYC and Digital Identity.",
+            ),
         },
         {
             "code": "valuation_rent_risk",
-            "title": "Biến động định giá và công suất thuê",
-            "detail": "Giá trị thị trường và dòng tiền cho thuê thực tế có thể biến động so với mức dự kiến ban đầu.",
+            "title": tr("Biến động định giá và công suất thuê", "Valuation and occupancy fluctuations"),
+            "detail": tr(
+                "Giá trị thị trường và dòng tiền cho thuê thực tế có thể biến động so với mức dự kiến ban đầu.",
+                "Actual market valuation and rental cash flows may differ from initial projections.",
+            ),
         },
     ]
     if offering is not None and offering.state in ("scheduled", "open", "paused"):
         items.append(
             {
                 "code": "soft_cap_contingency",
-                "title": "Rủi ro không đạt soft cap",
-                "detail": "Nếu tổng đăng ký không đạt soft cap khi đóng đợt, đợt chào bán hủy phát hành và hoàn 100% mUSDC qua hợp đồng ký quỹ.",
+                "title": tr("Rủi ro không đạt mục tiêu huy động tối thiểu", "Minimum funding target risk"),
+                "detail": tr(
+                    "Nếu tổng đăng ký không đạt mức tối thiểu khi kết thúc đợt chào bán, đợt phát hành sẽ bị hủy và hoàn trả 100% mUSDC cho nhà đầu tư.",
+                    "If total subscriptions do not reach the minimum target by closing, the offering is cancelled and 100% of mUSDC deposits are refunded.",
+                ),
             }
         )
     if foreign_only:
         items.append(
             {
                 "code": "nq05_restriction",
-                "title": "Hạn chế chuyển nhượng theo NQ05",
-                "detail": "Tài sản bật công tắc NQ05: chỉ nhà đầu tư nước ngoài có claim cư trú hợp lệ mới được đăng ký sơ cấp và nhận chuyển nhượng token.",
+                "title": tr("Giới hạn dành cho NĐT nước ngoài", "Foreign Investors Only restriction"),
+                "detail": tr(
+                    "Tài sản này chỉ dành cho NĐT nước ngoài: chỉ nhà đầu tư nước ngoài đã xác minh thông tin cư trú mới được đăng ký mua và nhận chuyển nhượng token.",
+                    "This property is restricted to Foreign Investors Only: only verified non-Vietnamese residents may subscribe or receive token transfers.",
+                ),
             }
         )
     return {
-        "spv_interest_notice": "Mỗi token là quyền lợi kinh tế gắn với tài sản thực thông qua pháp nhân SPV đứng tên Giấy chứng nhận.",
+        "spv_interest_notice": tr(
+            "Mỗi token là quyền lợi kinh tế gắn với bất động sản thực thông qua pháp nhân sở hữu tài sản (SPV) đứng tên Giấy chứng nhận.",
+            "Each token represents an economic interest in the underlying property held by the Asset Entity (SPV).",
+        ),
         "items": items,
     }
 
@@ -1141,7 +1181,7 @@ def get_asset_overview(
     _safe_sync_offerings(db, user)
     row = db.get(RealEstate, asset_id)
     if row is None:
-        raise HTTPException(status_code=404, detail="Không tìm thấy tài sản hoặc token")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy tài sản hoặc token.", "Property or token not found."))
     dossier = db.query(AssetDossier).filter(AssetDossier.real_estate_id == row.id).one_or_none()
     offering = _latest_offering(dossier)
     legacy_sale = db.query(PrimarySaleRow).filter(PrimarySaleRow.real_estate_id == row.id).one_or_none()
@@ -1150,7 +1190,7 @@ def get_asset_overview(
     is_owner_issuer = user.role_label == "issuer" and row.issuer_id == user.id
     if not is_staff and not is_owner_issuer:
         if not _is_announced(row, dossier, offering, legacy_sale):
-            raise HTTPException(status_code=404, detail="Không tìm thấy tài sản hoặc token")
+            raise HTTPException(status_code=404, detail=tr("Không tìm thấy tài sản hoặc token.", "Property or token not found."))
 
     return _build_overview(
         db,
@@ -1267,12 +1307,12 @@ def get_public_asset_detail(asset_id: int, db: Session = Depends(get_db)):
     _safe_sync_offerings(db)
     row = db.get(RealEstate, asset_id)
     if row is None:
-        raise HTTPException(status_code=404, detail="Không tìm thấy tài sản công khai")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy tài sản công khai.", "Public property not found."))
     dossier = db.query(AssetDossier).filter(AssetDossier.real_estate_id == row.id).one_or_none()
     offering = _latest_offering(dossier)
     legacy_sale = db.query(PrimarySaleRow).filter(PrimarySaleRow.real_estate_id == row.id).one_or_none()
     if not _is_announced(row, dossier, offering, legacy_sale):
-        raise HTTPException(status_code=404, detail="Tài sản chưa công bố công khai")
+        raise HTTPException(status_code=404, detail=tr("Tài sản chưa được công bố công khai.", "This property is not publicly available yet."))
     return _build_overview(
         db,
         row,
@@ -1313,12 +1353,15 @@ def _serve_asset_media(db: Session, row: RealEstate, dossier: AssetDossier | Non
             media_type = _clean_image_mime(prop_img.content_type)
 
     if not media_type or cid.startswith("local-") or cid.startswith("meta-"):
-        raise HTTPException(status_code=404, detail="Không tìm thấy ảnh tài sản")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy hình ảnh tài sản.", "Property image not found."))
 
     try:
         data = ipfs.cat(cid)
     except Exception as exc:  # noqa: BLE001
-        raise HTTPException(status_code=404, detail="Ảnh hiện chưa khả dụng trên IPFS") from exc
+        raise HTTPException(
+            status_code=404,
+            detail=tr("Hình ảnh hiện chưa khả dụng trong kho lưu trữ hồ sơ.", "Image is currently unavailable in document storage."),
+        ) from exc
 
     return Response(
         content=data,
@@ -1340,14 +1383,14 @@ def get_asset_media(
 ):
     row = db.get(RealEstate, asset_id)
     if row is None:
-        raise HTTPException(status_code=404, detail="Không tìm thấy tài sản")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy tài sản.", "Property not found."))
     dossier = db.query(AssetDossier).filter(AssetDossier.real_estate_id == row.id).one_or_none()
     offering = _latest_offering(dossier)
     legacy_sale = db.query(PrimarySaleRow).filter(PrimarySaleRow.real_estate_id == row.id).one_or_none()
     is_staff = user.role_label in ("admin", "compliance", "auditor", "appraiser", "property_manager")
     is_owner_issuer = user.role_label == "issuer" and row.issuer_id == user.id
     if not is_staff and not is_owner_issuer and not _is_announced(row, dossier, offering, legacy_sale):
-        raise HTTPException(status_code=404, detail="Tài sản chưa công bố công khai")
+        raise HTTPException(status_code=404, detail=tr("Tài sản chưa được công bố công khai.", "This property is not publicly available yet."))
     return _serve_asset_media(db, row, dossier, cid)
 
 
@@ -1356,10 +1399,10 @@ def get_public_asset_media(asset_id: int, cid: str, db: Session = Depends(get_db
     """Serve only raster image photos of an announced asset (never SVG, legal deeds, or drafts)."""
     row = db.get(RealEstate, asset_id)
     if row is None:
-        raise HTTPException(status_code=404, detail="Không tìm thấy tài sản")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy tài sản.", "Property not found."))
     dossier = db.query(AssetDossier).filter(AssetDossier.real_estate_id == row.id).one_or_none()
     offering = _latest_offering(dossier)
     legacy_sale = db.query(PrimarySaleRow).filter(PrimarySaleRow.real_estate_id == row.id).one_or_none()
     if not _is_announced(row, dossier, offering, legacy_sale):
-        raise HTTPException(status_code=404, detail="Tài sản chưa công bố công khai")
+        raise HTTPException(status_code=404, detail=tr("Tài sản chưa được công bố công khai.", "This property is not publicly available yet."))
     return _serve_asset_media(db, row, dossier, cid)

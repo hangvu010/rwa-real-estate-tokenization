@@ -19,6 +19,7 @@ from eth_account import Account
 from eth_account.messages import encode_defunct
 from web3 import Web3
 
+from app.core.i18n import tr
 from app.services.chain import ChainError, contract, get_web3, load_deployments, private_key_for_role, send_role_tx
 
 __all__ = ["ChainError", "KYC", "TIER", "RESIDENCY", "VIETNAM", "sign_claim", "issue_claims", "revoke_claims",
@@ -63,14 +64,29 @@ def identity_of(wallet: str) -> str | None:
 def register_linked_wallet(db, *, wallet: str, identity: str, country: int, actor_id: int | None) -> str:
     """Bind a secondary wallet to an existing ONCHAINID on ClaimIdentityRegistry (compliance key)."""
     if not available():
-        raise ChainError("ONCHAINID / ClaimIdentityRegistry chưa sẵn sàng trên blockchain")
+        raise ChainError(
+            tr(
+                "Hệ thống hồ sơ định danh số hiện chưa sẵn sàng.",
+                "The Digital Identity service is not available right now.",
+            )
+        )
     wallet_cs = Web3.to_checksum_address(wallet)
     identity_cs = Web3.to_checksum_address(identity)
     if int(wallet_cs, 16) == 0 or int(identity_cs, 16) == 0:
-        raise ChainError("Địa chỉ ví hoặc ONCHAINID không hợp lệ (zero address)")
+        raise ChainError(
+            tr(
+                "Địa chỉ ví hoặc hồ sơ định danh số không hợp lệ.",
+                "Invalid wallet address or Digital Identity address.",
+            )
+        )
     existing = _identity_of(wallet_cs)
     if existing and existing.lower() != identity_cs.lower():
-        raise ChainError(f"Ví {wallet_cs} đã thuộc ONCHAINID khác ({existing})")
+        raise ChainError(
+            tr(
+                f"Ví {wallet_cs} đã được liên kết với một hồ sơ định danh số khác.",
+                f"Wallet {wallet_cs} is already linked to another Digital Identity.",
+            )
+        )
     reg = contract("ClaimIdentityRegistry")
     if existing and existing.lower() == identity_cs.lower():
         if int(reg.functions.investorCountry(wallet_cs).call()) != int(country):
@@ -88,7 +104,12 @@ def register_linked_wallet(db, *, wallet: str, identity: str, country: int, acto
 def unlink_wallet(db, *, wallet: str, actor_id: int | None) -> str | None:
     """Remove a linked wallet from ClaimIdentityRegistry (compliance key)."""
     if not available():
-        raise ChainError("ONCHAINID / ClaimIdentityRegistry chưa sẵn sàng trên blockchain")
+        raise ChainError(
+            tr(
+                "Hệ thống hồ sơ định danh số hiện chưa sẵn sàng.",
+                "The Digital Identity service is not available right now.",
+            )
+        )
     wallet_cs = Web3.to_checksum_address(wallet)
     reg = contract("ClaimIdentityRegistry")
     if not reg.functions.contains(wallet_cs).call():
@@ -111,7 +132,12 @@ def _ensure_identity(db, wallet: str, actor_id: int | None, hashes: list[str]) -
     receipt = get_web3().eth.get_transaction_receipt(tx)
     events = factory.events.IdentityCreated().process_receipt(receipt)
     if not events:
-        raise ChainError("IdentityFactory không trả về địa chỉ ONCHAINID")
+        raise ChainError(
+            tr(
+                "Không thể tạo hồ sơ định danh số cho ví này. Vui lòng thử lại.",
+                "Could not create a Digital Identity for this wallet. Please try again.",
+            )
+        )
     return Web3.to_checksum_address(events[0]["args"]["identity"])
 
 

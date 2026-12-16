@@ -8,6 +8,7 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from sqlalchemy.orm import Session
 
+from app.core.i18n import tr
 from app.models.db import KycApplication, OcrExtraction, PropertyDocument, RealEstate, User, get_db
 from app.services.auth import get_current_user, require_role
 from app.services.ocr.engine import OcrUnavailable, ocr_available
@@ -69,15 +70,24 @@ def ocr_kyc_prefill(
     front_bytes, _, _ = _read_upload(front)
     back_bytes, _, _ = _read_upload(back) if back is not None else (b"", "", "")
     if not front_bytes:
-        raise HTTPException(status_code=400, detail="Hãy chọn ảnh mặt trước CCCD")
+        raise HTTPException(
+            status_code=400,
+            detail=tr("Hãy chọn ảnh mặt trước CCCD.", "Please select the front image of your ID card."),
+        )
     if len(front_bytes) > 12 * 1024 * 1024 or (back_bytes and len(back_bytes) > 12 * 1024 * 1024):
-        raise HTTPException(status_code=400, detail="Ảnh CCCD tối đa 12 MB mỗi mặt")
+        raise HTTPException(
+            status_code=400,
+            detail=tr("Ảnh CCCD tối đa 12 MB mỗi mặt.", "Each ID card image must be 12 MB or smaller."),
+        )
     try:
         result = read_cccd_pair(front_bytes, back_bytes or None)
     except OcrUnavailable as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as exc:  # noqa: BLE001
-        raise HTTPException(status_code=400, detail=f"Không đọc được ảnh CCCD: {exc}") from exc
+        raise HTTPException(
+            status_code=400,
+            detail=tr(f"Không thể đọc ảnh CCCD: {exc}", f"Could not read the ID card image: {exc}"),
+        ) from exc
     row = persist_extraction(
         db,
         result,
@@ -87,7 +97,10 @@ def ocr_kyc_prefill(
         back=back_bytes if keep_image else None,
     )
     payload = extraction_payload(row, reveal=True)  # the applicant already holds the card
-    payload["message"] = "OCR chỉ gợi ý. Hãy kiểm tra các trường trước khi nộp hồ sơ; Compliance mới là người quyết định."
+    payload["message"] = tr(
+        "Kết quả quét chỉ mang tính gợi ý. Vui lòng kiểm tra lại thông tin trước khi nộp hồ sơ; bộ phận Tuân thủ sẽ xem xét và phê duyệt.",
+        "Scan results are suggestions only. Please review all fields before submitting; Compliance makes the final decision.",
+    )
     return payload
 
 
@@ -99,10 +112,16 @@ def get_kyc_ocr(
 ):
     row = db.get(OcrExtraction, extraction_id)
     if not row or row.kind != "cccd":
-        raise HTTPException(status_code=404, detail="Không tìm thấy kết quả OCR")
+        raise HTTPException(
+            status_code=404,
+            detail=tr("Không tìm thấy kết quả quét hồ sơ.", "Document scan result not found."),
+        )
     reveal = user.role_label == "compliance" or row.user_id == user.id
     if not reveal and user.role_label not in {"compliance", "admin"}:
-        raise HTTPException(status_code=403, detail="Không có quyền xem kết quả OCR này")
+        raise HTTPException(
+            status_code=403,
+            detail=tr("Bạn không có quyền xem kết quả quét này.", "You do not have permission to view this scan result."),
+        )
     if user.role_label == "compliance" and reveal and row.user_id != user.id:
         # Audit a compliance peek the same way as revealCccd
         from app.models.db import AuditSign
@@ -131,26 +150,44 @@ def ocr_asset_document(
 ):
     """OCR a scanned legal document (image/PDF) or extract text from an existing .docx."""
     if user.role_label not in {"issuer", "compliance", "admin"}:
-        raise HTTPException(status_code=403, detail="Chỉ Issuer hoặc Compliance được OCR hồ sơ pháp lý")
+        raise HTTPException(
+            status_code=403,
+            detail=tr(
+                "Chỉ Nhà phát hành hoặc bộ phận Tuân thủ mới được quét hồ sơ pháp lý.",
+                "Only the Issuer or Compliance team can scan legal documents.",
+            ),
+        )
     asset = db.get(RealEstate, asset_id)
     if not asset:
-        raise HTTPException(status_code=404, detail="Không tìm thấy tài sản")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy tài sản.", "Asset not found."))
     filename, content_type, data, doc_row = "", "", b"", None
     if document_id:
         doc_row = db.get(PropertyDocument, document_id)
         if not doc_row or doc_row.real_estate_id != asset.id:
-            raise HTTPException(status_code=404, detail="Không tìm thấy tệp hồ sơ")
+            raise HTTPException(status_code=404, detail=tr("Không tìm thấy tệp hồ sơ.", "Document file not found."))
         from app.services.ipfs import cat
 
         try:
             data = cat(doc_row.cid)
         except Exception as exc:  # noqa: BLE001
-            raise HTTPException(status_code=502, detail=f"Không lấy được tệp từ IPFS: {exc}") from exc
+            raise HTTPException(
+                status_code=502,
+                detail=tr(
+                    f"Không thể tải tệp từ kho lưu trữ hồ sơ: {exc}",
+                    f"Could not retrieve the file from document storage: {exc}",
+                ),
+            ) from exc
         filename, content_type = doc_row.filename, doc_row.content_type
     else:
         data, filename, content_type = _read_upload(file)
         if not data:
-            raise HTTPException(status_code=400, detail="Hãy tải tệp .docx, PDF hoặc ảnh, hoặc chọn document_id")
+            raise HTTPException(
+                status_code=400,
+                detail=tr(
+                    "Vui lòng tải lên tệp .docx, PDF hoặc ảnh, hoặc chọn một hồ sơ đã lưu.",
+                    "Please upload a .docx, PDF, or image file, or choose an existing document.",
+                ),
+            )
     try:
         result = read_legal(
             data,
@@ -162,10 +199,16 @@ def ocr_asset_document(
     except OcrUnavailable as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as exc:  # noqa: BLE001
-        raise HTTPException(status_code=400, detail=f"Không đọc được hồ sơ: {exc}") from exc
+        raise HTTPException(
+            status_code=400,
+            detail=tr(f"Không thể đọc nội dung hồ sơ: {exc}", f"Could not read the document: {exc}"),
+        ) from exc
     row = persist_extraction(db, result, user_id=user.id, asset_id=asset.id, doc_id=doc_row.id if doc_row else None)
     payload = extraction_payload(row, reveal=True)
-    payload["message"] = "OCR chỉ gợi ý và đánh dấu lệch. Compliance quyết định khi ký thẩm định EIP-712."
+    payload["message"] = tr(
+        "Kết quả quét chỉ gợi ý và đánh dấu sai lệch. Bộ phận Tuân thủ quyết định khi ký xác nhận thẩm định.",
+        "Scan results only highlight suggestions and discrepancies. Compliance makes the final decision upon signing.",
+    )
     payload["asset"] = {
         "id": asset.id,
         "title": asset.title,
@@ -185,7 +228,7 @@ def list_asset_ocr(
 ):
     asset = db.get(RealEstate, asset_id)
     if not asset:
-        raise HTTPException(status_code=404, detail="Không tìm thấy tài sản")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy tài sản.", "Asset not found."))
     rows = (
         db.query(OcrExtraction)
         .filter(OcrExtraction.real_estate_id == asset_id, OcrExtraction.kind == "legal")

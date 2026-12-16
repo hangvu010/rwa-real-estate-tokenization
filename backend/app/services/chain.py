@@ -12,6 +12,7 @@ except ImportError:  # web3 v6
     from web3.middleware import geth_poa_middleware as _POA
 
 from app.core.config import get_settings
+from app.core.i18n import tr
 
 MAX_UINT256 = 2**256 - 1
 
@@ -22,155 +23,544 @@ class ChainError(Exception):
     """A call would revert or reverted. The API maps this to HTTP 400."""
 
 
-# Custom errors of the lab contracts -> Vietnamese text. The selector stays in the
-# message so the frontend (friendlyError) can still match it.
-REVERT_MESSAGES: dict[str, str] = {
-    "NotVerified(address)": "Ví chưa được KYC / whitelist",
-    "AccountFrozen(address)": "Ví đang bị đóng băng",
-    "EnforcedPause()": "Token đang tạm dừng",
-    "NotCompliance(address)": "Chỉ ví tuân thủ được thực hiện",
-    "ForeignCapExceeded(uint256,uint256)": "Vượt trần sở hữu của người nước ngoài đối với tài sản này",
-    "MaxHoldersReached(uint256)": "Tài sản đã đủ số người nắm giữ tối đa",
-    "TokensLocked(address,uint256)": "Token mua sơ cấp đang trong thời gian khóa, chưa được chuyển",
-    "InvalidRule()": "Thông số luật không hợp lệ",
-    "SellerFrozen(address)": "Ví bên bán đang bị đóng băng với tài sản này, đợt bán tạm thời không giao dịch được",
-    "SellerNotVerified(address)": "Ví bên bán chưa được KYC / whitelist, không thể mở đợt bán",
-    "BuyerFrozen(address)": "Ví của bạn đang bị đóng băng với tài sản này",
-    "SaleAlreadyOpen()": "Tài sản này đang có đợt bán mở, hãy đóng đợt bán trước khi mở đợt mới",
-    # DocumentRegistry (EIP-712 chữ ký hồ sơ)
-    "SignatureExpired(uint256)": "Chữ ký EIP-712 đã hết hạn (deadline), hãy ký lại",
-    "InvalidPurpose(bytes32)": "Mục đích chữ ký không hợp lệ",
-    "EmptyDocumentHash()": "Thiếu mã băm SHA-256 của tài liệu",
-    "NotIssuer(address,address)": "Người ký không giữ ISSUER_ROLE của tài sản này",
-    "ZeroAmount()": "Số lượng xác nhận mua phải lớn hơn 0",
-    "InvalidAccountNonce(address,uint256)": "Nonce chữ ký không khớp (chữ ký cũ hoặc bị phát lại)",
-    "ECDSAInvalidSignature()": "Chữ ký ECDSA không hợp lệ",
-    "ECDSAInvalidSignatureLength(uint256)": "Chữ ký ECDSA sai độ dài",
-    "ECDSAInvalidSignatureS(bytes32)": "Chữ ký ECDSA có s không hợp lệ (malleable)",
-    # DividendDistributor (cổ tức Merkle, kiểu pull)
-    "EmptyDistribution()": "Tổng cổ tức phải lớn hơn 0",
-    "ZeroMerkleRoot()": "Thiếu Merkle root của đợt chia",
-    "InvalidSnapshot(uint256)": "Khối snapshot phải là khối đã qua",
-    "InvalidDeadline(uint64)": "Hạn nhận cổ tức không hợp lệ (từ 1 giờ đến 10 năm)",
-    "UnknownDistribution(uint256)": "Không có đợt chia cổ tức này trên chain",
-    "ClaimClosed(uint256,uint64)": "Đã quá hạn nhận cổ tức của đợt này",
-    "AlreadyClaimed(uint256,address)": "Ví này đã nhận cổ tức của đợt này rồi",
-    "InvalidProof()": "Merkle proof không hợp lệ (sai ví, sai số tiền hoặc sai đợt)",
-    "ExceedsDistribution(uint256)": "Số tiền claim vượt quá số còn lại của đợt",
-    "ClaimStillOpen(uint256,uint64)": "Đợt chia vẫn đang trong hạn nhận, chưa được thu hồi",
-    "AlreadyReclaimed(uint256)": "Phần cổ tức chưa nhận của đợt này đã được thu hồi",
-    # Quản trị: AssetGovernor (OZ Governor), TimelockController, AdminMultisig, AssetGovernanceFactory
-    "VoterNotVerified(address)": "Ví chưa KYC nên không được đề xuất / bỏ phiếu",
-    "VoterFrozen(address)": "Ví đang bị đóng băng với tài sản này nên không được đề xuất / bỏ phiếu",
-    "NoVotingPower(address,uint256)": "Ví không giữ token tại khối snapshot của đề xuất nên không có phiếu",
-    "IssuerVoteExcluded(address)": "Ví Issuer không được tính phiếu ở đề xuất buyback có xung đột lợi ích",
-    "UnknownProposalTemplate(uint8)": "Mẫu đề xuất không hợp lệ",
-    "GovernorAlreadyCastVote(address)": "Ví này đã bỏ phiếu cho đề xuất này rồi",
-    "GovernorInsufficientProposerVotes(address,uint256,uint256)": "Chưa đủ số token tối thiểu để tạo đề xuất",
-    "GovernorUnexpectedProposalState(uint256,uint8,bytes32)": "Đề xuất không ở trạng thái cho phép thao tác này",
-    "GovernorNonexistentProposal(uint256)": "Không có đề xuất này trên chain",
-    "GovernorInvalidSignature(address)": "Chữ ký bỏ phiếu không hợp lệ (sai người ký hoặc đã dùng rồi)",
-    "TimelockUnexpectedOperationState(bytes32,bytes32)": "Thao tác timelock chưa tới hạn, chưa lên lịch hoặc đã thực thi / bị hủy",
-    "TimelockInsufficientDelay(uint256,uint256)": "Độ trễ timelock ngắn hơn mức tối thiểu",
-    "AccessControlUnauthorizedAccount(address,bytes32)": "Ví không giữ vai trò cần thiết cho thao tác này",
-    "NotOwner(address)": "Ví không phải thành viên multisig",
-    "BelowThreshold(uint256,uint256,uint256)": "Giao dịch multisig chưa đủ số xác nhận",
-    "AlreadyConfirmed(uint256,address)": "Thành viên này đã xác nhận giao dịch multisig rồi",
-    "AlreadyExecuted(uint256)": "Giao dịch multisig đã thực thi rồi",
-    "InvalidSignature()": "Chữ ký EIP-712 xác nhận multisig không hợp lệ",
-    "CallFailed(uint256,bytes)": "Lệnh bên trong giao dịch multisig bị revert",
-    "BatchCallFailed(uint256,bytes)": "Một lệnh trong lô multisig bị revert, cả lô bị hủy",
-    "NotAnAsset(address)": "Token không do AssetFactory hiện tại tạo, không bật biểu quyết được",
-    "NotAssetIssuer(address,address)": "Chỉ issuer của tài sản (hoặc admin) được bật biểu quyết",
-    "GovernanceExists(address)": "Tài sản này đã bật biểu quyết",
-    "NotRevocableByGuardian(bytes32)": "Guardian không được thu hồi vai trò admin / guardian",
-    "NotGovernance(address)": "Chỉ timelock của tài sản (qua biểu quyết) được ghi sổ vận hành",
-    # ValuationOracle (thẩm định viên ký EIP-712)
-    "BadBatch(uint256,uint256,uint256)": "Số bản thẩm định không đủ (cần ít nhất số thẩm định viên tối thiểu) hoặc thiếu chữ ký",
-    "AssetMismatch(uint256)": "Các bản thẩm định trong lô phải cùng một tài sản",
-    "InvalidAppraisal(uint256)": "Bản thẩm định có số liệu không hợp lệ (giá, khoảng AI hoặc thời hạn)",
-    "Expired(uint256,uint64)": "Bản thẩm định đã hết hạn hiệu lực, thẩm định viên cần ký lại",
-    "NotYetIssued(uint256,uint64)": "Bản thẩm định ghi thời điểm ký ở tương lai",
-    "ValidityTooLong(uint256)": "Thời hạn hiệu lực dài hơn mức tối đa của oracle",
-    "NotAppraiser(address)": "Người ký không phải thẩm định viên đang có quyền (chưa đăng ký, bị đình chỉ, hoặc chữ ký sai tài sản / mạng / số liệu)",
-    "LicenseExpired(address,uint64)": "Giấy phép của thẩm định viên đã hết hạn",
-    "SignersNotSorted(uint256)": "Một thẩm định viên chỉ được tính một lần trong mỗi lô",
-    "NonceAlreadyUsed(address,uint256)": "Bản thẩm định này đã được ghi hoặc đã bị hủy (nonce đã dùng)",
-    "StaleAppraisal(uint256,uint64,uint64)": "Bản thẩm định cũ hơn bản đang ghi trên chain, không dùng để quay lui giá được",
-    "AppraisalsDisagree(uint256,uint256,uint256)": "Các thẩm định viên lệch nhau quá ngưỡng cho phép",
-    "ModelMismatch(uint256)": "Các bản thẩm định trong một lô phải tham chiếu cùng một mô hình AI (model hash)",
-    "InvalidParams()": "Thông số oracle hoặc giấy phép không hợp lệ",
-    "NoFreshAppraisal(address)": "Tài sản chưa có bản thẩm định còn hạn",
-    "AppraisalFlagged(address)": "Bản thẩm định đang bị gắn cờ (lệch khỏi khoảng AI), cần thêm một thẩm định viên độc lập",
-    "PriceOutsideBand(address,uint256,uint256,uint256)": "Giá lệch quá xa giá thẩm định",
-    # OfferingEscrow (sales v2) and fixed-supply offering assets
-    "NotAssetIssuer()": "Chỉ issuer của tài sản (hoặc admin nền tảng) được thao tác đợt chào bán này",
-    "NotOfferingAsset()": "Token không phải tài sản chào bán mới (phải tạo bằng createOfferingAsset)",
-    "RegistryMismatch()": "Token dùng sổ danh tính khác với escrow chào bán",
-    "OfferingAlreadyActive()": "Tài sản đã có một đợt chào bán đang hoạt động",
-    "NotWholeTokens()": "Chỉ mua / chào bán theo số token nguyên",
-    "BadCaps()": "Soft cap / hard cap / mức mua tối thiểu không hợp lệ",
-    "ExceedsMaxSupply()": "Hard cap cộng phần giữ lại vượt tổng cung tối đa của token",
-    "NoTierAllowed()": "Phải cho phép ít nhất một bậc KYC mua",
-    "FeeTooHigh()": "Phí nền tảng vượt mức tối đa",
-    "NoticeTooShort()": "Thời điểm mở bán sớm hơn thời gian thông báo tối thiểu",
-    "BadWindow()": "Thời gian mở / đóng đợt chào bán không hợp lệ",
-    "ForeignOnlyNeedsFullForeignCap()": "Đợt chỉ dành cho nhà đầu tư nước ngoài cần token cho phép 100% sở hữu nước ngoài",
-    "ZeroAddress()": "Địa chỉ ví nhận không được để trống",
-    "NotActive()": "Đợt chào bán không ở trạng thái cho phép thao tác này",
-    "NotOpen()": "Đợt chào bán chưa mở hoặc đã hết thời gian nhận đăng ký",
-    "NotForeignResident(address)": "Đợt này chỉ dành cho nhà đầu tư nước ngoài",
-    "TierNotAllowed()": "Bậc KYC của bạn không được mua trong đợt này",
-    "TierLimitExceeded()": "Vượt hạn mức mua theo bậc KYC của bạn",
-    "BelowMinimum()": "Số token thấp hơn mức mua tối thiểu",
-    "SoldOut()": "Đợt chào bán đã bán hết",
-    "TooManyInvestors()": "Đợt chào bán đã đủ số nhà đầu tư tối đa",
-    "ForeignCapExceeded()": "Vượt hạn mức sở hữu nước ngoài của tài sản",
-    "CancelWindowClosed()": "Đã quá hạn hủy đăng ký (chỉ được hủy trước khi đóng đợt 48 giờ)",
-    "NothingToRefund()": "Không có khoản nào để hoàn tiền",
-    "NotRefundable()": "Đợt chào bán không thất bại / không bị hủy nên chưa hoàn tiền",
-    "NotEnded()": "Đợt chào bán chưa kết thúc (chưa tới giờ đóng và chưa bán hết)",
-    "NotSucceeded()": "Đợt chào bán chưa thành công nên chưa phân bổ được",
-    "AlreadySettled()": "Đợt chào bán đã phân bổ xong",
-    "NotHeld()": "Vị thế này không ở trạng thái tạm giữ",
-    "RetainedMintFailed()": "Không phát hành được phần token issuer giữ lại",
-    "MaxSupplyExceeded(uint256,uint256)": "Vượt tổng cung tối đa của token",
-    "OfferingMinterNotSet()": "AssetFactory chưa gắn escrow chào bán",
-    "RoleConflict(address,bytes32)": "Một ví không được vừa là admin vừa giữ vai trò nghiệp vụ",
-    # OrderSettlement (P2-01 secondary order book DvP)
-    "TradingPaused(address)": "Giao dịch sổ lệnh của tài sản này đang tạm dừng",
-    "AssetMismatch()": "Hai lệnh mua và bán không cùng một tài sản",
-    "InvalidSide()": "Chiều lệnh mua/bán không hợp lệ",
-    "SelfTrade()": "Không thể tự khớp lệnh với chính mình",
-    "BadAmount()": "Số lượng hoặc giá trị khớp lệnh không hợp lệ",
-    "BadPrice()": "Giá lệnh bán phải lớn hơn 0",
-    "PriceCrossMismatch(uint256,uint256)": "Giá mua thấp hơn giá bán nên không thể khớp",
-    "InvalidOrderSignature(address,address)": "Chữ ký EIP-712 của lệnh không khớp với người đặt lệnh",
-    "OrderExpired(bytes32,uint64)": "Lệnh đã hết hạn hiệu lực",
-    "InvalidOrderNonce(address,uint256,uint256)": "Nonce của lệnh không khớp với nonce hiện tại (lệnh đã bị vô hiệu hóa)",
-    "OrderAlreadyCancelled(bytes32)": "Lệnh này đã bị hủy trước đó",
-    "FillExceedsOrder(bytes32,uint256,uint256)": "Số lượng khớp vượt quá khối lượng còn lại của lệnh",
-    "OrderPriceOutsideBand(address,uint256,uint256,uint16)": "Giá khớp nằm ngoài biên độ cho phép so với định giá tài sản",
-    "OracleValuationExpired(address,uint64)": "Bản định giá oracle dùng để kiểm tra biên độ giá đã hết hạn",
-    "OracleValuationFlagged(address)": "Bản định giá oracle đang bị gắn cờ bất thường, chưa thể dùng để khớp lệnh",
-    "InsufficientPayment(uint256,uint256)": "Số dư mUSDC của người mua không đủ",
-    "InsufficientPaymentAllowance(uint256,uint256)": "Người mua chưa cấp hạn mức mUSDC (approve) đủ cho hợp đồng thanh toán",
-    "InsufficientAssetBalance(uint256,uint256)": "Số dư token tài sản của người bán không đủ",
-    "InsufficientAssetAllowance(uint256,uint256)": "Người bán chưa cấp hạn mức token (approve) đủ cho hợp đồng thanh toán",
-    "NotMaker(address,address)": "Chỉ người tạo lệnh mới được hủy lệnh này",
-    "FeeTooHigh(uint256,uint256)": "Phí sàn vượt mức tối đa cho phép",
-    "TaxTooHigh(uint256,uint256)": "Thuế TNCN vượt mức tối đa cho phép",
-    "PriceBandTooHigh(uint256,uint256)": "Biên độ giá vượt mức tối đa cho phép (10000 bps)",
+# Custom contract errors -> plain-language (vi, en) pairs. Selectors are matched
+# internally by `friendly_revert` and omitted from user-facing text.
+REVERT_MESSAGES: dict[str, tuple[str, str]] = {
+    "NotVerified(address)": (
+        "Tài khoản ví của bạn chưa được xác minh KYC.",
+        "Your wallet has not been KYC verified yet.",
+    ),
+    "AccountFrozen(address)": (
+        "Tài khoản ví này đang bị tạm khóa.",
+        "This wallet account is currently frozen.",
+    ),
+    "EnforcedPause()": (
+        "Giao dịch token này hiện đang tạm dừng.",
+        "Trading for this token is currently paused.",
+    ),
+    "NotCompliance(address)": (
+        "Chỉ bộ phận tuân thủ mới được phép thực hiện thao tác này.",
+        "Only compliance staff can perform this action.",
+    ),
+    "ForeignCapExceeded(uint256,uint256)": (
+        "Vượt hạn mức sở hữu của nhà đầu tư nước ngoài đối với tài sản này.",
+        "This exceeds the foreign ownership limit for this property.",
+    ),
+    "MaxHoldersReached(uint256)": (
+        "Tài sản này đã đạt số lượng nhà đầu tư tối đa cho phép.",
+        "This property has reached its maximum number of investors.",
+    ),
+    "TokensLocked(address,uint256)": (
+        "Token mua sơ cấp đang trong thời gian khóa chuyển nhượng, chưa thể giao dịch.",
+        "Primary-offering tokens are still in their lock-up period and cannot be transferred yet.",
+    ),
+    "InvalidRule()": (
+        "Thông số quy định tuân thủ không hợp lệ.",
+        "The compliance rule settings are invalid.",
+    ),
+    "SellerFrozen(address)": (
+        "Tài khoản bên bán đang bị tạm khóa đối với tài sản này nên đợt bán tạm thời không thể giao dịch.",
+        "The seller's account is frozen for this property, so this sale is temporarily unavailable.",
+    ),
+    "SellerNotVerified(address)": (
+        "Tài khoản bên bán chưa được xác minh KYC nên không thể mở đợt bán.",
+        "The seller's account is not KYC verified and cannot open a sale.",
+    ),
+    "BuyerFrozen(address)": (
+        "Tài khoản của bạn đang bị tạm khóa đối với tài sản này.",
+        "Your account is currently frozen for this property.",
+    ),
+    "SaleAlreadyOpen()": (
+        "Tài sản này đang có đợt bán mở. Vui lòng đóng đợt bán hiện tại trước khi mở đợt mới.",
+        "This property already has an open sale. Please close the current sale before opening a new one.",
+    ),
+    # Document signing (Digital Signature)
+    "SignatureExpired(uint256)": (
+        "Chữ ký xác nhận số đã hết hạn. Vui lòng ký lại.",
+        "The digital signature has expired. Please sign again.",
+    ),
+    "InvalidPurpose(bytes32)": (
+        "Mục đích ký xác nhận không hợp lệ.",
+        "The signature purpose is invalid.",
+    ),
+    "EmptyDocumentHash()": (
+        "Thiếu mã xác thực của tài liệu.",
+        "The document verification hash is missing.",
+    ),
+    "NotIssuer(address,address)": (
+        "Người ký không phải đơn vị phát hành của tài sản này.",
+        "The signer is not the issuer of this property.",
+    ),
+    "ZeroAmount()": (
+        "Số lượng xác nhận mua phải lớn hơn 0.",
+        "The purchase confirmation amount must be greater than 0.",
+    ),
+    "InvalidAccountNonce(address,uint256)": (
+        "Chữ ký đã cũ hoặc đã được sử dụng. Vui lòng ký lại.",
+        "This signature is outdated or already used. Please sign again.",
+    ),
+    "ECDSAInvalidSignature()": (
+        "Chữ ký xác nhận số không hợp lệ.",
+        "The digital signature is invalid.",
+    ),
+    "ECDSAInvalidSignatureLength(uint256)": (
+        "Chữ ký xác nhận số không đúng định dạng.",
+        "The digital signature format is invalid.",
+    ),
+    "ECDSAInvalidSignatureS(bytes32)": (
+        "Chữ ký xác nhận số không hợp lệ. Vui lòng ký lại.",
+        "The digital signature is invalid. Please sign again.",
+    ),
+    # Verified Distribution (dividends)
+    "EmptyDistribution()": (
+        "Tổng số tiền chia lợi nhuận phải lớn hơn 0.",
+        "Total dividend payout must be greater than 0.",
+    ),
+    "ZeroMerkleRoot()": (
+        "Thiếu dữ liệu bảng phân bổ xác thực cho đợt chia lợi nhuận.",
+        "Missing verified distribution summary for this dividend payout.",
+    ),
+    "InvalidSnapshot(uint256)": (
+        "Thời điểm chốt danh sách nhà đầu tư không hợp lệ.",
+        "The investor record snapshot time is invalid.",
+    ),
+    "InvalidDeadline(uint64)": (
+        "Thời hạn nhận lợi nhuận không hợp lệ (cần từ 1 giờ đến 10 năm).",
+        "The dividend claim deadline is invalid (must be between 1 hour and 10 years).",
+    ),
+    "UnknownDistribution(uint256)": (
+        "Không tìm thấy đợt chia lợi nhuận này.",
+        "This dividend distribution could not be found.",
+    ),
+    "ClaimClosed(uint256,uint64)": (
+        "Đã quá thời hạn nhận lợi nhuận của đợt này.",
+        "The claim window for this dividend payout has closed.",
+    ),
+    "AlreadyClaimed(uint256,address)": (
+        "Ví này đã nhận lợi nhuận của đợt này rồi.",
+        "This wallet has already claimed this dividend payout.",
+    ),
+    "InvalidProof()": (
+        "Thông tin đối chiếu bảng phân bổ xác thực không khớp (sai ví, số tiền hoặc đợt chi trả).",
+        "Your verified distribution record does not match (wallet, amount, or payout period).",
+    ),
+    "ExceedsDistribution(uint256)": (
+        "Số tiền yêu cầu nhận vượt quá số dư còn lại của đợt chi trả.",
+        "The claim amount exceeds the remaining payout balance.",
+    ),
+    "ClaimStillOpen(uint256,uint64)": (
+        "Đợt chia lợi nhuận vẫn đang trong hạn nhận nên chưa thể thu hồi.",
+        "The dividend claim window is still open and unclaimed funds cannot be reclaimed yet.",
+    ),
+    "AlreadyReclaimed(uint256)": (
+        "Phần lợi nhuận chưa nhận của đợt này đã được thu hồi trước đó.",
+        "Unclaimed funds for this dividend payout have already been reclaimed.",
+    ),
+    # Governance & Approvals
+    "VoterNotVerified(address)": (
+        "Ví chưa được xác minh KYC nên không thể tạo đề xuất hoặc bỏ phiếu.",
+        "Your wallet must be KYC verified to create proposals or vote.",
+    ),
+    "VoterFrozen(address)": (
+        "Tài khoản của bạn đang bị tạm khóa đối với tài sản này nên không thể tạo đề xuất hoặc bỏ phiếu.",
+        "Your account is frozen for this property and cannot propose or vote.",
+    ),
+    "NoVotingPower(address,uint256)": (
+        "Ví của bạn không nắm giữ token tại thời điểm chốt danh sách biểu quyết.",
+        "Your wallet held no tokens at the voting record date.",
+    ),
+    "IssuerVoteExcluded(address)": (
+        "Đơn vị phát hành không được bỏ phiếu cho đề xuất mua lại có xung đột lợi ích.",
+        "The issuer cannot vote on a buyback proposal due to conflict of interest.",
+    ),
+    "UnknownProposalTemplate(uint8)": (
+        "Loại đề xuất biểu quyết không hợp lệ.",
+        "Invalid governance proposal type.",
+    ),
+    "GovernorAlreadyCastVote(address)": (
+        "Ví của bạn đã bỏ phiếu cho đề xuất này rồi.",
+        "Your wallet has already voted on this proposal.",
+    ),
+    "GovernorInsufficientProposerVotes(address,uint256,uint256)": (
+        "Bạn chưa nắm giữ đủ số token tối thiểu để tạo đề xuất.",
+        "You do not hold enough tokens to submit a proposal.",
+    ),
+    "GovernorUnexpectedProposalState(uint256,uint8,bytes32)": (
+        "Đề xuất không ở trạng thái cho phép thực hiện thao tác này.",
+        "This proposal is not in a valid state for this action.",
+    ),
+    "GovernorNonexistentProposal(uint256)": (
+        "Không tìm thấy đề xuất biểu quyết này.",
+        "This governance proposal could not be found.",
+    ),
+    "GovernorInvalidSignature(address)": (
+        "Chữ ký bỏ phiếu không hợp lệ hoặc đã được sử dụng.",
+        "The voting signature is invalid or has already been used.",
+    ),
+    "TimelockUnexpectedOperationState(bytes32,bytes32)": (
+        "Yêu cầu chờ thực thi chưa tới hạn, chưa được lên lịch, hoặc đã xử lý trước đó.",
+        "This scheduled action is not ready yet, not queued, or has already been processed.",
+    ),
+    "TimelockInsufficientDelay(uint256,uint256)": (
+        "Thời gian chờ thực thi ngắn hơn mức tối thiểu cho phép.",
+        "The scheduled waiting period is shorter than the required minimum.",
+    ),
+    "AccessControlUnauthorizedAccount(address,bytes32)": (
+        "Tài khoản của bạn không có quyền thực hiện thao tác này.",
+        "Your account does not have permission to perform this action.",
+    ),
+    "NotOwner(address)": (
+        "Tài khoản của bạn không nằm trong ban phê duyệt quản trị.",
+        "Your account is not an authorized governance approver.",
+    ),
+    "BelowThreshold(uint256,uint256,uint256)": (
+        "Yêu cầu quản trị chưa đủ số lượt đồng thuận cần thiết.",
+        "This administrative request does not have enough approvals yet.",
+    ),
+    "AlreadyConfirmed(uint256,address)": (
+        "Bạn đã xác nhận yêu cầu quản trị này trước đó.",
+        "You have already approved this administrative request.",
+    ),
+    "AlreadyExecuted(uint256)": (
+        "Yêu cầu quản trị này đã được thực thi rồi.",
+        "This administrative request has already been executed.",
+    ),
+    "InvalidSignature()": (
+        "Chữ ký xác nhận số không hợp lệ.",
+        "The digital approval signature is invalid.",
+    ),
+    "CallFailed(uint256,bytes)": (
+        "Thao tác trong yêu cầu quản trị không thể thực hiện",
+        "The administrative action could not be executed",
+    ),
+    "BatchCallFailed(uint256,bytes)": (
+        "Một bước trong yêu cầu quản trị không thành công nên toàn bộ yêu cầu đã bị hủy",
+        "One step in the administrative batch failed, so the entire batch was cancelled",
+    ),
+    "NotAnAsset(address)": (
+        "Tài sản này không thuộc hệ thống phát hành hiện tại nên chưa thể bật biểu quyết.",
+        "This property is not registered under the current issuance system and cannot enable governance.",
+    ),
+    "NotAssetIssuer(address,address)": (
+        "Chỉ đơn vị phát hành tài sản hoặc quản trị viên mới được bật biểu quyết.",
+        "Only the property issuer or platform administrator can enable governance.",
+    ),
+    "GovernanceExists(address)": (
+        "Tài sản này đã bật chức năng biểu quyết rồi.",
+        "Governance is already enabled for this property.",
+    ),
+    "NotRevocableByGuardian(bytes32)": (
+        "Vai trò bảo vệ không thể thu hồi quyền của quản trị viên hoặc vai trò bảo vệ khác.",
+        "A guardian cannot revoke administrator or guardian permissions.",
+    ),
+    "NotGovernance(address)": (
+        "Chỉ quyết định đã thông qua biểu quyết mới được cập nhật sổ vận hành.",
+        "Only an approved governance resolution can update the operations ledger.",
+    ),
+    # Valuation / Appraisals
+    "BadBatch(uint256,uint256,uint256)": (
+        "Chưa đủ số bản thẩm định tối thiểu hoặc thiếu chữ ký xác nhận của thẩm định viên.",
+        "Not enough appraisal reports or missing appraiser signatures.",
+    ),
+    "AssetMismatch(uint256)": (
+        "Các bản thẩm định trong cùng đợt phải thuộc cùng một tài sản.",
+        "All appraisals in a batch must belong to the same property.",
+    ),
+    "InvalidAppraisal(uint256)": (
+        "Bản thẩm định chứa số liệu không hợp lệ (giá trị, khoảng tham chiếu hoặc thời hạn).",
+        "The appraisal contains invalid values (valuation, reference range, or validity period).",
+    ),
+    "Expired(uint256,uint64)": (
+        "Bản thẩm định đã hết hạn hiệu lực. Thẩm định viên cần ký lại.",
+        "This appraisal has expired. The appraiser needs to sign a new one.",
+    ),
+    "NotYetIssued(uint256,uint64)": (
+        "Thời điểm ký bản thẩm định không hợp lệ (đang ở tương lai).",
+        "The appraisal issue timestamp cannot be in the future.",
+    ),
+    "ValidityTooLong(uint256)": (
+        "Thời hạn hiệu lực của bản thẩm định vượt quá mức tối đa cho phép.",
+        "The appraisal validity period exceeds the allowed maximum.",
+    ),
+    "NotAppraiser(address)": (
+        "Người ký không phải thẩm định viên hợp lệ hoặc thông tin chữ ký không khớp.",
+        "The signer is not an active authorized appraiser or the signature details do not match.",
+    ),
+    "LicenseExpired(address,uint64)": (
+        "Chứng chỉ hành nghề của thẩm định viên đã hết hạn.",
+        "The appraiser's license has expired.",
+    ),
+    "SignersNotSorted(uint256)": (
+        "Mỗi thẩm định viên chỉ được tính một lần trong cùng một đợt thẩm định.",
+        "Each appraiser can only be counted once per appraisal batch.",
+    ),
+    "NonceAlreadyUsed(address,uint256)": (
+        "Bản thẩm định này đã được ghi nhận hoặc đã bị hủy trước đó.",
+        "This appraisal has already been recorded or cancelled.",
+    ),
+    "StaleAppraisal(uint256,uint64,uint64)": (
+        "Bản thẩm định cũ hơn bản đang áp dụng nên không thể ghi đè giá hiện tại.",
+        "This appraisal is older than the currently active valuation and cannot overwrite it.",
+    ),
+    "AppraisalsDisagree(uint256,uint256,uint256)": (
+        "Mức định giá giữa các thẩm định viên chênh lệch vượt quá ngưỡng cho phép.",
+        "The valuations from the appraisers diverge beyond the allowed threshold.",
+    ),
+    "ModelMismatch(uint256)": (
+        "Các bản thẩm định trong cùng đợt phải sử dụng cùng một phiên bản tham chiếu định giá.",
+        "All appraisals in a batch must reference the same valuation benchmark version.",
+    ),
+    "InvalidParams()": (
+        "Thông số định giá hoặc chứng chỉ thẩm định không hợp lệ.",
+        "Invalid valuation or license parameters.",
+    ),
+    "NoFreshAppraisal(address)": (
+        "Tài sản này chưa có bản thẩm định còn hiệu lực.",
+        "This property does not have an active, up-to-date appraisal.",
+    ),
+    "AppraisalFlagged(address)": (
+        "Bản thẩm định đang bị gắn cờ chênh lệch, cần bổ sung thêm một thẩm định viên độc lập.",
+        "This appraisal is flagged for deviation and requires an additional independent appraiser.",
+    ),
+    "PriceOutsideBand(address,uint256,uint256,uint256)": (
+        "Mức giá đề xuất lệch quá xa so với giá thẩm định hiện tại.",
+        "The proposed price is too far outside the current appraised value.",
+    ),
+    # Primary Offerings
+    "NotAssetIssuer()": (
+        "Chỉ đơn vị phát hành tài sản hoặc quản trị viên mới được thao tác đợt chào bán này.",
+        "Only the property issuer or platform administrator can manage this offering.",
+    ),
+    "NotOfferingAsset()": (
+        "Tài sản này chưa được khởi tạo đúng quy trình chào bán sơ cấp.",
+        "This property was not created through the primary offering workflow.",
+    ),
+    "RegistryMismatch()": (
+        "Tài sản đang liên kết với hệ thống định danh khác với cấu hình chào bán.",
+        "This property's identity registry does not match the offering configuration.",
+    ),
+    "OfferingAlreadyActive()": (
+        "Tài sản này đang có một đợt chào bán hoạt động.",
+        "This property already has an active offering.",
+    ),
+    "NotWholeTokens()": (
+        "Số lượng token mua hoặc chào bán phải là số nguyên.",
+        "Token amounts for offerings must be whole numbers.",
+    ),
+    "BadCaps()": (
+        "Hạn mức huy động tối thiểu, tối đa hoặc mức mua tối thiểu không hợp lệ.",
+        "Invalid minimum target, maximum cap, or minimum subscription amount.",
+    ),
+    "ExceedsMaxSupply()": (
+        "Tổng lượng chào bán và phần giữ lại vượt quá tổng cung tối đa của tài sản.",
+        "The offering cap plus retained tokens exceeds the property's maximum supply.",
+    ),
+    "NoTierAllowed()": (
+        "Cần cho phép ít nhất một hạng KYC tham gia đợt chào bán.",
+        "At least one KYC tier must be allowed to participate.",
+    ),
+    "FeeTooHigh()": (
+        "Mức phí nền tảng vượt quá giới hạn tối đa cho phép.",
+        "The platform fee exceeds the maximum allowed limit.",
+    ),
+    "NoticeTooShort()": (
+        "Thời điểm mở bán sớm hơn thời gian thông báo tối thiểu theo quy định.",
+        "The offering open time is earlier than the required minimum notice period.",
+    ),
+    "BadWindow()": (
+        "Thời gian mở và đóng đợt chào bán không hợp lệ.",
+        "The offering open and close schedule is invalid.",
+    ),
+    "ForeignOnlyNeedsFullForeignCap()": (
+        "Đợt chào bán chỉ dành cho NĐT nước ngoài yêu cầu tài sản cho phép 100% sở hữu nước ngoài.",
+        "A Foreign Investors Only offering requires the property to allow 100% foreign ownership.",
+    ),
+    "ZeroAddress()": (
+        "Địa chỉ ví nhận không được để trống.",
+        "Recipient wallet address cannot be empty.",
+    ),
+    "NotActive()": (
+        "Đợt chào bán không ở trạng thái cho phép thao tác này.",
+        "This offering is not in an active state for this action.",
+    ),
+    "NotOpen()": (
+        "Đợt chào bán chưa mở hoặc đã kết thúc thời gian nhận đăng ký.",
+        "This offering is not open for subscriptions right now.",
+    ),
+    "NotForeignResident(address)": (
+        "Đợt chào bán này chỉ dành cho NĐT nước ngoài.",
+        "This offering is restricted to Foreign Investors Only.",
+    ),
+    "TierNotAllowed()": (
+        "Hạng KYC của bạn chưa đủ điều kiện tham gia đợt chào bán này.",
+        "Your KYC tier is not eligible for this offering.",
+    ),
+    "TierLimitExceeded()": (
+        "Số tiền đăng ký vượt hạn mức đầu tư theo hạng KYC của bạn.",
+        "This subscription exceeds your KYC tier investment limit.",
+    ),
+    "BelowMinimum()": (
+        "Số lượng token thấp hơn mức mua tối thiểu của đợt chào bán.",
+        "The token amount is below the minimum purchase requirement.",
+    ),
+    "SoldOut()": (
+        "Đợt chào bán đã bán hết token.",
+        "This offering is sold out.",
+    ),
+    "TooManyInvestors()": (
+        "Đợt chào bán đã đạt số lượng nhà đầu tư tối đa.",
+        "This offering has reached the maximum number of investors.",
+    ),
+    "ForeignCapExceeded()": (
+        "Vượt hạn mức sở hữu nước ngoài của tài sản này.",
+        "This exceeds the foreign ownership limit for this property.",
+    ),
+    "CancelWindowClosed()": (
+        "Đã quá hạn hủy đăng ký (chỉ được hủy trước thời điểm đóng đợt ít nhất 48 giờ).",
+        "The cancellation window has closed (cancellations are allowed up to 48 hours before closing).",
+    ),
+    "NothingToRefund()": (
+        "Bạn không có khoản tiền nào đủ điều kiện hoàn trả.",
+        "There is no eligible amount to refund.",
+    ),
+    "NotRefundable()": (
+        "Đợt chào bán không bị hủy hoặc không thất bại nên chưa áp dụng hoàn tiền.",
+        "This offering has not failed or been cancelled, so refunds are not available.",
+    ),
+    "NotEnded()": (
+        "Đợt chào bán chưa kết thúc.",
+        "This offering has not ended yet.",
+    ),
+    "NotSucceeded()": (
+        "Đợt chào bán chưa đạt điều kiện thành công nên chưa thể phân bổ token.",
+        "This offering has not succeeded yet, so tokens cannot be distributed.",
+    ),
+    "AlreadySettled()": (
+        "Đợt chào bán đã hoàn tất phân bổ token rồi.",
+        "This offering has already been settled.",
+    ),
+    "NotHeld()": (
+        "Vị thế đầu tư này không ở trạng thái tạm giữ.",
+        "This position is not currently held in escrow.",
+    ),
+    "RetainedMintFailed()": (
+        "Không thể phát hành phần token giữ lại của đơn vị phát hành.",
+        "Could not issue the issuer's retained token allocation.",
+    ),
+    "MaxSupplyExceeded(uint256,uint256)": (
+        "Số lượng vượt quá tổng cung tối đa của tài sản.",
+        "The amount exceeds the property's maximum token supply.",
+    ),
+    "OfferingMinterNotSet()": (
+        "Hệ thống chào bán sơ cấp chưa được kết nối hoàn chỉnh.",
+        "The primary offering settlement module is not configured yet.",
+    ),
+    "RoleConflict(address,bytes32)": (
+        "Một tài khoản ví không được đồng thời giữ quyền quản trị hệ thống và vai trò nghiệp vụ.",
+        "A single wallet cannot hold both platform administrator and operational roles.",
+    ),
+    # Secondary Order Book
+    "TradingPaused(address)": (
+        "Giao dịch sổ lệnh của tài sản này hiện đang tạm dừng.",
+        "Order book trading for this property is currently paused.",
+    ),
+    "AssetMismatch()": (
+        "Hai lệnh mua và bán không cùng một tài sản.",
+        "The buy and sell orders are not for the same property.",
+    ),
+    "InvalidSide()": (
+        "Loại lệnh mua hoặc bán không hợp lệ.",
+        "Invalid order side (buy/sell).",
+    ),
+    "SelfTrade()": (
+        "Bạn không thể tự khớp lệnh với chính mình.",
+        "You cannot match an order against yourself.",
+    ),
+    "BadAmount()": (
+        "Số lượng hoặc giá trị khớp lệnh không hợp lệ.",
+        "The order quantity or trade amount is invalid.",
+    ),
+    "BadPrice()": (
+        "Giá đặt lệnh phải lớn hơn 0.",
+        "The order price must be greater than 0.",
+    ),
+    "PriceCrossMismatch(uint256,uint256)": (
+        "Giá mua thấp hơn giá bán nên chưa thể khớp lệnh.",
+        "The buy price is lower than the sell price and cannot be matched.",
+    ),
+    "InvalidOrderSignature(address,address)": (
+        "Chữ ký xác nhận số của lệnh không khớp với người đặt lệnh.",
+        "The order's digital signature does not match the trader's wallet.",
+    ),
+    "OrderExpired(bytes32,uint64)": (
+        "Lệnh giao dịch đã hết hạn hiệu lực.",
+        "This order has expired.",
+    ),
+    "InvalidOrderNonce(address,uint256,uint256)": (
+        "Lệnh này đã bị vô hiệu hóa trước đó. Vui lòng đặt lệnh mới.",
+        "This order is no longer valid. Please place a new order.",
+    ),
+    "OrderAlreadyCancelled(bytes32)": (
+        "Lệnh giao dịch này đã bị hủy trước đó.",
+        "This order has already been cancelled.",
+    ),
+    "FillExceedsOrder(bytes32,uint256,uint256)": (
+        "Số lượng khớp vượt quá khối lượng còn lại của lệnh.",
+        "The fill quantity exceeds the remaining order size.",
+    ),
+    "OrderPriceOutsideBand(address,uint256,uint256,uint16)": (
+        "Giá khớp lệnh nằm ngoài biên độ cho phép so với giá thẩm định tài sản.",
+        "The trade price is outside the allowed band around the appraised property value.",
+    ),
+    "OracleValuationExpired(address,uint64)": (
+        "Bản thẩm định dùng để kiểm tra biên độ giá đã hết hạn.",
+        "The reference valuation used for price-band checks has expired.",
+    ),
+    "OracleValuationFlagged(address)": (
+        "Bản thẩm định hiện đang bị gắn cờ bất thường nên tạm chưa thể khớp lệnh.",
+        "The reference valuation is currently flagged for review, so orders cannot settle yet.",
+    ),
+    "InsufficientPayment(uint256,uint256)": (
+        "Số dư mUSDC của người mua không đủ.",
+        "The buyer does not have enough mUSDC balance.",
+    ),
+    "InsufficientPaymentAllowance(uint256,uint256)": (
+        "Người mua chưa cấp quyền chi tiêu mUSDC đủ cho giao dịch.",
+        "The buyer has not approved enough mUSDC spending allowance.",
+    ),
+    "InsufficientAssetBalance(uint256,uint256)": (
+        "Số dư token tài sản của người bán không đủ.",
+        "The seller does not have enough property tokens.",
+    ),
+    "InsufficientAssetAllowance(uint256,uint256)": (
+        "Người bán chưa cấp quyền chuyển token đủ cho giao dịch.",
+        "The seller has not approved enough token transfer allowance.",
+    ),
+    "NotMaker(address,address)": (
+        "Chỉ người đặt lệnh mới được quyền hủy lệnh này.",
+        "Only the trader who placed this order can cancel it.",
+    ),
+    "FeeTooHigh(uint256,uint256)": (
+        "Mức phí giao dịch vượt quá giới hạn tối đa cho phép.",
+        "The trading fee exceeds the maximum allowed limit.",
+    ),
+    "TaxTooHigh(uint256,uint256)": (
+        "Mức thuế suất vượt quá giới hạn tối đa cho phép.",
+        "The tax rate exceeds the maximum allowed limit.",
+    ),
+    "PriceBandTooHigh(uint256,uint256)": (
+        "Biên độ giá vượt quá mức tối đa cho phép (100%).",
+        "The price band exceeds the maximum allowed limit (100%).",
+    ),
 }
-REVERT_SELECTORS: dict[str, str] = {
-    "0x" + Web3.keccak(text=sig)[:4].hex().removeprefix("0x"): text for sig, text in REVERT_MESSAGES.items()
+REVERT_SELECTORS: dict[str, tuple[str, str]] = {
+    "0x" + Web3.keccak(text=sig)[:4].hex().removeprefix("0x"): pair for sig, pair in REVERT_MESSAGES.items()
 }
 
 
 def revert_detail(signature: str) -> str:
-    """Same text an on-chain revert of `signature` would produce, for API pre-checks."""
-    selector = "0x" + Web3.keccak(text=signature)[:4].hex().removeprefix("0x")
-    return f"{REVERT_MESSAGES[signature]} [{selector}]"
+    """Plain-language localized message for a contract error signature (no raw hex selector)."""
+    return tr(*REVERT_MESSAGES[signature])
 
 
 WRAPPER_SELECTORS = {
@@ -179,21 +569,22 @@ WRAPPER_SELECTORS = {
 
 
 def friendly_revert(text: str) -> str | None:
-    """Vietnamese label for the first known custom error selector found in `text`. A multisig
-    wrapper (CallFailed carries the inner revert data) is explained together with the inner error."""
+    """Localized plain-language label for the first known custom error selector found in `text`.
+    A batch/multisig wrapper (CallFailed carrying inner revert data) is explained together with
+    the inner error, without leaking raw hex selectors to the user."""
     lower = text.lower()
     hits = sorted((lower.find(sel), sel) for sel in REVERT_SELECTORS if sel in lower)
     if not hits:
         return None
     pos, selector = hits[0]
-    label = REVERT_SELECTORS[selector]
+    label = tr(*REVERT_SELECTORS[selector])
     if selector in WRAPPER_SELECTORS:
         hex_tail = lower[pos + len(selector):]
         inner = [(p, s) for p, s in sorted((hex_tail.find(s[2:]), s) for s in REVERT_SELECTORS if s not in WRAPPER_SELECTORS and s[2:] in hex_tail)]
         if inner:
             sel2 = inner[0][1]
-            return f"{label}: {REVERT_SELECTORS[sel2]} [{selector}/{sel2}]"
-    return f"{label} [{selector}]"
+            return f"{label}: {tr(*REVERT_SELECTORS[sel2])}"
+    return label
 
 
 def _revert_text(exc: Exception) -> str:
@@ -214,13 +605,13 @@ def load_deployments() -> dict:
     path = Path(get_settings().deployments_path)
     if not path.exists():
         return {}
-    return json.loads(path.read_text())
+    return json.loads(path.read_text(encoding="utf-8-sig"))
 
 
 @lru_cache
 def load_abi(name: str) -> list:
     path = Path(get_settings().abi_dir) / f"{name}.json"
-    return json.loads(path.read_text())
+    return json.loads(path.read_text(encoding="utf-8-sig"))
 
 
 def rpc_url() -> str:
@@ -252,8 +643,10 @@ def expected_chain_id(w3: Web3) -> int:
     want = get_settings().chain_id
     if want is not None and int(want) != actual:
         raise ChainError(
-            f"Sai mạng: cấu hình CHAIN_ID={want} nhưng RPC {rpc_url()} trả về chainId {actual}. "
-            "Kiểm tra biến CHAIN / CHAIN_RPC_URL rồi chạy lại demo-up."
+            tr(
+                "Kết nối mạng không khớp cấu hình hệ thống. Vui lòng liên hệ quản trị viên.",
+                "Network configuration mismatch. Please contact the platform administrator.",
+            )
         )
     return actual
 
@@ -356,7 +749,16 @@ def send_signed_tx(
         estimated = fn.estimate_gas(base)
     except Exception as exc:
         text = _revert_text(exc)
-        raise ChainError(friendly_revert(text) or f"Transaction would revert: {text}") from exc
+        friendly = friendly_revert(text)
+        if not friendly:
+            log.warning("unmapped transaction revert during gas estimation: %s", text)
+        raise ChainError(
+            friendly
+            or tr(
+                "Giao dịch không thể thực hiện. Vui lòng kiểm tra lại điều kiện giao dịch và thử lại.",
+                "Transaction could not be completed. Please review the transaction requirements and try again.",
+            )
+        ) from exc
     gas = max(int(estimated * 1.3) + 50_000, 1_500_000)
     tx = fn.build_transaction({**base, "gas": gas})
 
@@ -365,7 +767,13 @@ def send_signed_tx(
     tx_hash = w3.eth.send_raw_transaction(raw)
     receipt = w3.eth.wait_for_transaction_receipt(tx_hash, timeout=120, poll_latency=0.25)
     if receipt.status != 1:
-        raise ChainError(f"Transaction reverted: {tx_hash.hex()}")
+        log.warning("mined transaction reverted: %s", tx_hash.hex())
+        raise ChainError(
+            tr(
+                "Giao dịch không thành công trên hệ thống. Vui lòng thử lại sau.",
+                "The transaction did not succeed on the network. Please try again.",
+            )
+        )
 
     hex_hash = tx_hash.hex() if hasattr(tx_hash, "hex") else w3.to_hex(tx_hash)
     if not hex_hash.startswith("0x"):

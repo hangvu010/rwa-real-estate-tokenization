@@ -18,6 +18,7 @@ from typing import Any, Callable
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
+from app.core.i18n import tr
 from app.models.db import AssetDossier, InvestorProfile, Offering, StateTransition, Ticket
 
 SYSTEM = "system"
@@ -57,13 +58,13 @@ OWNER_LEGAL_KEYS = (
 OWNER_LEGAL_REQUIRED = tuple(k for k in OWNER_LEGAL_KEYS if k != "lease_contract")
 
 WIZARD_STEPS = (
-    ("info", "Thông tin cơ bản"),
-    ("certificate", "Giấy chứng nhận"),
-    ("legal", "Pháp lý và giấy tờ chủ sở hữu"),
-    ("photos", "Ảnh và kiểm định"),
-    ("valuation", "Định giá độc lập"),
-    ("spv", "SPV"),
-    ("terms", "Điều khoản chào bán"),
+    ("info", ("Thông tin cơ bản", "Basic information")),
+    ("certificate", ("Giấy chứng nhận", "Property certificate")),
+    ("legal", ("Pháp lý và giấy tờ chủ sở hữu", "Legal & owner documents")),
+    ("photos", ("Ảnh và kiểm định", "Photos & inspection")),
+    ("valuation", ("Định giá độc lập", "Independent valuation")),
+    ("spv", ("Pháp nhân sở hữu tài sản (SPV)", "Asset Entity (SPV)")),
+    ("terms", ("Điều khoản chào bán", "Offering terms")),
 )
 
 LIVE_OFFERING_STATES = ("scheduled", "open", "paused", "succeeded", "settled")
@@ -180,7 +181,7 @@ def wizard_step_status(d: AssetDossier) -> list[dict]:
         "spv": not any(m == "spv" or m.startswith("spv.") or m == "max_supply_tokens" for m in missing),
         "terms": "terms_draft" not in missing,
     }
-    return [{"key": k, "label": label, "ok": checks[k]} for k, label in WIZARD_STEPS]
+    return [{"key": k, "label": tr(*label), "ok": checks[k]} for k, label in WIZARD_STEPS]
 
 
 def wizard_completeness(d: AssetDossier) -> dict:
@@ -483,19 +484,38 @@ def _validate(db: Session, entity: Any, to: str, actor: Any, p: dict):
     cur = getattr(entity, m.state_attr)
     rule = m.rules.get((cur, to))
     if rule is None:
-        raise TransitionError("invalid_transition", f"Không thể chuyển từ '{cur}' sang '{to}'")
+        raise TransitionError(
+            "invalid_transition",
+            tr(f"Không thể chuyển từ trạng thái '{cur}' sang '{to}'.", f"Cannot transition from '{cur}' to '{to}'."),
+        )
     if _role(actor) not in rule.roles:
-        raise TransitionError("forbidden_role", "Vai trò của bạn không được thực hiện bước này")
+        raise TransitionError(
+            "forbidden_role",
+            tr("Tài khoản của bạn không có quyền thực hiện bước này.", "Your account does not have permission for this step."),
+        )
     if not _owner_ok(rule, entity, actor):
-        raise TransitionError("not_owner", "Bạn không sở hữu hồ sơ này")
+        raise TransitionError(
+            "not_owner",
+            tr("Bạn không phải chủ sở hữu của hồ sơ này.", "You do not own this record."),
+        )
     if rule.reason and not (p.get("reason") or "").strip():
-        raise TransitionError("reason_required", "Bước này cần ghi lý do")
+        raise TransitionError(
+            "reason_required",
+            tr("Vui lòng nhập lý do cho thao tác này.", "A reason is required for this action."),
+        )
     if rule.reason_code and not (p.get("reason_code") or "").strip():
-        raise TransitionError("reason_code_required", "Bước này cần mã lý do")
+        raise TransitionError(
+            "reason_code_required",
+            tr("Vui lòng chọn mã lý do cho thao tác này.", "A reason code is required for this action."),
+        )
     if rule.guard is not None:
         missing = rule.guard(db, entity, p)
         if missing:
-            raise TransitionError("guard_failed", "Chưa đủ điều kiện chuyển trạng thái", missing)
+            raise TransitionError(
+                "guard_failed",
+                tr("Hồ sơ chưa đáp ứng đủ điều kiện để chuyển trạng thái.", "Prerequisites are not met for this state change."),
+                missing,
+            )
     return m, cur, rule
 
 
@@ -565,18 +585,35 @@ def validate_terms(d: AssetDossier, t: dict) -> list[str]:
 def create_offering(db: Session, d: AssetDossier, actor: Any, *, now: datetime | None = None,
                     price_raw: str | None = None, foreign_only: bool = False, **terms) -> Offering:
     if actor is None or actor.role_label != "issuer" or actor.id != d.issuer_id:
-        raise TransitionError("not_owner", "Chỉ chủ hồ sơ được tạo đợt chào bán")
+        raise TransitionError(
+            "not_owner",
+            tr("Chỉ đơn vị phát hành sở hữu hồ sơ mới được tạo đợt chào bán.", "Only the dossier owner can create an offering."),
+        )
     if d.state != "approved":
-        raise TransitionError("dossier_not_approved", "Hồ sơ chưa được duyệt niêm yết")
+        raise TransitionError(
+            "dossier_not_approved",
+            tr("Hồ sơ tài sản chưa được phê duyệt niêm yết.", "The property dossier has not been approved for listing yet."),
+        )
     if any(o.state in LIVE_OFFERING_STATES for o in d.offerings):
-        raise TransitionError("offering_exists", "Tài sản đã có đợt chào bán đang hoạt động")
+        raise TransitionError(
+            "offering_exists",
+            tr("Tài sản này đã có một đợt chào bán đang hoạt động.", "This property already has an active offering."),
+        )
     unknown = set(terms) - set(_TERM_FIELDS)
     if unknown:
-        raise TransitionError("invalid_terms", "Điều khoản không hợp lệ", sorted(unknown))
+        raise TransitionError(
+            "invalid_terms",
+            tr("Điều khoản chào bán chứa thông tin không hợp lệ.", "The offering terms contain unrecognized fields."),
+            sorted(unknown),
+        )
     t = {"price_raw": price_raw or DEFAULT_PRICE_RAW, **terms}
     bad = validate_terms(d, t)
     if bad:
-        raise TransitionError("invalid_terms", "Điều khoản chào bán không hợp lệ", bad)
+        raise TransitionError(
+            "invalid_terms",
+            tr("Điều khoản chào bán không hợp lệ. Vui lòng kiểm tra lại.", "Invalid offering terms. Please review and try again."),
+            bad,
+        )
     o = Offering(dossier_id=d.id, state="draft", price_raw=str(int(t["price_raw"])), foreign_only=bool(foreign_only),
                  **terms)
     db.add(o)
@@ -598,13 +635,26 @@ def change_tier(db: Session, prof: InvestorProfile, new_tier: int, actor: Any, *
                 now: datetime | None = None, attachment_sha256: str = "") -> StateTransition:
     """Compliance moves an approved investor between tier 1 (phổ thông) and 2 (chuyên nghiệp)."""
     if actor is None or actor.role_label != "compliance":
-        raise TransitionError("forbidden_role", "Chỉ Compliance được đổi bậc nhà đầu tư")
+        raise TransitionError(
+            "forbidden_role",
+            tr("Chỉ bộ phận tuân thủ mới được thay đổi hạng nhà đầu tư.", "Only compliance staff can update an investor's tier."),
+        )
     if prof.kyc_status != "approved":
-        raise TransitionError("guard_failed", "Nhà đầu tư chưa được duyệt KYC", ["kyc.approved"])
+        raise TransitionError(
+            "guard_failed",
+            tr("Nhà đầu tư chưa được phê duyệt KYC.", "The investor has not completed KYC approval."),
+            ["kyc.approved"],
+        )
     if new_tier not in (1, 2) or new_tier == prof.tier:
-        raise TransitionError("invalid_transition", "Bậc mới không hợp lệ")
+        raise TransitionError(
+            "invalid_transition",
+            tr("Hạng nhà đầu tư mới không hợp lệ.", "Invalid target investor tier."),
+        )
     if not (reason or "").strip():
-        raise TransitionError("reason_required", "Đổi bậc cần ghi lý do")
+        raise TransitionError(
+            "reason_required",
+            tr("Vui lòng nhập lý do thay đổi hạng nhà đầu tư.", "A reason is required to change the investor tier."),
+        )
     p = {"now": now or datetime.utcnow(), "reason": reason, "attachment_sha256": attachment_sha256}
     try:
         row = append_audit(db, "kyc_tier", prof.id, str(prof.tier), str(new_tier), actor, p)

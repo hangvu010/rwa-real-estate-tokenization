@@ -22,6 +22,7 @@ from web3 import Web3
 
 from app.api.units import fmt_tokens, fmt_usdc, parse_positive_int
 from app.core.config import get_settings
+from app.core.i18n import tr
 from app.models.db import (
     GovernanceAsset,
     GovernanceProposal,
@@ -61,14 +62,20 @@ def _guard(fn):
 def _asset_row(asset_id: int, db: Session) -> RealEstate:
     row = db.get(RealEstate, asset_id)
     if not row or not row.token_address:
-        raise HTTPException(status_code=404, detail="Không tìm thấy tài sản hoặc token")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy tài sản hoặc token.", "Asset or token not found."))
     return row
 
 
 def _ga(asset_id: int, db: Session) -> GovernanceAsset:
     ga = db.query(GovernanceAsset).filter(GovernanceAsset.real_estate_id == asset_id).one_or_none()
     if ga is None:
-        raise HTTPException(status_code=409, detail="Tài sản này chưa bật biểu quyết (issuer bấm \"Bật biểu quyết\" trước)")
+        raise HTTPException(
+            status_code=409,
+            detail=tr(
+                'Tài sản này chưa bật biểu quyết. Nhà phát hành cần bấm "Bật biểu quyết" trước.',
+                'Governance voting is not enabled for this asset yet. The Issuer must enable it first.',
+            ),
+        )
     return ga
 
 
@@ -205,7 +212,13 @@ def enable_governance(asset_id: int, user: User = Depends(require_role("issuer",
     row = _asset_row(asset_id, db)
     issuer_id = getattr(row, "issuer_id", None)
     if user.role_label == "issuer" and issuer_id is not None and issuer_id != user.id:
-        raise HTTPException(status_code=403, detail="Chỉ đơn vị phát hành của tài sản này mới bật được biểu quyết")
+        raise HTTPException(
+            status_code=403,
+            detail=tr(
+                "Chỉ Nhà phát hành của tài sản này mới có thể bật biểu quyết.",
+                "Only this asset's Issuer can enable governance voting.",
+            ),
+        )
     existing = db.query(GovernanceAsset).filter(GovernanceAsset.real_estate_id == row.id).one_or_none()
     if existing:
         return {"asset_id": row.id, "already": True, **gov.asset_live(existing)}
@@ -232,7 +245,13 @@ def enable_governance(asset_id: int, user: User = Depends(require_role("issuer",
         )
     db.commit()
     if ga is None:
-        raise HTTPException(status_code=500, detail="Không đọc được sự kiện GovernanceCreated")
+        raise HTTPException(
+            status_code=500,
+            detail=tr(
+                "Không thể xác nhận sự kiện kích hoạt biểu quyết từ hệ thống.",
+                "Could not read the governance activation event from the network.",
+            ),
+        )
 
     # P2-04: ensure escrow votes are wired (factory auto-wires when marketplace was set at deploy;
     # labs that enabled governance before that still get an admin setMarketplace here).
@@ -255,13 +274,25 @@ def fund_treasury(asset_id: int, body: AmountBody, user: User = Depends(require_
     row = _asset_row(asset_id, db)
     issuer_id = getattr(row, "issuer_id", None)
     if issuer_id is not None and issuer_id != user.id:
-        raise HTTPException(status_code=403, detail="Chỉ đơn vị phát hành của tài sản này mới nạp quỹ được")
+        raise HTTPException(
+            status_code=403,
+            detail=tr(
+                "Chỉ Nhà phát hành của tài sản này mới có thể nạp quỹ.",
+                "Only this asset's Issuer can fund the treasury.",
+            ),
+        )
     ga = _ga(asset_id, db)
     amount = parse_positive_int(body.amount, "amount")
     usdc = contract("MockUSDC")
     bal = int(usdc.functions.balanceOf(Web3.to_checksum_address(user.address)).call())
     if bal < amount:
-        raise HTTPException(status_code=400, detail=f"Ví issuer chỉ có {fmt_usdc(bal)} mUSDC (lab: nhận thêm ở faucet)")
+        raise HTTPException(
+            status_code=400,
+            detail=tr(
+                f"Ví Nhà phát hành chỉ còn {fmt_usdc(bal)} mUSDC. Bạn có thể nhận thêm tiền thử nghiệm nếu cần.",
+                f"Issuer wallet balance is only {fmt_usdc(bal)} mUSDC. You can request more demo funds if needed.",
+            ),
+        )
     tx = send_address_tx(
         address=user.address, role_label=user.role_label, user_id=user.id, action="governance:fund_treasury",
         contract_name="MockUSDC", fn=usdc.functions.transfer(Web3.to_checksum_address(ga.timelock_address), amount), db=db,
@@ -300,14 +331,20 @@ def _resolve_actions(db: Session, actions: list[ActionSpec]) -> list[dict]:
             if d.get(uid_key):
                 u = db.get(User, d[uid_key])
                 if not u or not u.address:
-                    raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản nhận")
+                    raise HTTPException(
+                        status_code=404,
+                        detail=tr("Không tìm thấy tài khoản người nhận.", "Recipient account not found."),
+                    )
                 d[key] = u.address
         if d["type"] == "treasury_payout":
             if not d.get("recipient"):
-                raise HTTPException(status_code=400, detail="Thiếu ví nhận tiền")
+                raise HTTPException(status_code=400, detail=tr("Vui lòng nhập ví nhận tiền.", "Recipient wallet address is required."))
             d["amount"] = str(parse_positive_int(d.get("amount") or "", "amount"))
         if d["type"] == "set_manager" and not d.get("manager"):
-            raise HTTPException(status_code=400, detail="Thiếu ví đơn vị quản lý mới")
+            raise HTTPException(
+                status_code=400,
+                detail=tr("Vui lòng nhập ví đơn vị quản lý mới.", "New property manager wallet address is required."),
+            )
         out.append(d)
     return out
 
@@ -329,7 +366,13 @@ def propose(body: ProposeBody, user: User = Depends(require_role("investor", "is
     description = _description(body)
     pid = int(g.functions.hashProposal(targets, values, calldatas, Web3.keccak(text=description)).call())
     if not submitted_tx_hashes() and int(g.functions.proposalSnapshot(pid).call()) != 0:
-        raise HTTPException(status_code=409, detail="Đã có đề xuất y hệt (cùng tiêu đề, nội dung và hành động)")
+        raise HTTPException(
+            status_code=409,
+            detail=tr(
+                "Đã tồn tại đề xuất trùng khớp (cùng tiêu đề, nội dung và hành động).",
+                "An identical proposal (same title, body, and actions) already exists.",
+            ),
+        )
     tx = send_address_tx(
         address=user.address, role_label=user.role_label, user_id=user.id, action="governance:propose",
         contract_name="AssetGovernor", fn=g.functions.propose(targets, values, calldatas, description), db=db,
@@ -340,7 +383,16 @@ def propose(body: ProposeBody, user: User = Depends(require_role("investor", "is
         row.actions_json = json.dumps(summary)
         db.commit()
     asset = db.get(RealEstate, ga.real_estate_id)
-    notify_role(db, "investor", "governance", f"Đề xuất mới cho {asset.symbol}", body.title, link="/dashboard/governance")
+    notify_role(
+        db,
+        "investor",
+        "governance",
+        f"Đề xuất mới cho {asset.symbol}",
+        body.title,
+        link="/dashboard/governance",
+        title_en=f"New proposal for {asset.symbol}",
+        message_en=body.title,
+    )
     gas = int(_receipt(tx)["gasUsed"])
     return {"tx_hash": tx, "gas_used": gas, **_proposal_out(db, row, user)} if row else {"tx_hash": tx, "gas_used": gas}
 
@@ -378,7 +430,7 @@ def _proposal_out(db: Session, row: GovernanceProposal, user: User | None, with_
         if a.get("type") == "treasury_payout":
             a["amount_display"] = fmt_usdc(a["amount"])
         if a.get("type") == "set_status":
-            a["status_label"] = gov.PROPERTY_STATUS_VI.get(a["status"], a["status"])
+            a["status_label"] = gov.property_status_label(a["status"])
     # A holder can propose straight on the Governor and leave out the oracle guard the backend
     # prepends to a ForSale action (docs/dinh-gia-ai-oracle.md, audit M-2): say so, so the board
     # can veto it (cancel_proposal, fast path) while it waits in the timelock.
@@ -401,7 +453,7 @@ def _proposal_out(db: Session, row: GovernanceProposal, user: User | None, with_
                     "voter": v.voter,
                     "voter_name": u.display_name if u else None,
                     "support": v.support,
-                    "support_label": gov.SUPPORT_LABEL.get(v.support, str(v.support)),
+                    "support_label": gov.support_label(v.support),
                     "weight": v.weight,
                     "weight_display": fmt_tokens(v.weight, asset.symbol if asset else ""),
                     "reason": v.reason,
@@ -437,7 +489,7 @@ def get_proposal(row_id: int, user: User = Depends(get_current_user), db: Sessio
         _sync(db)
     row = db.get(GovernanceProposal, row_id)
     if not row:
-        raise HTTPException(status_code=404, detail="Không tìm thấy đề xuất")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy đề xuất.", "Proposal not found."))
     out = _proposal_out(db, row, user, with_votes=True)
     if user.role_label != "auditor":
         db.commit()
@@ -455,18 +507,31 @@ class VoteBody(BaseModel):
 def vote(row_id: int, body: VoteBody, user: User = Depends(require_role("investor", "issuer")), db: Session = Depends(get_db)):
     row = db.get(GovernanceProposal, row_id)
     if not row:
-        raise HTTPException(status_code=404, detail="Không tìm thấy đề xuất")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy đề xuất.", "Proposal not found."))
     ga = db.query(GovernanceAsset).filter(GovernanceAsset.governor_address == row.governor_address).one()
     g = gov.governor_of(ga)
     pid = int(row.proposal_id)
     state = gov.STATES[int(g.functions.state(pid).call())]
     if state != "Active":
-        msg = "Đề xuất chưa mở bỏ phiếu (đang chờ khối snapshot)" if state == "Pending" else f"Đề xuất không còn mở bỏ phiếu (trạng thái {state})"
+        msg = (
+            tr(
+                "Đề xuất chưa mở bỏ phiếu (đang chờ đến thời điểm chốt quyền biểu quyết).",
+                "Voting has not opened for this proposal yet (waiting for the voting snapshot).",
+            )
+            if state == "Pending"
+            else tr(
+                f"Đề xuất không còn mở bỏ phiếu (trạng thái hiện tại: {state}).",
+                f"Voting is no longer open for this proposal (current status: {state}).",
+            )
+        )
         raise HTTPException(status_code=409, detail=msg)
     # Non-custodial retry: the wallet already mined this vote, so hasVoted is true; the submitted
     # hash is verified against this exact call in send_address_tx below.
     if not submitted_tx_hashes() and user.address and g.functions.hasVoted(pid, gov.cs(user.address)).call() is True:
-        raise HTTPException(status_code=409, detail=DUPLICATE_VOTE_MSG)
+        raise HTTPException(
+            status_code=409,
+            detail=tr("Bạn đã bỏ phiếu cho đề xuất này rồi.", "You have already voted on this proposal."),
+        )
     support = gov.SUPPORT[body.support]
     fn = g.functions.castVoteWithReason(pid, support, body.reason) if body.reason else g.functions.castVote(pid, support)
     tx = send_address_tx(
@@ -504,13 +569,19 @@ def queue(
 ):
     row = db.get(GovernanceProposal, row_id)
     if not row:
-        raise HTTPException(status_code=404, detail="Không tìm thấy đề xuất")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy đề xuất.", "Proposal not found."))
     ga = db.query(GovernanceAsset).filter(GovernanceAsset.governor_address == row.governor_address).one()
     g = gov.governor_of(ga)
     if not submitted_tx_hashes():
         state = gov.STATES[int(g.functions.state(int(row.proposal_id)).call())]
         if state != "Succeeded":
-            raise HTTPException(status_code=409, detail=f"Chỉ xếp hàng được đề xuất đã thông qua (hiện tại: {state})")
+            raise HTTPException(
+                status_code=409,
+                detail=tr(
+                    f"Chỉ có thể đưa vào hàng chờ thực thi các đề xuất đã được thông qua (hiện tại: {state}).",
+                    f"Only approved proposals can be queued for execution (current status: {state}).",
+                ),
+            )
     tx = send_address_tx(
         address=_keyed_sender(user), role_label=user.role_label, user_id=user.id, action="governance:queue",
         contract_name="AssetGovernor", fn=g.functions.queue(*_proposal_call_args(row)), db=db,
@@ -527,34 +598,49 @@ def execute(
 ):
     row = db.get(GovernanceProposal, row_id)
     if not row:
-        raise HTTPException(status_code=404, detail="Không tìm thấy đề xuất")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy đề xuất.", "Proposal not found."))
     ga = db.query(GovernanceAsset).filter(GovernanceAsset.governor_address == row.governor_address).one()
     g = gov.governor_of(ga)
     pid = int(row.proposal_id)
     if not submitted_tx_hashes():
         state = gov.STATES[int(g.functions.state(pid).call())]
         if state != "Queued":
-            raise HTTPException(status_code=409, detail=f"Chỉ thực thi được đề xuất đã xếp hàng (hiện tại: {state})")
+            raise HTTPException(
+                status_code=409,
+                detail=tr(
+                    f"Chỉ có thể thực thi đề xuất đang ở hàng chờ (hiện tại: {state}).",
+                    f"Only queued proposals can be executed (current status: {state}).",
+                ),
+            )
         eta = int(g.functions.proposalEta(pid).call())
         now = int(get_web3().eth.get_block("latest")["timestamp"])
         if now < eta:
-            raise HTTPException(status_code=409, detail=f"Chưa hết thời gian khóa của timelock: còn {eta - now} giây")
+            raise HTTPException(
+                status_code=409,
+                detail=tr(
+                    f"Chưa hết thời gian chờ thực thi: còn {eta - now} giây.",
+                    f"Waiting period has not finished yet: {eta - now} seconds remaining.",
+                ),
+            )
         actions = json.loads(row.actions_json or "[]")
         if any(a.get("type") == "require_fresh_appraisal" for a in actions):
             appr = gov.sale_appraisal_status(ga.token_address)
             if appr and appr.get("ok") is False:
-                why = {
-                    "missing": "tài sản chưa có bản thẩm định nào trên oracle",
-                    "expired": "bản thẩm định gần nhất đã hết hạn",
-                    "flagged": "bản thẩm định gần nhất đang bị gắn cờ",
-                }.get(appr.get("reason"), "không có bản thẩm định còn hạn")
+                why_vi = {
+                    "missing": "tài sản chưa có bản thẩm định giá nào",
+                    "expired": "bản thẩm định giá gần nhất đã hết hạn",
+                    "flagged": "bản thẩm định giá gần nhất đang bị gắn cờ xem xét",
+                }.get(appr.get("reason"), "chưa có bản thẩm định giá còn hiệu lực")
+                why_en = {
+                    "missing": "the asset has no recorded appraisal",
+                    "expired": "the latest appraisal has expired",
+                    "flagged": "the latest appraisal is flagged for review",
+                }.get(appr.get("reason"), "the asset has no valid appraisal")
                 raise HTTPException(
                     status_code=409,
-                    detail=(
-                        f"Chưa thực thi được đề xuất rao bán: {why} (Tài sản chưa có bản thẩm định còn hạn). "
-                        "Hãy nhờ thẩm định viên ký và nộp bản thẩm định mới ở trang Định giá, rồi thực thi lại. "
-                        "/ Cannot execute the sale proposal: the asset has no fresh appraisal. "
-                        "Record a new appraisal on the Valuation page, then execute again."
+                    detail=tr(
+                        f"Chưa thể thực thi đề xuất rao bán: {why_vi}. Vui lòng nhờ thẩm định viên ký và nộp bản thẩm định mới ở trang Định giá, sau đó thực thi lại.",
+                        f"Cannot execute the sale proposal: {why_en}. Please record a new appraisal on the Valuation page and try again.",
                     ),
                 )
     tx = send_address_tx(
@@ -563,7 +649,18 @@ def execute(
     )
     _apply_governor_receipt(db, ga, tx)
     asset = db.get(RealEstate, ga.real_estate_id)
-    notify_role(db, "investor", "governance", f"Đề xuất của {asset.symbol} đã thực thi", row.description.partition("\n")[0].removeprefix("# "), tx_hash=tx, link="/dashboard/governance")
+    title_clean = row.description.partition("\n")[0].removeprefix("# ")
+    notify_role(
+        db,
+        "investor",
+        "governance",
+        f"Đề xuất của {asset.symbol} đã được thực thi",
+        title_clean,
+        tx_hash=tx,
+        link="/dashboard/governance",
+        title_en=f"Proposal for {asset.symbol} executed",
+        message_en=title_clean,
+    )
     return {"tx_hash": tx, "gas_used": int(_receipt(tx)["gasUsed"]), **_proposal_out(db, row, user), "asset": gov.asset_live(ga)}
 
 
@@ -676,10 +773,10 @@ def open_motion_voting(
     db: Session = Depends(get_db),
 ):
     if not user.address:
-        raise HTTPException(status_code=400, detail="Tài khoản chưa gắn ví")
+        raise HTTPException(status_code=400, detail=tr("Tài khoản chưa liên kết ví.", "Your account does not have a linked wallet."))
     row = db.get(GovernanceProposal, row_id)
     if not row or not row.template:
-        raise HTTPException(status_code=404, detail="Không tìm thấy đề xuất nghiệp vụ")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy đề xuất.", "Proposal not found."))
     ga = db.query(GovernanceAsset).filter(GovernanceAsset.governor_address == row.governor_address).one()
 
     def send_tx(fn):
@@ -720,7 +817,13 @@ def lab_advance(
     """Anvil only: mine blocks / move time forward so a voting period or a timelock delay can pass
     in a demo. Besu runs on real time (2 s per block), there you just wait."""
     if get_settings().chain != "anvil":
-        raise HTTPException(status_code=409, detail="Chỉ tua được trên Anvil. Besu chạy theo giờ thật (2 giây/khối), hãy đợi.")
+        raise HTTPException(
+            status_code=409,
+            detail=tr(
+                "Tính năng tua nhanh thời gian chỉ hỗ trợ trong môi trường thử nghiệm nội bộ. Mạng hiện tại chạy theo thời gian thực.",
+                "Fast-forwarding time is only available in the local demo environment. The current network runs in real time.",
+            ),
+        )
     w3 = get_web3()
     if body.seconds:
         w3.provider.make_request("evm_increaseTime", [body.seconds])
@@ -808,24 +911,33 @@ def _build_multisig_action(db: Session, body: MultisigActionBody) -> dict:
     tl_info = None
     if body.action in ("pause", "unpause"):
         if body.asset_id is None:
-            raise HTTPException(status_code=400, detail="Thiếu tài sản")
+            raise HTTPException(status_code=400, detail=tr("Vui lòng chọn tài sản.", "Please select an asset."))
         asset = _asset_row(body.asset_id, db)
         token = asset_token(asset.token_address)
         if body.action == "pause":
             if not _supports(token.address, "PAUSER_ROLE()"):
-                raise HTTPException(status_code=409, detail=f"{asset.symbol} tạo từ AssetFactory cũ, không có PAUSER_ROLE: chỉ admin tạm dừng được")
+                raise HTTPException(
+                    status_code=409,
+                    detail=tr(
+                        f"Tài sản phiên bản cũ {asset.symbol} không hỗ trợ tạm dừng qua hội đồng đa chữ ký; chỉ Quản trị viên mới có thể tạm dừng.",
+                        f"Legacy asset {asset.symbol} does not support multi-signature pausing; only an Admin can pause it.",
+                    ),
+                )
             to, data = token.address, _data(token.functions.pause())
-            desc = f"Tạm dừng khẩn cấp {asset.symbol}"
+            desc = tr(f"Tạm dừng giao dịch khẩn cấp {asset.symbol}", f"Emergency trading pause for {asset.symbol}")
         else:
             to, data, tl_info = _schedule_on_admin_timelock([token.address], [_data(token.functions.unpause())])
-            desc = f"Gỡ tạm dừng {asset.symbol} (qua timelock)"
+            desc = tr(f"Mở lại giao dịch {asset.symbol} (có thời gian chờ)", f"Resume trading for {asset.symbol} (scheduled)")
         meta = {"asset_id": asset.id, "symbol": asset.symbol}
     elif body.action in ("grant_role", "revoke_role", "emergency_revoke"):
         if body.user_id is None or body.role is None:
-            raise HTTPException(status_code=400, detail="Thiếu tài khoản hoặc vai trò")
+            raise HTTPException(
+                status_code=400,
+                detail=tr("Vui lòng chọn tài khoản và vai trò.", "Please select both an account and a role."),
+            )
         target_user = db.get(User, body.user_id)
         if not target_user or not target_user.address:
-            raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản")
+            raise HTTPException(status_code=404, detail=tr("Không tìm thấy tài khoản.", "Account not found."))
         addr = Web3.to_checksum_address(target_user.address)
         targets, role_name = _admin_targets_for_role(db, body.role)
         calls = []
@@ -839,9 +951,19 @@ def _build_multisig_action(db: Session, body: MultisigActionBody) -> dict:
             elif body.action == "emergency_revoke" and has and _supports(c.address, "emergencyRevoke(bytes32,address)"):
                 calls.append((c.address, _data(c.functions.emergencyRevoke(role_id, addr))))
         if not calls:
-            raise HTTPException(status_code=409, detail="Không có gì để thay đổi (vai trò đã đúng trạng thái)")
-        verb = {"grant_role": "Cấp", "revoke_role": "Thu hồi", "emergency_revoke": "Thu hồi khẩn cấp"}[body.action]
-        desc = f"{verb} vai trò {body.role} cho {target_user.display_name}"
+            raise HTTPException(
+                status_code=409,
+                detail=tr(
+                    "Không có thay đổi nào cần thực hiện (vai trò đã ở đúng trạng thái).",
+                    "No changes needed (the role is already in the requested state).",
+                ),
+            )
+        verb_vi = {"grant_role": "Cấp", "revoke_role": "Thu hồi", "emergency_revoke": "Thu hồi khẩn cấp"}[body.action]
+        verb_en = {"grant_role": "Grant", "revoke_role": "Revoke", "emergency_revoke": "Emergency revoke"}[body.action]
+        desc = tr(
+            f"{verb_vi} vai trò {body.role} cho {target_user.display_name}",
+            f"{verb_en} {body.role} role for {target_user.display_name}",
+        )
         if body.action == "emergency_revoke":
             if len(calls) == 1:
                 to, data = calls[0]
@@ -850,34 +972,52 @@ def _build_multisig_action(db: Session, body: MultisigActionBody) -> dict:
                 data = _data(ms.functions.batch([(t, 0, d) for t, d in calls]))
         else:
             to, data, tl_info = _schedule_on_admin_timelock([t for t, _ in calls], [d for _, d in calls])
-            desc += " (qua timelock)"
+            desc += tr(" (có thời gian chờ)", " (scheduled)")
         meta = {"user_id": target_user.id, "address": addr, "role": body.role, "calls": len(calls)}
     elif body.action in ("add_appraiser", "remove_appraiser", "suspend_appraiser"):
         deps = load_deployments()
         if not deps.get("ValuationOracle"):
-            raise HTTPException(status_code=409, detail="Lab chưa triển khai ValuationOracle")
+            raise HTTPException(
+                status_code=409,
+                detail=tr(
+                    "Hệ thống định giá chưa được kích hoạt trong môi trường thử nghiệm hiện tại.",
+                    "Valuation service is not enabled in the current demo environment.",
+                ),
+            )
         if not body.appraiser or not Web3.is_address(body.appraiser):
-            raise HTTPException(status_code=400, detail="Thiếu địa chỉ thẩm định viên")
+            raise HTTPException(
+                status_code=400,
+                detail=tr("Vui lòng nhập địa chỉ ví hợp lệ của thẩm định viên.", "Please enter a valid appraiser wallet address."),
+            )
         oracle = contract("ValuationOracle")
         who = Web3.to_checksum_address(body.appraiser)
         role = Web3.keccak(text="APPRAISER_ROLE")
         if body.action == "suspend_appraiser":
             # fast path: guardian revokes at once (revoke fast, grant slow)
             if not oracle.functions.hasRole(role, who).call():
-                raise HTTPException(status_code=409, detail="Ví này hiện không giữ quyền thẩm định viên")
+                raise HTTPException(
+                    status_code=409,
+                    detail=tr("Ví này hiện không giữ quyền thẩm định viên.", "This wallet does not currently hold appraiser permissions."),
+                )
             to, data = oracle.address, _data(oracle.functions.emergencyRevoke(role, who))
-            desc = f"Đình chỉ khẩn cấp thẩm định viên {who}"
+            desc = tr(f"Đình chỉ khẩn cấp thẩm định viên {who}", f"Emergency suspend appraiser {who}")
         elif body.action == "remove_appraiser":
             to, data, tl_info = _schedule_on_admin_timelock([oracle.address], [_data(oracle.functions.removeAppraiser(who))])
-            desc = f"Gỡ thẩm định viên {who} (qua timelock)"
+            desc = tr(f"Gỡ thẩm định viên {who} (có thời gian chờ)", f"Remove appraiser {who} (scheduled)")
         else:
             if not body.license_id:
-                raise HTTPException(status_code=400, detail="Thiếu mã giấy phép thẩm định viên")
+                raise HTTPException(
+                    status_code=400,
+                    detail=tr("Vui lòng nhập mã giấy phép thẩm định viên.", "Appraiser license ID is required."),
+                )
             until = int(get_web3().eth.get_block("latest")["timestamp"]) + int(body.license_days or 730) * 86400
             to, data, tl_info = _schedule_on_admin_timelock(
                 [oracle.address], [_data(oracle.functions.addAppraiser(who, body.license_id, until))]
             )
-            desc = f"Cấp quyền thẩm định viên {who}, giấy phép {body.license_id} (qua timelock)"
+            desc = tr(
+                f"Cấp quyền thẩm định viên {who}, giấy phép {body.license_id} (có thời gian chờ)",
+                f"Authorize appraiser {who}, license {body.license_id} (scheduled)",
+            )
         meta = {"appraiser": who, "license_id": body.license_id}
     elif body.action == "set_governance_config":
         current = gov.factory_config()
@@ -895,12 +1035,15 @@ def _build_multisig_action(db: Session, body: MultisigActionBody) -> dict:
             targets.append(f.address)
             payloads.append(_data(f.functions.setConfig(cfg)))
         to, data, tl_info = _schedule_on_admin_timelock(targets, payloads)
-        desc = "Đổi cấu hình biểu quyết cho tài sản bật biểu quyết từ nay (qua timelock)"
+        desc = tr(
+            "Cập nhật cấu hình biểu quyết cho các tài sản mới (có thời gian chờ)",
+            "Update governance configuration for newly enabled assets (scheduled)",
+        )
         meta = {"config": [str(x) for x in cfg], "factories": len(targets)}
     elif body.action == "cancel_proposal":
         row = db.get(GovernanceProposal, body.proposal_row_id or 0)
         if not row:
-            raise HTTPException(status_code=404, detail="Không tìm thấy đề xuất")
+            raise HTTPException(status_code=404, detail=tr("Không tìm thấy đề xuất.", "Proposal not found."))
         ga = db.query(GovernanceAsset).filter(GovernanceAsset.governor_address == row.governor_address).one()
         tl = gov.at("TimelockController", ga.timelock_address)
         targets, values, calldatas, desc_hash = _proposal_call_args(row)
@@ -908,12 +1051,22 @@ def _build_multisig_action(db: Session, body: MultisigActionBody) -> dict:
         salt = bytes(a ^ b for a, b in zip(salt, desc_hash))
         op_id = tl.functions.hashOperationBatch(targets, values, calldatas, ZERO32, salt).call()
         if not tl.functions.isOperationPending(op_id).call():
-            raise HTTPException(status_code=409, detail="Đề xuất không ở trạng thái chờ trong timelock (chưa xếp hàng hoặc đã thực thi)")
+            raise HTTPException(
+                status_code=409,
+                detail=tr(
+                    "Đề xuất không ở trạng thái chờ thực thi (chưa xếp hàng hoặc đã thực thi).",
+                    "This proposal is not currently waiting in the execution queue (not queued or already executed).",
+                ),
+            )
         to, data = tl.address, _data(tl.functions.cancel(op_id))
-        desc = f"Phủ quyết (guardian) đề xuất #{row.id}: {row.description.partition(chr(10))[0].removeprefix('# ')}"
+        title_clean = row.description.partition(chr(10))[0].removeprefix("# ")
+        desc = tr(
+            f"Phủ quyết đề xuất #{row.id}: {title_clean}",
+            f"Veto proposal #{row.id}: {title_clean}",
+        )
         meta = {"proposal_row_id": row.id}
     else:  # pragma: no cover
-        raise HTTPException(status_code=400, detail="Hành động không hỗ trợ")
+        raise HTTPException(status_code=400, detail=tr("Hành động không được hỗ trợ.", "Unsupported action."))
     if body.note:
         desc += f" — {body.note}"
     return {"to": to, "data": data, "description": desc, "meta": meta, "timelock": tl_info}
@@ -993,7 +1146,7 @@ def submit_multisig(body: MultisigActionBody, admin: User = Depends(require_role
 def _ms_row(row_id: int, db: Session) -> MultisigTransaction:
     row = db.get(MultisigTransaction, row_id)
     if not row:
-        raise HTTPException(status_code=404, detail="Không tìm thấy giao dịch multisig")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy giao dịch đa chữ ký.", "Multi-signature transaction not found."))
     return row
 
 
@@ -1030,10 +1183,19 @@ def confirm_multisig(row_id: int, body: ConfirmBody, admin: User = Depends(requi
     ms = gov.multisig()
     keys = gov.signer_keys()
     if body.signer not in keys:
-        raise HTTPException(status_code=400, detail="Không có khóa lab cho người ký này")
+        raise HTTPException(
+            status_code=400,
+            detail=tr(
+                "Không tìm thấy khóa thử nghiệm cho thành viên ký này.",
+                "No demo signing key is configured for this signer.",
+            ),
+        )
     signer = Account.from_key(keys[body.signer]).address
     if ms.functions.isConfirmed(row.tx_id, signer).call():
-        raise HTTPException(status_code=409, detail="Người ký này đã xác nhận giao dịch")
+        raise HTTPException(
+            status_code=409,
+            detail=tr("Thành viên này đã xác nhận giao dịch rồi.", "This signer has already confirmed the transaction."),
+        )
     if body.signer == "admin":
         tx = send_role_tx(role="admin", user_id=admin.id, action="multisig:confirm", contract_name="AdminMultisig",
                           fn=ms.functions.confirm(row.tx_id), db=db)
@@ -1047,7 +1209,13 @@ def confirm_multisig(row_id: int, body: ConfirmBody, admin: User = Depends(requi
         onchain_digest = bytes(ms.functions.confirmDigest(row.tx_id).call())
         local_digest = Web3.keccak(b"\x19" + signable.version + signable.header + signable.body)
         if onchain_digest != bytes(local_digest):
-            raise HTTPException(status_code=500, detail="Digest EIP-712 tính ở backend khác confirmDigest on-chain")
+            raise HTTPException(
+                status_code=500,
+                detail=tr(
+                    "Mã xác thực chữ ký số không khớp với dữ liệu hệ thống.",
+                    "Digital signature verification digest does not match network state.",
+                ),
+            )
         signature = "0x" + bytes(signed.signature).hex()
         tx = send_role_tx(role="admin", user_id=admin.id, action=f"multisig:confirmBySig:{body.signer}",
                           contract_name="AdminMultisig", fn=ms.functions.confirmBySig(row.tx_id, signer, signed.signature), db=db)
@@ -1062,9 +1230,18 @@ def execute_multisig(row_id: int, admin: User = Depends(require_role("admin")), 
     txn, count = ms.functions.getTransaction(row.tx_id).call()
     threshold = int(ms.functions.threshold().call())
     if txn[3]:
-        raise HTTPException(status_code=409, detail="Giao dịch multisig đã thực thi")
+        raise HTTPException(
+            status_code=409,
+            detail=tr("Giao dịch đa chữ ký này đã được thực thi.", "This multi-signature transaction has already been executed."),
+        )
     if int(count) < threshold:
-        raise HTTPException(status_code=409, detail=f"Mới có {count}/{threshold} xác nhận, chưa đủ ngưỡng")
+        raise HTTPException(
+            status_code=409,
+            detail=tr(
+                f"Mới có {count}/{threshold} xác nhận, chưa đủ ngưỡng phê duyệt.",
+                f"Only {count}/{threshold} confirmations received; approval threshold not met yet.",
+            ),
+        )
     tx = send_role_tx(role="admin", user_id=admin.id, action="multisig:execute", contract_name="AdminMultisig",
                       fn=ms.functions.execute(row.tx_id), db=db)
     row.execute_tx = tx
@@ -1077,15 +1254,33 @@ def execute_multisig(row_id: int, admin: User = Depends(require_role("admin")), 
 def execute_admin_timelock(row_id: int, admin: User = Depends(require_role("admin")), db: Session = Depends(get_db)):
     row = _ms_row(row_id, db)
     if not row.timelock_call_json:
-        raise HTTPException(status_code=409, detail="Giao dịch này không đi qua timelock")
+        raise HTTPException(
+            status_code=409,
+            detail=tr("Giao dịch này không có thời gian chờ thực thi.", "This transaction is not scheduled through the waiting queue."),
+        )
     st = gov.timelock_op_state(row.timelock_op_id)
     if st["state"] == "Unset":
-        raise HTTPException(status_code=409, detail="Thao tác chưa được lên lịch trong timelock (thực thi multisig trước) hoặc đã bị hủy")
+        raise HTTPException(
+            status_code=409,
+            detail=tr(
+                "Thao tác chưa được lên lịch (cần thực thi giao dịch đa chữ ký trước) hoặc đã bị hủy.",
+                "This action is not scheduled yet (execute the multi-signature transaction first) or has been cancelled.",
+            ),
+        )
     if st["state"] == "Waiting":
         now = int(get_web3().eth.get_block("latest")["timestamp"])
-        raise HTTPException(status_code=409, detail=f"Chưa hết thời gian khóa: còn {st['ready_at'] - now} giây")
+        raise HTTPException(
+            status_code=409,
+            detail=tr(
+                f"Chưa hết thời gian chờ thực thi: còn {st['ready_at'] - now} giây.",
+                f"Waiting period has not finished yet: {st['ready_at'] - now} seconds remaining.",
+            ),
+        )
     if st["state"] == "Done":
-        raise HTTPException(status_code=409, detail="Thao tác timelock đã thực thi")
+        raise HTTPException(
+            status_code=409,
+            detail=tr("Thao tác này đã được thực thi rồi.", "This scheduled action has already been executed."),
+        )
     call = json.loads(row.timelock_call_json)
     tl = gov.admin_timelock()
     targets = [Web3.to_checksum_address(t) for t in call["targets"]]

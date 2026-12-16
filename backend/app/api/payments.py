@@ -5,6 +5,7 @@ from web3 import Web3
 
 from app.api.units import fmt_tokens, fmt_usdc, parse_positive_int
 from app.core.config import get_settings
+from app.core.i18n import tr
 from app.models.db import EmailLog, MarketListing, RealEstate, User, get_db
 from app.services.auth import get_current_user, require_role
 from app.services.chain import contract
@@ -40,32 +41,41 @@ def request_otp(
     if body.tx_type == "PRIMARY_BUY":
         asset = db.get(RealEstate, body.target_id)
         if not asset or not asset.token_address:
-            raise HTTPException(status_code=404, detail="Không tìm thấy tài sản hoặc token")
+            raise HTTPException(status_code=404, detail=tr("Không tìm thấy tài sản hoặc token.", "Property or token not found."))
         sale = contract("PrimarySale")
         _seller, price, _r, _inv, is_open = sale.functions.sales(Web3.to_checksum_address(asset.token_address)).call()
         if not is_open:
-            raise HTTPException(status_code=400, detail="Đợt bán đã đóng")
+            raise HTTPException(status_code=400, detail=tr("Đợt bán này đã đóng.", "This sale has closed."))
         cost = int(sale.functions.quote(amount, int(price)).call())
-        summary = f"Mua sơ cấp {fmt_tokens(amount, asset.symbol)} của «{asset.title}», tổng {fmt_usdc(cost)}."
+        summary = tr(
+            f"Mua sơ cấp {fmt_tokens(amount, asset.symbol)} của «{asset.title}», tổng {fmt_usdc(cost)}.",
+            f"Primary purchase of {fmt_tokens(amount, asset.symbol)} in '{asset.title}', total {fmt_usdc(cost)}.",
+        )
     elif body.tx_type == "MARKET_BUY":
         row = db.query(MarketListing).filter(MarketListing.chain_id == body.target_id).one_or_none()
         if row is None:
-            raise HTTPException(status_code=404, detail="Không tìm thấy lệnh niêm yết")
+            raise HTTPException(status_code=404, detail=tr("Không tìm thấy lệnh bán niêm yết.", "Listing not found."))
         market = contract("Marketplace")
         cost = int(market.functions.quote(amount, int(row.price_per_token)).call())
         asset = db.get(RealEstate, row.real_estate_id)
         symbol = asset.symbol if asset else ""
-        summary = f"Mua thứ cấp {fmt_tokens(amount, symbol)} (lệnh #{body.target_id}), tổng {fmt_usdc(cost)}."
+        summary = tr(
+            f"Mua thứ cấp {fmt_tokens(amount, symbol)} (lệnh #{body.target_id}), tổng {fmt_usdc(cost)}.",
+            f"Secondary purchase of {fmt_tokens(amount, symbol)} (listing #{body.target_id}), total {fmt_usdc(cost)}.",
+        )
     elif body.tx_type == "OFFERING_SUBSCRIBE":
         from app.models.db import Offering
 
         o = db.get(Offering, body.target_id)
         if o is None or o.chain_offering_id is None:
-            raise HTTPException(status_code=404, detail="Không tìm thấy đợt chào bán")
+            raise HTTPException(status_code=404, detail=tr("Không tìm thấy đợt chào bán.", "Offering not found."))
         cost = amount * int(o.price_raw)  # amount = whole tokens
-        summary = f"Đăng ký mua {amount} token đợt chào bán «{o.dossier.title}», ký quỹ {fmt_usdc(cost)}."
+        summary = tr(
+            f"Đăng ký mua {amount} token đợt chào bán «{o.dossier.title}», số tiền ký quỹ {fmt_usdc(cost)}.",
+            f"Subscribe to {amount} tokens in offering '{o.dossier.title}', escrow deposit {fmt_usdc(cost)}.",
+        )
     else:
-        raise HTTPException(status_code=400, detail="Loại thanh toán không hợp lệ")
+        raise HTTPException(status_code=400, detail=tr("Loại thanh toán không hợp lệ.", "Invalid payment type."))
     return issue_otp(db, user, body.tx_type, body.target_id, amount, summary) | {"summary": summary, "cost": str(cost)}
 
 

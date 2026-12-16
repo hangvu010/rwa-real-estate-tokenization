@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from web3 import Web3
 
 from app.api.units import fmt_usdc
+from app.core.i18n import tr
 from app.models.db import InvestorProfile, LinkedWallet, Offering, RealEstate, User, get_db
 from app.services import offerings as svc, onchainid
 from app.services.auth import get_current_user, require_role
@@ -101,7 +102,7 @@ def _user_identity_and_wallets(
         primary_cs = Web3.to_checksum_address(user.address)
         approved_wallets.append(primary_cs)
         all_wallets.append(primary_cs)
-        meta[primary_cs.lower()] = {"address": primary_cs, "label": "Ví chính", "status": "primary"}
+        meta[primary_cs.lower()] = {"address": primary_cs, "label": tr("Ví chính", "Primary wallet"), "status": "primary"}
 
     for r in rows:
         if not r.address or not Web3.is_address(r.address):
@@ -132,14 +133,20 @@ def _resolve_acting_wallet(
     allowed = all_wallets if allow_unlinked else approved_wallets
     if not requested:
         if not user.address or not Web3.is_address(user.address):
-            raise HTTPException(status_code=400, detail="Tài khoản chưa có địa chỉ ví hợp lệ")
+            raise HTTPException(
+                status_code=400,
+                detail=tr("Tài khoản chưa có địa chỉ ví hợp lệ.", "Your account does not have a valid wallet address."),
+            )
         return Web3.to_checksum_address(user.address), ident, all_wallets
     cleaned = requested.strip()
     if not Web3.is_address(cleaned):
-        raise HTTPException(status_code=400, detail="Địa chỉ ví không hợp lệ")
+        raise HTTPException(status_code=400, detail=tr("Địa chỉ ví không hợp lệ.", "Invalid wallet address."))
     addr = Web3.to_checksum_address(cleaned)
     if addr.lower() not in {w.lower() for w in allowed}:
-        raise HTTPException(status_code=403, detail="Ví này chưa được liên kết và duyệt cho tài khoản của bạn")
+        raise HTTPException(
+            status_code=403,
+            detail=tr("Ví này chưa được liên kết và phê duyệt cho tài khoản của bạn.", "This wallet is not linked and approved for your account."),
+        )
     return addr, ident, all_wallets
 
 
@@ -199,9 +206,9 @@ def _view(db: Session, o: Offering, user: User | None) -> dict:
 def _get(db: Session, oid: int, user: User) -> Offering:
     o = db.get(Offering, oid)
     if o is None or o.chain_offering_id is None:
-        raise HTTPException(status_code=404, detail="Không tìm thấy đợt chào bán")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy đợt chào bán.", "Offering not found."))
     if user.role_label == "issuer" and o.dossier.issuer_id != user.id:
-        raise HTTPException(status_code=404, detail="Không tìm thấy đợt chào bán")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy đợt chào bán.", "Offering not found."))
     return o
 
 
@@ -243,7 +250,10 @@ def _open(db: Session, o: Offering) -> None:
     svc.sync(db)
     db.refresh(o)
     if o.state != "open":
-        raise HTTPException(status_code=409, detail=f"Đợt chào bán không mở nhận đăng ký (trạng thái: {o.state})")
+        raise HTTPException(
+            status_code=409,
+            detail=tr("Đợt chào bán hiện không mở nhận đăng ký.", "This offering is not currently open for subscriptions."),
+        )
 
 
 @router.post("/{oid}/subscribe")
@@ -253,28 +263,44 @@ def subscribe(oid: int, body: SubscribeIn, user: User = Depends(require_role("in
     _open(db, o)
     tokens = int(body.amount)
     if tokens <= 0:
-        raise HTTPException(status_code=400, detail="Số token phải lớn hơn 0")
+        raise HTTPException(status_code=400, detail=tr("Số lượng token phải lớn hơn 0.", "Token quantity must be greater than 0."))
     acting_wallet, ident, wallets = _resolve_acting_wallet(db, user, body.wallet)
     elig = svc.eligibility(o, acting_wallet)
     if not elig["eligible"]:
         raise HTTPException(status_code=400, detail="; ".join(elig["reasons"]))
     held = svc.identity_subscribed(o, acting_wallet, identity=ident, wallets=wallets)
     if tokens + held > elig["limit_tokens"]:
-        raise HTTPException(status_code=400, detail=(
-            f"Vượt hạn mức mua theo bậc KYC {elig['tier']}: tối đa {elig['limit_tokens']} token, "
-            f"danh tính đã đăng ký {held}"))
+        raise HTTPException(
+            status_code=400,
+            detail=tr(
+                f"Vượt hạn mức mua theo hạng KYC {elig['tier']}: tối đa {elig['limit_tokens']} token (hồ sơ của bạn đã đăng ký {held} token).",
+                f"Exceeds your KYC Tier {elig['tier']} limit: maximum {elig['limit_tokens']} tokens ({held} already subscribed).",
+            ),
+        )
     left = o.hard_cap_tokens - svc.chain_view(o)["sold_tokens"]
     if left <= 0:
-        raise HTTPException(status_code=400, detail="Đợt chào bán đã bán hết")
+        raise HTTPException(status_code=400, detail=tr("Đợt chào bán đã bán hết token.", "This offering is sold out."))
     if tokens > left:
-        raise HTTPException(status_code=400, detail=f"Đợt chào bán chỉ còn {left} token, hãy giảm số lượng đặt mua")
+        raise HTTPException(
+            status_code=400,
+            detail=tr(f"Đợt chào bán chỉ còn {left} token. Vui lòng giảm số lượng đặt mua.", f"Only {left} tokens remain in this offering. Please reduce your order quantity."),
+        )
     if tokens < o.min_purchase_tokens and tokens != left:
-        raise HTTPException(status_code=400, detail=f"Mua tối thiểu {o.min_purchase_tokens} token")
+        raise HTTPException(
+            status_code=400,
+            detail=tr(f"Mức mua tối thiểu là {o.min_purchase_tokens} token.", f"Minimum purchase is {o.min_purchase_tokens} tokens."),
+        )
     cost = tokens * int(o.price_raw)
     usdc = contract("MockUSDC")
     bal = int(usdc.functions.balanceOf(acting_wallet).call())
     if bal < cost:
-        raise HTTPException(status_code=400, detail=f"Cần {fmt_usdc(cost)}, ví chỉ có {fmt_usdc(bal)}. Hãy nhận thêm mUSDC trước.")
+        raise HTTPException(
+            status_code=400,
+            detail=tr(
+                f"Cần {fmt_usdc(cost)}, nhưng ví của bạn chỉ có {fmt_usdc(bal)}. Vui lòng nạp thêm mUSDC trước.",
+                f"Requires {fmt_usdc(cost)}, but your wallet only has {fmt_usdc(bal)}. Please top up mUSDC first.",
+            ),
+        )
     e = svc.escrow()
     fn = e.functions.subscribe(o.chain_offering_id, tokens * E18)
     # Approval first: from a browser wallet it is its own transaction and the request is retried,

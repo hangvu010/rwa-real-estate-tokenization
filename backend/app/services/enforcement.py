@@ -20,23 +20,24 @@ from datetime import datetime
 from sqlalchemy.orm import Session
 from web3 import Web3
 
+from app.core.i18n import tr
 from app.models.db import EnforcementAction, KycApplication, User
 from app.services import onchainid
 from app.services.chain import contract, send_role_tx
 
 logger = logging.getLogger(__name__)
 
-MSG_OK_VI = "Đã thu hồi KYC (ONCHAINID) và gỡ ví khỏi whitelist."
-MSG_OK_EN = "KYC (ONCHAINID) revoked and wallet removed from the whitelist."
+MSG_OK_VI = "Đã thu hồi KYC (Hồ sơ định danh số) và gỡ trạng thái xác minh của ví."
+MSG_OK_EN = "KYC (Digital Identity) revoked and wallet verification removed."
 MSG_ALREADY_VI = "KYC của ví này đã được thu hồi từ trước."
 MSG_ALREADY_EN = "This wallet's KYC was already revoked."
 MSG_PARTIAL_VI = (
-    "Đã đóng băng ví, nhưng thu hồi KYC chưa hoàn tất. Hãy thử lại thao tác thu hồi KYC "
-    "(an toàn khi gọi lại) hoặc gỡ whitelist thủ công."
+    "Đã tạm khóa tài khoản, nhưng thu hồi KYC chưa hoàn tất. Vui lòng thử lại thao tác thu hồi KYC "
+    "(an toàn khi lặp lại) hoặc gỡ trạng thái xác minh thủ công."
 )
 MSG_PARTIAL_EN = (
-    "The wallet was frozen, but KYC revocation did not complete. Retry the KYC revocation "
-    "(safe to repeat) or remove the wallet from the whitelist manually."
+    "The account was frozen, but KYC revocation did not complete. Please retry the KYC revocation "
+    "(safe to repeat) or remove the verified status manually."
 )
 
 

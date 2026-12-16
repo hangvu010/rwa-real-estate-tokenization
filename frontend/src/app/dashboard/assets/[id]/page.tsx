@@ -17,13 +17,11 @@ import { useLanguage } from "@/context/LanguageContext";
 import { api, type OcrExtraction, type SignPurpose } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import {
-  ROLE_LABEL,
   TOKEN_DECIMALS,
   USDC_DECIMALS,
   friendlyError,
   toRaw,
   usdc,
-  verifyLabel,
 } from "@/lib/format";
 import { useBusy, useData } from "@/lib/useData";
 
@@ -60,7 +58,7 @@ function AssetPage() {
   const overviewQ = useData(
     async () => {
       if (!Number.isInteger(assetId) || assetId <= 0) {
-        throw new Error("Mã tài sản không hợp lệ");
+        throw new Error(t("trading.asset.invalidId"));
       }
       const res = await api.assetOverview(assetId);
       setLoadError(null);
@@ -112,7 +110,11 @@ function AssetPage() {
         fd.append("document_id", String(documentId));
         const res = await api.ocrAssetDocument(assetId, fd);
         setOcr(res);
-        notify(res.warnings?.length ? `OCR xong — ${res.warnings.length} cảnh báo lệch` : "OCR xong, không thấy lệch so với form");
+        notify(
+          res.warnings?.length
+            ? t("trading.asset.ocrWarnings", { count: res.warnings.length })
+            : t("trading.asset.ocrClean"),
+        );
       } catch (err) {
         fail(err);
       }
@@ -131,7 +133,7 @@ function AssetPage() {
     void run("upload", async () => {
       try {
         await api.uploadDocuments(assetId, body);
-        notify("Đã cập nhật hồ sơ");
+        notify(t("trading.asset.uploadOk"));
         form.reset();
         await reloadAll();
       } catch (err) {
@@ -150,7 +152,7 @@ function AssetPage() {
           amount: toRaw(String(fd.get("amount") || ""), TOKEN_DECIMALS),
           price_per_token: toRaw(String(fd.get("price") || ""), USDC_DECIMALS),
         });
-        notify("Đã mở đợt bán");
+        notify(t("trading.asset.openSaleOk"));
         await reloadAll();
       } catch (err) {
         fail(err);
@@ -165,7 +167,7 @@ function AssetPage() {
     void run("valuation", async () => {
       try {
         const res = await api.updateValuation(assetId, toRaw(value, USDC_DECIMALS));
-        notify(`Đã cập nhật định giá on-chain: ${usdc(res.valuation)}`);
+        notify(t("trading.asset.valuationOk", { amount: usdc(res.valuation) }));
         form.reset();
         await reloadAll();
       } catch (err) {
@@ -178,7 +180,7 @@ function AssetPage() {
     run("deed", async () => {
       try {
         const res = await api.generateDeed(assetId);
-        notify(res.tx_hash ? "Đã lập hồ sơ .docx và cập nhật metadata on-chain" : "Đã lập hồ sơ .docx (bản nháp)");
+        notify(res.tx_hash ? t("trading.asset.deedPublishedOk") : t("trading.asset.deedDraftOk"));
         await reloadAll();
         setViewing({ cid: res.document.cid, filename: res.document.filename });
       } catch (err) {
@@ -187,11 +189,11 @@ function AssetPage() {
     });
 
   const removeDraft = () => {
-    if (!window.confirm("Xóa bản nháp này? Thao tác chỉ xóa dữ liệu off-chain và được ghi nhật ký kiểm toán.")) return;
+    if (!window.confirm(t("trading.asset.deleteDraftConfirm"))) return;
     void run("delete", async () => {
       try {
         await api.deleteDraft(assetId);
-        notify("Đã xóa bản nháp");
+        notify(t("trading.asset.deleteDraftOk"));
         router.push("/dashboard");
       } catch (err) {
         fail(err);
@@ -205,10 +207,10 @@ function AssetPage() {
         const res = await api.signDocument(assetId, cid, purpose);
         notify(
           purpose === "issuer_attest"
-            ? "Đã ký EIP-712 xác nhận hồ sơ và ghi lên DocumentRegistry"
+            ? t("trading.asset.signIssuerOk")
             : res.signatures.complete
-              ? "Đã ký thẩm định: hồ sơ đủ chữ ký Issuer + Compliance"
-              : "Đã ký thẩm định EIP-712",
+              ? t("trading.asset.signCompleteOk")
+              : t("trading.asset.signComplianceOk"),
         );
         await reloadAll();
       } catch (err) {
@@ -262,25 +264,25 @@ function AssetPage() {
       <section className="ds-panel" aria-labelledby="sec-staff-tools">
         <div className="ds-panel-head">
           <h2 id="sec-staff-tools">{t("asset.staff.tools")}</h2>
-          <Tag tone="review">{ROLE_LABEL[role] ?? role}</Tag>
+          <Tag tone="review">{t(`trading.role.${role}`, role)}</Tag>
         </div>
         <div className="ds-panel-body ds-stack">
           <div className="ds-row">
             {linked && role !== "property_manager" && (
               <Link className="ds-btn ds-btn-secondary ds-btn-sm" href={`/dashboard/dossiers/${linked.dossier_id}`}>
-                Hồ sơ phát hành #{linked.dossier_id}
+                {t("trading.asset.staffDossierLink", { id: linked.dossier_id })}
               </Link>
             )}
             {linked?.offering_id && role !== "appraiser" && (
               <Link className="ds-btn ds-btn-secondary ds-btn-sm" href={`/dashboard/offerings/${linked.offering_id}`}>
-                Đợt chào bán #{linked.offering_id}
+                {t("trading.asset.staffOfferingLink", { id: linked.offering_id })}
               </Link>
             )}
             {!isDraft && canExportHolders && (
               <ExportCsvButton
                 path={`/export/holders/${assetId}.csv`}
                 filename={`holders-${asset.symbol}.csv`}
-                label="Xuất danh sách người nắm giữ"
+                label={t("trading.asset.exportHolders")}
                 onError={(m) => notify(m, "err")}
               />
             )}
@@ -288,15 +290,13 @@ function AssetPage() {
 
           {isDraft && isOwner && (
             <div className="ds-sunken flex flex-wrap items-center justify-between gap-3 text-sm">
-              <span>
-                Bản nháp kiểu cũ, không còn token hóa trực tiếp. Tài sản mới đi qua hồ sơ phát hành.
-              </span>
+              <span>{t("trading.asset.legacyDraftNotice")}</span>
               <span className="ds-row">
                 <button type="button" className="ds-btn ds-btn-danger ds-btn-sm" disabled={Boolean(busy)} onClick={removeDraft}>
-                  {busy === "delete" ? "Đang xóa…" : "Xóa bản nháp"}
+                  {busy === "delete" ? t("trading.asset.deleting") : t("trading.asset.deleteDraft")}
                 </button>
                 <Link className="ds-btn ds-btn-primary ds-btn-sm" href="/dashboard/dossiers/new">
-                  Hồ sơ phát hành mới
+                  {t("trading.asset.newDossier")}
                 </Link>
               </span>
             </div>
@@ -304,7 +304,7 @@ function AssetPage() {
 
           <div>
             <div className="mb-2 flex items-center justify-between gap-2">
-              <h3>Hồ sơ pháp lý & OCR (điều hành)</h3>
+              <h3>{t("trading.asset.staffDocsTitle")}</h3>
               {isOwner && (
                 <button
                   type="button"
@@ -313,40 +313,43 @@ function AssetPage() {
                   onClick={() => void generateDeed()}
                 >
                   <FilePlus2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-                  {busy === "deed" ? "Đang lập…" : "Lập hồ sơ .docx"}
+                  {busy === "deed" ? t("trading.asset.generatingDeed") : t("trading.asset.generateDeed")}
                 </button>
               )}
             </div>
             {asset.stored_documents.length === 0 ? (
-              <p className="ds-empty">Chưa có tệp</p>
+              <p className="ds-empty">{t("trading.asset.noFiles")}</p>
             ) : (
               <table className="ds-table">
                 <thead>
                   <tr>
-                    <th>Tệp</th>
-                    <th>Kích thước</th>
-                    <th>Xác minh</th>
-                    {!isDraft && <th>Chữ ký EIP-712</th>}
+                    <th>{t("trading.asset.colFile")}</th>
+                    <th>{t("trading.asset.colSize")}</th>
+                    <th>{t("trading.asset.colVerify")}</th>
+                    {!isDraft && <th>{t("trading.asset.colDigitalSig")}</th>}
                     <th />
                   </tr>
                 </thead>
                 <tbody>
                   {asset.stored_documents.map((doc) => {
                     const checked = asset.verification?.documents.find((x) => x.cid === doc.cid);
+                    const verifyKey = checked?.status || "missing";
                     return (
                       <tr key={doc.id}>
                         <td className="font-medium">
                           {doc.filename}
                           {doc.doc_type === "legal_deed" && (
-                            <div className="text-[11px] font-normal text-[var(--ds-amber)]">Hồ sơ pháp lý chính (.docx)</div>
+                            <div className="text-[11px] font-normal text-[var(--ds-amber)]">
+                              {t("trading.asset.legalDeedLabel")}
+                            </div>
                           )}
                         </td>
                         <td className="ds-faint">{sizeLabel(doc.size_bytes)}</td>
                         <td>
                           {isDraft ? (
-                            <Tag tone="neutral">Chưa công bố</Tag>
+                            <Tag tone="neutral">{t("trading.asset.unpublished")}</Tag>
                           ) : (
-                            <Tag tone={tone(checked?.status)}>{verifyLabel(checked?.status || "missing")}</Tag>
+                            <Tag tone={tone(checked?.status)}>{t(`trading.verify.${verifyKey}`, verifyKey)}</Tag>
                           )}
                         </td>
                         {!isDraft && (
@@ -364,7 +367,9 @@ function AssetPage() {
                                 onClick={() => void signDoc(doc.cid, "issuer_attest")}
                               >
                                 <FileSignature className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-                                {busy === `sign-issuer_attest-${doc.cid}` ? "Đang ký…" : "Ký xác nhận"}
+                                {busy === `sign-issuer_attest-${doc.cid}`
+                                  ? t("trading.asset.signing")
+                                  : t("trading.asset.signAttest")}
                               </button>
                             )}
                             {!isDraft &&
@@ -378,7 +383,9 @@ function AssetPage() {
                                   onClick={() => void signDoc(doc.cid, "compliance_review")}
                                 >
                                   <FileSignature className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-                                  {busy === `sign-compliance_review-${doc.cid}` ? "Đang ký…" : "Ký thẩm định"}
+                                  {busy === `sign-compliance_review-${doc.cid}`
+                                    ? t("trading.asset.signing")
+                                    : t("trading.asset.signReview")}
                                 </button>
                               )}
                             {canOcr && (
@@ -388,7 +395,7 @@ function AssetPage() {
                                 disabled={Boolean(busy)}
                                 onClick={() => runOcr(doc.id)}
                               >
-                                {busy === `ocr-${doc.id}` ? "Đang OCR…" : "OCR"}
+                                {busy === `ocr-${doc.id}` ? t("trading.asset.runningOcr") : t("trading.asset.runOcr")}
                               </button>
                             )}
                             {isDocx(doc.filename, doc.content_type ?? "") && (
@@ -397,7 +404,8 @@ function AssetPage() {
                                 className="ds-btn ds-btn-quiet ds-btn-sm"
                                 onClick={() => setViewing({ cid: doc.cid, filename: doc.filename })}
                               >
-                                <Eye className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" /> Xem
+                                <Eye className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />{" "}
+                                {t("trading.asset.viewBtn")}
                               </button>
                             )}
                           </div>
@@ -411,7 +419,10 @@ function AssetPage() {
             {ocr && (
               <div className="ds-sunken mt-3 space-y-1 text-xs">
                 <div className="font-semibold">
-                  Kết quả OCR ({ocr.engine} · tin cậy {ocr.confidence.toFixed(0)}%)
+                  {t("trading.asset.ocrResultTitle", {
+                    engine: ocr.engine,
+                    confidence: ocr.confidence.toFixed(0),
+                  })}
                 </div>
                 {(ocr.warnings || []).length > 0 ? (
                   <ul className="list-disc pl-5 text-[var(--ds-red)]">
@@ -420,44 +431,69 @@ function AssetPage() {
                     ))}
                   </ul>
                 ) : (
-                  <p className="text-[var(--ds-jade)]">Không có lệch so với form tài sản / tên chủ / metadataHash.</p>
+                  <p className="text-[var(--ds-jade)]">{t("trading.asset.ocrNoMismatch")}</p>
                 )}
               </div>
             )}
           </div>
 
           {!isDraft && isOwner && !linked && (
-            <form className="ds-row border-t border-[var(--ds-line)] pt-4" style={{ alignItems: "flex-end" }} onSubmit={onValuation}>
+            <form
+              className="ds-row border-t border-[var(--ds-line)] pt-4"
+              style={{ alignItems: "flex-end" }}
+              onSubmit={onValuation}
+            >
               <div className="min-w-[220px] flex-1">
-                <Field id="staff-valuation" label="Định giá mới (mUSDC, cả tài sản)">
-                  <input id="staff-valuation" className="ds-input num" name="valuation" required inputMode="decimal" placeholder="5000000" />
+                <Field id="staff-valuation" label={t("trading.asset.newValuationLabel")}>
+                  <input
+                    id="staff-valuation"
+                    className="ds-input num"
+                    name="valuation"
+                    required
+                    inputMode="decimal"
+                    placeholder="5000000"
+                  />
                 </Field>
               </div>
               <button className="ds-btn ds-btn-primary" type="submit" disabled={busy === "valuation"}>
-                {busy === "valuation" ? "Đang ghi on-chain…" : "Cập nhật định giá"}
+                {busy === "valuation" ? t("trading.asset.savingValuation") : t("trading.asset.updateValuationBtn")}
               </button>
             </form>
           )}
 
           {!isDraft && isIssuer && !linked && !(sale && sale.open) && (
             <div className="border-t border-[var(--ds-line)] pt-4">
-              <h3 className="mb-2">Mở bán sơ cấp (tài sản cũ)</h3>
+              <h3 className="mb-2">{t("trading.asset.legacySaleTitle")}</h3>
               {saleBlocked && (
                 <p className="ds-note warn mb-3">
                   {signing?.deed_id
-                    ? "Hồ sơ pháp lý (.docx) cần đủ chữ ký EIP-712 của Issuer và Compliance trước khi mở bán."
-                    : "Hãy lập hồ sơ .docx, ký xác nhận và chờ Compliance thẩm định trước khi mở bán."}
+                    ? t("trading.asset.saleBlockedHasDeed")
+                    : t("trading.asset.saleBlockedNoDeed")}
                 </p>
               )}
               <form className="ds-grid2" onSubmit={onOpenSale}>
-                <Field id="staff-sale-amount" label="Số token">
-                  <input id="staff-sale-amount" className="ds-input num" name="amount" required inputMode="decimal" placeholder="1000" />
+                <Field id="staff-sale-amount" label={t("trading.asset.tokenAmountLabel")}>
+                  <input
+                    id="staff-sale-amount"
+                    className="ds-input num"
+                    name="amount"
+                    required
+                    inputMode="decimal"
+                    placeholder="1000"
+                  />
                 </Field>
-                <Field id="staff-sale-price" label="Giá (mUSDC)">
-                  <input id="staff-sale-price" className="ds-input num" name="price" required inputMode="decimal" placeholder="50" />
+                <Field id="staff-sale-price" label={t("trading.asset.priceMusdcLabel")}>
+                  <input
+                    id="staff-sale-price"
+                    className="ds-input num"
+                    name="price"
+                    required
+                    inputMode="decimal"
+                    placeholder="50"
+                  />
                 </Field>
                 <button className="ds-btn ds-btn-primary col-span-2" type="submit" disabled={busy === "sale" || saleBlocked}>
-                  Mở bán
+                  {t("trading.asset.openSaleBtn")}
                 </button>
               </form>
             </div>
@@ -465,20 +501,26 @@ function AssetPage() {
 
           {isOwner && (
             <form className="ds-stack border-t border-[var(--ds-line)] pt-4" onSubmit={onUpload}>
-              <h3>{linked ? "Tải lên tài liệu pháp lý bổ sung" : "Cập nhật hồ sơ (tài sản cũ)"}</h3>
-              <Field id="staff-upload-files" label="Tệp (PDF, ảnh, .docx)">
+              <h3>{linked ? t("trading.asset.uploadTitleLinked") : t("trading.asset.uploadTitleLegacy")}</h3>
+              <Field id="staff-upload-files" label={t("trading.asset.uploadFilesLabel")}>
                 <input id="staff-upload-files" className="ds-input" name="files" type="file" multiple />
               </Field>
               <div className="ds-grid2">
-                <Field id="staff-upload-area" label="Diện tích (m²)">
-                  <input id="staff-upload-area" className="ds-input num" name="area_m2" defaultValue={asset.area_m2 ?? ""} inputMode="decimal" />
+                <Field id="staff-upload-area" label={t("trading.asset.uploadAreaLabel")}>
+                  <input
+                    id="staff-upload-area"
+                    className="ds-input num"
+                    name="area_m2"
+                    defaultValue={asset.area_m2 ?? ""}
+                    inputMode="decimal"
+                  />
                 </Field>
-                <Field id="staff-upload-legal" label="Pháp lý">
+                <Field id="staff-upload-legal" label={t("trading.asset.uploadLegalLabel")}>
                   <input id="staff-upload-legal" className="ds-input" name="legal_status" defaultValue={asset.legal_status} />
                 </Field>
               </div>
               <button className="ds-btn ds-btn-secondary" type="submit" disabled={busy === "upload"}>
-                {busy === "upload" ? "Đang tải lên…" : "Tải lên"}
+                {busy === "upload" ? t("trading.asset.uploading") : t("trading.asset.uploadBtn")}
               </button>
             </form>
           )}

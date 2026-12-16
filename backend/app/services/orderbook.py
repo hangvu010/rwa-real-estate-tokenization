@@ -28,6 +28,7 @@ from web3 import Web3
 
 from app.api.units import fmt_tokens, fmt_usdc
 from app.core.config import get_settings
+from app.core.i18n import tr
 from app.models.db import (
     AssetDossier,
     AssetTradingHalt,
@@ -41,6 +42,7 @@ from app.models.db import (
 )
 from app.services import eip712, onchainid, workflow as wf
 from app.services.chain import (
+    REVERT_MESSAGES,
     ChainError,
     _revert_text,
     asset_token,
@@ -91,7 +93,12 @@ def order_settlement_address() -> str:
     s = get_settings()
     addr = (s.order_settlement_address or "").strip() or load_deployments().get("OrderSettlement")
     if not addr:
-        raise ChainError("OrderSettlement chưa được triển khai trên mạng này")
+        raise ChainError(
+            tr(
+                "Hệ thống sổ lệnh giao dịch chưa sẵn sàng trên môi trường này.",
+                "Secondary order book trading is not available on this environment yet.",
+            )
+        )
     return Web3.to_checksum_address(addr)
 
 
@@ -145,13 +152,21 @@ def _side_int(side: str | int) -> int:
     if isinstance(side, int) and not isinstance(side, bool):
         if side in (0, 1):
             return side
-        raise OrderbookError("Chiều lệnh phải là 0 (buy) hoặc 1 (sell)", 400, "invalid_side")
+        raise OrderbookError(
+            tr("Loại lệnh phải là mua hoặc bán.", "Order side must be buy or sell."),
+            400,
+            "invalid_side",
+        )
     text = str(side).strip().lower()
     if text in ("0", "buy"):
         return 0
     if text in ("1", "sell"):
         return 1
-    raise OrderbookError("Chiều lệnh phải là buy (0) hoặc sell (1)", 400, "invalid_side")
+    raise OrderbookError(
+        tr("Loại lệnh phải là mua hoặc bán.", "Order side must be buy or sell."),
+        400,
+        "invalid_side",
+    )
 
 
 def _side_label(side: str | int) -> str:
@@ -201,13 +216,28 @@ def resolve_user_wallet(db: Session, user: User, requested: str | None) -> str:
     wallets = user_wallets(db, user)
     if not requested:
         if not user.address or not Web3.is_address(user.address):
-            raise OrderbookError("Tài khoản chưa có địa chỉ ví hợp lệ", 400, "invalid_wallet")
+            raise OrderbookError(
+                tr("Tài khoản chưa có địa chỉ ví hợp lệ.", "Your account does not have a valid wallet address."),
+                400,
+                "invalid_wallet",
+            )
         return Web3.to_checksum_address(user.address)
     if not Web3.is_address(requested.strip()):
-        raise OrderbookError("Địa chỉ ví maker không hợp lệ", 400, "invalid_wallet")
+        raise OrderbookError(
+            tr("Địa chỉ ví đặt lệnh không hợp lệ.", "Invalid wallet address."),
+            400,
+            "invalid_wallet",
+        )
     cs = Web3.to_checksum_address(requested.strip())
     if cs.lower() not in {w.lower() for w in wallets}:
-        raise OrderbookError("Ví maker không thuộc tài khoản của bạn hoặc chưa được duyệt liên kết", 403, "not_owner")
+        raise OrderbookError(
+            tr(
+                "Ví này không thuộc tài khoản của bạn hoặc chưa được duyệt liên kết.",
+                "This wallet does not belong to your account or has not been approved yet.",
+            ),
+            403,
+            "not_owner",
+        )
     return cs
 
 
@@ -244,11 +274,23 @@ def _notify_order_owner(
     title: str,
     message: str,
     *,
+    title_en: str | None = None,
+    message_en: str | None = None,
     tx_hash: str | None = None,
 ) -> None:
     owner = _find_owner_user(db, order.maker, order.user_id)
     if owner is not None:
-        notify(db, owner.id, "trade", title, message, tx_hash=tx_hash, link="/dashboard/market")
+        notify(
+            db,
+            owner.id,
+            "trade",
+            title,
+            message,
+            title_en=title_en,
+            message_en=message_en,
+            tx_hash=tx_hash,
+            link="/dashboard/market",
+        )
 
 
 def _resolve_identity_for_order(db: Session, order: Order) -> str | None:
@@ -352,12 +394,19 @@ def _find_dossier(db: Session, asset: RealEstate) -> AssetDossier | None:
 
 def _ensure_asset_tradable(db: Session, asset: RealEstate) -> None:
     if not asset.token_address or (asset.status or "") == "draft":
-        raise OrderbookError("Tài sản chưa được token hóa để giao dịch", 400, "asset_not_tokenized")
+        raise OrderbookError(
+            tr("Tài sản chưa được số hóa để giao dịch.", "This property has not been tokenized for trading yet."),
+            400,
+            "asset_not_tokenized",
+        )
     dossier = _find_dossier(db, asset)
     if dossier is not None:
         if dossier.state != "operating":
             raise OrderbookError(
-                f"Tài sản chưa ở trạng thái vận hành/giao dịch (hiện tại: {dossier.state})",
+                tr(
+                    "Tài sản hiện chưa ở trạng thái vận hành để giao dịch.",
+                    "This property is not in an active trading state yet.",
+                ),
                 409,
                 "asset_not_tradable",
             )
@@ -365,25 +414,32 @@ def _ensure_asset_tradable(db: Session, asset: RealEstate) -> None:
             latest_off = max(dossier.offerings, key=lambda o: o.id)
             if latest_off.state not in ("succeeded", "settled"):
                 raise OrderbookError(
-                    f"Đợt chào bán sơ cấp chưa hoàn tất thành công (trạng thái: {latest_off.state})",
+                    tr(
+                        "Đợt chào bán sơ cấp của tài sản này chưa hoàn tất.",
+                        "The primary offering for this property has not completed yet.",
+                    ),
                     409,
                     "offering_not_succeeded",
                 )
     elif asset.status != "tokenized":
-        raise OrderbookError("Tài sản không ở trạng thái cho phép giao dịch", 409, "asset_not_tradable")
+        raise OrderbookError(
+            tr("Tài sản hiện không cho phép giao dịch.", "This property is not currently available for trading."),
+            409,
+            "asset_not_tradable",
+        )
 
 
 def _is_asset_halted(db: Session, asset: RealEstate) -> tuple[bool, str]:
     halt = db.query(AssetTradingHalt).filter(AssetTradingHalt.asset_id == asset.id).one_or_none()
     if halt and halt.halted:
-        return True, halt.reason or "Tài sản đang bị tạm dừng giao dịch"
+        return True, halt.reason or tr("Tài sản đang tạm dừng giao dịch.", "Trading is paused for this property.")
     if asset.token_address:
         try:
             s_contract = settlement_contract()
             if bool(s_contract.functions.paused().call()):
-                return True, "Hợp đồng thanh toán đang tạm dừng toàn hệ thống"
+                return True, tr("Giao dịch đang tạm dừng trên toàn hệ thống.", "Trading is currently paused platform-wide.")
             if bool(s_contract.functions.tradingPaused(Web3.to_checksum_address(asset.token_address)).call()):
-                return True, "Giao dịch sổ lệnh của tài sản này đang tạm dừng trên chuỗi"
+                return True, tr("Giao dịch sổ lệnh của tài sản này đang tạm dừng.", "Order book trading is paused for this property.")
         except Exception:  # noqa: BLE001
             pass
     return False, ""
@@ -424,16 +480,44 @@ def _ensure_maker_eligible(db: Session, user: User, maker_cs: str, token_cs: str
     prof = db.query(InvestorProfile).filter(InvestorProfile.user_id == user.id).one_or_none()
     if prof is not None:
         if prof.kyc_status != "approved":
-            raise OrderbookError("Hồ sơ KYC của bạn chưa được duyệt hoặc đã bị thu hồi", 400, "kyc_not_approved")
+            raise OrderbookError(
+                tr(
+                    "Hồ sơ KYC của bạn chưa được phê duyệt hoặc đã bị thu hồi.",
+                    "Your KYC profile has not been approved or has been revoked.",
+                ),
+                400,
+                "kyc_not_approved",
+            )
         if prof.kyc_expires_at is not None and prof.kyc_expires_at <= datetime.utcnow():
-            raise OrderbookError("Hồ sơ KYC của bạn đã hết hạn, cần gia hạn trước khi đặt lệnh", 400, "kyc_expired")
+            raise OrderbookError(
+                tr(
+                    "Hồ sơ KYC của bạn đã hết hạn. Vui lòng cập nhật lại trước khi đặt lệnh.",
+                    "Your KYC verification has expired. Please renew it before placing orders.",
+                ),
+                400,
+                "kyc_expired",
+            )
         if ident is not None and prof.onchain_identity and ident.lower() != prof.onchain_identity.lower():
-            raise OrderbookError("ONCHAINID của ví không khớp với hồ sơ KYC", 403, "identity_mismatch")
+            raise OrderbookError(
+                tr(
+                    "Hồ sơ định danh số của ví không khớp với hồ sơ KYC của bạn.",
+                    "This wallet's Digital Identity does not match your KYC profile.",
+                ),
+                403,
+                "identity_mismatch",
+            )
         if ident is None and prof.onchain_identity:
             ident = Web3.to_checksum_address(prof.onchain_identity)
 
     if ident is None:
-        raise OrderbookError("Ví chưa có danh tính ONCHAINID hợp lệ", 400, "missing_onchainid")
+        raise OrderbookError(
+            tr(
+                "Ví của bạn chưa có hồ sơ định danh số hợp lệ.",
+                "Your wallet does not have an active Digital Identity yet.",
+            ),
+            400,
+            "missing_onchainid",
+        )
 
     try:
         foreign_only = bool(tok.functions.foreignOnly().call())
@@ -441,7 +525,10 @@ def _ensure_maker_eligible(db: Session, user: User, maker_cs: str, token_cs: str
         foreign_only = False
     if foreign_only and not bool(reg.functions.isForeign(maker_cs).call()):
         raise OrderbookError(
-            "Tài sản đang bật chế độ NQ05 (chỉ nhà đầu tư nước ngoài được phép giao dịch)",
+            tr(
+                "Tài sản này chỉ dành cho NĐT nước ngoài giao dịch.",
+                "This property is restricted to Foreign Investors Only.",
+            ),
             403,
             "foreign_only",
         )
@@ -464,21 +551,21 @@ def build_order_typed_data(
     wallet_addr: str | None = None,
 ) -> dict:
     if not asset.token_address:
-        raise OrderbookError("Tài sản chưa được token hóa", 404, "asset_not_tokenized")
+        raise OrderbookError(tr("Tài sản chưa được số hóa.", "This property has not been tokenized yet."), 404, "asset_not_tokenized")
     maker_cs = resolve_user_wallet(db, user, wallet_addr)
     token_cs = Web3.to_checksum_address(asset.token_address)
     side_i = _side_int(side)
     if amount <= 0 or amount >= 2**256:
-        raise OrderbookError("Số lượng lệnh không hợp lệ", 400, "bad_amount")
+        raise OrderbookError(tr("Số lượng lệnh không hợp lệ.", "Invalid order quantity."), 400, "bad_amount")
     if price <= 0 or price >= 2**256:
-        raise OrderbookError("Giá lệnh không hợp lệ", 400, "bad_price")
+        raise OrderbookError(tr("Giá đặt lệnh không hợp lệ.", "Invalid order price."), 400, "bad_price")
     now = chain_now()
     exp = int(expiry) if expiry is not None else now + 7 * 86400
     if exp <= 0 or exp >= 2**63:
-        raise OrderbookError("Thời hạn lệnh (expiry) không hợp lệ", 400, "bad_expiry")
+        raise OrderbookError(tr("Thời hạn lệnh không hợp lệ.", "Invalid order expiration time."), 400, "bad_expiry")
     slt = int(salt) if salt is not None else secrets.randbits(64)
     if slt < 0 or slt >= 2**256:
-        raise OrderbookError("Salt không hợp lệ", 400, "bad_salt")
+        raise OrderbookError(tr("Mã định danh lệnh không hợp lệ.", "Invalid order identifier."), 400, "bad_salt")
 
     s_contract = settlement_contract()
     nonce = int(s_contract.functions.nonces(maker_cs).call())
@@ -511,14 +598,18 @@ def submit_order(
     asset_id: int | None = None,
 ) -> tuple[Order, list[OrderFill]]:
     if not signature or not isinstance(signature, str):
-        raise OrderbookError("Thiếu chữ ký EIP-712 của lệnh", 400, "missing_signature")
+        raise OrderbookError(
+            tr("Thiếu chữ ký xác nhận số của lệnh.", "Missing digital signature for this order."),
+            400,
+            "missing_signature",
+        )
 
     maker_raw = order_msg.get("maker")
     token_raw = order_msg.get("assetToken")
     if not maker_raw or not Web3.is_address(str(maker_raw)):
-        raise OrderbookError("Địa chỉ maker không hợp lệ", 400, "invalid_maker")
+        raise OrderbookError(tr("Địa chỉ ví đặt lệnh không hợp lệ.", "Invalid wallet address."), 400, "invalid_maker")
     if not token_raw or not Web3.is_address(str(token_raw)):
-        raise OrderbookError("Địa chỉ assetToken không hợp lệ", 400, "invalid_asset")
+        raise OrderbookError(tr("Địa chỉ token tài sản không hợp lệ.", "Invalid property token address."), 400, "invalid_asset")
 
     maker_cs = resolve_user_wallet(db, user, str(maker_raw))
     token_cs = Web3.to_checksum_address(str(token_raw))
@@ -529,9 +620,9 @@ def submit_order(
         else db.query(RealEstate).filter(func.lower(RealEstate.token_address) == token_cs.lower()).first()
     )
     if asset is None or not asset.token_address:
-        raise OrderbookError("Không tìm thấy tài sản cho token này", 404, "asset_not_found")
+        raise OrderbookError(tr("Không tìm thấy tài sản tương ứng.", "Property not found."), 404, "asset_not_found")
     if asset.token_address.lower() != token_cs.lower():
-        raise OrderbookError("assetToken trong lệnh không khớp với tài sản", 400, "asset_mismatch")
+        raise OrderbookError(tr("Thông tin token không khớp với tài sản đã chọn.", "Token address does not match the selected property."), 400, "asset_mismatch")
 
     side_i = _side_int(order_msg["side"])
     amount = int(order_msg["amount"])
@@ -541,17 +632,17 @@ def submit_order(
     salt = int(order_msg["salt"])
 
     if amount <= 0 or amount >= 2**256:
-        raise OrderbookError("Số lượng lệnh phải lớn hơn 0", 400, "bad_amount")
+        raise OrderbookError(tr("Số lượng lệnh phải lớn hơn 0.", "Order quantity must be greater than 0."), 400, "bad_amount")
     if price <= 0 or price >= 2**256:
-        raise OrderbookError("Giá lệnh phải lớn hơn 0", 400, "bad_price")
+        raise OrderbookError(tr("Giá đặt lệnh phải lớn hơn 0.", "Order price must be greater than 0."), 400, "bad_price")
     if (amount * price) // E18 <= 0:
-        raise OrderbookError("Giá trị lệnh quá nhỏ (cost = 0)", 400, "bad_amount")
+        raise OrderbookError(tr("Giá trị lệnh quá nhỏ.", "Order value is too small."), 400, "bad_amount")
     if expiry <= 0 or expiry >= 2**63:
-        raise OrderbookError("Thời hạn expiry không hợp lệ", 400, "bad_expiry")
+        raise OrderbookError(tr("Thời hạn lệnh không hợp lệ.", "Invalid order expiration time."), 400, "bad_expiry")
     if nonce < 0 or nonce >= 2**63:
-        raise OrderbookError("Nonce không hợp lệ", 400, "bad_nonce")
+        raise OrderbookError(tr("Số thứ tự lệnh không hợp lệ.", "Invalid order sequence number."), 400, "bad_nonce")
     if salt < 0 or salt >= 2**256:
-        raise OrderbookError("Salt không hợp lệ", 400, "bad_salt")
+        raise OrderbookError(tr("Mã định danh lệnh không hợp lệ.", "Invalid order identifier."), 400, "bad_salt")
 
     _ensure_asset_tradable(db, asset)
     _ensure_not_halted(db, asset)
@@ -559,13 +650,16 @@ def submit_order(
 
     now = chain_now()
     if expiry < now:
-        raise OrderbookError("Lệnh đã hết hạn hiệu lực (expiry)", 400, "order_expired")
+        raise OrderbookError(tr("Lệnh đã hết hạn hiệu lực.", "This order has expired."), 400, "order_expired")
 
     s_contract = settlement_contract()
     current_nonce = int(s_contract.functions.nonces(maker_cs).call())
     if nonce != current_nonce:
         raise OrderbookError(
-            f"Nonce lệnh ({nonce}) không khớp với nonce hiện tại trên chuỗi ({current_nonce})",
+            tr(
+                "Lệnh đã cũ hoặc không còn hiệu lực. Vui lòng tạo lại lệnh mới.",
+                "This order is outdated or no longer valid. Please create a new order.",
+            ),
             400,
             "invalid_nonce",
         )
@@ -585,23 +679,30 @@ def submit_order(
     try:
         recovered = eip712.recover(typed, signature)
     except (eip712.SignatureError, ValueError) as exc:
-        raise OrderbookError(f"Chữ ký EIP-712 không hợp lệ: {exc}", 400, "invalid_signature") from exc
+        raise OrderbookError(
+            tr(f"Chữ ký xác nhận số không hợp lệ: {exc}", f"Invalid digital signature: {exc}"),
+            400,
+            "invalid_signature",
+        ) from exc
     if Web3.to_checksum_address(recovered) != maker_cs:
         raise OrderbookError(
-            f"Chữ ký thuộc ví {recovered}, không khớp maker {maker_cs}",
+            tr(
+                f"Chữ ký thuộc ví {recovered}, không khớp với ví đặt lệnh {maker_cs}.",
+                f"Signature belongs to wallet {recovered}, expected {maker_cs}.",
+            ),
             400,
             "invalid_signature",
         )
 
     order_hash = eip712.digest_of(typed)
     if db.query(Order).filter(func.lower(Order.order_hash) == order_hash.lower()).first() is not None:
-        raise OrderbookError("Lệnh này đã tồn tại trên sổ lệnh", 409, "duplicate_order")
+        raise OrderbookError(tr("Lệnh này đã tồn tại trên sổ lệnh.", "This order already exists on the order book."), 409, "duplicate_order")
     order_hash_bytes = bytes.fromhex(order_hash[2:])
     if bool(s_contract.functions.cancelled(order_hash_bytes).call()):
         raise OrderbookError(revert_detail("OrderAlreadyCancelled(bytes32)"), 400, "order_cancelled")
     already_filled = int(s_contract.functions.filled(order_hash_bytes).call())
     if already_filled >= amount:
-        raise OrderbookError("Lệnh này đã được khớp hết trên chuỗi", 400, "already_filled")
+        raise OrderbookError(tr("Lệnh này đã được khớp hết trước đó.", "This order has already been fully filled."), 400, "already_filled")
 
     band = price_band_for_asset(token_cs)
     if band["oracle_error"] == "oracle_flagged":
@@ -612,8 +713,12 @@ def submit_order(
         min_p, max_p = int(band["min_price_raw"]), int(band["max_price_raw"])
         if price < min_p or price > max_p:
             raise OrderbookError(
-                f"Giá đặt lệnh nằm ngoài biên độ cho phép ({fmt_usdc(min_p)} – {fmt_usdc(max_p)}, "
-                f"±{band['band_pct']}% so với định giá {fmt_usdc(int(band['reference_price_raw']))})",
+                tr(
+                    f"Giá đặt lệnh nằm ngoài biên độ cho phép ({fmt_usdc(min_p)} – {fmt_usdc(max_p)}, "
+                    f"±{band['band_pct']}% so với định giá {fmt_usdc(int(band['reference_price_raw']))}).",
+                    f"Order price is outside the allowed band ({fmt_usdc(min_p)} – {fmt_usdc(max_p)}, "
+                    f"±{band['band_pct']}% around valuation {fmt_usdc(int(band['reference_price_raw']))}).",
+                ),
                 400,
                 "price_outside_band",
             )
@@ -688,18 +793,29 @@ _REVERT_SELECTORS_MAP: dict[str, tuple[str, str]] = {
 }
 
 
+_REVERT_TEXT_MAP: list[tuple[str, str, str]] = [
+    (msg.lower(), code, target)
+    for sig, code, target in _REVERT_CODE_RULES
+    for msg in REVERT_MESSAGES.get(sig, ())
+    if msg
+]
+
+
 def _classify_settle_error(text: str) -> tuple[str, str]:
     lower = (text or "").lower()
     for selector, info in _REVERT_SELECTORS_MAP.items():
         if selector in lower:
             return info
+    for msg_lower, code, target in _REVERT_TEXT_MAP:
+        if msg_lower in lower:
+            return code, target
     for sig, code, target in _REVERT_CODE_RULES:
         name = sig.split("(", 1)[0].lower()
         if name in lower:
             return code, target
-    if "allowance" in lower:
+    if "allowance" in lower or "quyền chi tiêu" in lower or "quyền chuyển" in lower:
         return "insufficient_allowance", "both"
-    if "insufficient" in lower or "balance" in lower:
+    if "insufficient" in lower or "balance" in lower or "không đủ" in lower:
         return "insufficient_balance", "both"
     return "settle_reverted", "both"
 
@@ -708,7 +824,12 @@ def _operator_key() -> str:
     s = get_settings()
     pk = (s.order_settlement_operator_key or "").strip()
     if not pk:
-        raise ChainError("Thiếu cấu hình ORDER_SETTLEMENT_OPERATOR_KEY để gửi giao dịch settle")
+        raise ChainError(
+            tr(
+                "Hệ thống khớp lệnh chưa được cấu hình đầy đủ. Vui lòng liên hệ quản trị viên.",
+                "Order settlement service is not configured. Please contact the administrator.",
+            )
+        )
     return pk
 
 
@@ -875,6 +996,8 @@ def _apply_fill_success(
         buy,
         f"Khớp lệnh mua {asset.symbol}",
         f"Lệnh #{buy.id} đã khớp {qty_text} ở giá {price_text} (tổng {fmt_usdc(cost)}).",
+        title_en=f"Buy order filled: {asset.symbol}",
+        message_en=f"Order #{buy.id} filled {qty_text} at {price_text} (total {fmt_usdc(cost)}).",
         tx_hash=tx_hash,
     )
     _notify_order_owner(
@@ -882,6 +1005,8 @@ def _apply_fill_success(
         sell,
         f"Khớp lệnh bán {asset.symbol}",
         f"Lệnh #{sell.id} đã bán {qty_text} ở giá {price_text} (phí {fmt_usdc(fee)}, thuế {fmt_usdc(tax)}).",
+        title_en=f"Sell order filled: {asset.symbol}",
+        message_en=f"Order #{sell.id} sold {qty_text} at {price_text} (fee {fmt_usdc(fee)}, tax {fmt_usdc(tax)}).",
         tx_hash=tx_hash,
     )
 
@@ -963,8 +1088,10 @@ def _handle_fill_revert(
             _notify_order_owner(
                 db,
                 o,
-                f"Khớp lệnh {asset.symbol} bị hoàn trả ({code})",
-                f"Lệnh #{o.id} chưa thanh toán được trên chuỗi: {err_text}. Lệnh vẫn được giữ trên sổ.",
+                f"Khớp lệnh {asset.symbol} chưa hoàn tất",
+                f"Lệnh #{o.id} chưa thể thanh toán: {err_text} Lệnh của bạn vẫn được giữ trên sổ.",
+                title_en=f"Order settlement unsuccessful: {asset.symbol}",
+                message_en=f"Order #{o.id} could not settle: {err_text} Your order remains open on the book.",
             )
 
     db.commit()
@@ -1112,19 +1239,39 @@ def cancel_order_by_signature(
     signature: str,
 ) -> Order:
     if not is_order_owner(db, order, user):
-        raise OrderbookError("Chỉ người tạo lệnh mới được hủy lệnh này", 403, "not_owner")
+        raise OrderbookError(
+            tr("Chỉ người đặt lệnh mới được quyền hủy lệnh này.", "Only the order owner can cancel this order."),
+            403,
+            "not_owner",
+        )
     if order.status not in CANCELLABLE_STATUSES:
-        raise OrderbookError(f"Lệnh ở trạng thái '{order.status}' không thể hủy", 409, "not_cancellable")
+        raise OrderbookError(
+            tr("Lệnh hiện không ở trạng thái có thể hủy.", "This order cannot be cancelled in its current status."),
+            409,
+            "not_cancellable",
+        )
     if not signature or not isinstance(signature, str):
-        raise OrderbookError("Thiếu chữ ký EIP-712 CancelOrder", 400, "missing_signature")
+        raise OrderbookError(
+            tr("Thiếu chữ ký xác nhận số để hủy lệnh.", "Missing digital signature to cancel this order."),
+            400,
+            "missing_signature",
+        )
 
     typed = build_cancel_typed_data(order)
     try:
         recovered = eip712.recover(typed, signature)
     except (eip712.SignatureError, ValueError) as exc:
-        raise OrderbookError(f"Chữ ký hủy lệnh không hợp lệ: {exc}", 400, "invalid_signature") from exc
+        raise OrderbookError(
+            tr(f"Chữ ký hủy lệnh không hợp lệ: {exc}", f"Invalid cancellation signature: {exc}"),
+            400,
+            "invalid_signature",
+        ) from exc
     if Web3.to_checksum_address(recovered) != Web3.to_checksum_address(order.maker):
-        raise OrderbookError("Chữ ký hủy lệnh không thuộc maker của lệnh", 400, "invalid_signature")
+        raise OrderbookError(
+            tr("Chữ ký hủy lệnh không khớp với ví đã đặt lệnh.", "Cancellation signature does not match the order wallet."),
+            400,
+            "invalid_signature",
+        )
 
     now_dt = datetime.utcnow()
     old_status = order.status
@@ -1247,12 +1394,16 @@ def set_asset_halt(
     user: User,
 ) -> AssetTradingHalt:
     if not asset.token_address:
-        raise OrderbookError("Tài sản chưa được token hóa", 404, "asset_not_tokenized")
+        raise OrderbookError(tr("Tài sản chưa được số hóa.", "This property has not been tokenized yet."), 404, "asset_not_tokenized")
     clean_reason = (reason or "").strip()
     if halted and not clean_reason:
-        raise OrderbookError("Tạm dừng giao dịch cần ghi rõ lý do", 400, "reason_required")
+        raise OrderbookError(
+            tr("Vui lòng nhập lý do tạm dừng giao dịch.", "Please provide a reason for pausing trading."),
+            400,
+            "reason_required",
+        )
     if not halted and not clean_reason:
-        clean_reason = "Mở lại giao dịch"
+        clean_reason = tr("Mở lại giao dịch", "Trading resumed")
 
     token_cs = Web3.to_checksum_address(asset.token_address)
     s_contract = settlement_contract()

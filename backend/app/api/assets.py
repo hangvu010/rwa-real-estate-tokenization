@@ -10,6 +10,7 @@ from web3 import Web3
 
 from app.api.units import fmt_usdc, parse_address, parse_positive_int
 from app.core.config import get_settings
+from app.core.i18n import tr
 from app.models.db import AuditSign, MarketListing, PrimarySaleRow, PropertyDocument, RealEstate, User, get_db
 from app.services.auth import get_current_user, require_role
 from app.services.chain import (
@@ -119,13 +120,19 @@ def list_assets(db: Session = Depends(get_db), user: User = Depends(get_current_
 def _validate_fields(body: CreateAsset) -> str:
     subtype = body.subtype.strip().lower()
     if subtype not in ALLOWED_TYPES:
-        raise HTTPException(status_code=400, detail="Loại tài sản phải là căn hộ, đất hoặc nhà")
+        raise HTTPException(
+            status_code=400,
+            detail=tr("Loại tài sản phải là căn hộ, đất hoặc nhà ở.", "Property type must be apartment, land, or house."),
+        )
     if len(body.legal_status) > 512:
-        raise HTTPException(status_code=400, detail="Thông tin pháp lý quá dài")
+        raise HTTPException(status_code=400, detail=tr("Thông tin pháp lý quá dài.", "Legal status summary is too long."))
     if not body.title.strip() or not body.location.strip() or not body.symbol.strip():
-        raise HTTPException(status_code=400, detail="Hãy nhập tên, vị trí và mã token")
+        raise HTTPException(
+            status_code=400,
+            detail=tr("Vui lòng nhập tên tài sản, vị trí và mã token.", "Please enter the property title, location, and token symbol."),
+        )
     if len(body.symbol.strip()) > 16:
-        raise HTTPException(status_code=400, detail="Mã token tối đa 16 ký tự")
+        raise HTTPException(status_code=400, detail=tr("Mã token tối đa 16 ký tự.", "Token symbol must be at most 16 characters."))
     return subtype
 
 
@@ -144,7 +151,10 @@ def require_legacy_asset_create(user: User = Depends(get_current_user)) -> User:
     """
     if get_settings().lab_mode:
         if user.role_label != "issuer":
-            raise HTTPException(status_code=403, detail="Vai trò của bạn không được phép thao tác này")
+            raise HTTPException(
+                status_code=403,
+                detail=tr("Tài khoản của bạn không có quyền thực hiện thao tác này.", "Your account does not have permission for this action."),
+            )
         return user
     if user.role_label == "admin":
         return user
@@ -153,10 +163,16 @@ def require_legacy_asset_create(user: User = Depends(get_current_user)) -> User:
             status_code=403,
             detail={
                 "code": "use_dossier_flow",
-                "message": "Tạo tài sản qua hồ sơ phát hành (/workflow/dossiers)",
+                "message": tr(
+                    "Vui lòng tạo tài sản thông qua quy trình lập hồ sơ phát hành.",
+                    "Please submit new properties through the issuance dossier workflow.",
+                ),
             },
         )
-    raise HTTPException(status_code=403, detail="Vai trò của bạn không được phép thao tác này")
+    raise HTTPException(
+        status_code=403,
+        detail=tr("Tài khoản của bạn không có quyền thực hiện thao tác này.", "Your account does not have permission for this action."),
+    )
 
 
 def _set_valuation_onchain(row: RealEstate, value: int, issuer: User, db: Session) -> str:
@@ -196,7 +212,10 @@ def _tokenize(row: RealEstate, issuer: User, db: Session) -> dict:
     )
     after = factory.functions.assetCount().call()
     if after <= before:
-        raise HTTPException(status_code=500, detail="Không tạo được token cho tài sản")
+        raise HTTPException(
+            status_code=500,
+            detail=tr("Không thể khởi tạo token cho tài sản này. Vui lòng thử lại.", "Could not create a token for this property. Please try again."),
+        )
     row.token_address = Web3.to_checksum_address(factory.functions.allAssets(after - 1).call())
     row.metadata_uri = uri
     row.metadata_cid = cid
@@ -276,11 +295,17 @@ def create_draft(
 def _own_draft(asset_id: int, issuer: User, db: Session) -> RealEstate:
     row = db.get(RealEstate, asset_id)
     if row is None or (row.token_address is None and row.issuer_id != issuer.id):
-        raise HTTPException(status_code=404, detail="Không tìm thấy bản nháp")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy bản nháp tài sản.", "Property draft not found."))
     if row.issuer_id != issuer.id:
-        raise HTTPException(status_code=403, detail="Chỉ nhà phát hành của tài sản mới được thao tác")
+        raise HTTPException(
+            status_code=403,
+            detail=tr("Chỉ đơn vị phát hành của tài sản này mới được thao tác.", "Only the property issuer can perform this action."),
+        )
     if row.token_address or row.status == "tokenized":
-        raise HTTPException(status_code=409, detail="Tài sản đã token hóa trên chain, không còn là bản nháp")
+        raise HTTPException(
+            status_code=409,
+            detail=tr("Tài sản đã được số hóa, không còn ở trạng thái bản nháp.", "This property has already been tokenized and is no longer a draft."),
+        )
     return row
 
 
@@ -330,7 +355,10 @@ def delete_draft(
         db.query(PrimarySaleRow).filter(PrimarySaleRow.real_estate_id == row.id).count()
         or db.query(MarketListing).filter(MarketListing.real_estate_id == row.id).count()
     ):
-        raise HTTPException(status_code=409, detail="Tài sản đã có đợt bán hoặc lệnh niêm yết, không thể xóa")
+        raise HTTPException(
+            status_code=409,
+            detail=tr("Tài sản đã có đợt bán hoặc lệnh niêm yết nên không thể xóa.", "This property already has active sales or listings and cannot be deleted."),
+        )
     docs = db.query(PropertyDocument).filter(PropertyDocument.real_estate_id == row.id).all()
     snapshot = {**_asset_dict(row), "documents": [{"filename": d.filename, "cid": d.cid} for d in docs]}
     for doc in docs:
@@ -372,7 +400,7 @@ def asset_detail(
     draft = db.get(RealEstate, asset_id)
     if draft is not None and not draft.token_address:
         if draft.issuer_id != user.id:
-            raise HTTPException(status_code=404, detail="Không tìm thấy tài sản hoặc token")
+            raise HTTPException(status_code=404, detail=tr("Không tìm thấy tài sản hoặc token.", "Property or token not found."))
         return {**_asset_dict(draft), "stored_documents": _stored_docs(draft, db), "verification": None,
                 "doc_signing": None,
                 "rules": None, "chain": None}
@@ -473,7 +501,10 @@ def update_valuation(
 ):
     row, token = _token_for_asset(asset_id, db)
     if row.issuer_id != issuer.id:
-        raise HTTPException(status_code=403, detail="Chỉ nhà phát hành của tài sản mới được cập nhật định giá")
+        raise HTTPException(
+            status_code=403,
+            detail=tr("Chỉ đơn vị phát hành của tài sản mới được cập nhật định giá.", "Only the property issuer can update the valuation."),
+        )
     value = parse_positive_int(body.valuation, "valuation")
     old = int(token.functions.valuation().call())
     tx_hash = _set_valuation_onchain(row, value, issuer, db)
@@ -493,6 +524,8 @@ def update_valuation(
                 "asset",
                 f"Định giá mới cho {row.symbol}",
                 f"«{row.title}» được định giá lại: {fmt_usdc(old) if old else 'chưa định giá'} → {fmt_usdc(value)}.",
+                title_en=f"New valuation for {row.symbol}",
+                message_en=f"'{row.title}' was revalued from {fmt_usdc(old) if old else 'unvalued'} to {fmt_usdc(value)}.",
                 tx_hash=tx_hash,
                 link=f"/dashboard/assets/{row.id}",
             )
@@ -533,14 +566,20 @@ async def upload_documents(
 ):
     row = _asset_row(asset_id, issuer, db)
     if row.issuer_id != issuer.id:
-        raise HTTPException(status_code=403, detail="Chỉ nhà phát hành của tài sản mới được tải hồ sơ")
+        raise HTTPException(
+            status_code=403,
+            detail=tr("Chỉ đơn vị phát hành của tài sản mới được tải hồ sơ.", "Only the property issuer can upload documents."),
+        )
     uploads = [item for item in (files or []) if item.filename]
     if not uploads and area_m2 is None and legal_status is None:
-        raise HTTPException(status_code=400, detail="Hãy chọn tệp hoặc cập nhật diện tích / pháp lý")
+        raise HTTPException(
+            status_code=400,
+            detail=tr("Vui lòng chọn tệp tải lên hoặc cập nhật diện tích / thông tin pháp lý.", "Please select a file or update the property area or legal status."),
+        )
     if area_m2 is not None and area_m2 < 0:
-        raise HTTPException(status_code=400, detail="Diện tích không được âm")
+        raise HTTPException(status_code=400, detail=tr("Diện tích không được âm.", "Area cannot be negative."))
     if legal_status is not None and len(legal_status) > 512:
-        raise HTTPException(status_code=400, detail="Thông tin pháp lý quá dài")
+        raise HTTPException(status_code=400, detail=tr("Thông tin pháp lý quá dài.", "Legal status summary is too long."))
 
     if area_m2 is not None:
         row.area_m2 = area_m2
@@ -551,9 +590,9 @@ async def upload_documents(
     for upload in uploads:
         data = await upload.read()
         if not data:
-            raise HTTPException(status_code=400, detail=f"Tệp rỗng: {upload.filename}")
+            raise HTTPException(status_code=400, detail=tr(f"Tệp rỗng: {upload.filename}", f"Empty file: {upload.filename}"))
         if len(data) > MAX_UPLOAD_BYTES:
-            raise HTTPException(status_code=400, detail=f"Tệp vượt quá 8MB: {upload.filename}")
+            raise HTTPException(status_code=400, detail=tr(f"Tệp vượt quá giới hạn 8MB: {upload.filename}", f"File exceeds the 8MB limit: {upload.filename}"))
         filename = safe_filename(upload.filename)
         cid = add_bytes(data, filename)
         new_rows.append(
@@ -606,7 +645,7 @@ def download_document(
             .first()
         )
         if doc is None and cid != (row.metadata_cid or ""):
-            raise HTTPException(status_code=404, detail="Hồ sơ không thuộc tài sản này")
+            raise HTTPException(status_code=404, detail=tr("Hồ sơ không thuộc tài sản này.", "Document does not belong to this property."))
         data = cat(cid)
         if doc is None:
             media = "application/json"
@@ -626,14 +665,14 @@ def download_document(
     except (IpfsUnavailable, IpfsError):
         raise
     except Exception as exc:
-        return JSONResponse(status_code=500, content={"detail": f"Không tải được hồ sơ: {exc}"})
+        return JSONResponse(status_code=500, content={"detail": tr(f"Không thể tải hồ sơ: {exc}", f"Could not download document: {exc}")})
 
 
 def _asset_row(asset_id: int, user: User, db: Session) -> RealEstate:
     """Tokenized asset, or a draft visible to its own issuer only."""
     row = db.get(RealEstate, asset_id)
     if not row or (not row.token_address and row.issuer_id != user.id):
-        raise HTTPException(status_code=404, detail="Không tìm thấy tài sản hoặc token")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy tài sản hoặc token.", "Property or token not found."))
     return row
 
 
@@ -641,8 +680,14 @@ def _network_label() -> str:
     s = get_settings()
     chain_id = s.chain_id
     if s.chain == "besu":
-        return f"Hyperledger Besu QBFT riêng (Chain ID: {chain_id or 2026})"
-    return f"Local EVM Anvil (Chain ID: {chain_id or 31337})"
+        return tr(
+            f"Mạng nội bộ Địa Số (Chain ID: {chain_id or 2026})",
+            f"Địa Số Private Network (Chain ID: {chain_id or 2026})",
+        )
+    return tr(
+        f"Môi trường thử nghiệm nội bộ (Chain ID: {chain_id or 31337})",
+        f"Local Demo Environment (Chain ID: {chain_id or 31337})",
+    )
 
 
 @router.post("/{asset_id}/documents/deed")
@@ -655,7 +700,10 @@ def generate_deed(
     the new metadata hash on-chain, exactly like an uploaded document."""
     row = _asset_row(asset_id, issuer, db)
     if row.issuer_id != issuer.id:
-        raise HTTPException(status_code=403, detail="Chỉ nhà phát hành của tài sản mới được lập hồ sơ")
+        raise HTTPException(
+            status_code=403,
+            detail=tr("Chỉ đơn vị phát hành của tài sản mới được lập hồ sơ pháp lý.", "Only the property issuer can generate the legal deed."),
+        )
     value = int(row.valuation) if row.valuation else 0
     supply = 0
     if row.token_address:
@@ -725,7 +773,7 @@ def preview_document(
         .first()
     )
     if doc is None:
-        raise HTTPException(status_code=404, detail="Hồ sơ không thuộc tài sản này")
+        raise HTTPException(status_code=404, detail=tr("Hồ sơ không thuộc tài sản này.", "Document does not belong to this property."))
     data = cat(cid)
     computed = hashlib.sha256(data).hexdigest()
     detected = detect_document_type(data)
@@ -751,7 +799,7 @@ def preview_document(
         try:
             parsed = docx_bytes_to_html(data)
         except Exception as exc:  # noqa: BLE001
-            raise HTTPException(status_code=422, detail=f"Không đọc được tệp Word: {exc}") from exc
+            raise HTTPException(status_code=422, detail=tr(f"Không thể đọc tệp Word: {exc}", f"Could not read Word document: {exc}")) from exc
         out.update(
             html=parsed["html"],
             paragraph_count=parsed["paragraph_count"],
@@ -763,7 +811,7 @@ def preview_document(
 def _token_for_asset(asset_id: int, db: Session):
     row = db.get(RealEstate, asset_id)
     if not row or not row.token_address:
-        raise HTTPException(status_code=404, detail="Không tìm thấy tài sản hoặc token")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy tài sản hoặc token.", "Property or token not found."))
     w3 = get_web3()
     token = w3.eth.contract(
         address=Web3.to_checksum_address(row.token_address),

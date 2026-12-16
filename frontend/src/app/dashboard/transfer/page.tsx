@@ -1,23 +1,21 @@
 "use client";
 
-/*
- * Chuyển token. Question: what can I move right now, and to whom? The left pane is the wallet ledger
- * (balance, transferable, locked); picking a row fills the transfer form on the right.
- */
 import Link from "next/link";
 import { FormEvent, useState } from "react";
 import { AppShell, useShell } from "@/components/AppShell";
 import { Field } from "@/components/ds/primitives";
 import { PageHead } from "@/components/ds/workflow";
+import { useLanguage } from "@/context/LanguageContext";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { ROLE_LABEL, TOKEN_DECIMALS, toRaw, tokens } from "@/lib/format";
+import { TOKEN_DECIMALS, toRaw, tokens } from "@/lib/format";
 import { useBusy, useData } from "@/lib/useData";
 import { useHoldings } from "@/lib/useHoldings";
 
 function TransferPage() {
   const { user } = useAuth();
   const { notify, fail, config } = useShell();
+  const { t } = useLanguage();
   const holdings = useHoldings(fail);
   const accounts = useData(api.accounts, fail);
   const { busy, run } = useBusy();
@@ -41,7 +39,13 @@ function TransferPage() {
     void run("send", async () => {
       try {
         await api.transfer(Number(assetId), { to: String(fd.get("to")), amount: toRaw(qty, TOKEN_DECIMALS) });
-        notify(`Đã chuyển ${qty} ${picked?.symbol ?? ""} cho ${to?.display_name ?? ""}`);
+        notify(
+          t("trading.transfer.sentOk", {
+            qty,
+            symbol: picked?.symbol ?? "",
+            recipient: to?.display_name ?? "",
+          })
+        );
         form.reset();
         await holdings.reload();
       } catch (err) {
@@ -53,8 +57,8 @@ function TransferPage() {
   if (config == null) {
     return (
       <>
-        <PageHead title="Chuyển token" sub="Đang tải cấu hình…" />
-        <p className="ds-empty">Đang tải…</p>
+        <PageHead title={t("trading.transfer.title")} sub={t("trading.transfer.loadingConfig")} />
+        <p className="ds-empty">{t("trading.loading")}</p>
       </>
     );
   }
@@ -62,16 +66,13 @@ function TransferPage() {
   if (!p2pOn) {
     return (
       <>
-        <PageHead
-          title="Chuyển token"
-          sub="Chuyển P2P ngoài sàn đang tắt. Dùng kênh Giao dịch (sổ lệnh / Marketplace)."
-        />
+        <PageHead title={t("trading.transfer.title")} sub={t("trading.transfer.disabledSub")} />
         <section className="ds-panel" style={{ padding: 20 }}>
           <p className="ds-empty" style={{ marginBottom: 16 }}>
-            Chuyển token P2P đã tắt mặc định (P2P_TRANSFER_ENABLED). Mở lại bằng cấu hình backend khi cần.
+            {t("trading.transfer.disabledNotice")}
           </p>
           <Link href="/dashboard/trading" className="ds-btn ds-btn-primary">
-            Đến Giao dịch
+            {t("trading.transfer.goTrading")}
           </Link>
         </section>
       </>
@@ -80,29 +81,26 @@ function TransferPage() {
 
   return (
     <>
-      <PageHead
-        title="Chuyển token"
-        sub="Chuyển P2P. Token tự kiểm tra KYC, đóng băng, trần sở hữu nước ngoài, số người nắm giữ và thời gian khóa sau mua."
-      />
+      <PageHead title={t("trading.transfer.title")} sub={t("trading.transfer.enabledSub")} />
       <div className="ds-split">
         <section className="ds-panel" aria-labelledby="wallet-h">
           <div className="ds-panel-head">
-            <h2 id="wallet-h">Token trong ví</h2>
+            <h2 id="wallet-h">{t("trading.transfer.walletTokensTitle")}</h2>
           </div>
           {holdings.data == null ? (
-            <p className="ds-empty">Đang tải số dư…</p>
+            <p className="ds-empty">{t("trading.transfer.loadingBalances")}</p>
           ) : owned.length === 0 ? (
-            <p className="ds-empty">Ví chưa có token nào.</p>
+            <p className="ds-empty">{t("trading.transfer.emptyWallet")}</p>
           ) : (
             <table className="ds-table">
               <thead>
                 <tr>
-                  <th>Tài sản</th>
-                  <th className="r">Số dư</th>
-                  <th className="r">Chuyển được</th>
-                  <th className="r">Đang khóa</th>
+                  <th>{t("trading.transfer.colAsset")}</th>
+                  <th className="r">{t("trading.transfer.colBalance")}</th>
+                  <th className="r">{t("trading.transfer.colTransferable")}</th>
+                  <th className="r">{t("trading.transfer.colLocked")}</th>
                   <th>
-                    <span className="sr-only">Chọn</span>
+                    <span className="sr-only">{t("trading.transfer.colSelectSr")}</span>
                   </th>
                 </tr>
               </thead>
@@ -117,7 +115,9 @@ function TransferPage() {
                       </td>
                       <td className="r num">{tokens(a.balance)}</td>
                       <td className="r num">{tokens(a.transferable)}</td>
-                      <td className="r num">{locked > BigInt(0) ? tokens(locked.toString()) : <span className="ds-faint">0</span>}</td>
+                      <td className="r num">
+                        {locked > BigInt(0) ? tokens(locked.toString()) : <span className="ds-faint">0</span>}
+                      </td>
                       <td className="r">
                         <button
                           type="button"
@@ -125,7 +125,7 @@ function TransferPage() {
                           aria-pressed={String(a.id) === assetId}
                           onClick={() => setAssetId(String(a.id))}
                         >
-                          Chuyển
+                          {t("trading.transfer.selectBtn")}
                         </button>
                       </td>
                     </tr>
@@ -138,13 +138,20 @@ function TransferPage() {
 
         <aside className="ds-panel ds-sticky" aria-labelledby="send-h">
           <div className="ds-panel-head">
-            <h2 id="send-h">Lệnh chuyển</h2>
+            <h2 id="send-h">{t("trading.transfer.formTitle")}</h2>
           </div>
           <form className="ds-stack" style={{ padding: 20 }} onSubmit={onSend}>
-            <Field id="t-asset" label="Tài sản">
-              <select id="t-asset" className="ds-input" name="asset_id" required value={assetId} onChange={(e) => setAssetId(e.target.value)}>
+            <Field id="t-asset" label={t("trading.transfer.assetField")}>
+              <select
+                id="t-asset"
+                className="ds-input"
+                name="asset_id"
+                required
+                value={assetId}
+                onChange={(e) => setAssetId(e.target.value)}
+              >
                 <option value="" disabled>
-                  {owned.length ? "Chọn tài sản" : "Chưa có token"}
+                  {owned.length ? t("trading.transfer.pickAsset") : t("trading.transfer.noTokens")}
                 </option>
                 {owned.map((a) => (
                   <option key={a.id} value={a.id}>
@@ -153,23 +160,34 @@ function TransferPage() {
                 ))}
               </select>
             </Field>
-            <Field id="t-to" label="Người nhận" hint="Chỉ ví đã KYC và không bị đóng băng nhận được token.">
+            <Field id="t-to" label={t("trading.transfer.recipientField")} hint={t("trading.transfer.recipientHint")}>
               <select id="t-to" className="ds-input" name="to" required defaultValue="">
                 <option value="" disabled>
-                  Chọn ví
+                  {t("trading.transfer.pickWallet")}
                 </option>
                 {receivers.map((a) => (
                   <option key={a.id} value={a.address}>
-                    {a.display_name} · {ROLE_LABEL[a.role_label]}
+                    {a.display_name} · {t(`trading.role.${a.role_label}`, a.role_label)}
                   </option>
                 ))}
               </select>
             </Field>
-            <Field id="t-amount" label="Số lượng" hint={picked ? `Chuyển được tối đa ${tokens(picked.transferable)} ${picked.symbol}` : undefined}>
+            <Field
+              id="t-amount"
+              label={t("trading.transfer.amountField")}
+              hint={
+                picked
+                  ? t("trading.transfer.maxHint", {
+                      amount: tokens(picked.transferable),
+                      symbol: picked.symbol,
+                    })
+                  : undefined
+              }
+            >
               <input id="t-amount" className="ds-input num" name="amount" required inputMode="decimal" placeholder="10" />
             </Field>
             <button className="ds-btn ds-btn-primary ds-block" type="submit" disabled={busy === "send" || !picked}>
-              {busy === "send" ? "Đang chuyển…" : "Chuyển token"}
+              {busy === "send" ? t("trading.transfer.sending") : t("trading.transfer.submitBtn")}
             </button>
           </form>
         </aside>

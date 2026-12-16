@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from web3 import Web3
 
+from app.core.i18n import tr
+
 ZERO = "0x0000000000000000000000000000000000000000"
 
 
@@ -95,7 +97,10 @@ def snapshot_balances(token, block: int, start: int = 0) -> tuple[dict[str, int]
         return balances, "events"
     if onchain != balances or supply != sum(balances.values()):
         raise SnapshotError(
-            f"Snapshot không khớp tại khối #{block}: số dư dựng lại từ sự kiện Transfer khác balanceOf on-chain"
+            tr(
+                f"Bảng chốt số dư tại khối #{block} không khớp với dữ liệu hệ thống.",
+                f"Holder snapshot at block #{block} does not match current network balances.",
+            )
         )
     return balances, "events+eth_call"
 
@@ -133,7 +138,10 @@ def attribute_escrow(balances: dict[str, int], escrow: dict[str, int], market_ad
     held = int(balances.get(market, 0))
     if sum(escrow.values()) != held:
         raise SnapshotError(
-            f"Ký quỹ sàn không khớp: hợp đồng Marketplace giữ {held}, các lệnh đang mở cộng lại {sum(escrow.values())}"
+            tr(
+                f"Số dư đang ký quỹ trên sàn không khớp: hệ thống đang giữ {held}, tổng các lệnh mở là {sum(escrow.values())}.",
+                f"Escrow balance mismatch: the marketplace holds {held}, while open listings total {sum(escrow.values())}.",
+            )
         )
     if held == 0:
         return dict(balances)

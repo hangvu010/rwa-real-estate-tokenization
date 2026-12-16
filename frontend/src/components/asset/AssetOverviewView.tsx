@@ -17,13 +17,13 @@ import {
   Vote,
 } from "lucide-react";
 import { Button, CapBar, Tag } from "@/components/ds/primitives";
-import { LEGAL_ITEMS, Notice, PageHead, SUBTYPES, musdc, n0 } from "@/components/ds/workflow";
+import { Notice, PageHead, musdc, n0 } from "@/components/ds/workflow";
 import type { Tone } from "@/components/ds/states";
 import { AssetDisclosuresBlock } from "@/components/disclosures/AssetDisclosuresBlock";
 import { usePaymentOtp } from "@/components/ui/PaymentOtpModal";
-import { useLanguage } from "@/context/LanguageContext";
+import { useLanguage, type TranslateParams } from "@/context/LanguageContext";
 import { API_URL, api, type AssetOverview, type AssetOverviewDoc, type PublicAssetOverview } from "@/lib/api";
-import { duration, friendlyError, isoTime, pct, shortAddr, tokens, usdc } from "@/lib/format";
+import { friendlyError, isoTime, pct, shortAddr, tokens, usdc } from "@/lib/format";
 
 const STATUS_TONE: Record<string, Tone> = {
   upcoming: "review",
@@ -50,11 +50,36 @@ function isDocx(doc: AssetOverviewDoc) {
   return doc.filename.toLowerCase().endsWith(".docx") || doc.content_type.includes("wordprocessingml");
 }
 
-function sizeLabel(bytes: number) {
-  if (!bytes) return "SHA-256";
+function sizeLabel(
+  bytes: number,
+  t: (key: string, paramsOrFallback?: string | TranslateParams, fallback?: string) => string,
+) {
+  if (!bytes) return t("trading.asset.docHashOnly");
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function formatDuration(
+  seconds: number,
+  t: (key: string, paramsOrFallback?: string | TranslateParams, fallback?: string) => string,
+): string {
+  if (!seconds) return t("trading.duration.none");
+  const parts: string[] = [];
+  const units: [number, string][] = [
+    [86400, "trading.duration.day"],
+    [3600, "trading.duration.hour"],
+    [60, "trading.duration.minute"],
+    [1, "trading.duration.second"],
+  ];
+  let left = seconds;
+  for (const [size, key] of units) {
+    const n = Math.floor(left / size);
+    if (n > 0) parts.push(t(key, { n }));
+    left -= n * size;
+    if (parts.length === 2) break;
+  }
+  return parts.join(" ");
 }
 
 export function AssetStatusBadge({ status }: { status: string }) {
@@ -92,7 +117,8 @@ export function AssetOverviewView({
   corporateSlot?: ReactNode;
   staffSlot?: ReactNode;
 }) {
-  const { t } = useLanguage();
+  const { t, lang } = useLanguage();
+  const locale = lang === "en" ? "en-US" : "vi-VN";
   const otp = usePaymentOtp();
   const [activePhotoIdx, setActivePhotoIdx] = useState(0);
   const [brokenCids, setBrokenCids] = useState<Record<string, boolean>>({});
@@ -111,8 +137,7 @@ export function AssetOverviewView({
   const lifecycleEnded = ["sold", "liquidating", "closed"].includes(header.display_status);
   const photos = header.photos ?? [];
   const activePhoto = photos[activePhotoIdx] ?? photos[0] ?? null;
-  const subtypeLabel =
-    SUBTYPES.find((s) => s.value === header.subtype)?.label ?? header.subtype;
+  const subtypeLabel = t(`trading.subtype.${header.subtype}`, header.subtype);
 
   const priceNum = Number(action.price_raw || "0") / 1e6;
   const qtyInt = Math.max(0, Math.floor(Number(qty) || 0));
@@ -121,7 +146,6 @@ export function AssetOverviewView({
   const softMusdc = (action.soft_cap_tokens * Number(action.price_raw || "0")) / 1e6;
   const hardMusdc = (action.hard_cap_tokens * Number(action.price_raw || "0")) / 1e6;
 
-  const checklistLabels = new Map(LEGAL_ITEMS.map((i) => [i.key, i.label]));
   const investor = mode === "investor" && "investor" in data ? data.investor : undefined;
   const remainingHardCap = Math.max(0, action.hard_cap_tokens - action.sold_tokens);
   const soldOut = action.hard_cap_tokens > 0 && remainingHardCap <= 0;
@@ -138,9 +162,9 @@ export function AssetOverviewView({
       (investor.limit_tokens > 0 && qtyInt > investor.remaining_tokens) || qtyInt > remainingHardCap
     ));
   const qtyError = qtyTooLow
-    ? `${t("asset.action.minError")}: ${n0(minQty)} token`
+    ? t("trading.asset.minError", { qty: n0(minQty) })
     : qtyOverLimit
-      ? `${t("asset.action.limitError")}: ${n0(maxBuy)} token`
+      ? t("trading.asset.limitError", { qty: n0(maxBuy) })
       : null;
   const canSubscribe = Boolean(
     investor?.is_investor && investor?.can_subscribe && action.offering_id && action.offering_state === "open" && !soldOut,
@@ -156,9 +180,10 @@ export function AssetOverviewView({
         await api.subscribeOffering(action.offering_id!, amount, answer);
         setQty("");
         onNotify?.(
-          t("asset.action.subscribedOk")
-            .replace("{qty}", n0(qtyInt))
-            .replace("{symbol}", data.symbol),
+          t("asset.action.subscribedOk", {
+            qty: n0(qtyInt),
+            symbol: data.symbol,
+          }),
         );
         await onRefresh?.();
       });
@@ -224,9 +249,14 @@ export function AssetOverviewView({
                     ) : (
                       <div className="flex h-[240px] flex-col items-center justify-center gap-2 bg-[var(--ds-sunken)] p-6 text-center">
                         <Building2 className="h-8 w-8 text-[var(--ds-ink-3)]" strokeWidth={1.5} aria-hidden="true" />
-                        <strong className="text-sm text-[var(--ds-ink)]">{t("asset.photo.unavailable", "Không hiển thị được ảnh")}</strong>
+                        <strong className="text-sm text-[var(--ds-ink)]">{t("asset.photo.unavailable")}</strong>
                         <span className="ds-faint text-xs">{activePhoto.filename}</span>
-                        <span className="ds-hash">SHA-256: {activePhoto.sha256}</span>
+                        {activePhoto.sha256 && (
+                          <details className="text-xs text-[var(--ds-ink-3)]">
+                            <summary className="cursor-pointer">{t("trading.techDetails")}</summary>
+                            <div className="ds-hash mt-1 break-all">{activePhoto.sha256}</div>
+                          </details>
+                        )}
                       </div>
                     )}
                     <figcaption>{activePhoto.filename}</figcaption>
@@ -332,16 +362,17 @@ export function AssetOverviewView({
                   <tr>
                     <td>{t("asset.invest.retained")}</td>
                     <td className="r num">
-                      {n0(investment.retained_tokens)} token ({investment.retained_pct.toLocaleString("vi-VN")}%)
+                      {t("trading.tokensCount", { count: n0(investment.retained_tokens) })} (
+                      {investment.retained_pct.toLocaleString(locale)}%)
                     </td>
                   </tr>
                   <tr>
                     <td>{t("asset.invest.lockup")}</td>
                     <td className="r num">
                       {investment.retained_lockup_days > 0
-                        ? `${n0(investment.retained_lockup_days)} ${t("asset.common.days")}`
+                        ? t("trading.daysCount", { count: n0(investment.retained_lockup_days) })
                         : investment.token_lockup_seconds != null
-                          ? duration(investment.token_lockup_seconds)
+                          ? formatDuration(investment.token_lockup_seconds, t)
                           : "—"}
                     </td>
                   </tr>
@@ -413,7 +444,16 @@ export function AssetOverviewView({
                   <dt>{t("asset.legal.issueNo")}</dt>
                   <dd className="num">{legal.certificate.issue_no_masked || "—"}</dd>
                   <dt>{t("asset.legal.certHash")}</dt>
-                  <dd className="ds-hash">{legal.certificate.sha256 || "—"}</dd>
+                  <dd>
+                    {legal.certificate.sha256 ? (
+                      <details className="text-xs">
+                        <summary className="cursor-pointer ds-muted">{t("trading.techDetails")}</summary>
+                        <div className="ds-hash mt-1 break-all">{legal.certificate.sha256}</div>
+                      </details>
+                    ) : (
+                      "—"
+                    )}
+                  </dd>
                   <dt>{t("asset.legal.parcel")}</dt>
                   <dd>
                     {[legal.certificate.parcel_no, legal.certificate.map_sheet].filter(Boolean).join(" / ") || "—"}
@@ -461,7 +501,7 @@ export function AssetOverviewView({
                         {item.passed ? t("asset.common.passed") : t("asset.common.unconfirmed")}
                       </Tag>
                       <span>
-                        {checklistLabels.get(item.key) ?? item.key}
+                        {t(`trading.legalItem.${item.key}`, item.key)}
                         {item.note && <span className="block ds-faint">{item.note}</span>}
                       </span>
                     </li>
@@ -480,12 +520,19 @@ export function AssetOverviewView({
                       </Tag>
                     </div>
                     {legal.signatures.issuer && (
-                      <div className="mt-2 space-y-1 text-xs text-[var(--ds-ink-2)]">
-                        <div className="ds-hash">{shortAddr(legal.signatures.issuer.signer_address)}</div>
-                        {legal.signatures.issuer.tx_hash && (
-                          <div className="ds-hash">tx {shortAddr(legal.signatures.issuer.tx_hash)}</div>
-                        )}
-                      </div>
+                      <details className="mt-2 text-xs text-[var(--ds-ink-2)]">
+                        <summary className="cursor-pointer ds-faint">{t("trading.techDetails")}</summary>
+                        <div className="mt-1 space-y-1">
+                          <div className="ds-hash">
+                            {t("trading.signerLabel")}: {shortAddr(legal.signatures.issuer.signer_address)}
+                          </div>
+                          {legal.signatures.issuer.tx_hash && (
+                            <div className="ds-hash">
+                              {t("trading.txLabel")}: {shortAddr(legal.signatures.issuer.tx_hash)}
+                            </div>
+                          )}
+                        </div>
+                      </details>
                     )}
                   </div>
                   <div className="ds-sunken">
@@ -496,12 +543,19 @@ export function AssetOverviewView({
                       </Tag>
                     </div>
                     {legal.signatures.compliance && (
-                      <div className="mt-2 space-y-1 text-xs text-[var(--ds-ink-2)]">
-                        <div className="ds-hash">{shortAddr(legal.signatures.compliance.signer_address)}</div>
-                        {legal.signatures.compliance.tx_hash && (
-                          <div className="ds-hash">tx {shortAddr(legal.signatures.compliance.tx_hash)}</div>
-                        )}
-                      </div>
+                      <details className="mt-2 text-xs text-[var(--ds-ink-2)]">
+                        <summary className="cursor-pointer ds-faint">{t("trading.techDetails")}</summary>
+                        <div className="mt-1 space-y-1">
+                          <div className="ds-hash">
+                            {t("trading.signerLabel")}: {shortAddr(legal.signatures.compliance.signer_address)}
+                          </div>
+                          {legal.signatures.compliance.tx_hash && (
+                            <div className="ds-hash">
+                              {t("trading.txLabel")}: {shortAddr(legal.signatures.compliance.tx_hash)}
+                            </div>
+                          )}
+                        </div>
+                      </details>
                     )}
                   </div>
                 </div>
@@ -580,7 +634,11 @@ export function AssetOverviewView({
                         <td className="r num">{r.value_usdc ? usdc(r.value_usdc) : "—"}</td>
                         <td className="nowrap">{isoTime(r.valid_until)}</td>
                         <td>
-                          <Tag tone={r.signed ? "good" : "action"}>{r.signed ? "EIP-712" : r.status}</Tag>
+                          <Tag tone={r.signed ? "good" : "action"}>
+                            {r.signed
+                              ? t("trading.asset.signedDigital")
+                              : t(`trading.valStatus.${r.status.toLowerCase()}`, r.status)}
+                          </Tag>
                         </td>
                       </tr>
                     ))}
@@ -596,7 +654,7 @@ export function AssetOverviewView({
                       <tr>
                         <th>#</th>
                         <th className="r">{t("asset.val.value")}</th>
-                        <th>Block</th>
+                        <th>{t("trading.asset.valRecord")}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -641,7 +699,7 @@ export function AssetOverviewView({
                   <thead>
                     <tr>
                       <th>{t("asset.docs.colDoc")}</th>
-                      <th>SHA-256</th>
+                      <th>{t("trading.asset.docChecksum")}</th>
                       <th>{t("asset.docs.colSize")}</th>
                       <th className="r">{t("asset.docs.colCheck")}</th>
                     </tr>
@@ -672,40 +730,45 @@ export function AssetOverviewView({
                                     {t(`asset.verify.${doc.onchain_status}`, doc.onchain_status)}
                                   </Tag>
                                 </div>
-                                <div>
-                                  <strong>{t("asset.docs.fileHash")}:</strong> <span className="ds-hash">{doc.sha256}</span>
-                                </div>
-                                <div>
-                                  <strong>{t("asset.docs.onchainHash")}:</strong>{" "}
-                                  <span className="ds-hash">
-                                    {documents.onchain_verification.onchain_sha256 || "—"}
-                                  </span>
-                                </div>
-                                {documents.onchain_verification.computed_sha256 && (
-                                  <div>
-                                    <strong>{t("asset.docs.computedHash")}:</strong>{" "}
-                                    <span className="ds-hash">{documents.onchain_verification.computed_sha256}</span>
+                                <details className="mt-1">
+                                  <summary className="cursor-pointer ds-faint">{t("trading.techDetails")}</summary>
+                                  <div className="mt-1.5 space-y-1">
+                                    <div>
+                                      <strong>{t("asset.docs.fileHash")}:</strong> <span className="ds-hash">{doc.sha256}</span>
+                                    </div>
+                                    <div>
+                                      <strong>{t("asset.docs.onchainHash")}:</strong>{" "}
+                                      <span className="ds-hash">
+                                        {documents.onchain_verification.onchain_sha256 || "—"}
+                                      </span>
+                                    </div>
+                                    {documents.onchain_verification.computed_sha256 && (
+                                      <div>
+                                        <strong>{t("asset.docs.computedHash")}:</strong>{" "}
+                                        <span className="ds-hash">{documents.onchain_verification.computed_sha256}</span>
+                                      </div>
+                                    )}
+                                    <div>
+                                      <strong>{t("trading.asset.docId")}:</strong>{" "}
+                                      <span className="ds-hash">
+                                        {documents.onchain_verification.metadata_cid || doc.cid || "—"}
+                                      </span>
+                                    </div>
+                                    {documents.onchain_verification.registry && (
+                                      <div>
+                                        <strong>{t("trading.asset.docRegistry")}:</strong>{" "}
+                                        <span className="ds-hash">{documents.onchain_verification.registry}</span>
+                                      </div>
+                                    )}
                                   </div>
-                                )}
-                                <div>
-                                  <strong>Metadata CID:</strong>{" "}
-                                  <span className="ds-hash">
-                                    {documents.onchain_verification.metadata_cid || doc.cid || "—"}
-                                  </span>
-                                </div>
-                                {documents.onchain_verification.registry && (
-                                  <div>
-                                    <strong>DocumentRegistry:</strong>{" "}
-                                    <span className="ds-hash">{documents.onchain_verification.registry}</span>
-                                  </div>
-                                )}
+                                </details>
                               </div>
                             )}
                           </td>
                           <td className="ds-hash" title={doc.sha256}>
                             {doc.sha256 ? `${doc.sha256.slice(0, 14)}…` : "—"}
                           </td>
-                          <td className="nowrap ds-faint">{sizeLabel(doc.size_bytes)}</td>
+                          <td className="nowrap ds-faint">{sizeLabel(doc.size_bytes, t)}</td>
                           <td className="r nowrap">
                             <div className="inline-flex flex-wrap justify-end gap-1.5">
                               <button
@@ -770,7 +833,9 @@ export function AssetOverviewView({
                   <dl className="ds-dl">
                     <dt>{t("asset.market.lastTrade")}</dt>
                     <dd className="num">
-                      {market.last_trade_price_raw ? `${usdc(market.last_trade_price_raw)} / token` : t("asset.market.noTrades")}
+                      {market.last_trade_price_raw
+                        ? t("trading.perToken", { price: usdc(market.last_trade_price_raw) })
+                        : t("asset.market.noTrades")}
                     </dd>
                     <dt>{t("asset.market.openOrders")}</dt>
                     <dd className="num">{n0(market.open_orders ?? 0)}</dd>
@@ -825,12 +890,21 @@ export function AssetOverviewView({
                       <ul className="ds-check">
                         {governance.open_proposals.map((p) => (
                           <li key={p.id}>
-                            <Tag tone="review">{p.state}</Tag>
+                            <Tag tone="review">{t(`trading.govState.${p.state.toLowerCase()}`, p.state)}</Tag>
                             <span>
                               <strong>{p.description}</strong>
                               <span className="block ds-faint num">
-                                {t("asset.gov.for")} {tokens(p.for_votes)} · {t("asset.gov.against")} {tokens(p.against_votes)} · Block #{p.vote_start}–#{p.vote_end}
+                                {t("trading.asset.govVotes", {
+                                  forVotes: tokens(p.for_votes),
+                                  againstVotes: tokens(p.against_votes),
+                                })}
                               </span>
+                              <details className="mt-0.5 text-xs ds-faint">
+                                <summary className="cursor-pointer">{t("trading.techDetails")}</summary>
+                                <span className="num">
+                                  {t("trading.asset.govBlockRange", { start: p.vote_start, end: p.vote_end })}
+                                </span>
+                              </details>
                             </span>
                           </li>
                         ))}
@@ -848,7 +922,14 @@ export function AssetOverviewView({
                             <Tag tone="good">{t("asset.gov.executedTag")}</Tag>
                             <span>
                               <strong>{p.description}</strong>
-                              {p.execute_tx && <span className="block ds-hash">tx {shortAddr(p.execute_tx)}</span>}
+                              {p.execute_tx && (
+                                <details className="mt-0.5 text-xs ds-faint">
+                                  <summary className="cursor-pointer">{t("trading.techDetails")}</summary>
+                                  <span className="ds-hash">
+                                    {t("trading.txLabel")}: {shortAddr(p.execute_tx)}
+                                  </span>
+                                </details>
+                              )}
                             </span>
                           </li>
                         ))}
@@ -859,7 +940,7 @@ export function AssetOverviewView({
               )}
               {mode === "investor" ? (
                 <div>
-                  <h3 style={{ marginBottom: 8 }}>{t("disc.assetSection", "Công bố thông tin")}</h3>
+                  <h3 style={{ marginBottom: 8 }}>{t("disc.assetSection")}</h3>
                   <AssetDisclosuresBlock assetId={data.id} />
                 </div>
               ) : null}
@@ -898,7 +979,7 @@ export function AssetOverviewView({
           <div className="ds-panel-head">
             <h2 id="sec-action">
               {lifecycleEnded
-                ? t("asset.action.lifecycleTitle", "Tình trạng tài sản")
+                ? t("asset.action.lifecycleTitle")
                 : mode === "public"
                   ? t("asset.action.publicTitle")
                   : t("asset.action.title")}
@@ -909,10 +990,10 @@ export function AssetOverviewView({
             {lifecycleEnded && (
               <p className="ds-muted text-sm" role="status">
                 {header.display_status === "sold"
-                  ? t("asset.action.soldNote", "Tài sản đã bán. Không còn chào bán hay giao dịch; người giữ token nhận tiền qua thanh lý.")
+                  ? t("asset.action.soldNote")
                   : header.display_status === "liquidating"
-                    ? t("asset.action.liquidatingNote", "Tài sản đang thanh lý. Người giữ token đổi token lấy tiền tại mục Mua lại / thanh lý.")
-                    : t("asset.action.closedNote", "Tài sản đã đóng sau thanh lý.")}
+                    ? t("asset.action.liquidatingNote")
+                    : t("asset.action.closedNote")}
               </p>
             )}
             {!lifecycleEnded && (
@@ -923,7 +1004,7 @@ export function AssetOverviewView({
                 <strong>{musdc(action.price_raw)} mUSDC</strong>
               </dd>
               <dt>{t("asset.action.minBuy")}</dt>
-              <dd className="num">{n0(action.min_purchase_tokens)} token</dd>
+              <dd className="num">{t("trading.tokensCount", { count: n0(action.min_purchase_tokens) })}</dd>
               <dt>{t("asset.action.closesAt")}</dt>
               <dd>{isoTime(action.closes_at)}</dd>
             </dl>
@@ -963,7 +1044,9 @@ export function AssetOverviewView({
                 {action.offering_id && (
                   <div className="flex items-center justify-between text-xs text-[var(--ds-ink-2)]">
                     <span>{t("asset.action.remainingLimit")}</span>
-                    <span className="num font-semibold">{n0(investor.remaining_tokens)} token</span>
+                    <span className="num font-semibold">
+                      {t("trading.tokensCount", { count: n0(investor.remaining_tokens) })}
+                    </span>
                   </div>
                 )}
               </div>
@@ -1035,7 +1118,7 @@ export function AssetOverviewView({
                 {qtyInt > 0 && (
                   <div className="ds-cost">
                     <span>{t("asset.action.estimated")}</span>
-                    <strong>{estCost.toLocaleString("vi-VN")} mUSDC</strong>
+                    <strong>{estCost.toLocaleString(locale)} mUSDC</strong>
                   </div>
                 )}
                 <Button
@@ -1055,7 +1138,8 @@ export function AssetOverviewView({
               <div className="ds-sunken text-xs text-[var(--ds-ink-2)]">
                 <FileText className="mb-1 h-4 w-4 text-[var(--ds-ink-3)]" strokeWidth={1.75} aria-hidden="true" />
                 <p>
-                  {t("asset.action.staffView")} ({investor?.role ?? "staff"}).
+                  {t("asset.action.staffView")} (
+                  {t(`trading.role.${investor?.role ?? "staff"}`, investor?.role ?? "staff")}).
                 </p>
               </div>
             )}

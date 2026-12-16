@@ -7,7 +7,7 @@ import { AssetOverviewView } from "@/components/asset/AssetOverviewView";
 import { PublicHeader } from "@/components/asset/PublicHeader";
 import { useLanguage } from "@/context/LanguageContext";
 import { api, type PublicAssetOverview } from "@/lib/api";
-import { APP_NAME, APP_TAGLINE } from "@/lib/brand";
+import { APP_NAME } from "@/lib/brand";
 import { friendlyError } from "@/lib/format";
 
 export default function PublicAssetDetailPage() {
@@ -90,7 +90,7 @@ export default function PublicAssetDetailPage() {
 
       <footer className="ds-land-foot">
         <span>
-          {APP_NAME}, {APP_TAGLINE.toLowerCase()}
+          {APP_NAME}, {t("trading.brand.tagline").toLowerCase()}
         </span>
         <Link href="/assets" className="ds-link">
           {t("publicAssets.backToList")}

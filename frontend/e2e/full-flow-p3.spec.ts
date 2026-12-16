@@ -82,10 +82,10 @@ test("complaint ticket: investor submits, compliance resolves", async ({ browser
   await staff.getByText(ticket!.public_code || String(ticket!.id)).first().click();
   await staff.waitForURL(/\/dashboard\/tickets\/\d+/);
 
-  const assign = staff.getByRole("button", { name: /Gán cho tôi/ });
+  const assign = staff.getByRole("button", { name: /Nhận xử lý/ });
   await expect(assign).toBeVisible({ timeout: 30_000 });
   await assign.click();
-  await expect(staff.getByText(/Đã gán người xử lý/i).first()).toBeVisible({ timeout: 30_000 });
+  await expect(staff.getByText(/Đã nhận xử lý phiếu/i).first()).toBeVisible({ timeout: 30_000 });
 
   // Transition via UI: new -> in_progress -> resolved (reason required for resolved)
   const stateSelect = staff.locator("select").filter({ has: staff.locator("option") }).last();
@@ -145,11 +145,11 @@ test("buyback: issuer create+fund, investor tender, finalize, claim mUSDC and bu
   await selectIssuerAsset();
   const issuerItem = issuerPage.locator("li").filter({ hasText: new RegExp(`#${actionId}\\b`) }).first();
   await expect(issuerItem).toBeVisible({ timeout: 30_000 });
-  const fundBtn = issuerItem.getByRole("button", { name: /^Nạp mUSDC$/ });
+  const fundBtn = issuerItem.getByRole("button", { name: /^Nạp thêm mUSDC$/ });
   await expect(fundBtn).toBeVisible({ timeout: 30_000 });
   issuerPage.once("dialog", (d) => void d.accept("250"));
   await fundBtn.click();
-  await expect(issuerPage.getByText(/Đã nạp mUSDC vào sổ cái/i).first()).toBeVisible({ timeout: 90_000 });
+  await expect(issuerPage.getByText(/Đã nạp mUSDC vào quỹ chi trả/i).first()).toBeVisible({ timeout: 90_000 });
 
   // Advance into tender window
   await advanceChain(60);
@@ -163,8 +163,8 @@ test("buyback: issuer create+fund, investor tender, finalize, claim mUSDC and bu
   const invItem = investor.locator("li").filter({ hasText: new RegExp(`#${actionId}\\b`) }).first();
   await expect(invItem.locator('input[name="amount"]')).toBeVisible({ timeout: 30_000 });
   await invItem.locator('input[name="amount"]').fill("5");
-  await invItem.getByRole("button", { name: /^Chào bán$/ }).click();
-  await expect(investor.getByText(/Đã chào bán token vào đợt mua lại/i).first()).toBeVisible({ timeout: 90_000 });
+  await invItem.getByRole("button", { name: /^Đăng ký bán lại$/ }).click();
+  await expect(investor.getByText(/Đã đăng ký bán token vào đợt mua lại/i).first()).toBeVisible({ timeout: 90_000 });
 
   // RedemptionVault.finalizeBuyback requires block.timestamp > end; finalize via Issuer UI
   await advanceChain(7300);
@@ -180,7 +180,7 @@ test("buyback: issuer create+fund, investor tender, finalize, claim mUSDC and bu
   const claimBtn = invItem.getByRole("button", { name: /^Nhận mUSDC$/ });
   await expect(claimBtn).toBeVisible({ timeout: 30_000 });
   await claimBtn.click();
-  await expect(investor.getByText(/Đã nhận mUSDC từ mua lại/i).first()).toBeVisible({ timeout: 90_000 });
+  await expect(investor.getByText(/Đã nhận mUSDC từ đợt mua lại/i).first()).toBeVisible({ timeout: 90_000 });
 
   const sellerAfter = await assetTokenBalance(assetId, new Wallet(LAB_KEYS.investorA).address);
   const usdcAfter = await usdcBalance(new Wallet(LAB_KEYS.investorA).address);

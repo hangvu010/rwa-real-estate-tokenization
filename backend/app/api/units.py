@@ -2,26 +2,29 @@ from decimal import Decimal
 
 from fastapi import HTTPException
 
+from app.core.i18n import tr
+
 TOKEN_DECIMALS = 18
 USDC_DECIMALS = 6
 
-# Field names in API bodies -> Vietnamese labels for error messages.
+# Field names in API bodies -> localized (vi, en) labels for error messages.
 _LABELS = {
-    "amount": "Số lượng",
-    "price_per_token": "Giá mỗi token",
+    "amount": ("Số lượng", "Amount"),
+    "price_per_token": ("Giá mỗi token", "Price per token"),
 }
 
 
 def parse_positive_int(raw: str, label: str) -> int:
-    name = _LABELS.get(label, label)
+    pair = _LABELS.get(label)
+    name = tr(*pair) if pair else label
     try:
         value = int(str(raw).strip(), 10)
     except (TypeError, ValueError) as exc:
-        raise HTTPException(status_code=400, detail=f"{name} không hợp lệ") from exc
+        raise HTTPException(status_code=400, detail=tr(f"{name} không hợp lệ.", f"Invalid {name.lower()}.")) from exc
     if value <= 0:
-        raise HTTPException(status_code=400, detail=f"{name} phải lớn hơn 0")
+        raise HTTPException(status_code=400, detail=tr(f"{name} phải lớn hơn 0.", f"{name} must be greater than 0."))
     if value >= 2**256:
-        raise HTTPException(status_code=400, detail=f"{name} quá lớn")
+        raise HTTPException(status_code=400, detail=tr(f"{name} quá lớn.", f"{name} is too large."))
     return value
 
 
@@ -47,4 +50,4 @@ def parse_address(raw: str) -> str:
     try:
         return Web3.to_checksum_address(str(raw).strip())
     except Exception as exc:
-        raise HTTPException(status_code=400, detail="Địa chỉ ví không hợp lệ") from exc
+        raise HTTPException(status_code=400, detail=tr("Địa chỉ ví không hợp lệ.", "Invalid wallet address.")) from exc

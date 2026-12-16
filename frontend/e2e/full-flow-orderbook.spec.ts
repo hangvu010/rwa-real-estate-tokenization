@@ -64,10 +64,10 @@ async function loginLab(page: Page, displayName: string) {
 }
 
 async function ensureUsdc(page: Page) {
-  const btn = page.getByRole("button", { name: /Nhận 10\.000 mUSDC/ });
+  const btn = page.getByRole("button", { name: /Nhận tiền thử nghiệm/ });
   if (await btn.isVisible().catch(() => false)) {
     await btn.click();
-    await expect(page.getByText("Đã nhận 10.000 mUSDC")).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByText(/Đã nhận 10\.000 mUSDC/)).toBeVisible({ timeout: 60_000 });
   }
 }
 
@@ -103,10 +103,10 @@ test("order book: sell+buy settle checks fee 0.5% and tax 0.1%, balances, filled
   await seller.locator('input[name="amount"]').fill(String(sellAmt));
   await seller.locator('input[name="price"]').fill(String(price));
   await expect(seller.getByText("Phí sàn (0,5%) dự kiến")).toBeVisible();
-  await expect(seller.getByText("Thuế TNCN (0,1%) dự kiến")).toBeVisible();
+  await expect(seller.getByText("Thuế chuyển nhượng (0,1%) dự kiến")).toBeVisible();
   await approveIfNeeded(seller, new RegExp(`Cấp quyền ${symbol}`));
-  await seller.getByRole("button", { name: "Ký và đặt lệnh", exact: true }).click();
-  await expect(seller.getByText(/Đã ký và đưa lệnh #\d+ lên sổ lệnh/)).toBeVisible({ timeout: 90_000 });
+  await seller.getByRole("button", { name: "Ký xác nhận và đặt lệnh", exact: true }).click();
+  await expect(seller.getByText(/Đã đặt lệnh #\d+ lên sổ lệnh/)).toBeVisible({ timeout: 90_000 });
 
   const buyer = await investorPage(browser, buyerKey);
   await loginLab(buyer, "Investor B");
@@ -116,8 +116,8 @@ test("order book: sell+buy settle checks fee 0.5% and tax 0.1%, balances, filled
   await buyer.locator('input[name="amount"]').fill(String(sellAmt));
   await buyer.locator('input[name="price"]').fill(String(price));
   await approveIfNeeded(buyer, /Cấp quyền mUSDC/);
-  await buyer.getByRole("button", { name: "Ký và đặt lệnh", exact: true }).click();
-  await expect(buyer.getByText(/đã khớp \d+ giao dịch trên chain/)).toBeVisible({ timeout: 90_000 });
+  await buyer.getByRole("button", { name: "Ký xác nhận và đặt lệnh", exact: true }).click();
+  await expect(buyer.getByText(/đã khớp thành công \d+ giao dịch/)).toBeVisible({ timeout: 90_000 });
 
   expect(await assetTokenBalance(assetId, buyerAddr)).toBe(buyerBeforeTok + BigInt(sellAmt) * TOKEN);
   expect(await assetTokenBalance(assetId, sellerAddr)).toBe(sellerBeforeTok - BigInt(sellAmt) * TOKEN);
@@ -159,8 +159,8 @@ test("order book: partial fill leaves remaining open (Khớp dở)", async ({ br
   await seller.locator('input[name="amount"]').fill("4");
   await seller.locator('input[name="price"]').fill("52");
   await approveIfNeeded(seller, new RegExp(`Cấp quyền ${symbol}`));
-  await seller.getByRole("button", { name: "Ký và đặt lệnh", exact: true }).click();
-  await expect(seller.getByText(/Đã ký và đưa lệnh #\d+ lên sổ lệnh/)).toBeVisible({ timeout: 90_000 });
+  await seller.getByRole("button", { name: "Ký xác nhận và đặt lệnh", exact: true }).click();
+  await expect(seller.getByText(/Đã đặt lệnh #\d+ lên sổ lệnh/)).toBeVisible({ timeout: 90_000 });
 
   const buyer = await investorPage(browser, buyerKey);
   await loginLab(buyer, "Investor B");
@@ -170,8 +170,8 @@ test("order book: partial fill leaves remaining open (Khớp dở)", async ({ br
   await buyer.locator('input[name="amount"]').fill("1");
   await buyer.locator('input[name="price"]').fill("52");
   await approveIfNeeded(buyer, /Cấp quyền mUSDC/);
-  await buyer.getByRole("button", { name: "Ký và đặt lệnh", exact: true }).click();
-  await expect(buyer.getByText(/đã khớp \d+ giao dịch trên chain/)).toBeVisible({ timeout: 90_000 });
+  await buyer.getByRole("button", { name: "Ký xác nhận và đặt lệnh", exact: true }).click();
+  await expect(buyer.getByText(/đã khớp thành công \d+ giao dịch/)).toBeVisible({ timeout: 90_000 });
 
   await seller.getByRole("button", { name: "Làm mới" }).click();
   const myOrders = seller.locator("section").filter({ hasText: "Lệnh của tôi" });
@@ -206,13 +206,13 @@ test("order book: cancel open order with EIP-712 signature", async ({ browser })
   await seller.locator('input[name="amount"]').fill("1");
   await seller.locator('input[name="price"]').fill("54");
   await approveIfNeeded(seller, new RegExp(`Cấp quyền ${symbol}`));
-  await seller.getByRole("button", { name: "Ký và đặt lệnh", exact: true }).click();
-  await expect(seller.getByText(/Đã ký và đưa lệnh #\d+ lên sổ lệnh/)).toBeVisible({ timeout: 90_000 });
+  await seller.getByRole("button", { name: "Ký xác nhận và đặt lệnh", exact: true }).click();
+  await expect(seller.getByText(/Đã đặt lệnh #\d+ lên sổ lệnh/)).toBeVisible({ timeout: 90_000 });
 
   const myOrders = seller.locator("section").filter({ hasText: "Lệnh của tôi" });
   const row = myOrders.locator("tbody tr").filter({ hasText: "54" }).filter({ hasText: "Đang mở" }).first();
   await row.getByRole("button", { name: "Hủy", exact: true }).click();
-  await expect(seller.getByText(/Đã ký hủy lệnh #\d+/)).toBeVisible({ timeout: 90_000 });
+  await expect(seller.getByText(/Đã hủy lệnh #\d+/)).toBeVisible({ timeout: 90_000 });
   await expect(myOrders.locator("tbody tr").filter({ hasText: "54" }).filter({ hasText: "Đã hủy" }).first()).toBeVisible();
 });
 
@@ -225,7 +225,7 @@ test("escrow listing: market fee endpoint exposes tax 0.1% and UI buy works", as
   const seller = await investorPage(browser, sellerKey);
   await loginLab(seller, "Investor A");
   await seller.goto("/dashboard/market");
-  await seller.getByRole("tab", { name: /Niêm yết escrow/ }).click();
+  await seller.getByRole("tab", { name: /Niêm yết ký gửi/ }).click();
   const assetOption = seller.locator('select[name="asset_id"] option').filter({ hasText: title });
   await seller.locator('select[name="asset_id"]').selectOption(await assetOption.getAttribute("value"));
   await seller.locator('input[name="amount"]').last().fill("2");
@@ -237,7 +237,7 @@ test("escrow listing: market fee endpoint exposes tax 0.1% and UI buy works", as
   await loginLab(buyer, "Investor B");
   await ensureUsdc(buyer);
   await buyer.goto("/dashboard/market");
-  await buyer.getByRole("tab", { name: /Niêm yết escrow/ }).click();
+  await buyer.getByRole("tab", { name: /Niêm yết ký gửi/ }).click();
   const row = buyer.locator("tr").filter({ hasText: title });
   await row.getByLabel("Số lượng mua").fill("1");
   await row.getByRole("button", { name: "Mua" }).click();
@@ -259,19 +259,19 @@ test("disclosure extraordinary with halt: order rejected, then resume allows tra
   await assetSelect.selectOption(assetVal!);
 
   const discTitle = `E2E halt ${stamp}`;
-  await issuer.getByRole("combobox", { name: "Loại", exact: true }).selectOption("extraordinary");
+  await issuer.getByRole("combobox", { name: "Nhóm công bố", exact: true }).selectOption("extraordinary");
   await issuer.locator('select[name="kind"]').selectOption("damage");
   await issuer.locator('input[name="title"]').fill(discTitle);
   await issuer.locator('textarea[name="body"]').fill("E2E extraordinary disclosure with trading halt");
   await issuer.locator('input[name="file_sha256"]').fill("ab".repeat(32));
   await issuer.locator('input[name="halt_trading"]').check();
-  await issuer.getByRole("button", { name: /^Lưu nháp$/ }).click();
+  await issuer.getByRole("button", { name: /^Lưu bản nháp$/ }).click();
   await expect(issuer.getByText(/Đã tạo bản nháp công bố/i).first()).toBeVisible({ timeout: 30_000 });
 
   const discRow = issuer.locator("tr").filter({ hasText: discTitle }).first();
   await expect(discRow).toBeVisible({ timeout: 30_000 });
   await discRow.getByRole("button", { name: /^Công bố$/ }).click();
-  await expect(issuer.getByText(/Đã công bố và tạm dừng giao dịch/i).first()).toBeVisible({ timeout: 90_000 });
+  await expect(issuer.getByText(/Đã công bố thông tin và tạm dừng giao dịch/i).first()).toBeVisible({ timeout: 90_000 });
 
   const seller = await investorPage(browser, sellerKey);
   await loginLab(seller, "Investor A");
@@ -283,7 +283,7 @@ test("disclosure extraordinary with halt: order rejected, then resume allows tra
   await seller.locator('input[name="price"]').fill("50");
   await approveIfNeeded(seller, new RegExp(`Cấp quyền ${symbol}`));
   // UI disables submit button while halted
-  await expect(seller.getByRole("button", { name: "Ký và đặt lệnh", exact: true })).toBeDisabled();
+  await expect(seller.getByRole("button", { name: "Ký xác nhận và đặt lệnh", exact: true })).toBeDisabled();
 
   // Backend also rejects order placement while halted
   const sellerTok = await login("investorA");
@@ -321,5 +321,5 @@ test("disclosure extraordinary with halt: order rejected, then resume allows tra
   await seller.getByRole("button", { name: "Bán", exact: true }).click();
   await seller.locator('input[name="amount"]').fill("1");
   await seller.locator('input[name="price"]').fill("50");
-  await expect(seller.getByRole("button", { name: "Ký và đặt lệnh", exact: true })).toBeEnabled({ timeout: 30_000 });
+  await expect(seller.getByRole("button", { name: "Ký xác nhận và đặt lệnh", exact: true })).toBeEnabled({ timeout: 30_000 });
 });

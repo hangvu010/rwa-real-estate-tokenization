@@ -4,6 +4,7 @@ import { FormEvent, useMemo, useState } from "react";
 import { useShell } from "@/components/AppShell";
 import { SaleAppraisalNotice } from "@/components/governance/SaleAppraisalNotice";
 import { Badge, Card, Empty, Field, Who } from "@/components/ui";
+import { useLanguage } from "@/context/LanguageContext";
 import {
   governanceApi,
   type GovActionInput,
@@ -16,17 +17,6 @@ import {
 import { USDC_DECIMALS, dateTime, duration, friendlyError, shortAddr, toRaw, tokens, usdc } from "@/lib/format";
 import { useBusy, useData } from "@/lib/useData";
 
-export const STATE_LABEL: Record<ProposalState, string> = {
-  Pending: "Chờ snapshot",
-  Active: "Đang bỏ phiếu",
-  Canceled: "Đã hủy",
-  Defeated: "Không thông qua",
-  Succeeded: "Đã thông qua",
-  Queued: "Trong timelock",
-  Expired: "Hết hạn",
-  Executed: "Đã thực thi",
-};
-
 export function stateTone(s: ProposalState) {
   if (s === "Executed" || s === "Succeeded") return "ok" as const;
   if (s === "Active" || s === "Queued") return "info" as const;
@@ -34,18 +24,14 @@ export function stateTone(s: ProposalState) {
   return "warn" as const;
 }
 
-export const STATUS_OPTIONS: { value: PropertyStatus; label: string }[] = [
-  { value: "Active", label: "Đang khai thác" },
-  { value: "ForSale", label: "Rao bán" },
-  { value: "UnderRenovation", label: "Đang sửa chữa" },
-  { value: "Sold", label: "Đã bán" },
-];
+const PROPERTY_STATUSES: PropertyStatus[] = ["Active", "ForSale", "UnderRenovation", "Sold"];
 
 const big = (x: string | null | undefined) => BigInt(x || "0");
 const share = (part: bigint, whole: bigint) => (whole === BigInt(0) ? 0 : Number((part * BigInt(10000)) / whole) / 100);
 
 /** For / against / abstain against the votable supply at the snapshot, with the quorum line. */
 function Tally({ p }: { p: Proposal }) {
+  const { t } = useLanguage();
   const total = big(p.votable_supply_at_snapshot);
   const f = big(p.for_votes);
   const a = big(p.against_votes);
@@ -56,23 +42,37 @@ function Tally({ p }: { p: Proposal }) {
       <div
         className="relative flex h-2 overflow-hidden rounded-full bg-[var(--surface-muted)]"
         role="img"
-        aria-label={`Tán thành ${share(f, total)}%, phản đối ${share(a, total)}%, trắng ${share(ab, total)}%, ngưỡng ${q}%`}
+        aria-label={t("gov.prop.tallyAria", {
+          forPct: share(f, total),
+          againstPct: share(a, total),
+          abstainPct: share(ab, total),
+          quorumPct: q,
+        })}
       >
         <div className="h-full bg-[var(--ok)]" style={{ width: `${share(f, total)}%` }} />
         <div className="h-full bg-[var(--danger)]" style={{ width: `${share(a, total)}%` }} />
         <div className="h-full bg-[var(--bronze-light)]" style={{ width: `${share(ab, total)}%` }} />
-        {q > 0 && <div className="absolute inset-y-0 w-px bg-[var(--ink)]" style={{ left: `${q}%` }} title={`Ngưỡng ${q}%`} />}
+        {q > 0 && (
+          <div
+            className="absolute inset-y-0 w-px bg-[var(--ink)]"
+            style={{ left: `${q}%` }}
+            title={t("gov.prop.quorumTip", { pct: q })}
+          />
+        )}
       </div>
       <div className="flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-[var(--muted)] tabular-nums">
         <span>
-          <span className="font-medium text-[var(--ok)]">Tán thành</span> {tokens(p.for_votes)}
+          <span className="font-medium text-[var(--ok)]">{t("gov.prop.voteFor")}</span> {tokens(p.for_votes)}
         </span>
         <span>
-          <span className="font-medium text-[var(--danger)]">Phản đối</span> {tokens(p.against_votes)}
+          <span className="font-medium text-[var(--danger)]">{t("gov.prop.voteAgainst")}</span> {tokens(p.against_votes)}
         </span>
-        <span>Trắng {tokens(p.abstain_votes)}</span>
         <span>
-          Ngưỡng {tokens(p.quorum)} {p.quorum_reached ? "· đã đạt" : "· chưa đạt"}
+          {t("gov.prop.voteAbstain")} {tokens(p.abstain_votes)}
+        </span>
+        <span>
+          {t("gov.prop.quorumLine", { amount: tokens(p.quorum) })}
+          {p.quorum_reached ? t("gov.prop.quorumReached") : t("gov.prop.quorumPending")}
         </span>
       </div>
     </div>
@@ -80,49 +80,71 @@ function Tally({ p }: { p: Proposal }) {
 }
 
 function ActionLine({ a }: { a: Proposal["actions"][number] }) {
-  if (a.type === "require_fresh_appraisal")
+  const { t } = useLanguage();
+  if (a.type === "require_fresh_appraisal") {
+    return <>{t("gov.prop.action.appraisal")}</>;
+  }
+  if (a.type === "treasury_payout") {
     return (
       <>
-        Kiểm tra on-chain: tài sản phải có <b>bản thẩm định còn hạn, không bị gắn cờ</b> trên ValuationOracle (tự thêm trước lệnh rao bán)
+        {t("gov.prop.action.payout", {
+          amount: a.amount_display ?? usdc(a.amount),
+          recipient: a.recipient_name ?? shortAddr(a.recipient),
+        })}
       </>
     );
-  if (a.type === "treasury_payout")
+  }
+  if (a.type === "set_status") {
+    const statusText = a.status
+      ? t(`gov.prop.status.${a.status}`, a.status_label ?? a.status)
+      : (a.status_label ?? "");
     return (
       <>
-        Chi <b className="tabular-nums">{a.amount_display ?? usdc(a.amount)}</b> từ quỹ cho{" "}
-        {a.recipient_name ?? <span className="mono">{shortAddr(a.recipient)}</span>}
-      </>
-    );
-  if (a.type === "set_status")
-    return (
-      <>
-        Đổi trạng thái tài sản thành <b>{a.status_label ?? a.status}</b>
+        {t("gov.prop.action.setStatus", { status: statusText })}
         {a.note ? ` · ${a.note}` : ""}
       </>
     );
-  if (a.type === "set_manager")
+  }
+  if (a.type === "set_manager") {
     return (
       <>
-        Đổi đơn vị quản lý thành <b>{a.name || a.manager_name || shortAddr(a.manager)}</b>
+        {t("gov.prop.action.setManager", { name: a.name || a.manager_name || shortAddr(a.manager) })}
       </>
     );
+  }
   return (
     <>
-      Ghi biên bản <span className="mono">{shortAddr(a.document_hash)}</span>
+      {t("gov.prop.action.recordDecision", { docRef: shortAddr(a.document_hash) })}
       {a.note ? ` · ${a.note}` : ""}
     </>
   );
 }
 
-function timing(p: Proposal) {
-  if (p.state === "Pending") return `Mở bỏ phiếu sau ${p.blocks_until_start} khối (snapshot khối #${p.snapshot_block})`;
-  if (p.state === "Active")
-    return `Còn ${p.blocks_until_end} khối (đến khối #${p.deadline_block}) · snapshot #${p.snapshot_block}`;
+function useTimingText(p: Proposal) {
+  const { t } = useLanguage();
+  if (p.state === "Pending") {
+    return t("gov.prop.timing.pending", { blocks: p.blocks_until_start, snapshot: p.snapshot_block });
+  }
+  if (p.state === "Active") {
+    return t("gov.prop.timing.active", { blocks: p.blocks_until_end, deadline: p.deadline_block });
+  }
   if (p.state === "Queued" && p.eta) {
     const left = p.eta - p.now;
-    return left > 0 ? `Thực thi được sau ${duration(left)} (${dateTime(p.eta)})` : "Đã hết thời gian khóa, thực thi được";
+    return left > 0
+      ? t("gov.prop.timing.queuedWait", { left: duration(left), eta: dateTime(p.eta) })
+      : t("gov.prop.timing.queuedReady");
   }
-  return `Snapshot khối #${p.snapshot_block}`;
+  return t("gov.prop.timing.snapshot", { snapshot: p.snapshot_block });
+}
+
+function ProposalTiming({ p }: { p: Proposal }) {
+  const { t } = useLanguage();
+  const text = useTimingText(p);
+  return (
+    <div className="mt-0.5 text-xs text-[var(--muted)]">
+      {t("gov.prop.proposedBy", { who: p.proposer_name ?? shortAddr(p.proposer), timing: text })}
+    </div>
+  );
 }
 
 export function ProposalList({
@@ -139,6 +161,7 @@ export function ProposalList({
   onChanged: () => void;
 }) {
   const { notify, fail, refreshUsdc } = useShell();
+  const { t } = useLanguage();
   const list = useData(() => governanceApi.proposals(), fail, refreshKey);
   const { busy, run } = useBusy();
   const [open, setOpen] = useState<number | null>(null);
@@ -153,7 +176,6 @@ export function ProposalList({
         onChanged();
       } catch (err) {
         notify(friendlyError(err), "err");
-        // e.g. 409 duplicate vote: refresh so the list shows "Bạn đã bỏ phiếu" instead of the vote buttons.
         await list.reload().catch(() => {});
         onChanged();
       }
@@ -162,18 +184,18 @@ export function ProposalList({
   const rows = list.data;
   return (
     <Card
-      title="Đề xuất"
+      title={t("gov.prop.listTitle")}
       flush
       actions={
         <button className="btn btn-ghost btn-sm" onClick={() => void list.reload()}>
-          Tải lại
+          {t("ops.common.reload")}
         </button>
       }
     >
       {!rows ? (
-        <Empty>Đang tải…</Empty>
+        <Empty>{t("ops.common.loading")}</Empty>
       ) : rows.length === 0 ? (
-        <Empty>Chưa có đề xuất nào. Người giữ token của tài sản đã bật biểu quyết có thể tạo đề xuất đầu tiên.</Empty>
+        <Empty>{t("gov.prop.listEmpty")}</Empty>
       ) : (
         <ul className="divide-y divide-[var(--line)]">
           {rows.map((p) => {
@@ -188,12 +210,10 @@ export function ProposalList({
                       <span className="mono text-xs text-[var(--muted)]">
                         {p.symbol} · #{p.id}
                       </span>
-                      <Badge tone={stateTone(p.state)}>{STATE_LABEL[p.state]}</Badge>
+                      <Badge tone={stateTone(p.state)}>{t(`gov.prop.state.${p.state}`, p.state)}</Badge>
                     </div>
                     <h3 className="mt-1 text-[15px] font-semibold text-[var(--ink)]">{p.title}</h3>
-                    <div className="mt-0.5 text-xs text-[var(--muted)]">
-                      {p.proposer_name ?? shortAddr(p.proposer)} đề xuất · {timing(p)}
-                    </div>
+                    <ProposalTiming p={p} />
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     {p.state === "Succeeded" && (
@@ -204,27 +224,27 @@ export function ProposalList({
                           void act(
                             `queue-${p.id}`,
                             () => governanceApi.queue(p.id),
-                            () => "Đã đưa vào timelock; chờ hết thời gian khóa rồi thực thi",
+                            () => t("gov.prop.queuedOk"),
                           )
                         }
                       >
-                        {busy === `queue-${p.id}` ? "Đang xếp hàng…" : "Đưa vào timelock"}
+                        {busy === `queue-${p.id}` ? t("gov.prop.queuing") : t("gov.prop.queueBtn")}
                       </button>
                     )}
                     {p.state === "Queued" && (
                       <button
                         className="btn btn-sm"
                         disabled={!!busy || (readyAt != null && readyAt > 0)}
-                        title={readyAt != null && readyAt > 0 ? `Còn ${duration(readyAt)}` : undefined}
+                        title={readyAt != null && readyAt > 0 ? t("gov.prop.timeLeft", { left: duration(readyAt) }) : undefined}
                         onClick={() =>
                           void act(
                             `exec-${p.id}`,
                             () => governanceApi.execute(p.id),
-                            () => "Đã thực thi: lệnh trong đề xuất đã chạy on-chain",
+                            () => t("gov.prop.executedOk"),
                           ).then(refreshUsdc)
                         }
                       >
-                        {busy === `exec-${p.id}` ? "Đang thực thi…" : "Thực thi"}
+                        {busy === `exec-${p.id}` ? t("gov.prop.executing") : t("gov.prop.executeBtn")}
                       </button>
                     )}
                     {p.state === "Queued" && readyAt != null && readyAt > 0 && onAdvance && (
@@ -233,7 +253,7 @@ export function ProposalList({
                         disabled={!!busy}
                         onClick={() => void run("advance", () => onAdvance(1, readyAt + 1).then(() => list.reload()))}
                       >
-                        Tua {duration(readyAt)} (lab)
+                        {t("gov.prop.demoSkipWait", { left: duration(readyAt) })}
                       </button>
                     )}
                     {p.state === "Active" && onAdvance && (
@@ -242,7 +262,7 @@ export function ProposalList({
                         disabled={!!busy}
                         onClick={() => void run("advance", () => onAdvance(p.blocks_until_end).then(() => list.reload()))}
                       >
-                        Kết thúc kỳ bỏ phiếu (lab)
+                        {t("gov.prop.demoEndVoting")}
                       </button>
                     )}
                     {p.state === "Pending" && onAdvance && (
@@ -251,7 +271,7 @@ export function ProposalList({
                         disabled={!!busy}
                         onClick={() => void run("advance", () => onAdvance(p.blocks_until_start).then(() => list.reload()))}
                       >
-                        Mở bỏ phiếu (lab)
+                        {t("gov.prop.demoOpenVoting")}
                       </button>
                     )}
                     <button
@@ -259,15 +279,14 @@ export function ProposalList({
                       aria-expanded={open === p.id}
                       onClick={() => setOpen(open === p.id ? null : p.id)}
                     >
-                      {open === p.id ? "Thu gọn" : "Chi tiết"}
+                      {open === p.id ? t("gov.prop.collapse") : t("gov.prop.details")}
                     </button>
                   </div>
                 </div>
 
                 {p.missing_valuation_guard && (
                   <p className="mt-2 rounded-md bg-[var(--danger-soft)] px-3 py-2 text-xs text-[var(--danger)]">
-                    Đề xuất rao bán này được tạo thẳng trên Governor, thiếu bước kiểm tra giá thẩm định on-chain. Hội đồng quản trị
-                    nên phủ quyết bằng multisig (Phủ quyết đề xuất) khi nó đang chờ trong timelock.
+                    {t("gov.prop.missingValGuard")}
                   </p>
                 )}
                 {(p.state === "Queued" || p.state === "Succeeded") && p.sale_appraisal && p.sale_appraisal.ok === false && (
@@ -290,20 +309,20 @@ export function ProposalList({
                 {canVote && p.state === "Active" && (
                   <div className="mt-3 flex flex-wrap items-center gap-2">
                     {p.my_has_voted ? (
-                      <span className="text-xs text-[var(--muted)]">Bạn đã bỏ phiếu cho đề xuất này.</span>
+                      <span className="text-xs text-[var(--muted)]">{t("gov.prop.alreadyVoted")}</span>
                     ) : big(p.my_votes) === BigInt(0) ? (
                       <span className="text-xs text-[var(--muted)]">
-                        Ví của bạn không giữ token tại khối snapshot #{p.snapshot_block}, nên không có phiếu.
+                        {t("gov.prop.noVotesAtSnap", { snapshot: p.snapshot_block })}
                       </span>
                     ) : (
                       <div className="grid w-full max-w-xl gap-2">
                         <span className="text-xs text-[var(--muted)]">
-                          Phiếu của bạn tại snapshot: {tokens(p.my_votes, p.symbol)}
+                          {t("gov.prop.yourVotes", { votes: tokens(p.my_votes, p.symbol) })}
                         </span>
                         <input
                           className="input h-8 py-1 text-sm"
-                          placeholder="Lý do (tùy chọn)"
-                          aria-label="Lý do bỏ phiếu"
+                          placeholder={t("gov.prop.reasonPh")}
+                          aria-label={t("gov.prop.reasonAria")}
                           value={reason[p.id] ?? ""}
                           onChange={(e) => setReason({ ...reason, [p.id]: e.target.value })}
                         />
@@ -319,17 +338,17 @@ export function ProposalList({
                                 void act(
                                   voteKey(s),
                                   () => governanceApi.vote(p.id, s, reason[p.id] ?? ""),
-                                  () => "Đã ghi phiếu on-chain",
+                                  () => t("gov.prop.votedOk"),
                                 )
                               }
                             >
                               {busy === voteKey(s)
-                                ? "Đang gửi…"
+                                ? t("gov.prop.sending")
                                 : s === "for"
-                                  ? "Tán thành"
+                                  ? t("gov.prop.voteFor")
                                   : s === "against"
-                                    ? "Phản đối"
-                                    : "Bỏ phiếu trắng"}
+                                    ? t("gov.prop.voteAgainst")
+                                    : t("gov.prop.voteAbstainBtn")}
                             </button>
                           ))}
                         </div>
@@ -350,51 +369,26 @@ export function ProposalList({
 
 function ProposalDetail({ id, isAdmin }: { id: number; isAdmin: boolean }) {
   const { fail } = useShell();
+  const { t } = useLanguage();
   const d = useData(() => governanceApi.proposal(id), fail).data;
-  if (!d) return <div className="mt-3 text-xs text-[var(--muted)]">Đang tải…</div>;
+  if (!d) return <div className="mt-3 text-xs text-[var(--muted)]">{t("ops.common.loading")}</div>;
   return (
     <div className="mt-3 space-y-3 rounded-lg border border-[var(--line)] bg-[var(--bg)]/60 p-4 text-sm">
       {d.body && <p className="whitespace-pre-wrap text-[var(--ink)]">{d.body}</p>}
-      <dl className="grid gap-x-6 gap-y-1 text-xs sm:grid-cols-2">
-        <div>
-          <dt className="inline text-[var(--muted)]">Proposal ID </dt>
-          <dd className="mono inline break-all">{d.proposal_id.slice(0, 18)}…</dd>
-        </div>
-        <div>
-          <dt className="inline text-[var(--muted)]">Governor </dt>
-          <dd className="mono inline">{shortAddr(d.governor)}</dd>
-        </div>
-        <div>
-          <dt className="inline text-[var(--muted)]">Timelock (quỹ) </dt>
-          <dd className="mono inline">{shortAddr(d.timelock)}</dd>
-        </div>
-        <div>
-          <dt className="inline text-[var(--muted)]">Phiếu có thể bầu tại snapshot </dt>
-          <dd className="inline tabular-nums">{tokens(d.votable_supply_at_snapshot, d.symbol)}</dd>
-        </div>
-        {d.create_tx && (
-          <div>
-            <dt className="inline text-[var(--muted)]">Tx tạo </dt>
-            <dd className="mono inline">{shortAddr(d.create_tx)}</dd>
-          </div>
-        )}
-        {d.execute_tx && (
-          <div>
-            <dt className="inline text-[var(--muted)]">Tx thực thi </dt>
-            <dd className="mono inline">{shortAddr(d.execute_tx)}</dd>
-          </div>
-        )}
-      </dl>
+      <div className="text-xs text-[var(--muted)] tabular-nums">
+        {t("gov.prop.detail.votableSupply")}:{" "}
+        <strong className="text-[var(--ink)]">{tokens(d.votable_supply_at_snapshot, d.symbol)}</strong>
+      </div>
       {(d.votes ?? []).length === 0 ? (
-        <div className="text-xs text-[var(--muted)]">Chưa có phiếu.</div>
+        <div className="text-xs text-[var(--muted)]">{t("gov.prop.detail.noVotes")}</div>
       ) : (
         <table className="table">
           <thead>
             <tr>
-              <th>Người bỏ phiếu</th>
-              <th>Lựa chọn</th>
-              <th className="text-right">Số phiếu</th>
-              <th>Lý do</th>
+              <th>{t("gov.prop.detail.colVoter")}</th>
+              <th>{t("gov.prop.detail.colChoice")}</th>
+              <th className="text-right">{t("gov.prop.detail.colWeight")}</th>
+              <th>{t("gov.prop.detail.colReason")}</th>
             </tr>
           </thead>
           <tbody>
@@ -404,7 +398,13 @@ function ProposalDetail({ id, isAdmin }: { id: number; isAdmin: boolean }) {
                   <Who name={v.voter_name ?? "—"} address={v.voter} />
                 </td>
                 <td>
-                  <Badge tone={v.support === 1 ? "ok" : v.support === 0 ? "bad" : "plain"}>{v.support_label}</Badge>
+                  <Badge tone={v.support === 1 ? "ok" : v.support === 0 ? "bad" : "plain"}>
+                    {v.support === 1
+                      ? t("gov.prop.voteFor")
+                      : v.support === 0
+                        ? t("gov.prop.voteAgainst")
+                        : t("gov.prop.voteAbstain")}
+                  </Badge>
                 </td>
                 <td className="text-right tabular-nums">{v.weight_display}</td>
                 <td className="text-xs text-[var(--muted)]">{v.reason || "—"}</td>
@@ -413,11 +413,37 @@ function ProposalDetail({ id, isAdmin }: { id: number; isAdmin: boolean }) {
           </tbody>
         </table>
       )}
+      <details className="text-xs text-[var(--muted)]">
+        <summary className="cursor-pointer">{t("ops.techDetails")}</summary>
+        <dl className="mt-2 grid gap-x-6 gap-y-1 sm:grid-cols-2">
+          <div>
+            <dt className="inline">{t("gov.prop.detail.propRef")}: </dt>
+            <dd className="mono inline break-all">{d.proposal_id.slice(0, 18)}…</dd>
+          </div>
+          <div>
+            <dt className="inline">{t("gov.prop.detail.votingContract")}: </dt>
+            <dd className="mono inline">{shortAddr(d.governor)}</dd>
+          </div>
+          <div>
+            <dt className="inline">{t("gov.prop.detail.treasuryContract")}: </dt>
+            <dd className="mono inline">{shortAddr(d.timelock)}</dd>
+          </div>
+          {d.create_tx && (
+            <div>
+              <dt className="inline">{t("gov.prop.detail.createTx")}: </dt>
+              <dd className="mono inline">{shortAddr(d.create_tx)}</dd>
+            </div>
+          )}
+          {d.execute_tx && (
+            <div>
+              <dt className="inline">{t("gov.prop.detail.executeTx")}: </dt>
+              <dd className="mono inline">{shortAddr(d.execute_tx)}</dd>
+            </div>
+          )}
+        </dl>
+      </details>
       {isAdmin && d.state === "Queued" && (
-        <p className="text-xs text-[var(--muted)]">
-          Admin không bỏ phiếu. Nếu đề xuất gây hại (ví dụ ai đó mua gom token khi mới bán ít), multisig có thể phủ quyết trong
-          thời gian khóa: tab Multisig → «Phủ quyết đề xuất».
-        </p>
+        <p className="text-xs text-[var(--muted)]">{t("gov.prop.detail.adminVetoHint")}</p>
       )}
     </div>
   );
@@ -481,24 +507,31 @@ function WhoPicker({
   accounts: LabUser[];
   onChange: (who: string, address: string) => void;
 }) {
+  const { t } = useLanguage();
   return (
     <div className="grid gap-2">
-      <select className="input" required aria-label="Ví nhận" value={value} onChange={(e) => onChange(e.target.value, address)}>
+      <select
+        className="input"
+        required
+        aria-label={t("gov.prop.new.recipientAria")}
+        value={value}
+        onChange={(e) => onChange(e.target.value, address)}
+      >
         <option value="" disabled>
-          Chọn ví nhận
+          {t("gov.prop.new.pickRecipient")}
         </option>
         {accounts.map((u) => (
           <option key={u.id} value={u.id}>
             {u.display_name} · {shortAddr(u.address)}
           </option>
         ))}
-        <option value="other">Địa chỉ khác (nhà thầu…)</option>
+        <option value="other">{t("gov.prop.new.otherAddr")}</option>
       </select>
       {value === "other" && (
         <input
           className="input mono"
           required
-          aria-label="Địa chỉ ví nhận"
+          aria-label={t("gov.prop.new.otherAddrAria")}
           placeholder="0x…"
           value={address}
           onChange={(e) => onChange(value, e.target.value)}
@@ -520,6 +553,7 @@ export function NewProposal({
   onCreated: () => void;
 }) {
   const { notify } = useShell();
+  const { t } = useLanguage();
   const { busy, run } = useBusy();
   const enabled = useMemo(() => assets.filter((a) => a.enabled), [assets]);
   const [assetId, setAssetId] = useState("");
@@ -539,7 +573,7 @@ export function NewProposal({
           body: body.trim(),
           actions: drafts.map(toInput),
         });
-        notify(`Đã tạo đề xuất #${p.id}; bỏ phiếu mở sau ${p.blocks_until_start} khối`, "ok");
+        notify(t("gov.prop.new.createdOk", { id: p.id, blocks: p.blocks_until_start }), "ok");
         setTitle("");
         setBody("");
         onCreated();
@@ -551,20 +585,18 @@ export function NewProposal({
 
   if (enabled.length === 0)
     return (
-      <Card title="Đề xuất mới">
-        <p className="text-sm text-[var(--muted)]">
-          Chưa có tài sản nào bật biểu quyết. Đơn vị phát hành bật ở bảng «Tài sản» bên cạnh.
-        </p>
+      <Card title={t("gov.prop.new.title")}>
+        <p className="text-sm text-[var(--muted)]">{t("gov.prop.new.noAssets")}</p>
       </Card>
     );
 
   return (
-    <Card title="Đề xuất mới">
+    <Card title={t("gov.prop.new.title")}>
       <form className="grid gap-3" onSubmit={submit}>
-        <Field label="Tài sản">
+        <Field label={t("gov.prop.new.asset")}>
           <select className="input" required value={assetId} onChange={(e) => setAssetId(e.target.value)}>
             <option value="" disabled>
-              Chọn tài sản
+              {t("gov.prop.new.pickAsset")}
             </option>
             {enabled.map((a) => (
               <option key={a.asset_id} value={a.asset_id}>
@@ -575,22 +607,25 @@ export function NewProposal({
         </Field>
         {asset && (
           <p className="-mt-1 text-xs text-[var(--muted)]">
-            Quỹ {usdc(asset.treasury_musdc)} · phiếu của bạn hiện có {tokens(asset.my_votes, asset.symbol)} · cần tối thiểu{" "}
-            {tokens(threshold, asset.symbol)} để đề xuất
+            {t("gov.prop.new.summary", {
+              treasury: usdc(asset.treasury_musdc),
+              votes: tokens(asset.my_votes, asset.symbol),
+              threshold: tokens(threshold, asset.symbol),
+            })}
           </p>
         )}
-        <Field label="Tiêu đề">
+        <Field label={t("gov.prop.new.titleField")}>
           <input
             className="input"
             required
             minLength={4}
             maxLength={160}
-            placeholder="Thay thang máy block A"
+            placeholder={t("gov.prop.new.titlePh")}
             value={title}
             onChange={(e) => setTitle(e.target.value)}
           />
         </Field>
-        <Field label="Lý do, báo giá (tùy chọn)">
+        <Field label={t("gov.prop.new.bodyField")}>
           <textarea className="input min-h-[72px]" maxLength={4000} value={body} onChange={(e) => setBody(e.target.value)} />
         </Field>
 
@@ -598,27 +633,29 @@ export function NewProposal({
           {drafts.map((d, i) => (
             <fieldset key={i} className="space-y-2 rounded-lg border border-[var(--line)] p-3">
               <div className="flex items-center justify-between gap-2">
-                <legend className="text-xs font-semibold text-[var(--ink)]">Lệnh {i + 1}</legend>
+                <legend className="text-xs font-semibold text-[var(--ink)]">
+                  {t("gov.prop.new.actionLegend", { index: i + 1 })}
+                </legend>
                 {drafts.length > 1 && (
                   <button
                     type="button"
                     className="text-xs text-[var(--danger)] underline-offset-2 hover:underline"
                     onClick={() => setDrafts(drafts.filter((_, j) => j !== i))}
                   >
-                    Bỏ lệnh
+                    {t("gov.prop.new.removeAction")}
                   </button>
                 )}
               </div>
               <select
                 className="input"
-                aria-label={`Loại lệnh ${i + 1}`}
+                aria-label={t("gov.prop.new.actionTypeAria", { index: i + 1 })}
                 value={d.type}
                 onChange={(e) => set(i, emptyDraft(e.target.value as Draft["type"]))}
               >
-                <option value="treasury_payout">Chi tiền từ quỹ (mUSDC)</option>
-                <option value="set_status">Đổi trạng thái tài sản</option>
-                <option value="set_manager">Đổi đơn vị quản lý</option>
-                <option value="record_decision">Ghi biên bản (hash tài liệu)</option>
+                <option value="treasury_payout">{t("gov.prop.new.optPayout")}</option>
+                <option value="set_status">{t("gov.prop.new.optStatus")}</option>
+                <option value="set_manager">{t("gov.prop.new.optManager")}</option>
+                <option value="record_decision">{t("gov.prop.new.optDecision")}</option>
               </select>
               {d.type === "treasury_payout" && (
                 <>
@@ -632,8 +669,8 @@ export function NewProposal({
                     className="input"
                     required
                     inputMode="decimal"
-                    aria-label="Số mUSDC chi"
-                    placeholder="Số mUSDC, ví dụ 1500"
+                    aria-label={t("gov.prop.new.amountAria")}
+                    placeholder={t("gov.prop.new.amountPh")}
                     value={d.amount}
                     onChange={(e) => set(i, { ...d, amount: e.target.value })}
                   />
@@ -643,20 +680,20 @@ export function NewProposal({
                 <>
                   <select
                     className="input"
-                    aria-label="Trạng thái mới"
+                    aria-label={t("gov.prop.new.newStatusAria")}
                     value={d.status}
                     onChange={(e) => set(i, { ...d, status: e.target.value as PropertyStatus })}
                   >
-                    {STATUS_OPTIONS.map((o) => (
-                      <option key={o.value} value={o.value}>
-                        {o.label}
+                    {PROPERTY_STATUSES.map((st) => (
+                      <option key={st} value={st}>
+                        {t(`gov.prop.status.${st}`, st)}
                       </option>
                     ))}
                   </select>
                   <input
                     className="input"
-                    aria-label="Ghi chú"
-                    placeholder="Ghi chú"
+                    aria-label={t("gov.prop.new.notePh")}
+                    placeholder={t("gov.prop.new.notePh")}
                     value={d.note}
                     onChange={(e) => set(i, { ...d, note: e.target.value })}
                   />
@@ -673,8 +710,8 @@ export function NewProposal({
                   <input
                     className="input"
                     required
-                    aria-label="Tên đơn vị quản lý"
-                    placeholder="Tên đơn vị quản lý"
+                    aria-label={t("gov.prop.new.managerNamePh")}
+                    placeholder={t("gov.prop.new.managerNamePh")}
                     value={d.name}
                     onChange={(e) => set(i, { ...d, name: e.target.value })}
                   />
@@ -685,15 +722,15 @@ export function NewProposal({
                   <input
                     className="input mono"
                     required
-                    aria-label="SHA-256 của biên bản"
-                    placeholder="SHA-256 của biên bản (64 ký tự hex)"
+                    aria-label={t("gov.prop.new.docHashAria")}
+                    placeholder={t("gov.prop.new.docHashPh")}
                     value={d.document_hash}
                     onChange={(e) => set(i, { ...d, document_hash: e.target.value })}
                   />
                   <input
                     className="input"
-                    aria-label="Ghi chú"
-                    placeholder="Ghi chú"
+                    aria-label={t("gov.prop.new.notePh")}
+                    placeholder={t("gov.prop.new.notePh")}
                     value={d.note}
                     onChange={(e) => set(i, { ...d, note: e.target.value })}
                   />
@@ -707,16 +744,14 @@ export function NewProposal({
               className="btn btn-ghost btn-sm"
               onClick={() => setDrafts([...drafts, emptyDraft("record_decision")])}
             >
-              Thêm lệnh
+              {t("gov.prop.new.addAction")}
             </button>
           )}
         </div>
         <button className="btn" type="submit" disabled={!!busy || !assetId}>
-          {busy === "propose" ? "Đang gửi…" : "Gửi đề xuất"}
+          {busy === "propose" ? t("gov.prop.sending") : t("gov.prop.new.submit")}
         </button>
-        <p className="text-xs text-[var(--muted)]">
-          Mọi lệnh chạy cùng lúc, tất cả hoặc không, và chỉ sau khi thông qua và hết thời gian khóa của timelock.
-        </p>
+        <p className="text-xs text-[var(--muted)]">{t("gov.prop.new.footHint")}</p>
       </form>
     </Card>
   );

@@ -91,7 +91,7 @@ function TicketsWorkspace() {
     const file = (fd.get("file") as File | null) ?? null;
 
     if (!subject || !body) {
-      setErr(t("ticket.needFields", "Cần tiêu đề và nội dung"));
+      setErr(t("ticket.needFields"));
       return;
     }
 
@@ -109,7 +109,7 @@ function TicketsWorkspace() {
           attachment_sha256: attachment_sha256 || undefined,
           attachment_uri: attachment_uri || undefined,
         });
-        notify(t("ticket.created", "Đã gửi phiếu khiếu nại"));
+        notify(t("ticket.created"));
         form.reset();
         await listQ.reload();
         router.push(`/dashboard/tickets/${created.id}`);
@@ -117,9 +117,7 @@ function TicketsWorkspace() {
     } catch (ex) {
       const msg = friendlyError(ex);
       setErr(
-        msg.includes("crypto") || msg.includes("hash")
-          ? t("ticket.hashError", "Không tính được SHA-256 của tệp")
-          : msg,
+        msg.includes("crypto") || msg.includes("hash") ? t("ticket.hashError") : msg,
       );
     }
   }
@@ -127,28 +125,21 @@ function TicketsWorkspace() {
   return (
     <>
       <PageHead
-        title={t("ticket.title", "Khiếu nại")}
-        sub={
-          isStaff
-            ? t("ticket.subtitle.queue", "Hàng đợi khiếu nại, lọc trạng thái / quá hạn SLA và xử lý phiếu.")
-            : t(
-                "ticket.subtitle.investor",
-                "Gửi phiếu khiếu nại, theo dõi SLA phản hồi và trao đổi với Compliance.",
-              )
-        }
+        title={t("ticket.title")}
+        sub={isStaff ? t("ticket.subtitle.queue") : t("ticket.subtitle.investor")}
       />
 
       {isStaff && (
         <div className="ds-panel" style={{ marginBottom: 16 }}>
           <div className="ds-row" style={{ gap: 12, flexWrap: "wrap", alignItems: "end" }}>
             <label className="ds-field">
-              <span>{t("ticket.filter.state", "Lọc trạng thái")}</span>
+              <span>{t("ticket.filter.state")}</span>
               <select
                 className="ds-input"
                 value={stateFilter}
                 onChange={(e) => setStateFilter(e.target.value)}
               >
-                <option value="">{t("ticket.filter.all", "Tất cả")}</option>
+                <option value="">{t("ticket.filter.all")}</option>
                 {STATES.map((s) => (
                   <option key={s} value={s}>
                     {t(`ticket.state.${s}`, s)}
@@ -162,7 +153,7 @@ function TicketsWorkspace() {
                 checked={overdueOnly}
                 onChange={(e) => setOverdueOnly(e.target.checked)}
               />
-              <span>{t("ticket.filter.overdueOnly", "Chỉ quá hạn")}</span>
+              <span>{t("ticket.filter.overdueOnly")}</span>
             </label>
           </div>
         </div>
@@ -170,10 +161,10 @@ function TicketsWorkspace() {
 
       {!isStaff && (
         <section className="ds-panel" style={{ marginBottom: 16 }}>
-          <h2 style={{ marginTop: 0 }}>{t("ticket.create", "Gửi khiếu nại")}</h2>
+          <h2 style={{ marginTop: 0 }}>{t("ticket.create")}</h2>
           <form onSubmit={onCreate} className="ds-stack" style={{ gap: 12 }}>
             <label className="ds-field">
-              <span>{t("ticket.category", "Loại")}</span>
+              <span>{t("ticket.category")}</span>
               <select className="ds-input" name="category" defaultValue="transaction" required>
                 {CATEGORIES.map((c) => (
                   <option key={c} value={c}>
@@ -183,9 +174,9 @@ function TicketsWorkspace() {
               </select>
             </label>
             <label className="ds-field">
-              <span>{t("ticket.asset", "Tài sản (tuỳ chọn)")}</span>
+              <span>{t("ticket.asset")}</span>
               <select className="ds-input" name="asset_id" defaultValue="">
-                <option value="">{t("ticket.assetNone", "— không chọn —")}</option>
+                <option value="">{t("ticket.assetNone")}</option>
                 {assets.map((a) => (
                   <option key={a.id} value={a.id}>
                     {a.title}
@@ -194,40 +185,40 @@ function TicketsWorkspace() {
               </select>
             </label>
             <label className="ds-field">
-              <span>{t("ticket.priority", "Ưu tiên")}</span>
+              <span>{t("ticket.priority")}</span>
               <select className="ds-input" name="priority" defaultValue="normal">
-                <option value="low">{t("ticket.priority.low", "Thấp")}</option>
-                <option value="normal">{t("ticket.priority.normal", "Thường")}</option>
-                <option value="high">{t("ticket.priority.high", "Cao")}</option>
+                <option value="low">{t("ticket.priority.low")}</option>
+                <option value="normal">{t("ticket.priority.normal")}</option>
+                <option value="high">{t("ticket.priority.high")}</option>
               </select>
             </label>
             <label className="ds-field">
-              <span>{t("ticket.subject", "Tiêu đề")}</span>
+              <span>{t("ticket.subject")}</span>
               <input className="ds-input" name="subject" required maxLength={256} />
             </label>
             <label className="ds-field">
-              <span>{t("ticket.body", "Nội dung")}</span>
+              <span>{t("ticket.body")}</span>
               <textarea className="ds-input" name="body" rows={4} required />
             </label>
             <label className="ds-field">
-              <span>{t("ticket.attachment", "Chứng cứ (tệp)")}</span>
+              <span>{t("ticket.attachment")}</span>
               <input className="ds-input" name="file" type="file" />
             </label>
             <label className="ds-field">
-              <span>{t("ticket.sha", "SHA-256 (nếu không tải tệp)")}</span>
+              <span>{t("ticket.sha")}</span>
               <input
                 className="ds-input num"
                 name="attachment_sha256"
-                placeholder={t("ticket.shaPlaceholder", "64 ký tự hex")}
+                placeholder={t("ticket.shaPlaceholder")}
               />
             </label>
             <label className="ds-field">
-              <span>{t("ticket.uri", "URI / CID")}</span>
+              <span>{t("ticket.uri")}</span>
               <input className="ds-input" name="attachment_uri" maxLength={512} />
             </label>
             {err && <p className="ds-error">{err}</p>}
             <Button type="submit" variant="primary" disabled={!!busy}>
-              {t("ticket.submit", "Gửi phiếu")}
+              {t("ticket.submit")}
             </Button>
           </form>
         </section>
@@ -235,20 +226,20 @@ function TicketsWorkspace() {
 
       <section className="ds-panel">
         <h2 style={{ marginTop: 0 }}>
-          {isStaff ? t("ticket.queue", "Hàng đợi") : t("ticket.list", "Phiếu của tôi")}
+          {isStaff ? t("ticket.queue") : t("ticket.list")}
         </h2>
         {rows.length === 0 ? (
-          <p className="ds-empty">{t("ticket.empty", "Chưa có phiếu khiếu nại.")}</p>
+          <p className="ds-empty">{t("ticket.empty")}</p>
         ) : (
           <div className="ds-table-wrap">
             <table className="ds-table">
               <thead>
                 <tr>
-                  <th>{t("ticket.col.code", "Mã")}</th>
-                  <th>{t("ticket.col.category", "Loại")}</th>
-                  <th>{t("ticket.col.subject", "Tiêu đề")}</th>
-                  <th>{t("ticket.col.state", "Trạng thái")}</th>
-                  <th>{t("ticket.col.sla", "SLA")}</th>
+                  <th>{t("ticket.col.code")}</th>
+                  <th>{t("ticket.col.category")}</th>
+                  <th>{t("ticket.col.subject")}</th>
+                  <th>{t("ticket.col.state")}</th>
+                  <th>{t("ticket.col.sla")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -266,7 +257,7 @@ function TicketsWorkspace() {
                       {row.overdue && (
                         <>
                           {" "}
-                          <Tag tone="bad">{t("ticket.overdue", "Quá hạn")}</Tag>
+                          <Tag tone="bad">{t("ticket.overdue")}</Tag>
                         </>
                       )}
                     </td>

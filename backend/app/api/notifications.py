@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
+from app.core.i18n import get_lang, tr
 from app.models.db import Notification, User, get_db
 from app.services.auth import get_current_user
 
@@ -8,11 +9,12 @@ router = APIRouter(prefix="/notifications", tags=["notifications"])
 
 
 def _item(r: Notification) -> dict:
+    is_en = get_lang() == "en"
     return {
         "id": r.id,
         "category": r.category,
-        "title": r.title,
-        "message": r.message,
+        "title": (r.title_en or r.title) if is_en else r.title,
+        "message": (r.message_en or r.message) if is_en else r.message,
         "tx_hash": r.tx_hash,
         "link": r.link,
         "is_read": r.is_read,
@@ -57,7 +59,10 @@ def mark_read(notif_id: int, user: User = Depends(get_current_user), db: Session
     row = db.get(Notification, notif_id)
     # Someone else's notification answers 404 too, so ids cannot be probed.
     if row is None or row.user_id != user.id:
-        raise HTTPException(status_code=404, detail="Không tìm thấy thông báo")
+        raise HTTPException(
+            status_code=404,
+            detail=tr("Không tìm thấy thông báo.", "Notification not found."),
+        )
     row.is_read = True
     db.commit()
     return {"ok": True, "id": row.id}

@@ -7,6 +7,7 @@ from jose import JWTError, jwt
 from sqlalchemy.orm import Session as OrmSession
 
 from app.core.config import get_settings
+from app.core.i18n import tr
 from app.models.db import Session as DbSession
 from app.models.db import User, get_db
 
@@ -40,7 +41,10 @@ def _enforce_read_only(user: User, request: Request) -> None:
         return
     raise HTTPException(
         status_code=403,
-        detail="Vai trò kiểm toán chỉ có quyền đọc, không được phép thay đổi dữ liệu",
+        detail=tr(
+            "Vai trò kiểm toán chỉ có quyền xem, không được phép thay đổi dữ liệu.",
+            "Auditor accounts are read-only and cannot modify data.",
+        ),
     )
 
 
@@ -96,19 +100,25 @@ def get_current_user(request: Request, db: OrmSession = Depends(get_db)) -> User
     settings = get_settings()
     token = request_token(request)
     if not token:
-        raise HTTPException(status_code=401, detail="Chưa đăng nhập")
+        raise HTTPException(status_code=401, detail=tr("Bạn chưa đăng nhập.", "Please sign in to continue."))
     try:
         payload = jwt.decode(token, settings.jwt_secret, algorithms=[settings.jwt_algorithm])
     except JWTError as exc:
-        raise HTTPException(status_code=401, detail="Phiên đăng nhập không hợp lệ") from exc
+        raise HTTPException(
+            status_code=401,
+            detail=tr("Phiên đăng nhập không hợp lệ.", "Invalid sign-in session."),
+        ) from exc
 
     jti = payload.get("jti")
     sess = db.query(DbSession).filter(DbSession.token_jti == jti, DbSession.revoked.is_(False)).first()
     if not sess:
-        raise HTTPException(status_code=401, detail="Phiên đăng nhập đã hết hiệu lực, hãy đăng nhập lại")
+        raise HTTPException(
+            status_code=401,
+            detail=tr("Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.", "Your session has expired. Please sign in again."),
+        )
     user = db.get(User, int(payload["sub"]))
     if not user:
-        raise HTTPException(status_code=401, detail="Không tìm thấy tài khoản")
+        raise HTTPException(status_code=401, detail=tr("Không tìm thấy tài khoản.", "Account not found."))
     _enforce_read_only(user, request)
     return user
 
@@ -118,7 +128,13 @@ def require_role(*roles: str):
         # Defense-in-depth when tests override get_current_user directly.
         _enforce_read_only(user, request)
         if user.role_label not in roles:
-            raise HTTPException(status_code=403, detail="Vai trò của bạn không được phép thao tác này")
+            raise HTTPException(
+                status_code=403,
+                detail=tr(
+                    "Tài khoản của bạn không có quyền thực hiện thao tác này.",
+                    "Your account does not have permission to perform this action.",
+                ),
+            )
         return user
 
     return _dep

@@ -4,22 +4,22 @@ import Link from "next/link";
 import { FormEvent } from "react";
 import { AppShell, useShell } from "@/components/AppShell";
 import { Badge, Card, Empty, Field, PageHeader } from "@/components/ui";
+import { ExportCsvButton } from "@/components/ui/ExportCsvButton";
+import { usePaymentOtp } from "@/components/ui/PaymentOtpModal";
+import { usePurchaseAck } from "@/components/ui/PurchaseAckModal";
+import { useLanguage } from "@/context/LanguageContext";
 import { api, type PrimarySale } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { TOKEN_DECIMALS, USDC_DECIMALS, toRaw, tokens, usdc } from "@/lib/format";
 import { useBusy, useData } from "@/lib/useData";
 import { useHoldings } from "@/lib/useHoldings";
-import { usePaymentOtp } from "@/components/ui/PaymentOtpModal";
-import { usePurchaseAck } from "@/components/ui/PurchaseAckModal";
-import { ExportCsvButton } from "@/components/ui/ExportCsvButton";
 
 function SalePage() {
   const { user } = useAuth();
   const { role, notify, fail, refreshUsdc } = useShell();
+  const { t } = useLanguage();
   const sales = useData(api.listSales, fail);
   const holdings = useHoldings(fail);
-  // Assets issued through a P0 dossier sell only through their offering (OfferingEscrow); the backend refuses
-  // them here too. Only tokens issued before the dossier flow can be sold directly from this page.
   const dossiers = useData(() => (role === "issuer" ? api.dossiers() : Promise.resolve([])), fail);
   const viaDossier = new Set((dossiers.data ?? []).map((d) => d.real_estate_id));
   const legacy = (holdings.data ?? []).filter((a) => !viaDossier.has(a.id));
@@ -42,7 +42,7 @@ function SalePage() {
           amount: toRaw(String(fd.get("amount") || ""), TOKEN_DECIMALS),
           price_per_token: toRaw(String(fd.get("price") || ""), USDC_DECIMALS),
         });
-        notify("Đã mở đợt bán");
+        notify(t("trading.sale.openOk"));
         form.reset();
         await Promise.all([sales.reload(), holdings.reload()]);
       } catch (err) {
@@ -62,13 +62,12 @@ function SalePage() {
       fail(err);
       return;
     }
-    // Step 1: EIP-712 PurchaseAck (read the signed deed). Step 2: OTP + payment.
     ack.guard({ assetId: s.asset_id, amount: raw, symbol: s.symbol }, () =>
       run(`buy-${s.asset_id}`, async () => {
         try {
           await otp.guard({ tx_type: "PRIMARY_BUY", target_id: s.asset_id, amount: raw }, async (code) => {
             const res = await api.buySale(s.asset_id, raw, code);
-            notify(`Đã mua ${qty} ${s.symbol} · ${usdc(res.cost)}`);
+            notify(t("trading.sale.buyOk", { qty, symbol: s.symbol, cost: usdc(res.cost) }));
             form.reset();
             await Promise.all([sales.reload(), refreshUsdc()]);
           });
@@ -83,7 +82,7 @@ function SalePage() {
     run(`close-${s.asset_id}`, async () => {
       try {
         await api.closeSale(s.asset_id);
-        notify(`Đã đóng đợt bán ${s.symbol}`);
+        notify(t("trading.sale.closeOk", { symbol: s.symbol }));
         await sales.reload();
       } catch (err) {
         fail(err);
@@ -91,19 +90,23 @@ function SalePage() {
     });
 
   const table = (
-    <Card title={isIssuer ? "Đợt bán của bạn" : "Đang mở bán"} className={isIssuer ? "lg:col-span-2" : ""} flush>
+    <Card
+      title={isIssuer ? t("trading.sale.mySalesTitle") : t("trading.sale.openSalesTitle")}
+      className={isIssuer ? "lg:col-span-2" : ""}
+      flush
+    >
       {!sales.data ? (
-        <Empty>Đang tải…</Empty>
+        <Empty>{t("trading.loading")}</Empty>
       ) : rows.length === 0 ? (
-        <Empty>Chưa có đợt bán</Empty>
+        <Empty>{t("trading.sale.empty")}</Empty>
       ) : (
         <table className="table">
           <thead>
             <tr>
-              <th>Tài sản</th>
-              <th className="text-right">Giá / token</th>
-              <th className="text-right">Còn lại</th>
-              {isIssuer && <th>Trạng thái</th>}
+              <th>{t("trading.sale.colAsset")}</th>
+              <th className="text-right">{t("trading.sale.colPrice")}</th>
+              <th className="text-right">{t("trading.sale.colRemaining")}</th>
+              {isIssuer && <th>{t("trading.sale.colStatus")}</th>}
               <th />
             </tr>
           </thead>
@@ -118,14 +121,22 @@ function SalePage() {
                   {s.open && s.seller_frozen && (
                     <div className="mt-1 text-xs font-medium text-[var(--danger)]">
                       {isIssuer
-                        ? "Ví của bạn đang bị đóng băng với tài sản này: nhà đầu tư không mua được cho đến khi bộ phận tuân thủ mở băng."
-                        : "Ví bên bán đang bị đóng băng: tạm thời không mua được đợt bán này."}
+                        ? t("trading.sale.sellerFrozenIssuer")
+                        : t("trading.sale.sellerFrozenInvestor")}
                     </div>
                   )}
                 </td>
                 <td className="text-right tabular-nums">{usdc(s.price_per_token)}</td>
                 <td className="text-right tabular-nums">{tokens(s.inventory)}</td>
-                {isIssuer && <td>{s.open ? <Badge tone="ok">Đang mở</Badge> : <Badge>Đã đóng</Badge>}</td>}
+                {isIssuer && (
+                  <td>
+                    {s.open ? (
+                      <Badge tone="ok">{t("trading.sale.statusOpen")}</Badge>
+                    ) : (
+                      <Badge>{t("trading.sale.statusClosed")}</Badge>
+                    )}
+                  </td>
+                )}
                 <td className="text-right">
                   {isIssuer ? (
                     s.open && (
@@ -134,7 +145,7 @@ function SalePage() {
                         disabled={busy === `close-${s.asset_id}`}
                         onClick={() => void close(s)}
                       >
-                        Đóng
+                        {t("trading.sale.closeBtn")}
                       </button>
                     )
                   ) : (
@@ -144,15 +155,15 @@ function SalePage() {
                         name="amount"
                         required
                         inputMode="decimal"
-                        placeholder="Số lượng"
-                        aria-label="Số lượng mua"
+                        placeholder={t("trading.sale.qtyPlaceholder")}
+                        aria-label={t("trading.sale.qtyAria")}
                       />
                       <button
                         className="btn btn-sm h-9"
                         type="submit"
                         disabled={busy === `buy-${s.asset_id}` || !!s.seller_frozen}
                       >
-                        {busy === `buy-${s.asset_id}` ? "…" : "Mua"}
+                        {busy === `buy-${s.asset_id}` ? "…" : t("trading.sale.buyBtn")}
                       </button>
                     </form>
                   )}
@@ -168,7 +179,7 @@ function SalePage() {
   if (!isIssuer)
     return (
       <>
-        <PageHeader title="Mua sơ cấp" subtitle="Mua token trực tiếp từ đơn vị phát hành bằng mUSDC (allowance, không escrow)." />
+        <PageHeader title={t("trading.sale.investorTitle")} subtitle={t("trading.sale.investorSub")} />
         {table}
         {ack.modal}
         {otp.modal}
@@ -178,51 +189,58 @@ function SalePage() {
   return (
     <>
       <PageHeader
-        title="Bán sơ cấp (tài sản cũ)"
-        subtitle="Chỉ cho token phát hành trước quy trình hồ sơ: nhà đầu tư trả mUSDC, token chuyển thẳng từ ví phát hành. Tài sản mới bán qua Đợt chào bán có ký quỹ."
-        actions={<ExportCsvButton path="/export/sales.csv" filename="sales.csv" onError={(m) => notify(m, "err")} />}
+        title={t("trading.sale.issuerTitle")}
+        subtitle={t("trading.sale.issuerSub")}
+        actions={
+          <ExportCsvButton
+            path="/export/sales.csv"
+            filename="sales.csv"
+            label={t("trading.exportCsv")}
+            onError={(m) => notify(m, "err")}
+          />
+        }
       />
       <div className="grid items-start gap-5 lg:grid-cols-3">
         {table}
-        <Card title="Mở đợt bán">
+        <Card title={t("trading.sale.openCardTitle")}>
           {dossiers.data && holdings.data && legacy.length === 0 ? (
             <div className="grid gap-3 text-[13px] text-[var(--muted)]">
-              <p>Bạn không có token cũ nào để bán trực tiếp. Tài sản phát hành qua hồ sơ được bán qua đợt chào bán có soft cap và hoàn tiền.</p>
+              <p>{t("trading.sale.noLegacyNotice")}</p>
               <Link className="btn" href="/dashboard/offerings">
-                Mở Đợt chào bán
+                {t("trading.sale.goOfferingsBtn")}
               </Link>
             </div>
           ) : (
-          <form className="grid gap-3" onSubmit={onOpen}>
-            <Field label="Tài sản">
-              <select className="input" name="asset_id" required defaultValue="">
-                <option value="" disabled>
-                  Chọn tài sản
-                </option>
-                {legacy.map((a) => {
-                  // One running sale per asset: close it before opening a new one.
-                  const running = (sales.data ?? []).some((s) => s.asset_id === a.id && s.open);
-                  return (
-                    <option key={a.id} value={a.id} disabled={running}>
-                      {a.title} · có {tokens(a.balance)}
-                      {running ? " · đang mở bán" : ""}
-                    </option>
-                  );
-                })}
-              </select>
-            </Field>
-            <div className="grid grid-cols-2 gap-3">
-              <Field label="Số token">
-                <input className="input" name="amount" required inputMode="decimal" placeholder="1000" />
+            <form className="grid gap-3" onSubmit={onOpen}>
+              <Field label={t("trading.sale.colAsset")}>
+                <select className="input" name="asset_id" required defaultValue="">
+                  <option value="" disabled>
+                    {t("trading.sale.selectAsset")}
+                  </option>
+                  {legacy.map((a) => {
+                    const running = (sales.data ?? []).some((s) => s.asset_id === a.id && s.open);
+                    return (
+                      <option key={a.id} value={a.id} disabled={running}>
+                        {running
+                          ? t("trading.sale.assetOptionRunning", { title: a.title, balance: tokens(a.balance) })
+                          : t("trading.sale.assetOption", { title: a.title, balance: tokens(a.balance) })}
+                      </option>
+                    );
+                  })}
+                </select>
               </Field>
-              <Field label="Giá (mUSDC)">
-                <input className="input" name="price" required inputMode="decimal" placeholder="50" />
-              </Field>
-            </div>
-            <button className="btn" type="submit" disabled={busy === "open"}>
-              {busy === "open" ? "Đang mở…" : "Mở bán"}
-            </button>
-          </form>
+              <div className="grid grid-cols-2 gap-3">
+                <Field label={t("trading.asset.tokenAmountLabel")}>
+                  <input className="input" name="amount" required inputMode="decimal" placeholder="1000" />
+                </Field>
+                <Field label={t("trading.asset.priceMusdcLabel")}>
+                  <input className="input" name="price" required inputMode="decimal" placeholder="50" />
+                </Field>
+              </div>
+              <button className="btn" type="submit" disabled={busy === "open"}>
+                {busy === "open" ? t("trading.sale.opening") : t("trading.sale.openBtn")}
+              </button>
+            </form>
           )}
         </Card>
       </div>

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useLanguage } from "@/context/LanguageContext";
-import { governanceApi, type GovernanceMotion, type MotionStage } from "@/lib/api";
+import { governanceApi, type GovernanceMotion, type MotionStage, type MotionTemplate } from "@/lib/api";
 import { duration, friendlyError } from "@/lib/format";
 import { useData } from "@/lib/useData";
 
@@ -16,6 +16,16 @@ const STAGE_KEYS: Record<MotionStage, string> = {
   queued: "gov.motion.stage.queued",
   executed: "gov.motion.stage.executed",
   expired: "gov.motion.stage.expired",
+};
+
+const TEMPLATE_KEYS: Record<MotionTemplate, string> = {
+  sell_asset: "gov.motion.tpl.sell",
+  major_renovation: "gov.motion.tpl.reno",
+  change_manager: "gov.motion.tpl.manager",
+  change_rent: "gov.motion.tpl.rent",
+  accept_buyback: "gov.motion.tpl.buyback",
+  new_issuance: "gov.motion.tpl.issuance",
+  confirm_sale: "gov.motion.tpl.confirmSale",
 };
 
 function countdown(m: GovernanceMotion): string | null {
@@ -36,27 +46,26 @@ export function MotionsList({ refreshKey }: { refreshKey: number }) {
   return (
     <section className="ds-panel">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-sm font-semibold text-[var(--ink)]">
-          {t("gov.motion.listTitle", "Đề xuất nghiệp vụ theo mẫu")}
-        </h2>
+        <h2 className="text-sm font-semibold text-[var(--ink)]">{t("gov.motion.listTitle")}</h2>
         <button type="button" className="ds-btn ds-btn-secondary ds-btn-sm" onClick={() => void list.reload()}>
-          {t("common.reload", "Tải lại")}
+          {t("ops.common.reload")}
         </button>
       </div>
       {!rows ? (
-        <p className="text-sm text-[var(--muted)]">{t("common.loading", "Đang tải…")}</p>
+        <p className="text-sm text-[var(--muted)]">{t("ops.common.loading")}</p>
       ) : rows.length === 0 ? (
-        <p className="text-sm text-[var(--muted)]">{t("gov.motion.listEmpty", "Chưa có đề xuất theo mẫu.")}</p>
+        <p className="text-sm text-[var(--muted)]">{t("gov.motion.listEmpty")}</p>
       ) : (
         <ul className="divide-y divide-[var(--ds-line)]">
           {rows.map((m) => {
             const left = countdown(m);
             const threshold = lang === "en" ? m.threshold.label_en : m.threshold.label_vi;
+            const tplLabel = t(TEMPLATE_KEYS[m.template] ?? m.template, m.template);
             return (
               <li key={m.id} className="flex flex-wrap items-start justify-between gap-2 py-3">
                 <div className="min-w-0">
-                  <div className="text-xs text-[var(--muted)] mono">
-                    {m.symbol} · #{m.id} · {m.template}
+                  <div className="text-xs text-[var(--muted)]">
+                    <span className="mono">{m.symbol} · #{m.id}</span> · {tplLabel}
                   </div>
                   <Link className="ds-link text-sm font-semibold" href={`/dashboard/governance/motions/${m.id}`}>
                     {m.title}
@@ -68,7 +77,7 @@ export function MotionsList({ refreshKey }: { refreshKey: number }) {
                   </div>
                 </div>
                 <Link className="ds-btn ds-btn-secondary ds-btn-sm shrink-0" href={`/dashboard/governance/motions/${m.id}`}>
-                  {t("gov.motion.open", "Xem")}
+                  {t("gov.motion.open")}
                 </Link>
               </li>
             );

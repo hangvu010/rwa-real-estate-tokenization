@@ -12,6 +12,7 @@ from fastapi.responses import Response
 from sqlalchemy.orm import Session
 from web3 import Web3
 
+from app.core.i18n import tr
 from app.models.db import (
     AmlAlert,
     AuditSign,
@@ -124,7 +125,7 @@ def export_holders(
 ):
     row = db.get(RealEstate, asset_id)
     if not row or not row.token_address:
-        raise HTTPException(status_code=404, detail="Không tìm thấy tài sản hoặc token")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy tài sản hoặc token.", "Property or token not found."))
     token = asset_token(row.token_address)
     block = int(get_web3().eth.block_number)
     balances = with_escrow_owners(holders_at(token, block), row.token_address, block)
@@ -147,7 +148,7 @@ def export_dividend(
 ):
     d = db.get(DividendDistribution, dist_id)
     if d is None or (user.role_label == "issuer" and d.distributed_by != user.id):
-        raise HTTPException(status_code=404, detail="Không tìm thấy đợt chia cổ tức")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy đợt chia lợi nhuận.", "Dividend distribution not found."))
     names = {u.id: u.display_name for u in db.query(User).all()}
     rows = db.query(DividendPayout).filter(DividendPayout.distribution_id == d.id).order_by(DividendPayout.id).all()
     return _csv(

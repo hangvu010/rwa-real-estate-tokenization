@@ -68,9 +68,9 @@ class WalletCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
         self.tmp.close()
-        engine = create_engine(f"sqlite:///{self.tmp.name}", connect_args={"check_same_thread": False})
-        Base.metadata.create_all(engine)
-        self.Session = sessionmaker(bind=engine)
+        self.engine = create_engine(f"sqlite:///{self.tmp.name}", connect_args={"check_same_thread": False})
+        Base.metadata.create_all(self.engine)
+        self.Session = sessionmaker(bind=self.engine)
         self.db = self.Session()
         self.eth = FakeEth()
         self.w3 = FakeW3(eth=self.eth, to_hex=lambda b: b)
@@ -85,6 +85,7 @@ class WalletCase(unittest.TestCase):
         chain.get_web3, wallet.get_web3 = self._orig
         wallet.set_request_context((), None, None)
         self.db.close()
+        self.engine.dispose()
         os.unlink(self.tmp.name)
 
     def _mined(self, h, frm=INVESTOR_A, to=TARGET, data=DATA, status=1):
@@ -186,7 +187,7 @@ class ConfirmEndpointTest(WalletCase):
 
         app.dependency_overrides[get_db] = _db
         uid = self.user.id
-        app.dependency_overrides[get_current_user] = lambda: self.Session().get(User, uid)
+        app.dependency_overrides[get_current_user] = lambda: self.db.get(User, uid)
         self.client = TestClient(app)
         wallet.FINALIZERS["test.echo"] = lambda db, user, tx_hash, ctx: {"tx_hash": tx_hash, "n": ctx["n"]}
 

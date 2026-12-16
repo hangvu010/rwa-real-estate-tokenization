@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from web3 import Web3
 
 from app.core.config import get_settings
+from app.core.i18n import tr
 from app.models.db import (
     AssetDossier,
     AssetTradingHalt,
@@ -85,7 +86,11 @@ def vault_available() -> bool:
 def vault_contract():
     addr = vault_address()
     if not addr:
-        raise CorporateActionError("RedemptionVault chưa được triển khai trên mạng này", 503, "vault_missing")
+        raise CorporateActionError(
+            tr("Chức năng mua lại và thanh lý hiện chưa sẵn sàng trên hệ thống.", "Buyback and liquidation services are not available on this environment yet."),
+            503,
+            "vault_missing",
+        )
     return contract("RedemptionVault", address=addr)
 
 
@@ -96,9 +101,9 @@ def _now() -> datetime:
 def _require_asset(db: Session, asset_id: int) -> RealEstate:
     asset = db.get(RealEstate, asset_id)
     if asset is None:
-        raise CorporateActionError("Không tìm thấy tài sản", 404, "asset_not_found")
+        raise CorporateActionError(tr("Không tìm thấy tài sản.", "Property not found."), 404, "asset_not_found")
     if not asset.token_address:
-        raise CorporateActionError("Tài sản chưa được token hóa", 400, "asset_not_tokenized")
+        raise CorporateActionError(tr("Tài sản chưa được số hóa.", "This property has not been tokenized yet."), 400, "asset_not_tokenized")
     return asset
 
 
@@ -107,17 +112,25 @@ def _assert_asset_issuer(user: User, asset: RealEstate) -> None:
     if user.role_label == "admin":
         return
     if user.role_label != "issuer" or asset.issuer_id != user.id:
-        raise CorporateActionError("Bạn không phải issuer của tài sản này", 403, "not_issuer")
+        raise CorporateActionError(
+            tr("Bạn không phải đơn vị phát hành của tài sản này.", "You are not the issuer of this property."),
+            403,
+            "not_issuer",
+        )
 
 
 def _checksum_addr(value: str, field: str) -> str:
     raw = (value or "").strip()
     if not raw:
-        raise CorporateActionError(f"{field} bắt buộc", 400, "invalid_address")
+        raise CorporateActionError(tr(f"Vui lòng nhập {field}.", f"{field} is required."), 400, "invalid_address")
     try:
         return Web3.to_checksum_address(raw)
     except (ValueError, TypeError) as exc:
-        raise CorporateActionError(f"{field} không phải địa chỉ hex hợp lệ", 400, "invalid_address") from exc
+        raise CorporateActionError(
+            tr(f"Địa chỉ ví {field} không hợp lệ.", f"Invalid wallet address for {field}."),
+            400,
+            "invalid_address",
+        ) from exc
 
 
 def _required_buyback_funding(price_raw: int, max_amount_raw: int) -> int:
@@ -137,10 +150,12 @@ def _buyback_fully_funded(row: CorporateAction) -> bool:
 def _parse_raw(value: str, field: str, *, allow_zero: bool = False) -> str:
     raw = (value or "").strip()
     if not raw or not raw.isascii() or not raw.isdigit():
-        raise CorporateActionError(f"{field} phải là số nguyên không âm ASCII (raw)")
+        raise CorporateActionError(
+            tr(f"Giá trị {field} phải là số nguyên không âm.", f"{field} must be a non-negative integer.")
+        )
     n = int(raw)
     if not allow_zero and n == 0:
-        raise CorporateActionError(f"{field} phải > 0")
+        raise CorporateActionError(tr(f"Giá trị {field} phải lớn hơn 0.", f"{field} must be greater than 0."))
     return str(n)
 
 
@@ -153,13 +168,13 @@ def _parse_ts(value: int | str | datetime | None, field: str) -> datetime:
     if isinstance(value, datetime):
         return value.replace(tzinfo=None) if value.tzinfo else value
     if value is None or value == "":
-        raise CorporateActionError(f"{field} bắt buộc")
+        raise CorporateActionError(tr(f"Vui lòng nhập thời điểm {field}.", f"{field} is required."))
     try:
         if isinstance(value, str) and not value.isdigit():
             return datetime.fromisoformat(value.replace("Z", "+00:00")).replace(tzinfo=None)
         return datetime.utcfromtimestamp(int(value))
     except (ValueError, OSError, OverflowError) as exc:
-        raise CorporateActionError(f"{field} không hợp lệ") from exc
+        raise CorporateActionError(tr(f"Thời điểm {field} không hợp lệ.", f"Invalid {field} timestamp.")) from exc
 
 
 def _to_unix(dt: datetime | None) -> int:
@@ -224,23 +239,34 @@ def assert_second_vote_if_needed(
     }
     if not needs:
         return out
-    out["message"] = (
-        f"Giá bán thấp hơn định giá quá ngưỡng ±{band * 100:.0f}% — cần liên kết đề xuất biểu quyết lần hai đã thông qua"
+    out["message"] = tr(
+        f"Giá bán thấp hơn định giá quá ngưỡng ±{band * 100:.0f}% — cần liên kết đề xuất biểu quyết lần hai đã được thông qua.",
+        f"Sale price is more than {band * 100:.0f}% below appraised value — a second approved governance vote is required.",
     )
     if proposal_row_id is None:
         raise CorporateActionError(out["message"], 409, "second_vote_required")
     row = db.get(GovernanceProposal, proposal_row_id)
     if row is None or row.real_estate_id != asset_id:
-        raise CorporateActionError("Đề xuất biểu quyết không thuộc tài sản này", 400, "invalid_proposal")
+        raise CorporateActionError(
+            tr("Đề xuất biểu quyết không thuộc tài sản này.", "This governance proposal does not belong to this property."),
+            400,
+            "invalid_proposal",
+        )
     if (row.template or "") not in SECOND_VOTE_TEMPLATES:
         raise CorporateActionError(
-            "Đề xuất liên kết phải là mẫu bán tài sản hoặc chấp nhận buyback",
+            tr(
+                "Đề xuất liên kết phải là đề xuất bán tài sản hoặc chấp nhận mua lại.",
+                "The linked proposal must be a property sale or buyback approval motion.",
+            ),
             409,
             "second_vote_required",
         )
     if (row.state or "") not in PASSED_PROPOSAL_STATES:
         raise CorporateActionError(
-            f"Đề xuất #{proposal_row_id} chưa thông qua (state={row.state})",
+            tr(
+                f"Đề xuất #{proposal_row_id} chưa được thông qua.",
+                f"Proposal #{proposal_row_id} has not been approved yet.",
+            ),
             409,
             "proposal_not_passed",
         )
@@ -257,7 +283,10 @@ def assert_second_vote_if_needed(
     )
     if prior < 1:
         raise CorporateActionError(
-            "Cần biểu quyết lần hai: phải có ít nhất một đề xuất bán tài sản/buyback đã thông qua trước đó",
+            tr(
+                "Cần biểu quyết lần hai: phải có ít nhất một đề xuất bán tài sản hoặc mua lại đã thông qua trước đó.",
+                "A second vote is required: at least one prior property sale or buyback proposal must have passed.",
+            ),
             409,
             "second_vote_required",
         )
@@ -410,7 +439,7 @@ def list_for_asset(db: Session, asset_id: int, user: User | None = None) -> list
 def get_action(db: Session, action_id: int, user: User | None = None) -> dict:
     row = db.get(CorporateAction, action_id)
     if row is None:
-        raise CorporateActionError("Không tìm thấy sự kiện doanh nghiệp", 404, "not_found")
+        raise CorporateActionError(tr("Không tìm thấy sự kiện tài sản.", "Corporate action not found."), 404, "not_found")
     positions = (
         db.query(CorporateActionPosition)
         .filter(CorporateActionPosition.corporate_action_id == action_id)
@@ -530,7 +559,10 @@ def _ensure_vault_property_record(
         )
     elif current.lower() != record_addr.lower():
         raise CorporateActionError(
-            "RedemptionVault đã gắn PropertyRecord khác với cấu hình quản trị của tài sản",
+            tr(
+                "Cấu hình hồ sơ tài sản thanh lý không khớp với cấu hình quản trị hiện tại.",
+                "The liquidation record configuration conflicts with this property's governance setup.",
+            ),
             409,
             "property_record_conflict",
         )
@@ -553,11 +585,15 @@ def create_buyback(
     price = _parse_raw(price_per_token_raw, "price_per_token_raw")
     max_amt = _parse_raw(max_amount_raw, "max_amount_raw")
     if int(max_amt) % ASSET_UNIT != 0:
-        raise CorporateActionError("max_amount_raw phải là bội của 1e18 (token nguyên)", 400, "invalid_amount")
+        raise CorporateActionError(
+            tr("Số lượng mua lại tối đa phải là số token nguyên.", "Maximum buyback amount must be a whole number of tokens."),
+            400,
+            "invalid_amount",
+        )
     start_dt = _parse_ts(start, "start")
     end_dt = _parse_ts(end, "end")
     if end_dt <= start_dt:
-        raise CorporateActionError("end phải sau start")
+        raise CorporateActionError(tr("Thời điểm kết thúc phải sau thời điểm bắt đầu.", "End time must be after start time."))
 
     # Resolve vault before writing a pending row (avoid orphans on 503 / missing deploy).
     vault = vault_contract()
@@ -617,7 +653,7 @@ def create_buyback(
 def _finalize_create_buyback(db: Session, user: User, tx_hash: str, ctx: dict) -> dict:
     row = db.get(CorporateAction, int(ctx["corporate_action_id"]))
     if row is None:
-        raise CorporateActionError("Không tìm thấy corporate action", 404)
+        raise CorporateActionError(tr("Không tìm thấy sự kiện tài sản.", "Corporate action not found."), 404)
     vault = vault_contract()
     receipt = get_web3().eth.get_transaction_receipt(tx_hash)
     created = list(vault.events.BuybackCreated().process_receipt(receipt))
@@ -644,7 +680,7 @@ def _finalize_create_buyback(db: Session, user: User, tx_hash: str, ctx: dict) -
 def fund_action(db: Session, user: User, action_id: int, amount_raw: str) -> dict:
     row = db.get(CorporateAction, action_id)
     if row is None:
-        raise CorporateActionError("Không tìm thấy sự kiện", 404, "not_found")
+        raise CorporateActionError(tr("Không tìm thấy sự kiện tài sản.", "Corporate action not found."), 404, "not_found")
     asset = _require_asset(db, row.asset_id)
     _assert_asset_issuer(user, asset)
     amount = _parse_raw(amount_raw, "amount_raw")
@@ -663,7 +699,11 @@ def fund_action(db: Session, user: User, action_id: int, amount_raw: str) -> dic
     )
     if row.kind == "buyback":
         if row.onchain_id is None:
-            raise CorporateActionError("Buyback chưa có onchain_id — đồng bộ hoặc tạo lại", 409, "no_onchain_id")
+            raise CorporateActionError(
+                tr("Đợt mua lại chưa hoàn tất khởi tạo trên hệ thống. Vui lòng đồng bộ hoặc tạo lại.", "Buyback has not been initialized on-chain yet. Please sync or try again."),
+                409,
+                "no_onchain_id",
+            )
         fn = vault.functions.fundBuyback(int(row.onchain_id), int(amount))
         action_name = "fundBuyback"
     else:
@@ -687,7 +727,7 @@ def fund_action(db: Session, user: User, action_id: int, amount_raw: str) -> dic
 def _finalize_fund(db: Session, user: User, tx_hash: str, ctx: dict) -> dict:
     row = db.get(CorporateAction, int(ctx["corporate_action_id"]))
     if row is None:
-        raise CorporateActionError("Không tìm thấy sự kiện", 404)
+        raise CorporateActionError(tr("Không tìm thấy sự kiện tài sản.", "Corporate action not found."), 404)
     amount = str(ctx["amount_raw"])
     row.funded_raw = str(int(row.funded_raw or "0") + int(amount))
     if row.kind == "buyback":
@@ -706,11 +746,15 @@ def finalize_buyback(db: Session, user: User, action_id: int) -> dict:
     """After the tender window ends: lock the pro-rata accept ratio on-chain."""
     row = db.get(CorporateAction, action_id)
     if row is None or row.kind != "buyback":
-        raise CorporateActionError("Không tìm thấy đợt mua lại", 404, "not_found")
+        raise CorporateActionError(tr("Không tìm thấy đợt mua lại.", "Buyback event not found."), 404, "not_found")
     asset = _require_asset(db, row.asset_id)
     _assert_asset_issuer(user, asset)
     if row.onchain_id is None:
-        raise CorporateActionError("Buyback chưa có onchain_id", 409, "no_onchain_id")
+        raise CorporateActionError(
+            tr("Đợt mua lại chưa hoàn tất khởi tạo trên hệ thống.", "Buyback has not been initialized on-chain yet."),
+            409,
+            "no_onchain_id",
+        )
     vault = vault_contract()
     fn = vault.functions.finalizeBuyback(int(row.onchain_id))
     ctx = {"corporate_action_id": row.id}
@@ -730,7 +774,7 @@ def finalize_buyback(db: Session, user: User, action_id: int) -> dict:
 def _finalize_finalize_buyback(db: Session, user: User, tx_hash: str, ctx: dict) -> dict:
     row = db.get(CorporateAction, int(ctx["corporate_action_id"]))
     if row is None:
-        raise CorporateActionError("Không tìm thấy sự kiện", 404)
+        raise CorporateActionError(tr("Không tìm thấy sự kiện tài sản.", "Corporate action not found."), 404)
     try:
         vault = vault_contract()
         receipt = get_web3().eth.get_transaction_receipt(tx_hash)
@@ -756,14 +800,18 @@ def _finalize_finalize_buyback(db: Session, user: User, tx_hash: str, ctx: dict)
 def tender(db: Session, user: User, action_id: int, amount_raw: str) -> dict:
     row = db.get(CorporateAction, action_id)
     if row is None or row.kind != "buyback":
-        raise CorporateActionError("Không tìm thấy đợt mua lại", 404, "not_found")
+        raise CorporateActionError(tr("Không tìm thấy đợt mua lại.", "Buyback event not found."), 404, "not_found")
     if user.role_label != "investor":
-        raise CorporateActionError("Chỉ NĐT được chào bán lại", 403, "forbidden")
+        raise CorporateActionError(tr("Chỉ nhà đầu tư mới được đăng ký bán lại token.", "Only investors can tender tokens for buyback."), 403, "forbidden")
     amount = _parse_raw(amount_raw, "amount_raw")
     if int(amount) % ASSET_UNIT != 0:
-        raise CorporateActionError("amount_raw phải là bội của 1e18", 400, "invalid_amount")
+        raise CorporateActionError(tr("Số lượng đăng ký bán lại phải là số token nguyên.", "Tender amount must be a whole number of tokens."), 400, "invalid_amount")
     if row.onchain_id is None:
-        raise CorporateActionError("Buyback chưa có onchain_id", 409, "no_onchain_id")
+        raise CorporateActionError(
+            tr("Đợt mua lại chưa hoàn tất khởi tạo trên hệ thống.", "Buyback has not been initialized on-chain yet."),
+            409,
+            "no_onchain_id",
+        )
     asset = _require_asset(db, row.asset_id)
     vault = vault_contract()
     token = asset_token(asset.token_address)
@@ -821,7 +869,7 @@ def _refresh_buyback_position_from_chain(db: Session, row: CorporateAction, hold
 def _finalize_tender(db: Session, user: User, tx_hash: str, ctx: dict) -> dict:
     row = db.get(CorporateAction, int(ctx["corporate_action_id"]))
     if row is None:
-        raise CorporateActionError("Không tìm thấy sự kiện", 404)
+        raise CorporateActionError(tr("Không tìm thấy sự kiện tài sản.", "Corporate action not found."), 404)
     holder = ctx.get("holder") or user.address
     pos = _refresh_buyback_position_from_chain(db, row, holder)
     # Fallback if chain read unavailable: use receipt Tendered absolute sum via refresh only
@@ -846,9 +894,13 @@ def _finalize_tender(db: Session, user: User, tx_hash: str, ctx: dict) -> dict:
 def claim_buyback(db: Session, user: User, action_id: int) -> dict:
     row = db.get(CorporateAction, action_id)
     if row is None or row.kind != "buyback":
-        raise CorporateActionError("Không tìm thấy đợt mua lại", 404, "not_found")
+        raise CorporateActionError(tr("Không tìm thấy đợt mua lại.", "Buyback event not found."), 404, "not_found")
     if row.onchain_id is None:
-        raise CorporateActionError("Buyback chưa có onchain_id", 409, "no_onchain_id")
+        raise CorporateActionError(
+            tr("Đợt mua lại chưa hoàn tất khởi tạo trên hệ thống.", "Buyback has not been initialized on-chain yet."),
+            409,
+            "no_onchain_id",
+        )
     vault = vault_contract()
     fn = vault.functions.claimBuyback(int(row.onchain_id))
     ctx = {"corporate_action_id": row.id, "holder": user.address}
@@ -868,7 +920,7 @@ def claim_buyback(db: Session, user: User, action_id: int) -> dict:
 def _finalize_claim(db: Session, user: User, tx_hash: str, ctx: dict) -> dict:
     row = db.get(CorporateAction, int(ctx["corporate_action_id"]))
     if row is None:
-        raise CorporateActionError("Không tìm thấy sự kiện", 404)
+        raise CorporateActionError(tr("Không tìm thấy sự kiện tài sản.", "Corporate action not found."), 404)
     pos = _position(db, row.id, ctx.get("holder") or user.address)
     pos.claimed = True
     # Best-effort: sync paid/accepted from chain if available
@@ -909,10 +961,10 @@ def create_liquidation(
     sale = _parse_raw(sale_price_raw, "sale_price_raw")  # required > 0 (F8)
     if duration_days is not None:
         if int(duration_days) < 1:
-            raise CorporateActionError("Số ngày thanh lý phải >= 1", 400, "invalid_duration")
+            raise CorporateActionError(tr("Số ngày thanh lý phải từ 1 ngày trở lên.", "Liquidation duration must be at least 1 day."), 400, "invalid_duration")
         deadline = chain_timestamp() + int(duration_days) * 86400
     elif deadline is None or deadline == "":
-        raise CorporateActionError("Cần deadline hoặc duration_days", 400, "deadline_required")
+        raise CorporateActionError(tr("Vui lòng nhập thời hạn hoặc số ngày thanh lý.", "Please provide a deadline or duration in days."), 400, "deadline_required")
     deadline_dt = _parse_ts(deadline, "deadline")
     if not skip_discount_check:
         assert_second_vote_if_needed(
@@ -926,7 +978,10 @@ def create_liquidation(
     )
     if ga is None or not (ga.record_address or "").strip():
         raise CorporateActionError(
-            "Tài sản chưa bật quản trị / chưa có PropertyRecord chính thức",
+            tr(
+                "Tài sản chưa kích hoạt chức năng biểu quyết quản trị.",
+                "Governance has not been enabled for this property yet.",
+            ),
             409,
             "governance_required",
         )
@@ -935,7 +990,10 @@ def create_liquidation(
         supplied = _checksum_addr(property_record, "property_record")
         if supplied.lower() != record.lower():
             raise CorporateActionError(
-                "property_record không khớp PropertyRecord chính thức của tài sản",
+                tr(
+                    "Thông tin hồ sơ tài sản không khớp với cấu hình quản trị chính thức.",
+                    "Property record address does not match the official governance setup.",
+                ),
                 400,
                 "invalid_property_record",
             )
@@ -1016,7 +1074,7 @@ def create_liquidation(
 def _finalize_open_liquidation(db: Session, user: User, tx_hash: str, ctx: dict) -> dict:
     row = db.get(CorporateAction, int(ctx["corporate_action_id"]))
     if row is None:
-        raise CorporateActionError("Không tìm thấy sự kiện", 404)
+        raise CorporateActionError(tr("Không tìm thấy sự kiện tài sản.", "Corporate action not found."), 404)
     row.funded_raw = str(ctx["proceeds_raw"])
     row.status = "open"
     db.commit()
@@ -1029,12 +1087,12 @@ def _finalize_open_liquidation(db: Session, user: User, tx_hash: str, ctx: dict)
 def redeem(db: Session, user: User, action_id: int, amount_raw: str) -> dict:
     row = db.get(CorporateAction, action_id)
     if row is None or row.kind != "liquidation":
-        raise CorporateActionError("Không tìm thấy đợt thanh lý", 404, "not_found")
+        raise CorporateActionError(tr("Không tìm thấy đợt thanh lý.", "Liquidation event not found."), 404, "not_found")
     if user.role_label != "investor":
-        raise CorporateActionError("Chỉ NĐT được redeem thanh lý", 403, "forbidden")
+        raise CorporateActionError(tr("Chỉ nhà đầu tư mới được tất toán thanh lý.", "Only investors can redeem liquidation proceeds."), 403, "forbidden")
     amount = _parse_raw(amount_raw, "amount_raw")
     if int(amount) % ASSET_UNIT != 0:
-        raise CorporateActionError("amount_raw phải là bội của 1e18", 400, "invalid_amount")
+        raise CorporateActionError(tr("Số lượng tất toán phải là số token nguyên.", "Redemption amount must be a whole number of tokens."), 400, "invalid_amount")
     asset = _require_asset(db, row.asset_id)
     vault = vault_contract()
     token = asset_token(asset.token_address)
@@ -1067,7 +1125,7 @@ def redeem(db: Session, user: User, action_id: int, amount_raw: str) -> dict:
 def _finalize_redeem(db: Session, user: User, tx_hash: str, ctx: dict) -> dict:
     row = db.get(CorporateAction, int(ctx["corporate_action_id"]))
     if row is None:
-        raise CorporateActionError("Không tìm thấy sự kiện", 404)
+        raise CorporateActionError(tr("Không tìm thấy sự kiện tài sản.", "Corporate action not found."), 404)
     holder = ctx.get("holder") or user.address
     try:
         vault = vault_contract()
@@ -1101,7 +1159,7 @@ def _finalize_redeem(db: Session, user: User, tx_hash: str, ctx: dict) -> dict:
 def sweep(db: Session, user: User, action_id: int) -> dict:
     row = db.get(CorporateAction, action_id)
     if row is None or row.kind != "liquidation":
-        raise CorporateActionError("Không tìm thấy đợt thanh lý", 404, "not_found")
+        raise CorporateActionError(tr("Không tìm thấy đợt thanh lý.", "Liquidation event not found."), 404, "not_found")
     asset = _require_asset(db, row.asset_id)
     _assert_asset_issuer(user, asset)
     vault = vault_contract()
@@ -1123,7 +1181,7 @@ def sweep(db: Session, user: User, action_id: int) -> dict:
 def _finalize_sweep(db: Session, user: User, tx_hash: str, ctx: dict) -> dict:
     row = db.get(CorporateAction, int(ctx["corporate_action_id"]))
     if row is None:
-        raise CorporateActionError("Không tìm thấy sự kiện", 404)
+        raise CorporateActionError(tr("Không tìm thấy sự kiện tài sản.", "Corporate action not found."), 404)
     row.status = "swept"
     db.commit()
     db.refresh(row)
@@ -1142,12 +1200,16 @@ def attach_sale_contract(
 ) -> dict:
     row = db.get(CorporateAction, action_id)
     if row is None:
-        raise CorporateActionError("Không tìm thấy sự kiện", 404, "not_found")
+        raise CorporateActionError(tr("Không tìm thấy sự kiện tài sản.", "Corporate action not found."), 404, "not_found")
     asset = _require_asset(db, row.asset_id)
     _assert_asset_issuer(user, asset)
     h = (file_sha256 or "").strip().lower()
     if not SHA256_RE.match(h):
-        raise CorporateActionError("file_sha256 phải là hex 64 ký tự", 400, "invalid_hash")
+        raise CorporateActionError(
+            tr("Mã xác thực tệp hợp đồng (SHA-256) không đúng định dạng.", "Invalid contract file verification hash (SHA-256)."),
+            400,
+            "invalid_hash",
+        )
     row.contract_hash = h
     row.contract_uri = (file_uri or "").strip()
     db.commit()
@@ -1251,12 +1313,16 @@ def close_asset_after_settlement(
 ) -> dict:
     """Admin confirms liquidating → closed after liquidation settlement (SPV wound down)."""
     if user.role_label != "admin":
-        raise CorporateActionError("Chỉ admin được đóng tài sản sau tất toán", 403, "forbidden")
+        raise CorporateActionError(
+            tr("Chỉ quản trị viên mới được đóng tài sản sau khi tất toán.", "Only administrators can close a property after settlement."),
+            403,
+            "forbidden",
+        )
     if not (reason or "").strip():
-        raise CorporateActionError("Cần ghi lý do đóng tài sản", 400, "reason_required")
+        raise CorporateActionError(tr("Vui lòng nhập lý do đóng tài sản.", "Please provide a reason for closing this property."), 400, "reason_required")
     dossier = _dossier_for_asset(db, asset_id)
     if dossier is None:
-        raise CorporateActionError("Không tìm thấy hồ sơ tài sản", 404, "dossier_not_found")
+        raise CorporateActionError(tr("Không tìm thấy hồ sơ tài sản.", "Property dossier not found."), 404, "dossier_not_found")
     swept = (
         db.query(CorporateAction)
         .filter(
@@ -1283,7 +1349,10 @@ def close_asset_after_settlement(
             settled = True
     if not settled:
         raise CorporateActionError(
-            "Chưa tất toán thanh lý (cần sweep xong hoặc redeem đủ supply) trước khi đóng tài sản",
+            tr(
+                "Tài sản chưa hoàn tất tất toán thanh lý nên chưa thể đóng.",
+                "Liquidation settlement must be completed before closing this property.",
+            ),
             409,
             "not_settled",
         )

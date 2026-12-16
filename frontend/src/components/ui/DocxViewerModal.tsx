@@ -4,14 +4,13 @@ import { useEffect, useState } from "react";
 import { AlertCircle, Check, Copy, Download, FileText, ShieldAlert, ShieldCheck, X } from "lucide-react";
 import { api, type DocumentPreview } from "@/lib/api";
 import { friendlyError } from "@/lib/format";
+import { useLanguage } from "@/context/LanguageContext";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { SignatureList } from "@/components/ui/DocSignatures";
 
 /**
- * A4 viewer for a .docx stored on our Kubo node.
- * The backend fetches the CID, recomputes SHA-256 against the recorded hash and renders
- * escaped HTML, so nothing here talks to IPFS directly.
+ * A4 viewer for documents retrieved and verified via the backend.
  */
 export function DocxViewerModal({
   assetId,
@@ -24,6 +23,7 @@ export function DocxViewerModal({
   filename: string;
   onClose: () => void;
 }) {
+  const { t } = useLanguage();
   const [doc, setDoc] = useState<DocumentPreview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -72,8 +72,8 @@ export function DocxViewerModal({
               </div>
               <div className="mt-0.5 truncate text-xs text-[#EEF1F4]/65">
                 {doc
-                  ? `${doc.title} (${doc.symbol}) · đọc từ IPFS (Kubo) qua backend`
-                  : "Đang tải và kiểm tra toàn vẹn tài liệu…"}
+                  ? t("docViewer.loadedFrom", { title: doc.title, symbol: doc.symbol })
+                  : t("docViewer.loading")}
               </div>
             </div>
           </div>
@@ -84,12 +84,12 @@ export function DocxViewerModal({
               className="inline-flex items-center gap-1.5 rounded-md bg-[#2C5584] px-3.5 py-1.5 text-xs font-semibold text-[#EEF1F4] shadow-xs transition-colors hover:bg-[#2C5584] cursor-pointer"
             >
               <Download className="h-3.5 w-3.5" strokeWidth={1.75} />
-              <span>Tải tài liệu</span>
+              <span>{t("docViewer.download")}</span>
             </button>
             <button
               type="button"
               onClick={onClose}
-              aria-label="Đóng"
+              aria-label={t("common.close")}
               className="rounded-lg p-1.5 text-[#EEF1F4]/65 transition-colors hover:bg-[#EEF1F4]/10 hover:text-white cursor-pointer"
             >
               <X className="h-4 w-4" strokeWidth={1.75} />
@@ -113,17 +113,16 @@ export function DocxViewerModal({
           {error && (
             <div className="mx-auto max-w-[720px] space-y-3 rounded-lg border border-[#AD2417]/25 bg-white p-8 text-center shadow-xs">
               <AlertCircle className="mx-auto h-7 w-7 text-[#AD2417]" strokeWidth={1.75} />
-              <p className="text-sm font-semibold text-[#AD2417]">Không thể hiển thị tài liệu</p>
+              <p className="text-sm font-semibold text-[#AD2417]">{t("docViewer.errorTitle")}</p>
               <p className="text-xs text-[#142030]/60">{error}</p>
             </div>
           )}
           {doc &&
             (doc.html ? (
-              // HTML is built server-side from the docx XML with every text run escaped.
-              <div className="a4-page" data-no-i18n="true" dangerouslySetInnerHTML={{ __html: doc.html }} />
+              <div className="a4-page" dangerouslySetInnerHTML={{ __html: doc.html }} />
             ) : (
               <div className="mx-auto max-w-[720px] rounded-lg border border-[#142030]/12 bg-white p-8 text-center text-sm text-[#142030]/60 shadow-xs">
-                Định dạng {doc.format} không xem trước được; bấm “Tải tài liệu” để mở bằng ứng dụng khác.
+                {t("docViewer.unsupported", { format: doc.format })}
               </div>
             ))}
           {doc?.signatures && (
@@ -139,16 +138,16 @@ export function DocxViewerModal({
               {doc.integrity === "verified" ? (
                 <StatusBadge variant="success" dot>
                   <ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.75} />
-                  <span>SHA-256 khớp</span>
+                  <span>{t("docViewer.verified")}</span>
                 </StatusBadge>
               ) : (
                 <StatusBadge variant="danger" dot>
                   <ShieldAlert className="h-3.5 w-3.5" strokeWidth={1.75} />
-                  <span>SHA-256 không khớp</span>
+                  <span>{t("docViewer.mismatch")}</span>
                 </StatusBadge>
               )}
-              <span className="truncate font-mono text-xs text-[#142030]/75" data-no-i18n="true">
-                CID: <strong className="text-[#142030]">{doc.cid}</strong>
+              <span className="truncate font-mono text-xs text-[#142030]/75">
+                {t("docViewer.docIdLabel")}: <strong className="text-[#142030]">{doc.cid}</strong>
               </span>
               <button
                 type="button"
@@ -164,11 +163,11 @@ export function DocxViewerModal({
                 className="inline-flex items-center gap-1 text-xs font-semibold text-[#2C5584] hover:text-[#142030]"
               >
                 {copied ? <Check className="h-3.5 w-3.5 text-[#0D6A5B]" /> : <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />}
-                <span>{copied ? "Đã sao chép" : "Sao chép CID"}</span>
+                <span>{copied ? t("common.copied") : t("docViewer.copyId")}</span>
               </button>
             </div>
-            <div className="max-w-md truncate font-mono text-[11px] text-[#142030]/55" title={doc.sha256_computed} data-no-i18n="true">
-              sha256: {doc.sha256_computed}
+            <div className="max-w-md truncate font-mono text-[11px] text-[#142030]/55" title={doc.sha256_computed}>
+              SHA-256: {doc.sha256_computed}
             </div>
           </div>
         )}

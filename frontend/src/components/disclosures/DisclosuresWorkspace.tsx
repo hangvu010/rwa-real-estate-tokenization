@@ -33,21 +33,19 @@ async function sha256Hex(file: File): Promise<string> {
     .join("");
 }
 
-function kindLabel(t: (k: string, fb: string) => string, kind: string) {
+function kindLabel(t: (k: string, fb?: string) => string, kind: string) {
   return t(`disc.kind.${kind}`, kind);
 }
 
-function statusLabel(t: (k: string, fb: string) => string, status: string) {
-  if (status === "draft") return t("disc.status.draft", "Nháp");
-  if (status === "published") return t("disc.status.published", "Đã công bố");
+function statusLabel(t: (k: string, fb?: string) => string, status: string) {
+  if (status === "draft") return t("disc.status.draft");
+  if (status === "published") return t("disc.status.published");
   return status;
 }
 
-function verifyLabel(t: (k: string, fb: string) => string, res: DisclosureVerifyResult): string {
-  if (res.offline) return t("disc.verifyOffline", "Chưa thể đối chiếu với sổ cái (offline)");
-  return res.matched
-    ? t("disc.verifyOk", "Hash khớp sổ cái")
-    : t("disc.verifyFail", "Hash không khớp hoặc chưa neo");
+function verifyLabel(t: (k: string, fb?: string) => string, res: DisclosureVerifyResult): string {
+  if (res.offline) return t("disc.verifyOffline");
+  return res.matched ? t("disc.verifyOk") : t("disc.verifyFail");
 }
 
 const HEX64 = /^[0-9a-f]{64}$/;
@@ -110,7 +108,7 @@ export function DisclosuresWorkspace() {
           if (!fileUri) fileUri = `local://${file.name}`;
         }
         if (!HEX64.test(fileSha)) {
-          setErr(t("disc.needHash", "Cần tệp hoặc SHA-256 (64 hex)"));
+          setErr(t("disc.needHash"));
           return;
         }
         await api.createDisclosure(assetId, {
@@ -123,7 +121,7 @@ export function DisclosuresWorkspace() {
           file_uri: fileUri,
           halt_trading: category === "extraordinary" && fd.get("halt_trading") === "on",
         });
-        notify(t("disc.draftCreated", "Đã tạo bản nháp công bố"));
+        notify(t("disc.draftCreated"));
         form.reset();
         setCategory("periodic");
         await Promise.all([listQ.reload(), dueQ.reload()]);
@@ -138,11 +136,7 @@ export function DisclosuresWorkspace() {
     await run(`pub-${id}`, async () => {
       try {
         const row = await api.publishDisclosure(id);
-        notify(
-          row.halt_trading
-            ? t("disc.publishedHalt", "Đã công bố và tạm dừng giao dịch")
-            : t("disc.published", "Đã công bố trên sổ cái"),
-        );
+        notify(row.halt_trading ? t("disc.publishedHalt") : t("disc.published"));
         await listQ.reload();
         await dueQ.reload();
       } catch (ex) {
@@ -168,21 +162,21 @@ export function DisclosuresWorkspace() {
     <div className="ds-stack" style={{ gap: 20 }}>
       <header className="ds-page-head">
         <div>
-          <h1>{t("disc.title", "Công bố thông tin")}</h1>
-          <p className="ds-muted">{t("disc.subtitle", "Báo cáo định kỳ và công bố bất thường trên sổ cái.")}</p>
+          <h1>{t("disc.title")}</h1>
+          <p className="ds-muted">{t("disc.subtitle")}</p>
         </div>
       </header>
 
       <section className="ds-panel">
         <div className="ds-panel-body" style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "end" }}>
           <label className="ds-field" style={{ minWidth: 220 }}>
-            <span>{t("disc.pickAsset", "Tài sản")}</span>
+            <span>{t("disc.pickAsset")}</span>
             <select
               className="ds-input"
               value={assetId ?? ""}
               onChange={(e) => setAssetId(e.target.value ? Number(e.target.value) : null)}
             >
-              <option value="">{t("disc.pickAssetOpt", "— chọn tài sản —")}</option>
+              <option value="">{t("disc.pickAssetOpt")}</option>
               {assets.map((a) => (
                 <option key={a.id} value={a.id}>
                   {a.title}
@@ -198,7 +192,7 @@ export function DisclosuresWorkspace() {
       {assetId != null && (dueQ.data?.due?.length ?? 0) > 0 ? (
         <section className="ds-panel">
           <div className="ds-panel-head">
-            <h2>{t("disc.dueTitle", "Báo cáo định kỳ còn thiếu")}</h2>
+            <h2>{t("disc.dueTitle")}</h2>
           </div>
           <div className="ds-panel-body">
             <ul className="ds-check">
@@ -216,23 +210,23 @@ export function DisclosuresWorkspace() {
       {assetId != null ? (
         <section className="ds-panel">
           <div className="ds-panel-head">
-            <h2>{t("disc.createTitle", "Tạo công bố")}</h2>
+            <h2>{t("disc.createTitle")}</h2>
           </div>
           <form className="ds-panel-body ds-stack" onSubmit={onCreate}>
             <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
               <label className="ds-field">
-                <span>{t("disc.category", "Loại")}</span>
+                <span>{t("disc.category")}</span>
                 <select
                   className="ds-input"
                   value={category}
                   onChange={(e) => setCategory(e.target.value as "periodic" | "extraordinary")}
                 >
-                  <option value="periodic">{t("disc.cat.periodic", "Định kỳ")}</option>
-                  <option value="extraordinary">{t("disc.cat.extraordinary", "Bất thường")}</option>
+                  <option value="periodic">{t("disc.cat.periodic")}</option>
+                  <option value="extraordinary">{t("disc.cat.extraordinary")}</option>
                 </select>
               </label>
               <label className="ds-field">
-                <span>{t("disc.kind", "Phân loại")}</span>
+                <span>{t("disc.kind")}</span>
                 <select className="ds-input" name="kind" key={category} required>
                   {kinds.map((k) => (
                     <option key={k} value={k}>
@@ -243,41 +237,41 @@ export function DisclosuresWorkspace() {
               </label>
               {category === "periodic" ? (
                 <label className="ds-field">
-                  <span>{t("disc.period", "Kỳ (YYYY-MM / YYYY-Qn / YYYY)")}</span>
+                  <span>{t("disc.period")}</span>
                   <input className="ds-input" name="period" placeholder="2026-12" required />
                 </label>
               ) : null}
             </div>
             <label className="ds-field">
-              <span>{t("disc.titleField", "Tiêu đề")}</span>
+              <span>{t("disc.titleField")}</span>
               <input className="ds-input" name="title" required maxLength={256} />
             </label>
             <label className="ds-field">
-              <span>{t("disc.body", "Nội dung")}</span>
+              <span>{t("disc.body")}</span>
               <textarea className="ds-input" name="body" rows={4} />
             </label>
             <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
               <label className="ds-field">
-                <span>{t("disc.file", "Tệp đính kèm")}</span>
+                <span>{t("disc.file")}</span>
                 <input className="ds-input" name="file" type="file" />
               </label>
               <label className="ds-field" style={{ flex: 1, minWidth: 200 }}>
-                <span>{t("disc.sha", "SHA-256 (nếu không tải tệp)")}</span>
-                <input className="ds-input num" name="file_sha256" placeholder="64 hex" />
+                <span>{t("disc.sha")}</span>
+                <input className="ds-input num" name="file_sha256" placeholder={t("disc.shaPh")} />
               </label>
               <label className="ds-field" style={{ flex: 1, minWidth: 160 }}>
-                <span>{t("disc.uri", "URI / CID")}</span>
-                <input className="ds-input" name="file_uri" placeholder="ipfs://…" />
+                <span>{t("disc.uri")}</span>
+                <input className="ds-input" name="file_uri" placeholder={t("disc.uriPh")} />
               </label>
             </div>
             {category === "extraordinary" ? (
               <label className="ds-check-inline" style={{ display: "flex", gap: 8, alignItems: "center" }}>
                 <input type="checkbox" name="halt_trading" />
-                <span>{t("disc.halt", "Tạm dừng giao dịch thứ cấp")}</span>
+                <span>{t("disc.halt")}</span>
               </label>
             ) : null}
             <button className="ds-btn ds-btn-primary" type="submit" disabled={busy === "create-disc"}>
-              {busy === "create-disc" ? t("common.loading", "Đang tải…") : t("disc.createBtn", "Lưu nháp")}
+              {busy === "create-disc" ? t("ops.common.loading") : t("disc.createBtn")}
             </button>
           </form>
         </section>
@@ -286,21 +280,21 @@ export function DisclosuresWorkspace() {
       {assetId != null ? (
         <section className="ds-panel">
           <div className="ds-panel-head">
-            <h2>{t("disc.listTitle", "Danh sách công bố")}</h2>
+            <h2>{t("disc.listTitle")}</h2>
           </div>
           <div className="ds-panel-body">
             {(listQ.data ?? []).length === 0 ? (
-              <p className="ds-faint">{t("disc.empty", "Chưa có công bố.")}</p>
+              <p className="ds-faint">{t("disc.empty")}</p>
             ) : (
               <div className="ds-table-wrap">
                 <table className="ds-table">
                   <thead>
                     <tr>
-                      <th>{t("disc.col.kind", "Loại")}</th>
-                      <th>{t("disc.col.title", "Tiêu đề")}</th>
-                      <th>{t("disc.col.period", "Kỳ")}</th>
-                      <th>{t("disc.col.status", "Trạng thái")}</th>
-                      <th>{t("disc.col.hash", "Hash / tx")}</th>
+                      <th>{t("disc.col.kind")}</th>
+                      <th>{t("disc.col.title")}</th>
+                      <th>{t("disc.col.period")}</th>
+                      <th>{t("disc.col.status")}</th>
+                      <th>{t("disc.col.proof")}</th>
                       <th />
                     </tr>
                   </thead>
@@ -310,15 +304,15 @@ export function DisclosuresWorkspace() {
                         <td>
                           <Tag tone={row.category === "extraordinary" ? "action" : "review"}>
                             {row.category === "extraordinary"
-                              ? t("disc.badge.extraordinary", "Bất thường")
-                              : t("disc.badge.periodic", "Định kỳ")}
+                              ? t("disc.badge.extraordinary")
+                              : t("disc.badge.periodic")}
                           </Tag>{" "}
                           <span className="ds-muted">{kindLabel(t, row.kind)}</span>
                         </td>
                         <td>
                           <strong>{row.title}</strong>
                           {row.halt_trading ? (
-                            <span className="block ds-faint">{t("disc.haltedTag", "Có tạm dừng GD")}</span>
+                            <span className="block ds-faint">{t("disc.haltedTag")}</span>
                           ) : null}
                         </td>
                         <td className="num">{row.period || "—"}</td>
@@ -328,12 +322,16 @@ export function DisclosuresWorkspace() {
                           </Tag>
                         </td>
                         <td>
-                          <span className="ds-hash num">{shortAddr(`0x${row.file_sha256}`)}</span>
-                          {row.registry_tx ? (
-                            <span className="block ds-hash num">tx {shortAddr(row.registry_tx)}</span>
-                          ) : (
-                            <span className="block ds-faint">{t("disc.noTx", "Chưa neo")}</span>
-                          )}
+                          <span className="block text-xs">
+                            {row.registry_tx ? t("disc.recorded") : t("disc.noTx")}
+                          </span>
+                          <details className="text-xs text-[var(--muted)]">
+                            <summary className="cursor-pointer">{t("ops.techDetails")}</summary>
+                            <span className="block ds-hash num">{shortAddr(`0x${row.file_sha256}`)}</span>
+                            {row.registry_tx ? (
+                              <span className="block ds-hash num">{shortAddr(row.registry_tx)}</span>
+                            ) : null}
+                          </details>
                           {verifyMsg[row.id] ? <span className="block ds-muted">{verifyMsg[row.id]}</span> : null}
                         </td>
                         <td style={{ whiteSpace: "nowrap" }}>
@@ -344,7 +342,7 @@ export function DisclosuresWorkspace() {
                               disabled={busy === `pub-${row.id}`}
                               onClick={() => void onPublish(row.id)}
                             >
-                              {t("disc.publishBtn", "Công bố")}
+                              {t("disc.publishBtn")}
                             </button>
                           ) : (
                             <button
@@ -353,7 +351,7 @@ export function DisclosuresWorkspace() {
                               disabled={busy === `ver-${row.id}`}
                               onClick={() => void onVerify(row.id)}
                             >
-                              {t("disc.verifyBtn", "Đối chiếu hash")}
+                              {t("disc.verifyBtn")}
                             </button>
                           )}
                         </td>

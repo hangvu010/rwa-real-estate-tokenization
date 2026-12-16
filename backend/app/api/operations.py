@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.core.i18n import tr
 from app.models.db import User, get_db
 from app.services import operations as svc
 from app.services import period_reports as pr
@@ -310,7 +311,10 @@ def get_period_report_file(
     safe = _pr_call(pr.report_file_basename, row)
     path = pr.REPORTS_DIR / safe
     if not path.is_file():
-        raise HTTPException(status_code=404, detail="Không tìm thấy file báo cáo")
+        raise HTTPException(
+            status_code=404,
+            detail=tr("Không tìm thấy tệp báo cáo.", "Report file not found."),
+        )
     return FileResponse(
         path,
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",

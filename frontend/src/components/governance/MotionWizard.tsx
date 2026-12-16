@@ -173,16 +173,16 @@ export function MotionWizard() {
 
   const goNext = () => {
     if (step === 1 && !template) {
-      notify(t("gov.motion.err.template", "Hãy chọn một mẫu đề xuất"), "err");
+      notify(t("gov.motion.err.template"), "err");
       return;
     }
     if (step === 2) {
       if (!assetId || !title.trim() || title.trim().length < 4) {
-        notify(t("gov.motion.err.fields", "Chọn tài sản và nhập tiêu đề (≥ 4 ký tự)"), "err");
+        notify(t("gov.motion.err.fields"), "err");
         return;
       }
       if (template === "change_manager" && !payload.manager.trim()) {
-        notify(t("gov.motion.err.manager", "Thiếu ví đơn vị quản lý mới"), "err");
+        notify(t("gov.motion.err.manager"), "err");
         return;
       }
     }
@@ -201,7 +201,7 @@ export function MotionWizard() {
           payload: buildPayload(template, payload),
         });
         const submitted = await governanceApi.submitMotion(motion.id);
-        notify(t("gov.motion.created", "Đã tạo đề xuất và chờ ủng hộ"), "ok");
+        notify(t("gov.motion.created"), "ok");
         router.push(`/dashboard/governance/motions/${submitted.id}`);
       } catch (err) {
         notify(friendlyError(err), "err");
@@ -213,19 +213,15 @@ export function MotionWizard() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <p className="text-xs text-[var(--muted)]">
-            {t("gov.motion.wizard.eyebrow", "Biểu quyết nghiệp vụ")}
-          </p>
-          <h1 className="text-xl font-semibold text-[var(--ink)]">
-            {t("gov.motion.wizard.title", "Wizard đề xuất theo mẫu")}
-          </h1>
+          <p className="text-xs text-[var(--muted)]">{t("gov.motion.wizard.eyebrow")}</p>
+          <h1 className="text-xl font-semibold text-[var(--ink)]">{t("gov.motion.wizard.title")}</h1>
         </div>
         <Link className="ds-link text-sm" href="/dashboard/governance">
-          {t("gov.motion.back", "← Quản trị")}
+          {t("gov.motion.back")}
         </Link>
       </div>
 
-      <ol className="flex flex-wrap gap-2" aria-label={t("gov.motion.stepsAria", "Các bước wizard")}>
+      <ol className="flex flex-wrap gap-2" aria-label={t("gov.motion.stepsAria")}>
         {[1, 2, 3].map((n) => (
           <li
             key={n}
@@ -236,11 +232,7 @@ export function MotionWizard() {
             }`}
           >
             {n}.{" "}
-            {n === 1
-              ? t("gov.motion.step1", "Chọn mẫu")
-              : n === 2
-                ? t("gov.motion.step2", "Điền thông tin")
-                : t("gov.motion.step3", "Xem lại & ký")}
+            {n === 1 ? t("gov.motion.step1") : n === 2 ? t("gov.motion.step2") : t("gov.motion.step3")}
           </li>
         ))}
       </ol>
@@ -268,13 +260,13 @@ export function MotionWizard() {
       {step === 2 && template && (
         <div className="ds-panel space-y-3 max-w-xl">
           <label className="block text-sm">
-            <span className="text-[var(--muted)]">{t("gov.motion.asset", "Tài sản")}</span>
+            <span className="text-[var(--muted)]">{t("gov.motion.asset")}</span>
             <select
               className="ds-input mt-1 w-full"
               value={assetId}
               onChange={(e) => setAssetId(e.target.value ? Number(e.target.value) : "")}
             >
-              <option value="">{t("gov.motion.assetPick", "Chọn tài sản đã bật biểu quyết")}</option>
+              <option value="">{t("gov.motion.assetPick")}</option>
               {enabled.map((a) => (
                 <option key={a.asset_id} value={a.asset_id}>
                   {a.symbol} — {a.title}
@@ -283,18 +275,18 @@ export function MotionWizard() {
             </select>
           </label>
           <label className="block text-sm">
-            <span className="text-[var(--muted)]">{t("gov.motion.titleField", "Tiêu đề")}</span>
+            <span className="text-[var(--muted)]">{t("gov.motion.titleField")}</span>
             <input className="ds-input mt-1 w-full" value={title} onChange={(e) => setTitle(e.target.value)} />
           </label>
           <label className="block text-sm">
-            <span className="text-[var(--muted)]">{t("gov.motion.bodyField", "Mô tả")}</span>
+            <span className="text-[var(--muted)]">{t("gov.motion.bodyField")}</span>
             <textarea className="ds-input mt-1 w-full min-h-[80px]" value={body} onChange={(e) => setBody(e.target.value)} />
           </label>
 
           {template === "major_renovation" && (
             <>
               <label className="block text-sm">
-                <span className="text-[var(--muted)]">{t("gov.motion.budget", "Ngân sách (mUSDC)")}</span>
+                <span className="text-[var(--muted)]">{t("gov.motion.budget")}</span>
                 <input
                   className="ds-input mt-1 w-full"
                   value={payload.budget}
@@ -302,7 +294,7 @@ export function MotionWizard() {
                 />
               </label>
               <label className="block text-sm">
-                <span className="text-[var(--muted)]">{t("gov.motion.quote", "Báo giá (mUSDC)")}</span>
+                <span className="text-[var(--muted)]">{t("gov.motion.quote")}</span>
                 <input
                   className="ds-input mt-1 w-full"
                   value={payload.quote}
@@ -310,7 +302,7 @@ export function MotionWizard() {
                 />
               </label>
               <label className="block text-sm">
-                <span className="text-[var(--muted)]">{t("gov.motion.recipient", "Ví nhận chi từ quỹ")}</span>
+                <span className="text-[var(--muted)]">{t("gov.motion.recipient")}</span>
                 <input
                   className="ds-input mt-1 w-full mono"
                   value={payload.recipient}
@@ -322,7 +314,7 @@ export function MotionWizard() {
           {template === "change_manager" && (
             <>
               <label className="block text-sm">
-                <span className="text-[var(--muted)]">{t("gov.motion.manager", "Ví quản lý mới")}</span>
+                <span className="text-[var(--muted)]">{t("gov.motion.manager")}</span>
                 <input
                   className="ds-input mt-1 w-full mono"
                   value={payload.manager}
@@ -330,7 +322,7 @@ export function MotionWizard() {
                 />
               </label>
               <label className="block text-sm">
-                <span className="text-[var(--muted)]">{t("gov.motion.managerName", "Tên đơn vị")}</span>
+                <span className="text-[var(--muted)]">{t("gov.motion.managerName")}</span>
                 <input
                   className="ds-input mt-1 w-full"
                   value={payload.manager_name}
@@ -341,7 +333,7 @@ export function MotionWizard() {
           )}
           {template === "change_rent" && (
             <label className="block text-sm">
-              <span className="text-[var(--muted)]">{t("gov.motion.newRent", "Giá thuê mới (mUSDC)")}</span>
+              <span className="text-[var(--muted)]">{t("gov.motion.newRent")}</span>
               <input
                 className="ds-input mt-1 w-full"
                 value={payload.new_rent}
@@ -351,7 +343,7 @@ export function MotionWizard() {
           )}
           {template === "accept_buyback" && (
             <label className="block text-sm">
-              <span className="text-[var(--muted)]">{t("gov.motion.buybackPrice", "Giá buyback (mUSDC)")}</span>
+              <span className="text-[var(--muted)]">{t("gov.motion.buybackPrice")}</span>
               <input
                 className="ds-input mt-1 w-full"
                 value={payload.buyback_price}
@@ -361,7 +353,7 @@ export function MotionWizard() {
           )}
           {template === "new_issuance" && (
             <label className="block text-sm">
-              <span className="text-[var(--muted)]">{t("gov.motion.supply", "Số lượng phát hành thêm")}</span>
+              <span className="text-[var(--muted)]">{t("gov.motion.supply")}</span>
               <input
                 className="ds-input mt-1 w-full"
                 value={payload.additional_supply}
@@ -370,7 +362,7 @@ export function MotionWizard() {
             </label>
           )}
           <label className="block text-sm">
-            <span className="text-[var(--muted)]">{t("gov.motion.note", "Ghi chú")}</span>
+            <span className="text-[var(--muted)]">{t("gov.motion.note")}</span>
             <input
               className="ds-input mt-1 w-full"
               value={payload.note}
@@ -387,43 +379,30 @@ export function MotionWizard() {
       )}
       {(step === 2 || step === 3) && confirmSaleBlocked && selectedAsset && (
         <p role="alert" className="max-w-xl rounded-md border border-[var(--warn)] bg-[var(--warn-soft)] px-3 py-2 text-xs">
-          {t(
-            "gov.motion.confirmSaleNeedsForSale",
-            "Chỉ xác nhận đã bán khi tài sản đang ở trạng thái Đang rao bán. Hãy thông qua và thực thi đề xuất Bán tài sản trước.",
-          )}{" "}
-          ({selectedAsset.property_status_label ?? selectedAsset.property_status})
+          {t("gov.motion.confirmSaleNeedsForSale")}{" "}
+          ({selectedAsset.property_status ? t(`gov.prop.status.${selectedAsset.property_status}`, selectedAsset.property_status_label ?? selectedAsset.property_status) : selectedAsset.property_status_label})
         </p>
       )}
 
       {step === 3 && template && tplMeta && (
         <div className="ds-panel space-y-2 max-w-xl text-sm">
           <p>
-            <span className="text-[var(--muted)]">{t("gov.motion.tplLabel", "Mẫu")}: </span>
+            <span className="text-[var(--muted)]">{t("gov.motion.tplLabel")}: </span>
             <strong>{t(tplMeta.titleKey)}</strong>
           </p>
           <p>
-            <span className="text-[var(--muted)]">{t("gov.motion.asset", "Tài sản")}: </span>
+            <span className="text-[var(--muted)]">{t("gov.motion.asset")}: </span>
             {selectedAsset ? `${selectedAsset.symbol} — ${selectedAsset.title}` : assetId}
           </p>
           <p>
-            <span className="text-[var(--muted)]">{t("gov.motion.titleField", "Tiêu đề")}: </span>
+            <span className="text-[var(--muted)]">{t("gov.motion.titleField")}: </span>
             {title}
           </p>
           {body && <p className="whitespace-pre-wrap text-[var(--muted)]">{body}</p>}
           <p className="text-[var(--ds-jade)] font-medium">{t(tplMeta.thresholdKey)}</p>
-          <p className="text-xs text-[var(--muted)]">
-            {t(
-              "gov.motion.reviewHint",
-              "Bước ký sẽ lưu nháp rồi nộp → chờ ít nhất một người nắm token khác ủng hộ trong 7 ngày.",
-            )}
-          </p>
+          <p className="text-xs text-[var(--muted)]">{t("gov.motion.reviewHint")}</p>
           {template === "new_issuance" && (
-            <p className="text-xs text-[var(--muted)]">
-              {t(
-                "gov.motion.issuanceLimit",
-                "Phát hành thêm chỉ ghi biên bản on-chain (chưa tăng maxSupply qua timelock).",
-              )}
-            </p>
+            <p className="text-xs text-[var(--muted)]">{t("gov.motion.issuanceLimit")}</p>
           )}
         </div>
       )}
@@ -431,16 +410,16 @@ export function MotionWizard() {
       <div className="flex flex-wrap gap-2">
         {step > 1 && (
           <button type="button" className="ds-btn ds-btn-secondary" onClick={() => setStep((s) => s - 1)} disabled={!!busy}>
-            {t("gov.motion.prev", "Quay lại")}
+            {t("gov.motion.prev")}
           </button>
         )}
         {step < 3 ? (
           <button type="button" className="ds-btn ds-btn-primary" onClick={goNext}>
-            {t("gov.motion.next", "Tiếp")}
+            {t("gov.motion.next")}
           </button>
         ) : (
           <button type="button" className="ds-btn ds-btn-primary" disabled={!!busy || !template || !assetId} onClick={submit}>
-            {busy ? t("gov.motion.signing", "Đang tạo…") : t("gov.motion.sign", "Tạo & nộp đề xuất")}
+            {busy ? t("gov.motion.signing") : t("gov.motion.sign")}
           </button>
         )}
       </div>

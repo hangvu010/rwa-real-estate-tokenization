@@ -10,6 +10,7 @@ from typing import Any
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
+from app.core.i18n import tr
 from app.models.db import Incident, Lease, LedgerEntry, RealEstate, ReservePolicy, User
 from app.services import workflow as wf
 
@@ -52,17 +53,19 @@ def _now() -> datetime:
 def _require_asset(db: Session, asset_id: int) -> RealEstate:
     asset = db.get(RealEstate, asset_id)
     if asset is None:
-        raise OperationsError("Không tìm thấy tài sản", 404)
+        raise OperationsError(tr("Không tìm thấy tài sản.", "Property not found."), 404)
     return asset
 
 
 def _parse_raw(value: str, field: str, *, allow_zero: bool = True) -> str:
     raw = (value or "").strip()
     if not raw or not raw.isascii() or not raw.isdigit():
-        raise OperationsError(f"{field} phải là số nguyên không âm ASCII (mUSDC raw)")
+        raise OperationsError(
+            tr(f"Giá trị {field} phải là số nguyên không âm.", f"{field} must be a non-negative integer.")
+        )
     n = int(raw)
     if not allow_zero and n == 0:
-        raise OperationsError(f"{field} phải > 0")
+        raise OperationsError(tr(f"Giá trị {field} phải lớn hơn 0.", f"{field} must be greater than 0."))
     return str(n)
 
 
@@ -72,13 +75,13 @@ def _parse_date(value: str | date, field: str) -> date:
     try:
         return date.fromisoformat(str(value))
     except ValueError as exc:
-        raise OperationsError(f"{field} không hợp lệ (YYYY-MM-DD)") from exc
+        raise OperationsError(tr(f"Ngày {field} không hợp lệ (định dạng YYYY-MM-DD).", f"Invalid date for {field} (expected YYYY-MM-DD).")) from exc
 
 
 def _parse_period(period: str) -> str:
     p = (period or "").strip()
     if not PERIOD_RE.match(p):
-        raise OperationsError("period phải dạng YYYY-MM")
+        raise OperationsError(tr("Kỳ báo cáo phải có dạng YYYY-MM.", "Reporting period must use the YYYY-MM format."))
     return p
 
 
@@ -86,10 +89,10 @@ def _parse_sha256(value: str | None, field: str, *, required: bool = False) -> s
     v = (value or "").strip()
     if not v:
         if required:
-            raise OperationsError(f"{field} bắt buộc (sha256 hex 64 ký tự)")
+            raise OperationsError(tr(f"Thiếu mã xác thực tệp ({field}).", f"File verification hash ({field}) is required."))
         return ""
     if not SHA256_RE.match(v):
-        raise OperationsError(f"{field} phải là sha256 hex 64 ký tự")
+        raise OperationsError(tr(f"Mã xác thực tệp ({field}) không đúng định dạng.", f"Invalid file verification hash ({field})."))
     return v.lower()
 
 
@@ -99,7 +102,7 @@ def _parse_uri(value: str | None, field: str) -> str:
         return ""
     lower = v.lower()
     if not any(lower.startswith(p) for p in ALLOWED_URI_PREFIXES):
-        raise OperationsError(f"{field} chỉ chấp nhận http://, https:// hoặc ipfs://")
+        raise OperationsError(tr(f"Đường dẫn {field} không hợp lệ.", f"Invalid document link for {field}."))
     return v
 
 
@@ -110,9 +113,9 @@ def _parse_escalation_json(value: str | None) -> str:
     try:
         parsed = json.loads(v)
     except json.JSONDecodeError as exc:
-        raise OperationsError("escalation_json phải là JSON hợp lệ") from exc
+        raise OperationsError(tr("Điều khoản điều chỉnh giá thuê không đúng định dạng JSON.", "Escalation schedule must be valid JSON.")) from exc
     if not isinstance(parsed, (dict, list)):
-        raise OperationsError("escalation_json phải là object hoặc array JSON")
+        raise OperationsError(tr("Điều khoản điều chỉnh giá thuê phải là đối tượng hoặc danh sách JSON.", "Escalation schedule must be a JSON object or array."))
     return json.dumps(parsed, ensure_ascii=False, separators=(",", ":"))
 
 
@@ -121,13 +124,13 @@ def _parse_photo_sha256_json(value: str | None) -> str:
     try:
         parsed = json.loads(v)
     except json.JSONDecodeError as exc:
-        raise OperationsError("photo_sha256_json phải là JSON array") from exc
+        raise OperationsError(tr("Danh sách mã ảnh đính kèm không hợp lệ.", "Invalid photo verification list.")) from exc
     if not isinstance(parsed, list):
-        raise OperationsError("photo_sha256_json phải là JSON array")
+        raise OperationsError(tr("Danh sách mã ảnh đính kèm không hợp lệ.", "Invalid photo verification list."))
     out: list[str] = []
     for item in parsed:
         if not isinstance(item, str) or not SHA256_RE.match(item.strip()):
-            raise OperationsError("mỗi phần tử photo_sha256_json phải là sha256 hex 64 ký tự")
+            raise OperationsError(tr("Mã xác thực ảnh đính kèm không đúng định dạng.", "Invalid photo verification hash format."))
         out.append(item.strip().lower())
     return json.dumps(out, separators=(",", ":"))
 
@@ -227,17 +230,17 @@ def create_lease(db: Session, asset_id: int, actor: User, data: dict) -> dict:
     _require_asset(db, asset_id)
     status = (data.get("status") or "draft").strip()
     if status not in LEASE_STATUSES:
-        raise OperationsError(f"status không hợp lệ: {status}")
+        raise OperationsError(tr("Trạng thái hợp đồng thuê không hợp lệ.", "Invalid lease status."))
     payment_period = (data.get("payment_period") or "").strip()
     if payment_period not in PAYMENT_PERIODS:
-        raise OperationsError("payment_period phải là month hoặc quarter")
+        raise OperationsError(tr("Kỳ thanh toán phải là theo tháng hoặc theo quý.", "Payment period must be monthly or quarterly."))
     start = _parse_date(data.get("start_date"), "start_date")
     end = _parse_date(data.get("end_date"), "end_date")
     if end < start:
-        raise OperationsError("end_date phải >= start_date")
+        raise OperationsError(tr("Ngày kết thúc không được trước ngày bắt đầu.", "End date cannot be earlier than start date."))
     tenant_name = (data.get("tenant_name") or "").strip()
     if not tenant_name:
-        raise OperationsError("tenant_name bắt buộc")
+        raise OperationsError(tr("Vui lòng nhập tên bên thuê.", "Tenant name is required."))
 
     row = Lease(
         asset_id=asset_id,
@@ -266,12 +269,12 @@ def create_lease(db: Session, asset_id: int, actor: User, data: dict) -> dict:
 def update_lease(db: Session, lease_id: int, actor: User, data: dict) -> dict:
     row = db.get(Lease, lease_id)
     if row is None:
-        raise OperationsError("Không tìm thấy hợp đồng thuê", 404)
+        raise OperationsError(tr("Không tìm thấy hợp đồng thuê.", "Lease agreement not found."), 404)
     old = row.status
     if "tenant_name" in data and data["tenant_name"] is not None:
         name = str(data["tenant_name"]).strip()
         if not name:
-            raise OperationsError("tenant_name không được rỗng")
+            raise OperationsError(tr("Tên bên thuê không được để trống.", "Tenant name cannot be empty."))
         row.tenant_name = name
     if "tenant_tax_code" in data:
         row.tenant_tax_code = data["tenant_tax_code"] or None
@@ -284,11 +287,11 @@ def update_lease(db: Session, lease_id: int, actor: User, data: dict) -> dict:
     if "end_date" in data and data["end_date"] is not None:
         row.end_date = _parse_date(data["end_date"], "end_date")
     if row.end_date < row.start_date:
-        raise OperationsError("end_date phải >= start_date")
+        raise OperationsError(tr("Ngày kết thúc không được trước ngày bắt đầu.", "End date cannot be earlier than start date."))
     if "payment_period" in data and data["payment_period"] is not None:
         pp = str(data["payment_period"]).strip()
         if pp not in PAYMENT_PERIODS:
-            raise OperationsError("payment_period phải là month hoặc quarter")
+            raise OperationsError(tr("Kỳ thanh toán phải là theo tháng hoặc theo quý.", "Payment period must be monthly or quarterly."))
         row.payment_period = pp
     if "escalation_json" in data and data["escalation_json"] is not None:
         row.escalation_json = _parse_escalation_json(data["escalation_json"])
@@ -299,7 +302,7 @@ def update_lease(db: Session, lease_id: int, actor: User, data: dict) -> dict:
     if "status" in data and data["status"] is not None:
         st = str(data["status"]).strip()
         if st not in LEASE_STATUSES:
-            raise OperationsError(f"status không hợp lệ: {st}")
+            raise OperationsError(tr("Trạng thái hợp đồng thuê không hợp lệ.", "Invalid lease status."))
         row.status = st
     _audit(db, "lease", row.id, old, row.status, actor, reason="update_lease", attachment_sha256=row.file_sha256)
     db.commit()
@@ -327,16 +330,16 @@ def create_ledger_entry(db: Session, asset_id: int, actor: User, data: dict) -> 
     _require_asset(db, asset_id)
     kind = (data.get("kind") or "").strip()
     if kind not in LEDGER_KINDS:
-        raise OperationsError("kind phải là income hoặc expense")
+        raise OperationsError(tr("Loại giao dịch sổ cái phải là thu hoặc chi.", "Ledger entry type must be income or expense."))
     category = (data.get("category") or "").strip()
     if category not in LEDGER_CATEGORIES:
-        raise OperationsError(f"category không hợp lệ: {category}")
+        raise OperationsError(tr("Danh mục thu chi không hợp lệ.", "Invalid ledger category."))
     period = _parse_period(str(data.get("period") or ""))
     lease_id = data.get("lease_id")
     if lease_id is not None:
         lease = db.get(Lease, int(lease_id))
         if lease is None or lease.asset_id != asset_id:
-            raise OperationsError("lease_id không thuộc tài sản này", 400)
+            raise OperationsError(tr("Hợp đồng thuê không thuộc tài sản này.", "This lease does not belong to this property."), 400)
 
     row = LedgerEntry(
         asset_id=asset_id,
@@ -374,12 +377,12 @@ def create_ledger_entry(db: Session, asset_id: int, actor: User, data: dict) -> 
 def void_ledger_entry(db: Session, entry_id: int, actor: User, reason: str) -> dict:
     row = db.get(LedgerEntry, entry_id)
     if row is None:
-        raise OperationsError("Không tìm thấy dòng sổ", 404)
+        raise OperationsError(tr("Không tìm thấy khoản mục thu chi.", "Ledger entry not found."), 404)
     if row.voided:
-        raise OperationsError("Dòng sổ đã được void")
+        raise OperationsError(tr("Khoản mục thu chi này đã bị hủy trước đó.", "This ledger entry has already been voided."))
     why = (reason or "").strip()
     if not why:
-        raise OperationsError("void_reason bắt buộc")
+        raise OperationsError(tr("Vui lòng nhập lý do hủy khoản mục.", "Please provide a reason for voiding this entry."))
     old = "active"
     row.voided = True
     row.void_reason = why
@@ -404,10 +407,12 @@ def get_reserves(db: Session, asset_id: int) -> dict:
 def put_reserves(db: Session, asset_id: int, actor: User, vacancy_bps: int, maintenance_bps: int) -> dict:
     _require_asset(db, asset_id)
     if not (VACANCY_BPS_MIN <= vacancy_bps <= VACANCY_BPS_MAX):
-        raise OperationsError(f"vacancy_bps phải trong khoảng {VACANCY_BPS_MIN}–{VACANCY_BPS_MAX} (3–5%)")
+        raise OperationsError(
+            tr("Tỷ lệ quỹ dự phòng trống phải nằm trong khoảng 3% – 5%.", "Vacancy reserve rate must be between 3% and 5%.")
+        )
     if not (MAINTENANCE_BPS_MIN <= maintenance_bps <= MAINTENANCE_BPS_MAX):
         raise OperationsError(
-            f"maintenance_bps phải trong khoảng {MAINTENANCE_BPS_MIN}–{MAINTENANCE_BPS_MAX} (1–3%)"
+            tr("Tỷ lệ quỹ bảo trì phải nằm trong khoảng 1% – 3%.", "Maintenance reserve rate must be between 1% and 3%.")
         )
     row = db.get(ReservePolicy, asset_id)
     old = f"v{row.vacancy_bps}/m{row.maintenance_bps}" if row else ""
@@ -504,10 +509,10 @@ def create_incident(db: Session, asset_id: int, actor: User, data: dict) -> dict
     _require_asset(db, asset_id)
     title = (data.get("title") or "").strip()
     if not title:
-        raise OperationsError("title bắt buộc")
+        raise OperationsError(tr("Vui lòng nhập tiêu đề sự cố.", "Incident title is required."))
     status = (data.get("status") or "open").strip()
     if status not in INCIDENT_STATUSES:
-        raise OperationsError(f"status không hợp lệ: {status}")
+        raise OperationsError(tr("Trạng thái sự cố không hợp lệ.", "Invalid incident status."))
     quote = data.get("quote_raw")
     row = Incident(
         asset_id=asset_id,
@@ -531,12 +536,12 @@ def create_incident(db: Session, asset_id: int, actor: User, data: dict) -> dict
 def update_incident(db: Session, incident_id: int, actor: User, data: dict) -> dict:
     row = db.get(Incident, incident_id)
     if row is None:
-        raise OperationsError("Không tìm thấy sự cố", 404)
+        raise OperationsError(tr("Không tìm thấy sự cố.", "Incident not found."), 404)
     old = row.status
     if "title" in data and data["title"] is not None:
         title = str(data["title"]).strip()
         if not title:
-            raise OperationsError("title không được rỗng")
+            raise OperationsError(tr("Tiêu đề sự cố không được để trống.", "Incident title cannot be empty."))
         row.title = title
     if "description" in data and data["description"] is not None:
         row.description = str(data["description"])
@@ -547,7 +552,7 @@ def update_incident(db: Session, incident_id: int, actor: User, data: dict) -> d
     if "status" in data and data["status"] is not None:
         st = str(data["status"]).strip()
         if st not in INCIDENT_STATUSES:
-            raise OperationsError(f"status không hợp lệ: {st}")
+            raise OperationsError(tr("Trạng thái sự cố không hợp lệ.", "Invalid incident status."))
         row.status = st
     # proposal_ref is reserved for P2-07 — ignore client writes for now
     _audit(db, "incident", row.id, old, row.status, actor, reason="update_incident")

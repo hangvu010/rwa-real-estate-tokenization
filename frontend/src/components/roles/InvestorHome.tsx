@@ -4,13 +4,15 @@ import Link from "next/link";
 import { type ReactNode } from "react";
 import { useShell } from "@/components/AppShell";
 import { Badge, Card, Empty, PageHeader, Stat } from "@/components/ui";
+import { useLanguage } from "@/context/LanguageContext";
 import { api } from "@/lib/api";
-import { SUBTYPE_LABEL, USDC_DECIMALS, toRaw, tokens, usdc } from "@/lib/format";
+import { USDC_DECIMALS, subtypeLabel, toRaw, tokens, usdc } from "@/lib/format";
 import { useBusy, useData } from "@/lib/useData";
 import { useHoldings } from "@/lib/useHoldings";
 
 export function InvestorHome() {
   const { notify, fail, usdcRaw, refreshUsdc, config } = useShell();
+  const { lang, t } = useLanguage();
   const labMode = config?.lab_mode === true;
   const holdings = useHoldings(fail);
   const kyc = useData(api.kycStatus, fail);
@@ -25,7 +27,7 @@ export function InvestorHome() {
       try {
         await api.faucet(toRaw("10000", USDC_DECIMALS));
         await refreshUsdc();
-        notify("Đã nhận 10.000 mUSDC");
+        notify(t("invHome.faucetOk"));
       } catch (e) {
         fail(e);
       }
@@ -36,74 +38,68 @@ export function InvestorHome() {
   const kycBadge = !k ? (
     <Badge>…</Badge>
   ) : k.verified ? (
-    <Badge tone="ok">Đã xác minh</Badge>
+    <Badge tone="ok">{t("invHome.kyc.verified")}</Badge>
   ) : k.kyc_status === "pending" ? (
-    <Badge tone="warn">Chờ duyệt</Badge>
+    <Badge tone="warn">{t("invHome.kyc.pending")}</Badge>
   ) : k.removed ? (
-    <Badge tone="bad">Đã bị gỡ whitelist</Badge>
+    <Badge tone="bad">{t("invHome.kyc.removed")}</Badge>
   ) : k.kyc_status === "rejected" ? (
-    <Badge tone="bad">Bị từ chối</Badge>
+    <Badge tone="bad">{t("invHome.kyc.rejected")}</Badge>
   ) : (
-    <Badge>Chưa KYC</Badge>
+    <Badge>{t("invHome.kyc.none")}</Badge>
   );
 
   return (
     <>
       <PageHeader
-        title="Danh mục đầu tư"
+        title={t("invHome.title")}
         actions={
           labMode ? (
             <button className="btn" disabled={busy === "faucet"} onClick={() => void faucet()}>
-              {busy === "faucet" ? "…" : "Nhận 10.000 mUSDC"}
+              {busy === "faucet" ? "…" : t("invHome.faucetBtn")}
             </button>
           ) : undefined
         }
       />
-      {k?.removed && (
-        <Banner>
-          Ví của bạn đã bị bộ phận tuân thủ gỡ khỏi whitelist: không mua, bán hay chuyển token được. Hãy cập nhật hồ
-          sơ KYC để được xét duyệt lại.
-        </Banner>
-      )}
+      {k?.removed && <Banner>{t("invHome.banner.removed")}</Banner>}
       {(flags.data ?? [])
         .filter((f) => f.frozen)
         .map((f) => (
           <Banner key={`fz-${f.asset_id}`}>
-            Ví của bạn đang bị đóng băng với {f.title} ({f.symbol}): không mua, bán hay chuyển token này được cho đến khi
-            bộ phận tuân thủ mở băng.
+            {t("invHome.banner.frozen", { title: f.title, symbol: f.symbol })}
           </Banner>
         ))}
       {(flags.data ?? [])
         .filter((f) => f.paused)
         .map((f) => (
           <Banner key={`ps-${f.asset_id}`} tone="warn">
-            Token {f.title} ({f.symbol}) đang tạm dừng giao dịch theo quyết định của quản trị.
+            {t("invHome.banner.paused", { title: f.title, symbol: f.symbol })}
           </Banner>
         ))}
       <div className="mb-5 grid grid-cols-2 gap-3 md:grid-cols-3">
-        <Stat label="Số dư mUSDC" value={usdcRaw == null ? "…" : usdc(usdcRaw, false)} />
-        <Stat label="Tài sản nắm giữ" value={holdings.data ? owned.length : "…"} />
-        <Stat label="KYC" value={kycBadge} />
+        <Stat label={t("invHome.kpi.usdc")} value={usdcRaw == null ? "…" : usdc(usdcRaw, false, lang)} />
+        <Stat label={t("invHome.kpi.holdings")} value={holdings.data ? owned.length : "…"} />
+        <Stat label={t("invHome.kpi.kyc")} value={kycBadge} />
       </div>
 
       <div className="grid items-start gap-5 lg:grid-cols-3">
-        <Card title="Token đang giữ" className={k && !k.verified ? "lg:col-span-2" : "lg:col-span-3"} flush>
+        <Card title={t("invHome.holdingsTitle")} className={k && !k.verified ? "lg:col-span-2" : "lg:col-span-3"} flush>
           {!holdings.data ? (
-            <Empty>Đang tải…</Empty>
+            <Empty>{t("common.loading")}</Empty>
           ) : owned.length === 0 ? (
             <Empty>
-              Chưa có token.{" "}
+              {t("invHome.holdingsEmpty")}{" "}
               <Link className="font-medium text-[var(--accent)]" href="/dashboard/offerings">
-                Xem đợt chào bán đang mở
+                {t("invHome.browseOfferings")}
               </Link>
             </Empty>
           ) : (
             <table className="table">
               <thead>
                 <tr>
-                  <th>Tài sản</th>
-                  <th>Loại</th>
-                  <th className="text-right">Số lượng</th>
+                  <th>{t("invHome.col.asset")}</th>
+                  <th>{t("invHome.col.type")}</th>
+                  <th className="text-right">{t("invHome.col.qty")}</th>
                   <th />
                 </tr>
               </thead>
@@ -114,11 +110,11 @@ export function InvestorHome() {
                       <div className="font-medium">{h.title}</div>
                       <div className="text-xs text-[var(--muted)]">{h.location}</div>
                     </td>
-                    <td>{SUBTYPE_LABEL[h.subtype] ?? h.subtype}</td>
-                    <td className="text-right tabular-nums">{tokens(h.balance, h.symbol)}</td>
+                    <td>{subtypeLabel(h.subtype, lang)}</td>
+                    <td className="text-right tabular-nums">{tokens(h.balance, h.symbol, lang)}</td>
                     <td className="text-right">
                       <Link className="btn btn-ghost btn-sm" href={`/dashboard/assets/${h.id}`}>
-                        Hồ sơ
+                        {t("invHome.viewDossier")}
                       </Link>
                     </td>
                   </tr>
@@ -129,26 +125,22 @@ export function InvestorHome() {
         </Card>
 
         {k && !k.verified && k.kyc_status === "pending" && (
-          <Card title="Xác minh danh tính (KYC 5 bước)">
+          <Card title={t("invHome.kycCardTitle")}>
             <div className="ds-stack" style={{ gap: 12 }}>
-              <p className="text-[13px] text-[var(--muted)]">
-                Hồ sơ KYC đã gửi, đang chờ bộ phận tuân thủ xét duyệt. OCR chỉ là gợi ý — Compliance quyết định.
-              </p>
+              <p className="text-[13px] text-[var(--muted)]">{t("invHome.kycPendingBody")}</p>
               <Link href="/dashboard/kyc" className="ds-btn ds-btn-secondary ds-block">
-                Xem tiến độ KYC &amp; ví liên kết
+                {t("invHome.kycPendingBtn")}
               </Link>
             </div>
           </Card>
         )}
 
         {k && !k.verified && k.kyc_status !== "pending" && (
-          <Card title="Xác minh danh tính (KYC 5 bước)">
+          <Card title={t("invHome.kycCardTitle")}>
             <div className="ds-stack" style={{ gap: 12 }}>
-              <p className="text-[13px] text-[var(--muted)]">
-                Hoàn tất quy trình KYC 5 bước (hồ sơ, CCCD + OCR gợi ý, selfie cầm CCCD, bảng hỏi nhà đầu tư, liên kết ví ONCHAINID) để được duyệt bậc và giao dịch.
-              </p>
+              <p className="text-[13px] text-[var(--muted)]">{t("invHome.kycStartBody")}</p>
               <Link href="/dashboard/kyc" className="ds-btn ds-btn-primary ds-block">
-                Mở wizard KYC 5 bước
+                {t("invHome.kycStartBtn")}
               </Link>
             </div>
           </Card>

@@ -3,21 +3,46 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { AppShell, useShell } from "@/components/AppShell";
 import { Badge, Card, Empty, Field, PageHeader, Stat, Who } from "@/components/ui";
+import { useLanguage, type TranslateParams } from "@/context/LanguageContext";
 import { api, type AssetRules } from "@/lib/api";
-import { ROLE_LABEL, duration, pct, shortAddr, tokens } from "@/lib/format";
+import { shortAddr, tokens } from "@/lib/format";
 import { useBusy, useData } from "@/lib/useData";
 
-const UNITS: { value: number; label: string }[] = [
-  { value: 86400, label: "ngày" },
-  { value: 3600, label: "giờ" },
-  { value: 60, label: "phút" },
-  { value: 1, label: "giây" },
-];
+type TFn = (key: string, paramsOrFallback?: string | TranslateParams, fallback?: string) => string;
+
+const UNIT_DEFS = [
+  { value: 86400, key: "comp.rules.unit.day" },
+  { value: 3600, key: "comp.rules.unit.hour" },
+  { value: 60, key: "comp.rules.unit.minute" },
+  { value: 1, key: "comp.rules.unit.second" },
+] as const;
 
 function splitLockup(seconds: number): { n: number; unit: number } {
   if (!seconds) return { n: 0, unit: 86400 };
-  const unit = UNITS.find((u) => seconds % u.value === 0)?.value ?? 1;
+  const unit = UNIT_DEFS.find((u) => seconds % u.value === 0)?.value ?? 1;
   return { n: seconds / unit, unit };
+}
+
+function formatDuration(seconds: number, t: TFn): string {
+  if (!seconds) return t("comp.rules.noLockup");
+  const parts: string[] = [];
+  let left = seconds;
+  for (const u of UNIT_DEFS) {
+    const n = Math.floor(left / u.value);
+    if (n > 0) parts.push(`${n} ${t(u.key)}`);
+    left -= n * u.value;
+    if (parts.length === 2) break;
+  }
+  return parts.join(" ");
+}
+
+function formatPct(bps: number, lang: string): string {
+  return `${(bps / 100).toLocaleString(lang === "en" ? "en-US" : "vi-VN", { maximumFractionDigits: 2 })}%`;
+}
+
+function roleText(role: string, t: TFn): string {
+  const known = ["admin", "compliance", "issuer", "investor", "appraiser", "property_manager", "auditor"];
+  return known.includes(role) ? t(`admin.role.${role}`) : role;
 }
 
 function Meter({ value, max }: { value: number; max: number }) {
@@ -34,6 +59,7 @@ function Meter({ value, max }: { value: number; max: number }) {
 }
 
 function RulesPage() {
+  const { t, lang } = useLanguage();
   const { notify, fail } = useShell();
   const assets = useData(async () => (await api.listAssets()).filter((a) => a.token_address), fail);
   const wallets = useData(api.labWallets, fail);
@@ -81,7 +107,7 @@ function RulesPage() {
           lockup_seconds: Math.round(lockN * unit),
         });
         setRules(next);
-        notify("Đã lưu luật tuân thủ");
+        notify(t("comp.rules.savedNotify"));
       } catch (err) {
         fail(err);
       }
@@ -92,7 +118,12 @@ function RulesPage() {
     run(`n-${userId}`, async () => {
       try {
         await api.setNationality(userId, foreign);
-        notify(`${name}: ${foreign ? "nhà đầu tư nước ngoài" : "nhà đầu tư trong nước"}`);
+        notify(
+          t("comp.rules.notifyNationality", {
+            name,
+            kind: foreign ? t("comp.rules.investorForeign") : t("comp.rules.investorVn"),
+          }),
+        );
         await Promise.all([wallets.reload(), load()]);
       } catch (err) {
         fail(err);
@@ -103,11 +134,11 @@ function RulesPage() {
     if (!rules) return;
     const target = rules.asset_id;
     const nextVal = !rules.foreign_only;
-    void run("nq05", async () => {
+    void run("foreignOnly", async () => {
       try {
         const next = await api.setForeignOnly(target, nextVal);
         setRules(next);
-        notify(nextVal ? "Đã bật chế độ NQ05 (chỉ nhà đầu tư nước ngoài)" : "Đã tắt chế độ NQ05");
+        notify(nextVal ? t("comp.rules.foreignOnly.notifyOn") : t("comp.rules.foreignOnly.notifyOff"));
       } catch (err) {
         fail(err);
       }
@@ -123,7 +154,7 @@ function RulesPage() {
       try {
         const next = await api.setTrustedEscrow(target, address, nextVal);
         setRules(next);
-        notify(nextVal ? "Đã bật ví ký quỹ tin cậy (Trusted Escrow)" : "Đã tắt ví ký quỹ tin cậy");
+        notify(nextVal ? t("comp.rules.escrow.notifyOn") : t("comp.rules.escrow.notifyOff"));
       } catch (err) {
         fail(err);
       }
@@ -137,13 +168,13 @@ function RulesPage() {
   return (
     <>
       <PageHeader
-        title="Luật tuân thủ"
+        title={t("comp.rules.title")}
         actions={
           <select
             className="input w-72"
             value={assetId ?? ""}
             onChange={(e) => setAssetId(Number(e.target.value))}
-            aria-label="Tài sản"
+            aria-label={t("comp.rules.assetAria")}
           >
             {(assets.data ?? []).map((a) => (
               <option key={a.id} value={a.id}>
@@ -156,46 +187,56 @@ function RulesPage() {
 
       {assets.data && assets.data.length === 0 ? (
         <Card>
-          <Empty>Chưa có token</Empty>
+          <Empty>{t("comp.rules.noToken")}</Empty>
         </Card>
       ) : !rules ? (
         <Card>
-          <Empty>Đang tải…</Empty>
+          <Empty>{t("admin.loading")}</Empty>
         </Card>
       ) : (
         <>
           <div className="mb-5 grid gap-3 sm:grid-cols-3">
             <div>
               <Stat
-                label="Sở hữu nước ngoài"
-                value={pct(rules.foreign_share_bps)}
-                hint={`Trần ${pct(rules.foreign_cap_bps)} · ${tokens(rules.foreign_held)} / ${tokens(rules.foreign_cap, asset?.symbol)}`}
+                label={t("comp.rules.stat.foreign")}
+                value={formatPct(rules.foreign_share_bps, lang)}
+                hint={t("comp.rules.stat.foreignHint", {
+                  cap: formatPct(rules.foreign_cap_bps, lang),
+                  held: tokens(rules.foreign_held),
+                  limit: tokens(rules.foreign_cap, asset?.symbol),
+                })}
               />
               <Meter value={rules.foreign_share_bps} max={rules.foreign_cap_bps} />
             </div>
             <div>
               <Stat
-                label="Người nắm giữ"
+                label={t("comp.rules.stat.holders")}
                 value={`${rules.holder_count} / ${rules.max_holders || "∞"}`}
-                hint={rules.max_holders ? `Còn ${Math.max(rules.max_holders - rules.holder_count, 0)} chỗ` : "Không giới hạn"}
+                hint={
+                  rules.max_holders
+                    ? t("comp.rules.stat.slotsLeft", { n: Math.max(rules.max_holders - rules.holder_count, 0) })
+                    : t("comp.rules.stat.unlimited")
+                }
               />
               <Meter value={rules.holder_count} max={rules.max_holders || Number.MAX_SAFE_INTEGER} />
             </div>
             <Stat
-              label="Khóa sau mua sơ cấp"
-              value={duration(rules.lockup_seconds)}
-              hint={`Tổng cung còn lưu hành ${tokens(rules.total_supply, asset?.symbol)}`}
+              label={t("comp.rules.stat.lockup")}
+              value={formatDuration(rules.lockup_seconds, t)}
+              hint={t("comp.rules.stat.supplyHint", {
+                supply: tokens(rules.total_supply, asset?.symbol),
+              })}
             />
           </div>
 
           <div className="grid items-start gap-5 lg:grid-cols-5">
-            <Card className="lg:col-span-2" title="Thiết lập">
+            <Card className="lg:col-span-2" title={t("comp.rules.settingsTitle")}>
               <form
                 key={`${rules.asset_id}-${rules.foreign_cap_bps}-${rules.max_holders}-${rules.lockup_seconds}`}
                 className="grid gap-3"
                 onSubmit={onSave}
               >
-                <Field label="Trần sở hữu nước ngoài (%)">
+                <Field label={t("comp.rules.field.foreignCap")}>
                   <input
                     className="input"
                     name="cap"
@@ -207,7 +248,7 @@ function RulesPage() {
                     defaultValue={rules.foreign_cap_bps / 100}
                   />
                 </Field>
-                <Field label="Số người nắm giữ tối đa (0 = không giới hạn)">
+                <Field label={t("comp.rules.field.maxHolders")}>
                   <input
                     className="input"
                     name="max_holders"
@@ -219,7 +260,7 @@ function RulesPage() {
                   />
                 </Field>
                 <div className="grid grid-cols-[1fr_7rem] gap-3">
-                  <Field label="Khóa token mua sơ cấp">
+                  <Field label={t("comp.rules.field.lockup")}>
                     <input
                       className="input"
                       name="lock_n"
@@ -230,47 +271,48 @@ function RulesPage() {
                       defaultValue={lock.n}
                     />
                   </Field>
-                  <Field label="Đơn vị">
+                  <Field label={t("comp.rules.field.unit")}>
                     <select className="input" name="lock_unit" defaultValue={lock.unit}>
-                      {UNITS.map((u) => (
+                      {UNIT_DEFS.map((u) => (
                         <option key={u.value} value={u.value}>
-                          {u.label}
+                          {t(u.key)}
                         </option>
                       ))}
                     </select>
                   </Field>
                 </div>
                 <button className="btn" type="submit" disabled={busy === "save"}>
-                  {busy === "save" ? "Đang lưu…" : "Lưu luật"}
+                  {busy === "save" ? t("admin.saving") : t("comp.rules.saveBtn")}
                 </button>
-                <p className="text-xs leading-relaxed text-[var(--muted)]">
-                  Mô hình giản lược theo Luật Nhà ở 2023 (Điều 19): người nước ngoài sở hữu tối đa 30% số căn hộ của
-                  một tòa chung cư. Hợp đồng token tự chặn mọi giao dịch vi phạm.
-                </p>
+                <p className="text-xs leading-relaxed text-[var(--muted)]">{t("comp.rules.lawNote")}</p>
 
                 <div className="mt-2 space-y-3 border-t border-[var(--line)] pt-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <div className="text-xs font-medium text-[var(--ink)]">
-                        Chế độ NQ05 (chỉ nhà đầu tư nước ngoài)
+                        {t("comp.rules.foreignOnly.title")}
                       </div>
                       <div className="text-xs text-[var(--muted)]">
                         {rules.foreign_only ? (
-                          <Badge tone="info">Đang bật</Badge>
+                          <Badge tone="info">{t("comp.rules.foreignOnly.on")}</Badge>
                         ) : rules.foreign_cap_bps < 10000 ? (
-                          "Cần nâng trần sở hữu nước ngoài lên 100% trước khi bật"
+                          t("comp.rules.foreignOnly.needCap")
                         ) : (
-                          "Đang tắt (giao dịch thông thường)"
+                          t("comp.rules.foreignOnly.off")
                         )}
                       </div>
                     </div>
                     <button
                       className="btn btn-ghost btn-sm"
                       type="button"
-                      disabled={busy === "nq05" || (!rules.foreign_only && rules.foreign_cap_bps < 10000)}
+                      disabled={busy === "foreignOnly" || (!rules.foreign_only && rules.foreign_cap_bps < 10000)}
                       onClick={toggleForeignOnly}
                     >
-                      {busy === "nq05" ? "Đang lưu…" : rules.foreign_only ? "Tắt NQ05" : "Bật NQ05"}
+                      {busy === "foreignOnly"
+                        ? t("admin.saving")
+                        : rules.foreign_only
+                          ? t("comp.rules.foreignOnly.disable")
+                          : t("comp.rules.foreignOnly.enable")}
                     </button>
                   </div>
 
@@ -278,11 +320,15 @@ function RulesPage() {
                     <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--line)] pt-3">
                       <div className="min-w-0">
                         <div className="text-xs font-medium text-[var(--ink)]">
-                          Ví ký quỹ tin cậy (Trusted Escrow)
+                          {t("comp.rules.escrow.title")}
                         </div>
                         <div className="mono text-xs text-[var(--muted)]" title={rules.trusted_escrow.address}>
                           {shortAddr(rules.trusted_escrow.address)} ·{" "}
-                          {rules.trusted_escrow.allowed ? <Badge tone="ok">Được miễn kiểm tra NQ05 khi nhận token</Badge> : <Badge tone="warn">Chưa cấp miễn trừ NQ05</Badge>}
+                          {rules.trusted_escrow.allowed ? (
+                            <Badge tone="ok">{t("comp.rules.escrow.allowed")}</Badge>
+                          ) : (
+                            <Badge tone="warn">{t("comp.rules.escrow.denied")}</Badge>
+                          )}
                         </div>
                       </div>
                       <button
@@ -291,7 +337,11 @@ function RulesPage() {
                         disabled={busy === "escrow"}
                         onClick={toggleTrustedEscrow}
                       >
-                        {busy === "escrow" ? "Đang lưu…" : rules.trusted_escrow.allowed ? "Thu hồi" : "Cho phép"}
+                        {busy === "escrow"
+                          ? t("admin.saving")
+                          : rules.trusted_escrow.allowed
+                            ? t("comp.rules.escrow.revoke")
+                            : t("comp.rules.escrow.allow")}
                       </button>
                     </div>
                   )}
@@ -299,17 +349,17 @@ function RulesPage() {
               </form>
             </Card>
 
-            <Card className="lg:col-span-3" title="Quốc tịch nhà đầu tư" flush>
+            <Card className="lg:col-span-3" title={t("comp.rules.nationalityTitle")} flush>
               {!wallets.data ? (
-                <Empty>Đang tải…</Empty>
+                <Empty>{t("admin.loading")}</Empty>
               ) : (
                 <table className="table">
                   <thead>
                     <tr>
-                      <th>Ví</th>
-                      <th>Vai trò</th>
-                      <th>KYC</th>
-                      <th className="text-right">Quốc tịch</th>
+                      <th>{t("comp.rules.col.wallet")}</th>
+                      <th>{t("comp.rules.col.role")}</th>
+                      <th>{t("comp.rules.col.kyc")}</th>
+                      <th className="text-right">{t("comp.rules.col.nationality")}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -318,8 +368,14 @@ function RulesPage() {
                         <td>
                           <Who name={w.display_name} address={w.address} />
                         </td>
-                        <td>{ROLE_LABEL[w.role_label] ?? w.role_label}</td>
-                        <td>{w.verified ? <Badge tone="ok">Đã whitelist</Badge> : <Badge>Chưa</Badge>}</td>
+                        <td>{roleText(w.role_label, t)}</td>
+                        <td>
+                          {w.verified ? (
+                            <Badge tone="ok">{t("comp.rules.verified")}</Badge>
+                          ) : (
+                            <Badge>{t("comp.rules.unverified")}</Badge>
+                          )}
+                        </td>
                         <td className="text-right">
                           <div className="inline-flex overflow-hidden rounded-md border border-[var(--line)] text-xs font-medium">
                             {[false, true].map((f) => (
@@ -334,7 +390,7 @@ function RulesPage() {
                                     : "text-[var(--muted)] hover:text-[var(--ink)]"
                                 }`}
                               >
-                                {f ? "Nước ngoài" : "Việt Nam"}
+                                {f ? t("comp.rules.foreign") : t("comp.rules.vn")}
                               </button>
                             ))}
                           </div>

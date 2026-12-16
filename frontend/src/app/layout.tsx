@@ -19,7 +19,6 @@ const plexCond = IBM_Plex_Sans_Condensed({
   display: "swap",
 });
 
-// Hashes, addresses and tx ids only.
 const jetbrainsMono = JetBrains_Mono({
   subsets: ["latin", "vietnamese"],
   weight: ["400", "500", "600"],
@@ -28,9 +27,9 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: `${APP_NAME}, ${APP_TAGLINE.toLowerCase()}`,
+  title: `${APP_NAME} — ${APP_TAGLINE}`,
   description:
-    "Token hóa bất động sản trên mạng EVM có phép: hồ sơ pháp lý được thẩm định, chào bán có ký quỹ, danh tính ONCHAINID, cổ tức mUSDC.",
+    "Nền tảng đầu tư bất động sản số hóa có phép: thẩm định pháp lý minh bạch, chào bán qua ký quỹ an toàn, hồ sơ định danh số và chi trả cổ tức bằng mUSDC.",
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

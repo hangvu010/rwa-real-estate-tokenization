@@ -11,6 +11,7 @@ from datetime import datetime
 
 from sqlalchemy.orm import Session
 
+from app.core.i18n import tr
 from app.models.db import AuditAnchor, StateTransition
 from app.services import workflow as wf
 from app.services.chain import ChainError, contract, load_deployments, send_role_tx
@@ -38,8 +39,13 @@ def _read_latest() -> dict:
     try:
         head, entries, at = _risk().functions.latestAudit().call()
     except Exception as exc:  # noqa: BLE001 - RiskAnchor deployed before P0 has no latestAudit()
-        raise AnchorError("contract_outdated",
-                          "RiskAnchor trên lab này là bản cũ (chưa có anchorAudit): hãy triển khai lại (make demo-reset)") from exc
+        raise AnchorError(
+            "contract_outdated",
+            tr(
+                "Hệ thống lưu vết kiểm toán trên môi trường này là phiên bản cũ. Vui lòng khởi động lại môi trường thử nghiệm.",
+                "The audit anchoring module on this environment is outdated. Please reset the demo environment.",
+            ),
+        ) from exc
     h = bytes(head).hex()
     return {"head": None if int(entries) == 0 else h, "entries": int(entries), "at": int(at)}
 
@@ -56,15 +62,18 @@ def _rows(db: Session):
 
 def anchor(db: Session, actor) -> dict:
     if not available():
-        raise AnchorError("not_deployed", "Chưa triển khai RiskAnchor")
+        raise AnchorError("not_deployed", tr("Chức năng ghi dấu nhật ký kiểm toán chưa sẵn sàng.", "Audit anchoring is not available yet."))
     count = _rows(db).count()
     if count == 0:
-        raise AnchorError("empty_log", "Nhật ký trạng thái chưa có bản ghi nào để neo")
+        raise AnchorError("empty_log", tr("Nhật ký trạng thái chưa có bản ghi nào để ghi dấu.", "There are no audit log entries to anchor yet."))
     ok, bad = wf.verify_chain(db)
     if not ok:
-        raise AnchorError("log_broken", f"Nhật ký đã bị sửa (bản ghi #{bad}): không neo một nhật ký hỏng")
+        raise AnchorError(
+            "log_broken",
+            tr(f"Nhật ký kiểm toán có sai lệch tại bản ghi #{bad}, không thể ghi dấu.", f"Audit log integrity check failed at entry #{bad}; anchoring aborted."),
+        )
     if _read_latest()["entries"] >= count:
-        raise AnchorError("already_anchored", "Không có bản ghi mới kể từ lần neo trước")
+        raise AnchorError("already_anchored", tr("Không có bản ghi mới kể từ lần ghi dấu gần nhất.", "No new entries since the last audit anchor."))
     last = _rows(db).offset(count - 1).first()
     try:
         tx_hash = _send_anchor(last.entry_hash, count, getattr(actor, "id", None), db)

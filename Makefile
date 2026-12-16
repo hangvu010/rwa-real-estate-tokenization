@@ -24,7 +24,7 @@ e2e:
 	bash scripts/e2e.sh $(ARGS)
 
 check-frontend:
-	cd frontend && npx tsc --noEmit && npx eslint .
+	cd frontend && npx tsc --noEmit && npx eslint . && npm run check:i18n
 
 # Static analysis (pip install slither-analyzer). Triaged findings: docs/slither.md.
 slither:
