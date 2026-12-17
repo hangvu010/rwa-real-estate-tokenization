@@ -5,13 +5,15 @@ import { Coins } from "lucide-react";
 import { AppShell, useShell } from "@/components/AppShell";
 import { Badge, Card, Empty, Field, PageHeader, Stat, Who } from "@/components/ui";
 import { ExportCsvButton } from "@/components/ui/ExportCsvButton";
-import { useLanguage } from "@/context/LanguageContext";
+import { useLanguage, type TranslateParams } from "@/context/LanguageContext";
 import { api, downloadAuthed, type DividendPlan, type Distribution, type PeriodReportItem } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { USDC_DECIMALS, friendlyError, pct, isoTime, shortAddr, toRaw, tokens, usdc } from "@/lib/format";
 import { useBusy, useData } from "@/lib/useData";
 import { useHoldings } from "@/lib/useHoldings";
 import { signTypedData } from "@/lib/wallet";
+
+type TranslateFn = (key: string, paramsOrFallback?: string | TranslateParams, fallback?: string) => string;
 
 function statusTone(s: string) {
   return s === "done" || s === "paid" || s === "claimed" || s === "approved" || s === "distributed"
@@ -22,6 +24,7 @@ function statusTone(s: string) {
         ? "bad"
         : "plain";
 }
+
 const STATUS_I18N_KEY: Record<string, string> = {
   done: "div.status.done",
   failed: "div.status.failed",
@@ -40,7 +43,7 @@ const STATUS_I18N_KEY: Record<string, string> = {
   reclaimed: "div.status.reclaimed",
 };
 
-function statusLabel(status: string, t: (key: string, fallback?: string) => string) {
+function statusLabel(status: string, t: TranslateFn) {
   const key = STATUS_I18N_KEY[status];
   return key ? t(key, status) : status;
 }
@@ -60,7 +63,7 @@ function PeriodReportDownload({
   reportId: number;
   period: string;
   hash: string;
-  t: (key: string, fallback?: string) => string;
+  t: TranslateFn;
   onError: (msg: string) => void;
 }) {
   const [busy, setBusy] = useState(false);
@@ -81,7 +84,7 @@ function PeriodReportDownload({
         }
       }}
     >
-      {busy ? t("div.downloadingReport", "Đang tải…") : `${period} · ${shortAddr(hash)}`}
+      {busy ? t("div.downloadingReport") : t("trading.div.reportDownloadLabel", { period })}
     </button>
   );
 }
@@ -95,7 +98,7 @@ function History({ onOpen, canReclaim = false }: { onOpen: (d: Distribution) => 
     run(`reclaim-${d.id}`, async () => {
       try {
         const res = await api.reclaimDividend(d.id);
-        notify(`Đã thu hồi ${usdc(res.reclaimed_amount ?? "0")} chưa ai nhận`, "ok");
+        notify(t("trading.div.reclaimOk", { amount: usdc(res.reclaimed_amount ?? "0") }), "ok");
         await list.reload();
         await refreshUsdc();
       } catch (err) {
@@ -103,21 +106,21 @@ function History({ onOpen, canReclaim = false }: { onOpen: (d: Distribution) => 
       }
     });
   return (
-    <Card title="Lịch sử phân phối" flush>
+    <Card title={t("trading.div.historyTitle")} flush>
       {!list.data ? (
-        <Empty>Đang tải…</Empty>
+        <Empty>{t("div.loading")}</Empty>
       ) : list.data.length === 0 ? (
-        <Empty>Chưa có đợt chia cổ tức</Empty>
+        <Empty>{t("trading.div.historyEmpty")}</Empty>
       ) : (
         <table className="table">
           <thead>
             <tr>
-              <th>Kỳ</th>
-              <th>Tài sản</th>
-              <th className="text-right">Tổng chi</th>
-              <th className="text-right">Người nhận</th>
-              <th>Snapshot</th>
-              <th>Trạng thái</th>
+              <th>{t("div.period")}</th>
+              <th>{t("div.asset")}</th>
+              <th className="text-right">{t("trading.div.colTotalPayout")}</th>
+              <th className="text-right">{t("trading.div.colRecipients")}</th>
+              <th>{t("trading.div.colRecord")}</th>
+              <th>{t("div.status")}</th>
               <th />
             </tr>
           </thead>
@@ -136,19 +139,19 @@ function History({ onOpen, canReclaim = false }: { onOpen: (d: Distribution) => 
                   <Badge tone={statusTone(d.status)}>{statusLabel(d.status, t)}</Badge>
                   {d.mode === "merkle" && d.onchain_id != null && (
                     <div className="mt-1 text-xs text-[var(--muted)]">
-                      Merkle · đã nhận {usdc(d.claimed_amount ?? "0")}
-                      {d.tax_bps ? ` · thuế ${d.tax_bps} bps` : ""}
+                      {t("trading.div.verifiedSummary", { claimed: usdc(d.claimed_amount ?? "0") })}
+                      {d.tax_bps ? t("trading.div.taxSuffix", { tax: pct(d.tax_bps) }) : ""}
                     </div>
                   )}
                 </td>
                 <td className="space-x-2 text-right whitespace-nowrap">
                   {canReclaim && d.mode === "merkle" && d.status === "closed" && (
                     <button className="btn btn-sm" disabled={!!busy} onClick={() => void reclaim(d)}>
-                      {busy === `reclaim-${d.id}` ? "Đang thu hồi…" : "Thu hồi phần dư"}
+                      {busy === `reclaim-${d.id}` ? t("trading.div.reclaiming") : t("trading.div.reclaimBtn")}
                     </button>
                   )}
                   <button className="btn btn-ghost btn-sm" onClick={() => onOpen(d)}>
-                    Chi tiết
+                    {t("trading.div.detailBtn")}
                   </button>
                   <ExportCsvButton
                     path={`/export/dividends/${d.id}.csv`}
@@ -171,39 +174,64 @@ function DistributionDetail({ id, onClose }: { id: number; onClose: () => void }
   const { t, lang } = useLanguage();
   const d = useData(() => api.distribution(id), fail).data;
   return (
-    <Card title={d ? `Đợt #${d.id} · ${d.period_label}` : "Đang tải…"} actions={<button className="btn btn-ghost btn-sm" onClick={onClose}>Đóng</button>} flush>
+    <Card
+      title={d ? t("trading.div.detailTitle", { id: d.id, period: d.period_label }) : t("div.loading")}
+      actions={
+        <button className="btn btn-ghost btn-sm" onClick={onClose}>
+          {t("trading.div.closeBtn")}
+        </button>
+      }
+      flush
+    >
       {!d ? (
-        <Empty>Đang tải…</Empty>
+        <Empty>{t("div.loading")}</Empty>
       ) : (
         <>
           {d.mode === "merkle" && d.onchain_id != null && (
             <div className="space-y-1 border-b border-[var(--line)] px-4 py-3 text-xs text-[var(--muted)]">
               <div>
-                Merkle · đợt on-chain #{d.onchain_id} · hạn nhận {deadlineText(d.deadline, lang)} · đã nhận{" "}
-                {usdc(d.claimed_amount ?? "0")} / {usdc(d.distributed_amount)}
-                {d.reclaimed_amount != null && ` · đã thu hồi ${usdc(d.reclaimed_amount)}`}
-                {d.tax_bps ? ` · thuế ${d.tax_bps} bps` : ""}
+                {t("trading.div.detailSummary", {
+                  deadline: deadlineText(d.deadline, lang),
+                  claimed: usdc(d.claimed_amount ?? "0"),
+                  total: usdc(d.distributed_amount),
+                })}
+                {d.reclaimed_amount != null &&
+                  t("trading.div.reclaimedSuffix", { amount: usdc(d.reclaimed_amount) })}
+                {d.tax_bps ? t("trading.div.taxSuffix", { tax: pct(d.tax_bps) }) : ""}
               </div>
-              <div className="mono break-all" title="Merkle root lưu trên DividendDistributor">
-                root {d.merkle_root}
-              </div>
+              <details>
+                <summary className="cursor-pointer">{t("trading.techDetails")}</summary>
+                <div className="mt-1 space-y-0.5 mono break-all">
+                  <div>{t("trading.div.techDistId", { id: d.onchain_id })}</div>
+                  <div>{t("trading.div.techSnapshot", { block: d.snapshot_block })}</div>
+                  {d.merkle_root && <div>{t("trading.div.techRoot", { root: d.merkle_root })}</div>}
+                </div>
+              </details>
             </div>
           )}
           {d.period_report && (
-            <div className="border-b border-[var(--line)] px-4 py-2 text-xs text-[var(--muted)]">
-              Báo cáo kỳ {d.period_report.period} · sha256 {shortAddr(d.period_report.report_sha256)}
+            <div className="space-y-1 border-b border-[var(--line)] px-4 py-2 text-xs text-[var(--muted)]">
+              <div>{t("trading.div.periodReportLine", { period: d.period_report.period })}</div>
+              {d.period_report.report_sha256 && (
+                <details>
+                  <summary className="cursor-pointer">{t("trading.techDetails")}</summary>
+                  <div className="mt-0.5 mono break-all">
+                    {t("trading.div.techReportHash", { hash: d.period_report.report_sha256 })}
+                  </div>
+                </details>
+              )}
             </div>
           )}
           <table className="table">
             <thead>
               <tr>
-                <th>Nhà đầu tư</th>
-                <th className="text-right">Số dư snapshot</th>
-                <th className="text-right">Tỷ lệ</th>
-                <th className="text-right">Gộp</th>
-                <th className="text-right">Thuế</th>
-                <th className="text-right">Thực nhận</th>
-                <th>Tx</th>
+                <th>{t("trading.div.colInvestor")}</th>
+                <th className="text-right">{t("trading.div.colRecordBalance")}</th>
+                <th className="text-right">{t("trading.div.colShare")}</th>
+                <th className="text-right">{t("div.gross")}</th>
+                <th className="text-right">{t("div.tax")}</th>
+                <th className="text-right">{t("div.net")}</th>
+                <th>{t("trading.div.colSettlement")}</th>
               </tr>
             </thead>
             <tbody>
@@ -227,7 +255,7 @@ function DistributionDetail({ id, onClose }: { id: number; onClose: () => void }
                         <Badge tone="warn">{statusLabel("claimable", t)}</Badge>
                       </span>
                     ) : (
-                      <Badge tone="bad">{p.error || p.status}</Badge>
+                      <Badge tone="bad">{p.error || statusLabel(p.status, t)}</Badge>
                     )}
                   </td>
                 </tr>
@@ -236,7 +264,7 @@ function DistributionDetail({ id, onClose }: { id: number; onClose: () => void }
           </table>
           {d.excluded.length > 0 && (
             <div className="border-t border-[var(--line)] px-4 py-3 text-xs text-[var(--muted)]">
-              Loại khỏi đợt chia:{" "}
+              {t("trading.div.excludedPrefix")}{" "}
               {d.excluded.map((x) => `${x.display_name ?? shortAddr(x.address)} (${x.reason})`).join("; ")}
             </div>
           )}
@@ -286,7 +314,7 @@ function PeriodReportsPanel({
     void run("create-report", async () => {
       try {
         await api.createPeriodReport(assetId, period.trim());
-        notify(t("div.createReport", "Tạo báo cáo kỳ"), "ok");
+        notify(t("div.createReport"), "ok");
         setPeriod("");
         await reports.reload();
       } catch (err) {
@@ -298,9 +326,9 @@ function PeriodReportsPanel({
   const sign = (r: PeriodReportItem) =>
     run(`sign-${r.id}`, async () => {
       try {
-        if (!user?.address) throw new Error("Chưa có địa chỉ ví");
+        if (!user?.address) throw new Error(t("trading.div.noWalletErr"));
         await signPeriodReport(r.id, user.address);
-        notify(t("div.signReport", "Ký báo cáo"), "ok");
+        notify(t("div.signReport"), "ok");
         await reports.reload();
       } catch (err) {
         notify(friendlyError(err), "err");
@@ -321,8 +349,11 @@ function PeriodReportsPanel({
         });
         notify(
           res.status === "published"
-            ? `${t("div.zeroPublished", "Công bố 0 đồng")}: ${res.zero_reason ?? res.notes}`
-            : `Đã nạp ${usdc(res.distributed_amount)} · ${res.recipients_count} NĐT`,
+            ? `${t("div.zeroPublished")}: ${res.zero_reason ?? res.notes}`
+            : t("trading.div.fundedCountOk", {
+                amount: usdc(res.distributed_amount),
+                count: res.recipients_count,
+              }),
           "ok",
         );
         await reports.reload();
@@ -335,18 +366,18 @@ function PeriodReportsPanel({
 
   if (assetId == null) {
     return (
-      <Card title={t("div.periodReports", "Báo cáo kỳ")}>
-        <Empty>{t("div.selectAsset", "Chọn tài sản để xem báo cáo kỳ.")}</Empty>
+      <Card title={t("div.periodReports")}>
+        <Empty>{t("div.selectAsset")}</Empty>
       </Card>
     );
   }
 
   return (
-    <Card title={t("div.periodReports", "Báo cáo kỳ")}>
-      <p className="mb-3 text-sm text-[var(--muted)]">{t("div.periodReports.sub", "")}</p>
+    <Card title={t("div.periodReports")}>
+      <p className="mb-3 text-sm text-[var(--muted)]">{t("div.periodReports.sub")}</p>
       {canCreate && (
         <form className="mb-4 grid gap-3 sm:grid-cols-2" onSubmit={create}>
-          <Field label={`${t("div.period", "Kỳ")} (YYYY-MM)`}>
+          <Field label={`${t("div.period")} (YYYY-MM)`}>
             <input
               className="input"
               required
@@ -356,35 +387,35 @@ function PeriodReportsPanel({
             />
           </Field>
           <button className="btn self-end" type="submit" disabled={busy === "create-report"}>
-            {busy === "create-report" ? "…" : t("div.createReport", "Tạo báo cáo kỳ")}
+            {busy === "create-report" ? "…" : t("div.createReport")}
           </button>
         </form>
       )}
       {canDistribute && (
         <div className="mb-4 grid gap-3 sm:grid-cols-2">
-          <Field label={t("div.taxBps", "Thuế khấu trừ (bps)")}>
+          <Field label={t("div.taxBps")}>
             <input className="input" inputMode="numeric" value={taxBps} onChange={(e) => setTaxBps(e.target.value)} />
-            <p className="mt-1 text-xs text-[var(--muted)]">{t("div.taxBps.hint", "")}</p>
+            <p className="mt-1 text-xs text-[var(--muted)]">{t("div.taxBps.hint")}</p>
           </Field>
-          <Field label={t("div.claimDays", "Số ngày nhận")}>
+          <Field label={t("div.claimDays")}>
             <input className="input" inputMode="numeric" value={days} onChange={(e) => setDays(e.target.value)} />
           </Field>
         </div>
       )}
       {!reports.data ? (
-        <Empty>{t("div.loading", "Đang tải…")}</Empty>
+        <Empty>{t("div.loading")}</Empty>
       ) : reports.data.length === 0 ? (
-        <Empty>{t("div.noPeriodReports", "Chưa có báo cáo kỳ")}</Empty>
+        <Empty>{t("div.noPeriodReports")}</Empty>
       ) : (
         <table className="table">
           <thead>
             <tr>
-              <th>{t("div.period", "Kỳ")}</th>
-              <th className="text-right">{t("div.ledgerIn", "Thu")}</th>
-              <th className="text-right">{t("div.ledgerOut", "Chi")}</th>
-              <th className="text-right">{t("nav.distribute", "Phân phối")}</th>
-              <th>EIP-712</th>
-              <th>{t("div.status", "Trạng thái")}</th>
+              <th>{t("div.period")}</th>
+              <th className="text-right">{t("div.ledgerIn")}</th>
+              <th className="text-right">{t("div.ledgerOut")}</th>
+              <th className="text-right">{t("nav.distribute")}</th>
+              <th>{t("trading.div.colDigitalSig")}</th>
+              <th>{t("div.status")}</th>
               <th />
             </tr>
           </thead>
@@ -400,26 +431,26 @@ function PeriodReportsPanel({
                   <td className="text-right tabular-nums">{usdc(r.expense_raw)}</td>
                   <td className="text-right tabular-nums">{usdc(r.distributable_raw)}</td>
                   <td className="text-xs text-[var(--muted)]">
-                    <div>{r.issuer_signature ? t("div.issuerSigned", "Issuer đã ký") : "Issuer —"}</div>
-                    <div>{r.auditor_signature ? t("div.auditorSigned", "Kiểm toán đã ký") : "Auditor —"}</div>
+                    <div>{r.issuer_signature ? t("div.issuerSigned") : t("trading.div.issuerPending")}</div>
+                    <div>{r.auditor_signature ? t("div.auditorSigned") : t("trading.div.auditorPending")}</div>
                   </td>
                   <td>
                     <Badge tone={statusTone(r.status)}>{statusLabel(r.status, t)}</Badge>
                     {r.zero_reason && (
                       <div className="mt-1 text-xs text-[var(--muted)]">
-                        {t("div.zeroReason", "Lý do")}: {r.zero_reason}
+                        {t("div.zeroReason")}: {r.zero_reason}
                       </div>
                     )}
                   </td>
                   <td className="space-x-2 text-right whitespace-nowrap">
                     {(needIssuer || needAuditor) && (
                       <button className="btn btn-sm" disabled={!!busy} onClick={() => void sign(r)}>
-                        {busy === `sign-${r.id}` ? "…" : t("div.signReport", "Ký báo cáo")}
+                        {busy === `sign-${r.id}` ? "…" : t("div.signReport")}
                       </button>
                     )}
                     {canDist && (
                       <button className="btn btn-sm" disabled={!!busy} onClick={() => void distribute(r)}>
-                        {busy === `dist-${r.id}` ? "…" : t("div.distributeFromReport", "Tạo phân phối từ báo cáo")}
+                        {busy === `dist-${r.id}` ? "…" : t("div.distributeFromReport")}
                       </button>
                     )}
                   </td>
@@ -453,7 +484,9 @@ function IssuerDividends() {
       try {
         const raw = toRaw(form.amount, USDC_DECIMALS);
         setPlan(
-          merkle ? await api.merklePreview(Number(form.asset_id), raw) : await api.dividendPreview(Number(form.asset_id), raw)
+          merkle
+            ? await api.merklePreview(Number(form.asset_id), raw)
+            : await api.dividendPreview(Number(form.asset_id), raw),
         );
       } catch (err) {
         setPlan(null);
@@ -468,14 +501,18 @@ function IssuerDividends() {
         const body = {
           asset_id: Number(form.asset_id),
           total_amount: toRaw(form.amount, USDC_DECIMALS),
-          period_label: form.period.trim() || "Kỳ cổ tức",
+          period_label: form.period.trim() || t("trading.div.defaultPeriod"),
           notes: form.notes,
         };
         if (merkle) {
           const res = await api.createMerkleDividend({ ...body, claim_days: Number(form.days) || 30 });
           notify(
-            `Đã nạp ${usdc(res.distributed_amount)} vào DividendDistributor; ${res.recipients_count} nhà đầu tư tự nhận trước ${deadlineText(res.deadline, lang)}`,
-            "ok"
+            t("trading.div.fundedVerifiedOk", {
+              amount: usdc(res.distributed_amount),
+              count: res.recipients_count,
+              deadline: deadlineText(res.deadline, lang),
+            }),
+            "ok",
           );
           setPlan(null);
           setOpenId(res.id);
@@ -486,9 +523,12 @@ function IssuerDividends() {
         const res = await api.distributeDividend(body);
         notify(
           res.status === "done"
-            ? `Đã chia ${usdc(res.distributed_amount)} cho ${res.recipients_count} nhà đầu tư`
-            : `Đợt chia ${res.status}: kiểm tra chi tiết`,
-          res.status === "done" ? "ok" : "err"
+            ? t("trading.div.directDoneOk", {
+                amount: usdc(res.distributed_amount),
+                count: res.recipients_count,
+              })
+            : t("trading.div.directStatusErr", { status: statusLabel(res.status, t) }),
+          res.status === "done" ? "ok" : "err",
         );
         setPlan(null);
         setOpenId(res.id);
@@ -501,13 +541,7 @@ function IssuerDividends() {
 
   return (
     <>
-      <PageHeader
-        title={t("div.issuerHeaderTitle", "Phân phối cổ tức")}
-        subtitle={t(
-          "div.issuerHeaderSub",
-          "Chia mUSDC theo tỷ lệ số dư token tại block snapshot. Tài sản theo hồ sơ: tạo báo cáo kỳ → ký EIP-712 → phân phối Merkle.",
-        )}
-      />
+      <PageHeader title={t("div.issuerHeaderTitle")} subtitle={t("div.issuerHeaderSub")} />
       <div className="mb-5">
         <PeriodReportsPanel
           assetId={assetId}
@@ -521,13 +555,12 @@ function IssuerDividends() {
         <Card
           title={
             <span className="inline-flex items-center gap-2">
-              <Coins className="h-4 w-4 text-[var(--ds-jade)]" strokeWidth={1.75} />{" "}
-              {t("div.newLegacyTitle", "Đợt chia mới (legacy)")}
+              <Coins className="h-4 w-4 text-[var(--ds-jade)]" strokeWidth={1.75} /> {t("div.newLegacyTitle")}
             </span>
           }
         >
           <form className="grid gap-3" onSubmit={preview}>
-            <Field label={t("div.asset", "Tài sản")}>
+            <Field label={t("div.asset")}>
               <select
                 className="input"
                 required
@@ -538,7 +571,7 @@ function IssuerDividends() {
                 }}
               >
                 <option value="" disabled>
-                  {t("div.pickAsset", "Chọn tài sản")}
+                  {t("div.pickAsset")}
                 </option>
                 {mine.map((a) => (
                   <option key={a.id} value={a.id}>
@@ -547,7 +580,7 @@ function IssuerDividends() {
                 ))}
               </select>
             </Field>
-            <Field label={`${t("div.totalPayoutWallet", "Tổng chi (mUSDC) · ví đang có")} ${usdcRaw == null ? "…" : usdc(usdcRaw)}`}>
+            <Field label={`${t("div.totalPayoutWallet")} ${usdcRaw == null ? "…" : usdc(usdcRaw)}`}>
               <input
                 className="input"
                 required
@@ -560,7 +593,7 @@ function IssuerDividends() {
                 }}
               />
             </Field>
-            <Field label={t("div.method", "Cách chia")}>
+            <Field label={t("div.method")}>
               <select
                 className="input"
                 value={form.mode}
@@ -569,12 +602,12 @@ function IssuerDividends() {
                   setPlan(null);
                 }}
               >
-                <option value="merkle">{t("div.methodMerkle", "Merkle: nạp một lần, nhà đầu tư tự nhận")}</option>
-                <option value="push">{t("div.methodPush", "Chuyển trực tiếp từng ví (cách cũ)")}</option>
+                <option value="merkle">{t("div.methodMerkle")}</option>
+                <option value="push">{t("div.methodPush")}</option>
               </select>
             </Field>
             {merkle && (
-              <Field label={t("div.claimWindowDays", "Hạn nhận (ngày)")}>
+              <Field label={t("div.claimWindowDays")}>
                 <input
                   className="input"
                   inputMode="numeric"
@@ -583,56 +616,84 @@ function IssuerDividends() {
                 />
               </Field>
             )}
-            <Field label={t("div.period", "Kỳ")}>
+            <Field label={t("div.period")}>
               <input
                 className="input"
-                placeholder={t("div.periodPlaceholder", "Quý 4/2026")}
+                placeholder={t("div.periodPlaceholder")}
                 value={form.period}
                 onChange={(e) => setForm({ ...form, period: e.target.value })}
               />
             </Field>
-            <Field label={t("div.notes", "Ghi chú")}>
+            <Field label={t("div.notes")}>
               <input className="input" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
             </Field>
             <button className="btn btn-ghost" type="submit" disabled={busy === "preview"}>
-              {busy === "preview" ? t("div.previewing", "Đang tính…") : t("div.previewBtn", "Xem trước phân bổ")}
+              {busy === "preview" ? t("div.previewing") : t("div.previewBtn")}
             </button>
-            <button className="btn" type="button" disabled={!plan || plan.payouts.length === 0 || !!busy} onClick={() => void distribute()}>
+            <button
+              className="btn"
+              type="button"
+              disabled={!plan || plan.payouts.length === 0 || !!busy}
+              onClick={() => void distribute()}
+            >
               {busy === "distribute"
                 ? merkle
-                  ? t("div.fundingMerkle", "Đang nạp mUSDC + root…")
-                  : t("div.sendingUsdc", "Đang chuyển mUSDC…")
+                  ? t("div.fundingMerkle")
+                  : t("div.sendingUsdc")
                 : merkle
-                  ? t("div.createMerkleLegacy", "Tạo đợt chia Merkle (legacy)")
-                  : t("div.confirmDistribute", "Xác nhận chia cổ tức")}
+                  ? t("div.createMerkleLegacy")
+                  : t("div.confirmDistribute")}
             </button>
           </form>
         </Card>
 
         <div className="space-y-5 lg:col-span-2">
           {plan && (
-            <Card title={`Phân bổ dự kiến · ${plan.symbol} · snapshot block #${plan.snapshot_block}`} flush>
+            <Card title={t("trading.div.previewTitle", { symbol: plan.symbol })} flush>
               <div className="grid gap-3 p-4 sm:grid-cols-3">
-                <Stat label="Cung hợp lệ" value={tokens(plan.eligible_supply)} hint={`Tổng cung ${tokens(plan.total_supply)}`} />
-                <Stat label="Sẽ chi" value={usdc(plan.distributed_amount)} hint={`Dư làm tròn ${usdc(plan.dust)}`} />
-                <Stat label="Người nhận" value={plan.payouts.length} hint={`${plan.excluded.length} ví bị loại`} />
+                <Stat
+                  label={t("trading.div.eligibleSupply")}
+                  value={tokens(plan.eligible_supply)}
+                  hint={t("trading.div.totalSupplyHint", { total: tokens(plan.total_supply) })}
+                />
+                <Stat
+                  label={t("trading.div.willDistribute")}
+                  value={usdc(plan.distributed_amount)}
+                  hint={t("trading.div.roundingDustHint", { dust: usdc(plan.dust) })}
+                />
+                <Stat
+                  label={t("trading.div.colRecipients")}
+                  value={plan.payouts.length}
+                  hint={t("trading.div.excludedCountHint", { count: plan.excluded.length })}
+                />
               </div>
               {plan.mode === "merkle" && (
-                <div className="border-t border-[var(--line)] px-4 py-2 text-xs text-[var(--muted)]">
-                  <span className="mono break-all">root {plan.merkle_root}</span> · {plan.leaves} lá · snapshot kiểm bằng{" "}
-                  {plan.snapshot_check === "events+eth_call" ? "sự kiện Transfer + balanceOf tại khối" : "sự kiện Transfer"}
+                <div className="space-y-1 border-t border-[var(--line)] px-4 py-2 text-xs text-[var(--muted)]">
+                  <div>
+                    {t("trading.div.previewVerifiedNote", { leaves: plan.leaves ?? plan.payouts.length })}{" "}
+                    {plan.snapshot_check === "events+eth_call"
+                      ? t("trading.div.previewCheckBoth")
+                      : t("trading.div.previewCheckEvents")}
+                  </div>
+                  <details>
+                    <summary className="cursor-pointer">{t("trading.techDetails")}</summary>
+                    <div className="mt-1 space-y-0.5 mono break-all">
+                      <div>{t("trading.div.techSnapshot", { block: plan.snapshot_block })}</div>
+                      {plan.merkle_root && <div>{t("trading.div.techRoot", { root: plan.merkle_root })}</div>}
+                    </div>
+                  </details>
                 </div>
               )}
               {plan.payouts.length === 0 ? (
-                <Empty>Không có nhà đầu tư hợp lệ để chia</Empty>
+                <Empty>{t("trading.div.noEligibleInvestors")}</Empty>
               ) : (
                 <table className="table">
                   <thead>
                     <tr>
-                      <th>Nhà đầu tư</th>
-                      <th className="text-right">Số dư</th>
-                      <th className="text-right">Tỷ lệ</th>
-                      <th className="text-right">Nhận</th>
+                      <th>{t("trading.div.colInvestor")}</th>
+                      <th className="text-right">{t("trading.div.colBalance")}</th>
+                      <th className="text-right">{t("trading.div.colShare")}</th>
+                      <th className="text-right">{t("trading.div.colReceive")}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -658,8 +719,8 @@ function IssuerDividends() {
                 <ul className="space-y-1 border-t border-[var(--line)] px-4 py-3 text-xs text-[var(--muted)]">
                   {plan.excluded.map((x) => (
                     <li key={x.address}>
-                      <span className="mono">{shortAddr(x.address)}</span> {x.display_name ? `(${x.display_name})` : ""} ·{" "}
-                      {tokens(x.balance)} · {x.reason}
+                      <span className="mono">{shortAddr(x.address)}</span>{" "}
+                      {x.display_name ? `(${x.display_name})` : ""} · {tokens(x.balance)} · {x.reason}
                     </li>
                   ))}
                 </ul>
@@ -684,7 +745,7 @@ function InvestorDividends() {
     run(`claim-${distId}`, async () => {
       try {
         const res = await api.claimDividend(distId);
-        notify(`Đã nhận ${usdc(res.amount)} về ví`, "ok");
+        notify(t("trading.div.claimedOk", { amount: usdc(res.amount) }), "ok");
         await data.reload();
         await refreshUsdc();
       } catch (err) {
@@ -694,31 +755,38 @@ function InvestorDividends() {
   return (
     <>
       <PageHeader
-        title={t("div.incomeTitle", "Thu nhập")}
-        subtitle={t("div.incomeSub", "")}
-        actions={<ExportCsvButton path="/export/my-dividends.csv" filename="my-dividends.csv" onError={(m) => notify(m, "err")} />}
+        title={t("div.incomeTitle")}
+        subtitle={t("div.incomeSub")}
+        actions={
+          <ExportCsvButton
+            path="/export/my-dividends.csv"
+            filename="my-dividends.csv"
+            label={t("trading.exportCsv")}
+            onError={(m) => notify(m, "err")}
+          />
+        }
       />
       <div className="mb-5 grid gap-3 sm:grid-cols-3">
-        <Stat label={t("div.totalReceived", "Tổng đã nhận")} value={mine ? usdc(mine.total_received) : "…"} />
-        <Stat label={t("div.pendingClaim", "Chờ nhận")} value={mine ? usdc(mine.total_claimable ?? "0") : "…"} />
-        <Stat label={t("div.payoutCount", "Số lần nhận")} value={mine ? mine.items.length : "…"} />
+        <Stat label={t("div.totalReceived")} value={mine ? usdc(mine.total_received) : "…"} />
+        <Stat label={t("div.pendingClaim")} value={mine ? usdc(mine.total_claimable ?? "0") : "…"} />
+        <Stat label={t("div.payoutCount")} value={mine ? mine.items.length : "…"} />
       </div>
-      <Card title={t("div.incomeTitle", "Thu nhập")} flush>
+      <Card title={t("div.incomeTitle")} flush>
         {!mine ? (
-          <Empty>{t("div.loading", "Đang tải…")}</Empty>
+          <Empty>{t("div.loading")}</Empty>
         ) : mine.items.length === 0 ? (
-          <Empty>{t("div.emptyIncome", "Chưa nhận cổ tức nào")}</Empty>
+          <Empty>{t("div.emptyIncome")}</Empty>
         ) : (
           <table className="table">
             <thead>
               <tr>
-                <th>{t("div.period", "Kỳ")}</th>
-                <th>{t("div.asset", "Tài sản")}</th>
-                <th className="text-right">{t("div.gross", "Gộp")}</th>
-                <th className="text-right">{t("div.tax", "Thuế khấu trừ")}</th>
-                <th className="text-right">{t("div.net", "Thực nhận")}</th>
-                <th>{t("div.report", "Báo cáo kỳ")}</th>
-                <th>{t("div.status", "Trạng thái")}</th>
+                <th>{t("div.period")}</th>
+                <th>{t("div.asset")}</th>
+                <th className="text-right">{t("div.gross")}</th>
+                <th className="text-right">{t("div.tax")}</th>
+                <th className="text-right">{t("div.net")}</th>
+                <th>{t("div.report")}</th>
+                <th>{t("div.status")}</th>
                 <th />
               </tr>
             </thead>
@@ -750,22 +818,19 @@ function InvestorDividends() {
                     <Badge tone={statusTone(p.status)}>{statusLabel(p.status, t)}</Badge>
                     {p.status === "claimable" && (
                       <div className="mt-1 text-xs text-[var(--muted)]">
-                        {p.claim_note ??
-                          `${t("div.deadlinePrefix", "Hạn")} ${deadlineText(p.deadline, lang)}`}
+                        {p.claim_note ?? `${t("div.deadlinePrefix")} ${deadlineText(p.deadline, lang)}`}
                       </div>
                     )}
                     {p.zero_reason && (
                       <div className="mt-1 text-xs text-[var(--muted)]">
-                        {t("div.zeroReason", "Lý do")}: {p.zero_reason}
+                        {t("div.zeroReason")}: {p.zero_reason}
                       </div>
                     )}
                   </td>
                   <td className="text-right whitespace-nowrap">
                     {p.status === "claimable" && p.dist_status === "open" && (
                       <button className="btn btn-sm" disabled={!!busy} onClick={() => void claim(p.distribution_id)}>
-                        {busy === `claim-${p.distribution_id}`
-                          ? t("div.claiming", "Đang nhận…")
-                          : t("div.claim", "Nhận cổ tức")}
+                        {busy === `claim-${p.distribution_id}` ? t("div.claiming") : t("div.claim")}
                       </button>
                     )}
                   </td>
@@ -791,25 +856,18 @@ function OversightDividends() {
   return (
     <>
       <PageHeader
-        title={isAuditor ? t("div.auditorPageTitle", "Báo cáo kỳ & cổ tức") : t("div.oversightPageTitle", "Cổ tức")}
-        subtitle={
-          isAuditor
-            ? t(
-                "roles.auditor.dividendsSubtitle",
-                "Xem chứng từ Sổ cái và ký EIP-712 báo cáo lãi lỗ kỳ (ngoại lệ hẹp so với chế độ chỉ đọc).",
-              )
-            : t("div.oversightSub", "Theo dõi các đợt chia cổ tức của đơn vị phát hành (chỉ xem).")
-        }
+        title={isAuditor ? t("div.auditorPageTitle") : t("div.oversightPageTitle")}
+        subtitle={isAuditor ? t("roles.auditor.dividendsSubtitle") : t("div.oversightSub")}
       />
       {isAuditor && (
         <div className="mb-5 space-y-3">
-          <Field label={t("div.asset", "Tài sản")}>
+          <Field label={t("div.asset")}>
             <select
               className="input max-w-md"
               value={assetId ?? ""}
               onChange={(e) => setAssetId(e.target.value ? Number(e.target.value) : null)}
             >
-              <option value="">{t("div.pickAsset", "Chọn tài sản")}</option>
+              <option value="">{t("div.pickAsset")}</option>
               {assets.map((a) => (
                 <option key={a.id} value={a.id}>
                   {a.symbol} · {a.title}

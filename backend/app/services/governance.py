@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 from web3 import Web3
 
 from app.core.config import get_settings
+from app.core.i18n import tr
 from app.models.db import (
     ChainSyncCursor,
     GovernanceAsset,
@@ -37,6 +38,7 @@ DEFAULT_ADMIN_ROLE = b"\x00" * 32
 STATES = ["Pending", "Active", "Canceled", "Defeated", "Succeeded", "Queued", "Expired", "Executed"]
 SUPPORT = {"against": 0, "for": 1, "abstain": 2}
 SUPPORT_LABEL = {0: "Phản đối", 1: "Tán thành", 2: "Không ý kiến"}
+SUPPORT_LABEL_EN = {0: "Against", 1: "For", 2: "Abstain"}
 PROPERTY_STATUS = ["Active", "ForSale", "UnderRenovation", "Sold"]
 PROPERTY_STATUS_VI = {
     "Active": "Đang khai thác",
@@ -44,6 +46,20 @@ PROPERTY_STATUS_VI = {
     "UnderRenovation": "Đang sửa chữa lớn",
     "Sold": "Đã bán",
 }
+PROPERTY_STATUS_EN = {
+    "Active": "Active",
+    "ForSale": "For Sale",
+    "UnderRenovation": "Under Renovation",
+    "Sold": "Sold",
+}
+
+
+def support_label(support: int) -> str:
+    return tr(SUPPORT_LABEL.get(support, str(support)), SUPPORT_LABEL_EN.get(support, str(support)))
+
+
+def property_status_label(status: str) -> str:
+    return tr(PROPERTY_STATUS_VI.get(status, status), PROPERTY_STATUS_EN.get(status, status))
 
 
 class GovernanceError(Exception):
@@ -73,8 +89,10 @@ def governance_available() -> bool:
 def require_available() -> None:
     if not governance_available():
         raise GovernanceError(
-            "Lab chưa có hợp đồng quản trị (AssetGovernanceFactory / AdminMultisig / AdminTimelock). "
-            "Khởi động lại lab: bash scripts/demo-down.sh && bash scripts/demo-up.sh",
+            tr(
+                "Tính năng quản trị biểu quyết chưa được kích hoạt trong môi trường thử nghiệm hiện tại.",
+                "Governance voting is not enabled in the current demo environment.",
+            ),
             status=409,
         )
 
@@ -92,8 +110,10 @@ def offering_gov_factory():
     addr = deployed().get("OfferingAssetGovernanceFactory")
     if not addr:
         raise GovernanceError(
-            "Lab chưa có OfferingAssetGovernanceFactory (biểu quyết cho tài sản chào bán). "
-            "Khởi động lại lab: bash scripts/demo-down.sh && bash scripts/demo-up.sh",
+            tr(
+                "Tính năng biểu quyết cho đợt chào bán chưa sẵn sàng trong môi trường thử nghiệm hiện tại.",
+                "Offering governance is not available in the current demo environment.",
+            ),
             status=409,
         )
     # Same ABI as AssetGovernanceFactory; address comes from the dedicated deployment key.
@@ -128,8 +148,10 @@ def gov_factory_for_token(token: str) -> tuple[str, object]:
     if offering and asset_factory_at(offering).functions.isAsset(token).call():
         return "OfferingAssetGovernanceFactory", offering_gov_factory()
     raise GovernanceError(
-        "Tài sản này được tạo bởi AssetFactory cũ (chưa có phiếu bầu theo snapshot), không bật biểu quyết được. "
-        "Tạo tài sản mới, hoặc reset lab (bash scripts/demo-reset.sh).",
+        tr(
+            "Tài sản phiên bản cũ này không hỗ trợ biểu quyết theo tỷ lệ nắm giữ. Vui lòng tạo tài sản mới.",
+            "This legacy asset does not support holder voting. Please create a new asset instead.",
+        ),
         status=409,
     )
 
@@ -242,11 +264,13 @@ def _usdc():
 def build_actions(ga: GovernanceAsset, actions: list[dict]) -> tuple[list[str], list[int], list[bytes], list[dict]]:
     """API action specs -> (targets, values, calldatas, human summary)."""
     if not actions:
-        raise GovernanceError("Đề xuất cần ít nhất một hành động")
+        raise GovernanceError(tr("Đề xuất cần ít nhất một hành động.", "A proposal must include at least one action."))
     if len(actions) > 5:
-        raise GovernanceError("Tối đa 5 hành động mỗi đề xuất")
+        raise GovernanceError(tr("Mỗi đề xuất tối đa 5 hành động.", "A proposal can include at most 5 actions."))
     if sum(1 for a in actions if a.get("type") == "set_status" and a.get("status") == "ForSale") > 1:
-        raise GovernanceError("Mỗi đề xuất chỉ rao bán một lần")
+        raise GovernanceError(
+            tr("Mỗi đề xuất chỉ được rao bán tài sản một lần.", "A proposal can include only one listing-for-sale action.")
+        )
     record = at("PropertyRecord", ga.record_address)
     usdc = _usdc()
     targets, values, calldatas, summary = [], [], [], []
@@ -256,14 +280,14 @@ def build_actions(ga: GovernanceAsset, actions: list[dict]) -> tuple[list[str], 
             to = cs(a["recipient"])
             amount = int(a["amount"])
             if amount <= 0:
-                raise GovernanceError("Số mUSDC chi từ quỹ phải lớn hơn 0")
+                raise GovernanceError(tr("Số tiền mUSDC chi từ quỹ phải lớn hơn 0.", "Treasury payout amount must be greater than 0."))
             fn = usdc.functions.transfer(to, amount)
             targets.append(usdc.address)
             summary.append({"type": kind, "recipient": to, "amount": str(amount)})
         elif kind == "set_status":
             status = a["status"]
             if status not in PROPERTY_STATUS:
-                raise GovernanceError("Trạng thái tài sản không hợp lệ")
+                raise GovernanceError(tr("Trạng thái tài sản không hợp lệ.", "Invalid property status."))
             if status == "ForSale" and deployed().get("ValuationOracle"):
                 # Sale guard (docs/dinh-gia-ai-oracle.md): the timelock calls the oracle first at
                 # execution time, so the sale only goes through with a fresh, unflagged appraisal.
@@ -284,12 +308,19 @@ def build_actions(ga: GovernanceAsset, actions: list[dict]) -> tuple[list[str], 
         elif kind == "record_decision":
             raw = str(a.get("document_hash") or "").removeprefix("0x")
             if len(raw) != 64:
-                raise GovernanceError("Mã băm tài liệu phải là 32 byte hex (sha256)")
+                raise GovernanceError(
+                    tr(
+                        "Mã kiểm tra tài liệu phải gồm đúng 64 ký tự hex.",
+                        "Document checksum must be 64 hex characters.",
+                    )
+                )
             fn = record.functions.recordDecision(bytes.fromhex(raw), a.get("note", ""))
             targets.append(record.address)
             summary.append({"type": kind, "document_hash": "0x" + raw, "note": a.get("note", "")})
         else:
-            raise GovernanceError(f"Loại hành động không hỗ trợ: {kind}")
+            raise GovernanceError(
+                tr(f"Loại hành động không được hỗ trợ: {kind}", f"Unsupported proposal action type: {kind}")
+            )
         values.append(0)
         calldatas.append(bytes.fromhex(fn._encode_transaction_data().removeprefix("0x")))
     return targets, values, calldatas, summary
@@ -700,7 +731,7 @@ def asset_live(ga: GovernanceAsset) -> dict:
         "record": ga.record_address,
         "treasury_musdc": str(int(_usdc().functions.balanceOf(cs(ga.timelock_address)).call())),
         "property_status": status,
-        "property_status_label": PROPERTY_STATUS_VI[status],
+        "property_status_label": property_status_label(status),
         "manager": record.functions.manager().call(),
         "manager_name": record.functions.managerName().call(),
         "decision_count": int(record.functions.decisionCount().call()),

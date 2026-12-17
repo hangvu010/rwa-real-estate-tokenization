@@ -226,6 +226,8 @@ class Notification(Base):
     category: Mapped[str] = mapped_column(String(32), default="system")  # kyc|freeze|trade|dividend|asset|system
     title: Mapped[str] = mapped_column(String(160))
     message: Mapped[str] = mapped_column(Text, default="")
+    title_en: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    message_en: Mapped[str | None] = mapped_column(Text, nullable=True)
     tx_hash: Mapped[str | None] = mapped_column(String(66), nullable=True)
     link: Mapped[str | None] = mapped_column(String(256), nullable=True)
     is_read: Mapped[bool] = mapped_column(Boolean, default=False)

@@ -14,6 +14,8 @@ from eth_account import Account
 from eth_account.messages import encode_typed_data
 from web3 import Web3
 
+from app.core.i18n import tr
+
 DOMAIN_NAME = "TTCS-RWA-DocumentRegistry"
 DOMAIN_VERSION = "1"
 
@@ -215,7 +217,9 @@ def sign(typed: dict, private_key: str) -> str:
 def split_signature(signature: str) -> tuple[int, int, int]:
     raw = bytes.fromhex(signature.lower().removeprefix("0x"))
     if len(raw) != 65:
-        raise SignatureError(f"Chữ ký phải dài 65 byte (r‖s‖v), nhận {len(raw)} byte")
+        raise SignatureError(
+            tr("Chữ ký xác nhận số không đúng định dạng.", "The digital signature format is invalid.")
+        )
     r = int.from_bytes(raw[:32], "big")
     s = int.from_bytes(raw[32:64], "big")
     v = raw[64]
@@ -226,18 +230,29 @@ def recover(typed: dict, signature: str) -> str:
     """Signer address, with the same rules as OpenZeppelin ECDSA (low s, v ∈ {27, 28})."""
     _r, s, v = split_signature(signature)
     if s > SECP256K1_N // 2:
-        raise SignatureError("Chữ ký có s nằm nửa trên (malleable), bị từ chối như OpenZeppelin ECDSA")
+        raise SignatureError(
+            tr("Chữ ký xác nhận số không hợp lệ. Vui lòng ký lại.", "The digital signature is invalid. Please sign again.")
+        )
     if v not in (27, 28):
-        raise SignatureError(f"v phải là 27 hoặc 28, nhận {v}")
+        raise SignatureError(
+            tr("Chữ ký xác nhận số không hợp lệ. Vui lòng ký lại.", "The digital signature is invalid. Please sign again.")
+        )
     return Account.recover_message(encode_typed_data(full_message=typed), signature=signature)
 
 
 def verify(typed: dict, signature: str, expected_address: str) -> str:
     signer = recover(typed, signature)
     if Web3.to_checksum_address(signer) != Web3.to_checksum_address(expected_address):
-        raise SignatureError(f"Chữ ký thuộc ví {signer}, không phải {Web3.to_checksum_address(expected_address)}")
+        raise SignatureError(
+            tr(
+                f"Chữ ký thuộc ví {signer}, không khớp với ví {Web3.to_checksum_address(expected_address)}.",
+                f"Signature belongs to wallet {signer}, expected {Web3.to_checksum_address(expected_address)}.",
+            )
+        )
     if int(typed["message"]["deadline"]) < int(time.time()):
-        raise SignatureError("Chữ ký đã hết hạn (deadline)")
+        raise SignatureError(
+            tr("Chữ ký xác nhận số đã hết hạn. Vui lòng ký lại.", "The digital signature has expired. Please sign again.")
+        )
     return signer
 
 
@@ -262,8 +277,10 @@ def registry_contract():
 
     if not load_deployments().get("DocumentRegistry"):
         raise ChainError(
-            "DocumentRegistry chưa được triển khai trên mạng này. Hãy chạy lại demo-up "
-            "(scripts/demo-up.sh tự thêm hợp đồng mà không xóa dữ liệu cũ)."
+            tr(
+                "Chức năng ký xác nhận số hồ sơ hiện chưa sẵn sàng trên hệ thống.",
+                "Document digital signing is not available on this environment yet.",
+            )
         )
     return contract("DocumentRegistry")
 

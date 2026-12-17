@@ -59,7 +59,7 @@ export function IncidentsTab({
           quote_raw: toRaw(quote || "0", USDC_DECIMALS),
           status,
         });
-        onNotify(t("ops.incident.created", "Đã tạo sự cố"), "ok");
+        onNotify(t("ops.incident.created"), "ok");
         setTitle("");
         setDescription("");
         setPhotos("");
@@ -76,7 +76,7 @@ export function IncidentsTab({
     void run(`st-${row.id}`, async () => {
       try {
         await api.updateIncident(row.id, { status: next });
-        onNotify(t("ops.incident.updated", "Đã cập nhật sự cố"), "ok");
+        onNotify(t("ops.incident.updated"), "ok");
         await incidents.reload();
       } catch (err) {
         onNotify(friendlyError(err), "err");
@@ -89,28 +89,28 @@ export function IncidentsTab({
       {canWrite && (
         <section className="ds-panel" aria-labelledby="inc-form-h">
           <div className="ds-panel-head">
-            <h2 id="inc-form-h">{t("ops.incident.formTitle", "Báo sự cố / bảo trì")}</h2>
+            <h2 id="inc-form-h">{t("ops.incident.formTitle")}</h2>
           </div>
           <form className="ds-panel-body ds-stack" onSubmit={submit}>
             <div className="grid gap-3 md:grid-cols-2">
               <label className="ds-field md:col-span-2">
-                <span>{t("ops.incident.titleField", "Tiêu đề")}</span>
+                <span>{t("ops.incident.titleField")}</span>
                 <input className="ds-input" required value={title} onChange={(e) => setTitle(e.target.value)} />
               </label>
               <label className="ds-field md:col-span-2">
-                <span>{t("ops.incident.description", "Mô tả")}</span>
+                <span>{t("ops.incident.description")}</span>
                 <textarea className="ds-input min-h-[80px]" value={description} onChange={(e) => setDescription(e.target.value)} />
               </label>
               <label className="ds-field">
-                <span>{t("ops.incident.photos", "Hash ảnh (sha256, cách nhau bởi dấu phẩy)")}</span>
+                <span>{t("ops.incident.photos")}</span>
                 <input className="ds-input font-mono text-[13px]" value={photos} onChange={(e) => setPhotos(e.target.value)} />
               </label>
               <label className="ds-field">
-                <span>{t("ops.incident.quote", "Báo giá (mUSDC)")}</span>
+                <span>{t("ops.incident.quote")}</span>
                 <input className="ds-input" value={quote} onChange={(e) => setQuote(e.target.value)} />
               </label>
               <label className="ds-field">
-                <span>{t("ops.incident.statusLabel", "Trạng thái")}</span>
+                <span>{t("ops.incident.statusLabel")}</span>
                 <select className="ds-input" value={status} onChange={(e) => setStatus(e.target.value)}>
                   {INCIDENT_STATUSES.map((s) => (
                     <option key={s} value={s}>
@@ -121,7 +121,7 @@ export function IncidentsTab({
               </label>
             </div>
             <button type="submit" className="ds-btn ds-btn-primary" disabled={!!busy}>
-              {busy === "create" ? t("common.saving", "Đang lưu…") : t("ops.incident.submit", "Lưu sự cố")}
+              {busy === "create" ? t("ops.common.saving") : t("ops.incident.submit")}
             </button>
           </form>
         </section>
@@ -129,21 +129,21 @@ export function IncidentsTab({
 
       <section className="ds-panel" aria-labelledby="inc-list-h">
         <div className="ds-panel-head">
-          <h2 id="inc-list-h">{t("ops.incident.listTitle", "Sự cố và bảo trì")}</h2>
+          <h2 id="inc-list-h">{t("ops.incident.listTitle")}</h2>
         </div>
         {!incidents.data ? (
-          <p className="ds-empty">{t("common.loading", "Đang tải…")}</p>
+          <p className="ds-empty">{t("ops.common.loading")}</p>
         ) : incidents.data.length === 0 ? (
-          <p className="ds-empty">{t("ops.incident.empty", "Chưa có sự cố nào.")}</p>
+          <p className="ds-empty">{t("ops.incident.empty")}</p>
         ) : (
           <table className="ds-table">
             <thead>
               <tr>
-                <th>{t("ops.incident.titleField", "Tiêu đề")}</th>
-                <th>{t("ops.incident.photosCol", "Ảnh (hash)")}</th>
-                <th className="r">{t("ops.incident.quoteCol", "Báo giá")}</th>
-                <th>{t("ops.incident.statusLabel", "Trạng thái")}</th>
-                <th>{t("ops.incident.proposal", "Đề xuất biểu quyết")}</th>
+                <th>{t("ops.incident.titleField")}</th>
+                <th>{t("ops.incident.photosCol")}</th>
+                <th className="r">{t("ops.incident.quoteCol")}</th>
+                <th>{t("ops.incident.statusLabel")}</th>
+                <th>{t("ops.incident.proposal")}</th>
                 {canWrite && <th />}
               </tr>
             </thead>
@@ -175,7 +175,7 @@ export function IncidentsTab({
                     </td>
                     <td>
                       <Link className="ds-link text-[13px]" href={row.proposal_placeholder}>
-                        {t("ops.incident.toProposal", "Chuyển thành đề xuất (P2-07)")}
+                        {t("ops.incident.toProposal")}
                       </Link>
                     </td>
                     {canWrite && (

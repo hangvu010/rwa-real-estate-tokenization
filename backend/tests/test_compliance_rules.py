@@ -41,13 +41,16 @@ class RevertMapping(unittest.TestCase):
         text = friendly_revert(raw)
         self.assertIsNotNone(text)
         self.assertIn("nước ngoài", text)
-        self.assertIn(SEL_CAP, text)
+        # Plain-language copy: raw hex selectors are never shown to the user.
+        self.assertNotIn(SEL_CAP, text)
+        self.assertNotIn("[0x", text)
         self.assertIsNone(friendly_revert("execution reverted: something else"))
 
-    def test_revert_detail_keeps_selector(self):
+    def test_revert_detail_has_no_selector(self):
         text = revert_detail("TokensLocked(address,uint256)")
         self.assertIn("khóa", text)
-        self.assertIn(SEL_LOCK, text)
+        self.assertNotIn(SEL_LOCK, text)
+        self.assertNotIn("[0x", text)
 
 
 class RulesValidation(unittest.TestCase):
@@ -163,7 +166,7 @@ class LiveComplianceRules(unittest.TestCase):
     def test_2_foreign_cap_blocks_primary_buy(self):
         status, body = ack_and_buy(_call, self.asset_id, {"amount": str(101 * TOKEN)}, self.t["investorB"])
         self.assertEqual(status, 400, body)
-        self.assertIn(SEL_CAP, body["detail"])
+        self.assertNotIn("[0x", body["detail"])
         self.assertIn("nước ngoài", body["detail"])
         status, body = ack_and_buy(_call, self.asset_id, {"amount": str(100 * TOKEN)}, self.t["investorB"])
         self.assertEqual(status, 200, body)
@@ -186,14 +189,14 @@ class LiveComplianceRules(unittest.TestCase):
             self.t["investorA"],
         )
         self.assertEqual(status, 400, body)
-        self.assertIn(SEL_LOCK, body["detail"])
+        self.assertIn("khóa", body["detail"])
         to_b = self.acc["investorB"]["address"]
         # Off-market P2P is disabled by default (P2-04), so send the same token transfer on chain,
         # signed by investorA's public lab key, and check the lockup revert.
         _, asset = _call("GET", f"/assets/{self.asset_id}", token=self.t["investorA"])
         status, body = legacy_transfer(asset["token_address"], LAB_DEFAULTS["investor_a_private_key"], to_b, TOKEN)
         self.assertEqual(status, 400, body)
-        self.assertIn(SEL_LOCK, body["detail"])
+        self.assertIn("khóa", body["detail"])
 
     def test_4_max_holders(self):
         # issuer + investorB + investorA = 3. Lowering max below the count only blocks new holders.

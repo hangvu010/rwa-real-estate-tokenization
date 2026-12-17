@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from web3 import Web3
 
 from app.core.config import get_settings
+from app.core.i18n import tr
 from app.models.db import AuditSign, KycApplication, MarketListing, PrimarySaleRow, RealEstate, User, get_db
 from app.services.auth import get_current_user, require_role
 from app.services.chain import asset_token, contract, get_web3, load_deployments, rpc_url
@@ -328,7 +329,10 @@ def reconcile(
     """Rewrite the DB caches from the chain. Never sends a transaction."""
     before = inspect(db, deadline=time.monotonic() + RECONCILE_BUDGET_SEC)
     if not before["rpc_connected"]:
-        raise HTTPException(status_code=503, detail="Không kết nối được node blockchain")
+        raise HTTPException(
+            status_code=503,
+            detail=tr("Không thể kết nối tới mạng hệ thống. Vui lòng thử lại sau.", "Unable to connect to the network node. Please try again later."),
+        )
     after = inspect(db, fix=True, deadline=time.monotonic() + RECONCILE_BUDGET_SEC)
     db.add(
         AuditSign(

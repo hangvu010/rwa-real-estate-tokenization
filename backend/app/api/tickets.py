@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
+from app.core.i18n import tr
 from app.models.db import RealEstate, Ticket, TicketMessage, User, get_db
 from app.services import notify as notify_svc
 from app.services import workflow as wf
@@ -60,9 +61,15 @@ def _parse_attachment(sha_raw: str, uri_raw: str) -> tuple[str, str]:
     sha = _normalize_sha256(sha_raw)
     uri = (uri_raw or "").strip()
     if len(uri) > 512:
-        raise HTTPException(status_code=400, detail="URI đính kèm quá dài")
+        raise HTTPException(
+            status_code=400,
+            detail=tr("Đường dẫn tệp đính kèm quá dài.", "Attachment link is too long."),
+        )
     if sha and not _HEX64.match(sha):
-        raise HTTPException(status_code=400, detail="SHA-256 đính kèm phải là 64 ký tự hex")
+        raise HTTPException(
+            status_code=400,
+            detail=tr("Mã kiểm tra tệp đính kèm phải gồm đúng 64 ký tự hex.", "Attachment SHA-256 checksum must be 64 hex characters."),
+        )
     return sha, uri
 
 
@@ -121,7 +128,7 @@ def _assign_public_code(ticket: Ticket, now: datetime) -> None:
 def _get_ticket(db: Session, ticket_id: int) -> Ticket:
     ticket = db.get(Ticket, ticket_id)
     if ticket is None:
-        raise HTTPException(status_code=404, detail="Không tìm thấy phiếu khiếu nại")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy phiếu khiếu nại.", "Support ticket not found."))
     return ticket
 
 
@@ -129,7 +136,7 @@ def _assert_can_view(ticket: Ticket, user: User) -> None:
     if user.role_label in STAFF_ROLES:
         return
     if ticket.user_id != user.id:
-        raise HTTPException(status_code=404, detail="Không tìm thấy phiếu khiếu nại")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy phiếu khiếu nại.", "Support ticket not found."))
 
 
 def _mark_first_response(ticket: Ticket, now: datetime) -> None:
@@ -175,14 +182,14 @@ def create_ticket(
 ):
     category = body.category.strip().lower()
     if category not in CATEGORIES:
-        raise HTTPException(status_code=400, detail="Loại khiếu nại không hợp lệ")
+        raise HTTPException(status_code=400, detail=tr("Loại khiếu nại không hợp lệ.", "Invalid ticket category."))
     priority = (body.priority or "normal").strip().lower()
     if priority not in PRIORITIES:
-        raise HTTPException(status_code=400, detail="Mức ưu tiên không hợp lệ")
+        raise HTTPException(status_code=400, detail=tr("Mức ưu tiên không hợp lệ.", "Invalid priority level."))
     if body.asset_id is not None:
         asset = db.get(RealEstate, body.asset_id)
         if asset is None:
-            raise HTTPException(status_code=404, detail="Không tìm thấy tài sản")
+            raise HTTPException(status_code=404, detail=tr("Không tìm thấy tài sản.", "Asset not found."))
 
     sha, uri = _parse_attachment(body.attachment_sha256, body.attachment_uri)
     now = _now().replace(microsecond=0)
@@ -228,6 +235,8 @@ def create_ticket(
         f"Khiếu nại mới {ticket.public_code}",
         ticket.subject,
         link=f"/dashboard/tickets/{ticket.id}",
+        title_en=f"New support ticket {ticket.public_code}",
+        message_en=ticket.subject,
     )
     return _ticket_dict(ticket, include_messages=True, viewer=user, now=now)
 
@@ -290,9 +299,12 @@ def post_message(
 
     internal = bool(body.internal)
     if internal and user.role_label not in ("compliance", "admin"):
-        raise HTTPException(status_code=403, detail="Chỉ Compliance được ghi chú nội bộ")
+        raise HTTPException(
+            status_code=403,
+            detail=tr("Chỉ bộ phận Tuân thủ mới được thêm ghi chú nội bộ.", "Only Compliance can post internal notes."),
+        )
     if user.role_label == "investor" and ticket.user_id != user.id:
-        raise HTTPException(status_code=404, detail="Không tìm thấy phiếu khiếu nại")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy phiếu khiếu nại.", "Support ticket not found."))
 
     sha, uri = _parse_attachment(body.attachment_sha256, body.attachment_uri)
     now = _now().replace(microsecond=0)
@@ -332,6 +344,8 @@ def post_message(
                 f"Phản hồi {ticket.public_code}",
                 body.body.strip()[:200],
                 link=f"/dashboard/tickets/{ticket.id}",
+                title_en=f"Reply on {ticket.public_code}",
+                message_en=body.body.strip()[:200],
             )
         else:
             notify_svc.notify(
@@ -341,6 +355,8 @@ def post_message(
                 f"Cập nhật {ticket.public_code}",
                 body.body.strip()[:200],
                 link=f"/dashboard/tickets/{ticket.id}",
+                title_en=f"Update on {ticket.public_code}",
+                message_en=body.body.strip()[:200],
             )
 
     return _ticket_dict(ticket, include_messages=True, viewer=user, now=now)
@@ -374,6 +390,8 @@ def post_transition(
         f"{ticket.public_code}: {ticket.state}",
         (body.reason or f"Trạng thái mới: {ticket.state}")[:200],
         link=f"/dashboard/tickets/{ticket.id}",
+        title_en=f"{ticket.public_code}: {ticket.state}",
+        message_en=(body.reason or f"New status: {ticket.state}")[:200],
     )
     return _ticket_dict(ticket, include_messages=True, viewer=user, now=now)
 
@@ -388,7 +406,10 @@ def post_assign(
     ticket = _get_ticket(db, ticket_id)
     assignee = db.get(User, body.assignee_id)
     if assignee is None or assignee.role_label not in ("compliance", "admin"):
-        raise HTTPException(status_code=400, detail="Người được gán phải là Compliance/Admin")
+        raise HTTPException(
+            status_code=400,
+            detail=tr("Người phụ trách phải thuộc bộ phận Tuân thủ hoặc Quản trị.", "Assignee must be a Compliance or Admin user."),
+        )
     now = _now().replace(microsecond=0)
     ticket.assignee_id = assignee.id
     _touch(ticket, now)
@@ -405,7 +426,7 @@ def post_reopen(
 ):
     ticket = _get_ticket(db, ticket_id)
     if ticket.user_id != user.id:
-        raise HTTPException(status_code=404, detail="Không tìm thấy phiếu khiếu nại")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy phiếu khiếu nại.", "Support ticket not found."))
     now = _now().replace(microsecond=0)
     try:
         wf.transition(db, ticket, "in_progress", user, now=now, reason="reopen")
@@ -419,5 +440,7 @@ def post_reopen(
         f"Mở lại {ticket.public_code}",
         ticket.subject,
         link=f"/dashboard/tickets/{ticket.id}",
+        title_en=f"Reopened {ticket.public_code}",
+        message_en=ticket.subject,
     )
     return _ticket_dict(ticket, include_messages=True, viewer=user, now=now)

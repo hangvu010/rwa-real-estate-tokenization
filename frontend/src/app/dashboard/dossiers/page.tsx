@@ -1,22 +1,37 @@
 "use client";
 
-/*
- * Hồ sơ phát hành (issuer) — câu hỏi của màn hình: hồ sơ nào đang chờ tôi làm gì?
- * Bảng thay cho lưới thẻ; cột "Việc tiếp theo" là hành động, thanh tiến trình là điểm nhấn duy nhất.
- */
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
 import { AppShell, useShell } from "@/components/AppShell";
-import { AssetStateTag, DossierTrack, PageHead, n0, nextStep } from "@/components/ds/workflow";
-import { api } from "@/lib/api";
+import { AssetStateTag, DossierTrack, PageHead, n0 } from "@/components/ds/workflow";
+import { useLanguage } from "@/context/LanguageContext";
+import { api, type Dossier } from "@/lib/api";
 import { isoTime } from "@/lib/format";
 import { useData } from "@/lib/useData";
 
+function nextStepKey(d: Dossier, role: string): string {
+  if (role === "auditor" || role === "appraiser") return "ops.dossier.next.view";
+  if (role === "issuer") {
+    if (d.state === "draft") return "ops.dossier.next.complete";
+    if (d.state === "needs_info") return "ops.dossier.next.addInfo";
+    if (d.state === "approved" && !d.token_address) return "ops.dossier.next.tokenize";
+    if (d.state === "approved") return "ops.dossier.next.createOffering";
+    if (d.state === "offering") return "ops.dossier.next.trackOffering";
+    return "ops.dossier.next.waitReview";
+  }
+  if (d.state === "submitted") return "ops.dossier.next.takeLegal";
+  if (d.state === "legal_review") return "ops.dossier.next.legalReview";
+  if (d.state === "listing_review") {
+    return role === "admin" ? "ops.dossier.next.approveListing" : "ops.dossier.next.waitAdmin";
+  }
+  return "ops.dossier.next.noAction";
+}
+
 function DossiersPage() {
   const { role, fail } = useShell();
+  const { t } = useLanguage();
   const router = useRouter();
-  // Issuers have one list (Tài sản) for dossiers and tokens alike; this page is the staff view.
   useEffect(() => {
     if (role === "issuer") router.replace("/dashboard");
   }, [role, router]);
@@ -24,27 +39,24 @@ function DossiersPage() {
   const rows = list.data;
   return (
     <>
-      <PageHead
-        title="Hồ sơ phát hành"
-        sub="Mọi hồ sơ tài sản của các issuer, theo 9 bước từ nháp tới vận hành."
-      />
-      <section className="ds-panel" aria-label="Danh sách hồ sơ">
+      <PageHead title={t("ops.dossier.list.title")} sub={t("ops.dossier.list.sub")} />
+      <section className="ds-panel" aria-label={t("ops.dossier.list.aria")}>
         {rows == null ? (
-          <p className="ds-empty">Đang tải hồ sơ…</p>
+          <p className="ds-empty">{t("ops.dossier.list.loading")}</p>
         ) : rows.length === 0 ? (
           <div className="ds-empty">
-            <p>Chưa có hồ sơ nào.</p>
+            <p>{t("ops.dossier.list.empty")}</p>
           </div>
         ) : (
           <table className="ds-table">
             <thead>
               <tr>
-                <th>Tài sản</th>
-                <th>Trạng thái</th>
-                <th>Tiến trình</th>
-                <th className="r">Tổng cung</th>
-                <th>Cập nhật</th>
-                <th>Việc tiếp theo</th>
+                <th>{t("ops.dossier.list.colAsset")}</th>
+                <th>{t("ops.dossier.list.colState")}</th>
+                <th>{t("ops.dossier.list.colProgress")}</th>
+                <th className="r">{t("ops.dossier.list.colSupply")}</th>
+                <th>{t("ops.dossier.list.colUpdated")}</th>
+                <th>{t("ops.dossier.list.colNext")}</th>
               </tr>
             </thead>
             <tbody>
@@ -54,7 +66,11 @@ function DossiersPage() {
                     <Link className="ds-asset-name" href={`/dashboard/dossiers/${d.id}`}>
                       {d.title}
                     </Link>
-                    <div className="ds-parcel">{d.certificate_no ? `GCN ${d.certificate_no}` : "Chưa có GCN"}</div>
+                    <div className="ds-parcel">
+                      {d.certificate_no
+                        ? t("ops.dossier.list.certPrefix", { no: d.certificate_no })
+                        : t("ops.dossier.list.noCert")}
+                    </div>
                   </td>
                   <td>
                     <AssetStateTag state={d.state} />
@@ -66,7 +82,7 @@ function DossiersPage() {
                   <td className="nowrap ds-muted">{isoTime(d.updated_at)}</td>
                   <td>
                     <Link href={`/dashboard/dossiers/${d.id}`} className="ds-btn ds-btn-secondary ds-btn-sm">
-                      {nextStep(d, role)}
+                      {t(nextStepKey(d, role))}
                     </Link>
                   </td>
                 </tr>

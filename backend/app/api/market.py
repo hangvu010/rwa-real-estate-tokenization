@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from web3 import Web3
 
 from app.api.units import fmt_tokens, fmt_usdc, parse_positive_int
+from app.core.i18n import tr
 from app.models.db import MarketListing, RealEstate, User, get_db
 from app.services.auth import get_current_user, require_role
 from app.services.chain import asset_token, contract, ensure_allowance, get_web3, revert_detail, send_address_tx
@@ -107,7 +108,7 @@ def create_listing(
 ):
     asset = db.get(RealEstate, body.asset_id)
     if not asset or not asset.token_address:
-        raise HTTPException(status_code=404, detail="Không tìm thấy tài sản hoặc token")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy tài sản hoặc token.", "Property or token not found."))
     amount = parse_positive_int(body.amount, "amount")
     price = parse_positive_int(body.price_per_token, "price_per_token")
     token = asset_token(asset.token_address)
@@ -115,7 +116,10 @@ def create_listing(
     if balance < amount:
         raise HTTPException(
             status_code=400,
-            detail=f"Ví chỉ có {fmt_tokens(balance, asset.symbol)}, ít hơn số niêm yết {fmt_tokens(amount, asset.symbol)}",
+            detail=tr(
+                f"Ví của bạn chỉ có {fmt_tokens(balance, asset.symbol)}, ít hơn số lượng đăng bán {fmt_tokens(amount, asset.symbol)}.",
+                f"Your wallet holds {fmt_tokens(balance, asset.symbol)}, which is less than the listing amount {fmt_tokens(amount, asset.symbol)}.",
+            ),
         )
     # Lock-up: the token would only refuse at fill time; refuse the listing up front.
     free = int(token.functions.transferableBalanceOf(Web3.to_checksum_address(user.address)).call())
@@ -127,7 +131,10 @@ def create_listing(
     if not contract("IdentityRegistry").functions.isVerified(market.address).call():
         raise HTTPException(
             status_code=503,
-            detail="Sàn chưa được Compliance đưa vào whitelist nên chưa nhận ký quỹ token; liên hệ Compliance",
+            detail=tr(
+                "Sàn giao dịch chưa được bộ phận tuân thủ xác minh để nhận ký quỹ token. Vui lòng liên hệ bộ phận tuân thủ.",
+                "The marketplace escrow is not yet verified by compliance to hold tokens. Please contact compliance.",
+            ),
         )
     ensure_allowance(
         token=token,
@@ -163,7 +170,7 @@ def finish_listing(db: Session, user: User, tx_hash: str, ctx: dict) -> dict:
     receipt = get_web3().eth.get_transaction_receipt(tx_hash)
     listed = [e for e in market.events.Listed().process_receipt(receipt)]
     if not listed:
-        raise HTTPException(status_code=500, detail="Không tạo được lệnh bán")
+        raise HTTPException(status_code=500, detail=tr("Không thể tạo lệnh bán. Vui lòng thử lại.", "Could not create the sell listing. Please try again."))
     chain_id = int(listed[0]["args"]["listingId"])
     now = datetime.utcnow()
     row = MarketListing(
@@ -204,25 +211,31 @@ def buy_listing(
 ):
     row = db.query(MarketListing).filter(MarketListing.chain_id == chain_id).one_or_none()
     if row is None:
-        raise HTTPException(status_code=404, detail="Không tìm thấy lệnh bán")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy lệnh bán.", "Sell listing not found."))
     amount = parse_positive_int(body.amount, "amount")
     market = contract("Marketplace")
     seller, token_addr, remaining, price, active, _fee_bps = market.functions.listings(chain_id).call()
     row_asset = _asset_for_token(db, str(token_addr))
     row_symbol = row_asset.symbol if row_asset else ""
     if not active:
-        raise HTTPException(status_code=400, detail="Lệnh bán đã kết thúc")
+        raise HTTPException(status_code=400, detail=tr("Lệnh bán này đã kết thúc.", "This sell listing is no longer active."))
     if amount > int(remaining):
-        raise HTTPException(status_code=400, detail=f"Lệnh bán chỉ còn {fmt_tokens(remaining, row_symbol)}")
+        raise HTTPException(
+            status_code=400,
+            detail=tr(f"Lệnh bán chỉ còn {fmt_tokens(remaining, row_symbol)}.", f"Only {fmt_tokens(remaining, row_symbol)} remaining in this listing."),
+        )
     if user.address.lower() == str(seller).lower():
-        raise HTTPException(status_code=400, detail="Không thể mua lệnh bán của chính mình")
+        raise HTTPException(status_code=400, detail=tr("Bạn không thể tự mua lệnh bán của chính mình.", "You cannot buy your own listing."))
     cost = int(market.functions.quote(amount, int(price)).call())
     usdc = contract("MockUSDC")
     usdc_bal = int(usdc.functions.balanceOf(Web3.to_checksum_address(user.address)).call())
     if usdc_bal < cost:
         raise HTTPException(
             status_code=400,
-            detail=f"Cần {fmt_usdc(cost)}, ví chỉ có {fmt_usdc(usdc_bal)}. Hãy nhận thêm mUSDC trước.",
+            detail=tr(
+                f"Cần {fmt_usdc(cost)}, nhưng ví của bạn chỉ có {fmt_usdc(usdc_bal)}. Vui lòng nạp thêm mUSDC trước.",
+                f"Requires {fmt_usdc(cost)}, but your wallet only has {fmt_usdc(usdc_bal)}. Please top up mUSDC first.",
+            ),
         )
     # Approval first (a wallet sends it as its own transaction and retries); then the one-time OTP.
     ensure_allowance(
@@ -268,16 +281,40 @@ def finish_market_buy(db: Session, user: User, tx_hash: str, ctx: dict) -> dict:
     token = asset_token(str(token_addr))
     fee = int(market.functions.feeOf(cost, int(row.fee_bps or 0)).call())
     bought = f"{fmt_tokens(amount, row_symbol)} (lệnh #{chain_id}) với giá {fmt_usdc(cost)}"
-    notify(db, user.id, "trade", f"Mua thứ cấp {row_symbol} thành công", f"Bạn đã mua {bought}.", tx_hash=tx_hash,
-           link="/dashboard/market")
+    bought_en = f"{fmt_tokens(amount, row_symbol)} (listing #{chain_id}) for {fmt_usdc(cost)}"
+    notify(
+        db,
+        user.id,
+        "trade",
+        f"Mua thứ cấp {row_symbol} thành công",
+        f"Bạn đã mua {bought}.",
+        title_en=f"Secondary purchase confirmed: {row_symbol}",
+        message_en=f"You purchased {bought_en}.",
+        tx_hash=tx_hash,
+        link="/dashboard/market",
+    )
     fee_note = f"; phí sàn {fmt_usdc(fee)}, bạn nhận {fmt_usdc(cost - fee)}" if fee else ""
-    notify_address(db, str(seller), "trade", f"Lệnh bán {row_symbol} đã được khớp",
-                   f"{user.display_name} đã mua {bought}{fee_note}.", tx_hash=tx_hash, link="/dashboard/market")
+    fee_note_en = f"; platform fee {fmt_usdc(fee)}, you receive {fmt_usdc(cost - fee)}" if fee else ""
+    notify_address(
+        db,
+        str(seller),
+        "trade",
+        f"Lệnh bán {row_symbol} đã được khớp",
+        f"{user.display_name} đã mua {bought}{fee_note}.",
+        title_en=f"Sell listing filled: {row_symbol}",
+        message_en=f"{user.display_name} purchased {bought_en}{fee_note_en}.",
+        tx_hash=tx_hash,
+        link="/dashboard/market",
+    )
     send_receipt(
         db,
         user,
-        title=f"Mua thứ cấp {row_symbol}",
-        lines=[f"Lệnh niêm yết: #{chain_id}", f"Số lượng: {fmt_tokens(amount, row_symbol)}", f"Thanh toán: {fmt_usdc(cost)}"],
+        title=tr(f"Mua thứ cấp {row_symbol}", f"Secondary purchase: {row_symbol}"),
+        lines=[
+            tr(f"Lệnh niêm yết: #{chain_id}", f"Listing: #{chain_id}"),
+            tr(f"Số lượng: {fmt_tokens(amount, row_symbol)}", f"Quantity: {fmt_tokens(amount, row_symbol)}"),
+            tr(f"Thanh toán: {fmt_usdc(cost)}", f"Total paid: {fmt_usdc(cost)}"),
+        ],
         tx_hash=tx_hash,
     )
     return {
@@ -303,9 +340,9 @@ def cancel_listing(
 ):
     row = db.query(MarketListing).filter(MarketListing.chain_id == chain_id).one_or_none()
     if row is None:
-        raise HTTPException(status_code=404, detail="Không tìm thấy lệnh bán")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy lệnh bán.", "Sell listing not found."))
     if row.seller_address.lower() != user.address.lower():
-        raise HTTPException(status_code=403, detail="Chỉ người bán mới được hủy lệnh")
+        raise HTTPException(status_code=403, detail=tr("Chỉ người bán mới được hủy lệnh này.", "Only the seller can cancel this listing."))
     market = contract("Marketplace")
     tx_hash = send_address_tx(
         address=user.address,
@@ -373,10 +410,13 @@ def set_market_fee(body: FeeBody, user: User = Depends(require_role("admin")), d
     market = contract("Marketplace")
     cap = int(market.functions.MAX_FEE_BPS().call())
     if body.fee_bps < 0 or body.fee_bps > cap:
-        raise HTTPException(status_code=400, detail=f"Phí phải trong khoảng 0–{cap} bps")
+        raise HTTPException(
+            status_code=400,
+            detail=tr(f"Mức phí phải nằm trong khoảng 0% – {cap / 100:.2f}%.", f"Fee rate must be between 0% and {cap / 100:.2f}%."),
+        )
     recipient = body.recipient or market.functions.feeRecipient().call()
     if not Web3.is_address(recipient) or int(recipient, 16) == 0:
-        raise HTTPException(status_code=400, detail="Ví nhận phí không hợp lệ")
+        raise HTTPException(status_code=400, detail=tr("Địa chỉ ví nhận phí không hợp lệ.", "Invalid fee recipient wallet address."))
     tx_hash = send_address_tx(
         address=user.address,
         role_label=user.role_label,

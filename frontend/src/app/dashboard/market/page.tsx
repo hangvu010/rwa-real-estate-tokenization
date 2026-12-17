@@ -7,7 +7,7 @@ import { useLanguage } from "@/context/LanguageContext";
 
 function MarketFallback() {
   const { t } = useLanguage();
-  return <p className="ds-empty">{t("common.loading", "Đang tải…")}</p>;
+  return <p className="ds-empty">{t("trading.loading")}</p>;
 }
 
 export default function MarketPage() {

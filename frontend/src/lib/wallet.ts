@@ -26,11 +26,20 @@ export type WalletTx = {
   maxPriorityFeePerGas?: string;
 };
 
-/** Lab networks the wallet may need to add. The backend /config rpc_url wins when it is known. */
+/** Demo networks the wallet may need to add. The backend /config rpc_url wins when it is known. */
 export const LAB_CHAINS: Record<number, { name: string; rpcUrl: string }> = {
-  2026: { name: "RWA Besu QBFT (lab)", rpcUrl: "http://127.0.0.1:8546" },
-  31337: { name: "Anvil (lab)", rpcUrl: "http://127.0.0.1:8545" },
+  2026: { name: "Địa Số Demo Network (2026)", rpcUrl: "http://127.0.0.1:8546" },
+  31337: { name: "Địa Số Demo Network (31337)", rpcUrl: "http://127.0.0.1:8545" },
 };
+
+function walletTr(vi: string, en: string): string {
+  if (typeof window === "undefined") return vi;
+  try {
+    return window.localStorage.getItem("rwa_platform_lang") === "en" ? en : vi;
+  } catch {
+    return vi;
+  }
+}
 
 export type WalletPhase = "idle" | "sign" | "mining" | "done" | "error";
 export const WALLET_EVENT = "rwa-wallet";
@@ -47,7 +56,14 @@ export function injectedProvider(): Eip1193Provider | null {
 
 function needProvider(): Eip1193Provider {
   const p = injectedProvider();
-  if (!p) throw new Error("Cần ví trình duyệt (MetaMask) để ký giao dịch của nhà đầu tư");
+  if (!p) {
+    throw new Error(
+      walletTr(
+        "Cần ví trình duyệt (như MetaMask) để xác nhận giao dịch của bạn",
+        "A browser wallet (such as MetaMask) is required to confirm your transaction"
+      )
+    );
+  }
   return p;
 }
 
@@ -65,11 +81,20 @@ export async function walletAccounts(): Promise<string[]> {
 export async function connectWallet(expected?: string): Promise<string> {
   const p = needProvider();
   const accounts = ((await p.request({ method: "eth_requestAccounts" })) as string[]) ?? [];
-  if (!accounts.length) throw new Error("Ví chưa cấp quyền truy cập tài khoản");
+  if (!accounts.length) {
+    throw new Error(
+      walletTr("Ví chưa cấp quyền truy cập tài khoản", "Wallet did not grant account access")
+    );
+  }
   if (expected) {
     const hit = accounts.find((a) => sameAddress(a, expected));
     if (!hit) {
-      throw new Error(`Hãy chọn tài khoản ${getAddress(expected)} trong ví (đang chọn ${getAddress(accounts[0])})`);
+      throw new Error(
+        walletTr(
+          `Hãy chọn ví ${getAddress(expected)} trong ứng dụng ví của bạn (đang chọn ${getAddress(accounts[0])})`,
+          `Please switch to wallet ${getAddress(expected)} in your browser wallet (currently ${getAddress(accounts[0])})`
+        )
+      );
     }
     return getAddress(hit);
   }
@@ -93,7 +118,7 @@ export async function ensureChain(chainId: number | string, rpcUrl?: string): Pr
       params: [
         {
           chainId: hex,
-          chainName: known?.name ?? `Lab chain ${id}`,
+          chainName: known?.name ?? `Demo Network ${id}`,
           rpcUrls: [rpcUrl || known?.rpcUrl || "http://127.0.0.1:8545"],
           nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
         },
@@ -108,12 +133,24 @@ export async function waitForReceipt(hash: string, timeoutMs = 120_000): Promise
   while (Date.now() - start < timeoutMs) {
     const r = (await p.request({ method: "eth_getTransactionReceipt", params: [hash] })) as { status: string } | null;
     if (r) {
-      if (r.status !== "0x1") throw new Error(`Giao dịch ${hash} bị revert trên chain`);
+      if (r.status !== "0x1") {
+        throw new Error(
+          walletTr(
+            `Giao dịch không thành công trên mạng lưới (${hash.slice(0, 10)}…)`,
+            `Transaction failed on the network (${hash.slice(0, 10)}…)`
+          )
+        );
+      }
       return r;
     }
     await new Promise((res) => setTimeout(res, 700));
   }
-  throw new Error(`Hết thời gian chờ giao dịch ${hash} được đưa vào khối`);
+  throw new Error(
+    walletTr(
+      `Hết thời gian chờ xác nhận giao dịch (${hash.slice(0, 10)}…)`,
+      `Timed out waiting for transaction confirmation (${hash.slice(0, 10)}…)`
+    )
+  );
 }
 
 /** Send a backend-prepared transaction from the investor's wallet and wait until it is mined. */

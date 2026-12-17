@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Wallet } from "lucide-react";
 import { shortAddr } from "@/lib/format";
+import { useLanguage } from "@/context/LanguageContext";
 import {
   WALLET_EVENT,
   connectWallet,
@@ -14,10 +15,10 @@ import {
 } from "@/lib/wallet";
 
 /**
- * Header chip for investors: which browser-wallet account is connected, whether it is the account's
- * wallet, and "waiting for signature" while a transaction is pending in the wallet.
+ * Header chip for investors: connected browser wallet status and signing state.
  */
 export function WalletChip({ address, chainId, rpcUrl }: { address: string; chainId: number | null; rpcUrl?: string }) {
+  const { t } = useLanguage();
   const [hasProvider, setHasProvider] = useState(false);
   const [account, setAccount] = useState<string | null>(null);
   const [phase, setPhase] = useState<WalletPhase>("idle");
@@ -62,27 +63,34 @@ export function WalletChip({ address, chainId, rpcUrl }: { address: string; chai
     return (
       <span
         className="inline-flex items-center gap-1.5 rounded-md border border-dashed border-[#142030]/20 px-2.5 py-1.5 text-[11px] text-[#142030]/55"
-        title="Nhà đầu tư tự ký giao dịch: hãy cài MetaMask và nhập ví của tài khoản này"
+        title={t("wallet.noneTitle")}
       >
         <Wallet className="h-3.5 w-3.5" strokeWidth={1.75} />
-        Chưa có ví
+        {t("wallet.none")}
       </span>
     );
   }
 
   const matches = sameAddress(account, address);
   const label =
-    phase === "sign" ? "Chờ ký trong ví…" : phase === "mining" ? "Đang vào khối…" : matches ? shortAddr(address) : account ? "Ví khác tài khoản" : "Kết nối ví";
+    phase === "sign"
+      ? t("wallet.signing")
+      : phase === "mining"
+        ? t("wallet.mining")
+        : matches
+          ? shortAddr(address)
+          : account
+            ? t("wallet.mismatch")
+            : t("wallet.connect");
 
-  // Connected and idle: the account card beside it already shows the address, so stay icon-sized.
   const quiet = matches && phase === "idle" && !error;
   if (quiet) {
     return (
       <button
         type="button"
         onClick={connect}
-        title={`Ví ${address} đã kết nối`}
-        aria-label={`Ví ${shortAddr(address)} đã kết nối`}
+        title={t("wallet.connectedTitle", { addr: address })}
+        aria-label={t("wallet.connectedTitle", { addr: shortAddr(address) })}
         className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-md border border-[#142030]/12 bg-white text-[#0D6A5B] transition-colors hover:bg-[#E4E8ED]"
       >
         <Wallet className="h-4 w-4" strokeWidth={1.75} />
@@ -94,7 +102,7 @@ export function WalletChip({ address, chainId, rpcUrl }: { address: string; chai
     <button
       type="button"
       onClick={connect}
-      title={error || (matches ? `Ví ${address} đã kết nối` : `Chọn tài khoản ${address} trong ví`)}
+      title={error || (matches ? t("wallet.connectedTitle", { addr: address }) : t("wallet.selectTitle", { addr: address }))}
       className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-[11px] font-semibold transition-colors cursor-pointer ${
         matches && phase === "idle"
           ? "border-[#142030]/12 bg-white text-[#142030]"

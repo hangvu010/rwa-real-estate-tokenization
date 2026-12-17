@@ -21,6 +21,7 @@ from web3 import Web3
 
 from app.api.units import parse_positive_int
 from app.core.config import get_settings
+from app.core.i18n import tr
 from app.models.db import AiValuation, Appraisal, RealEstate, User, get_db
 from app.services import ipfs
 from app.services.auth import get_current_user, require_role
@@ -44,7 +45,7 @@ def _guard(fn):
 def _asset(asset_id: int, db: Session) -> RealEstate:
     row = db.get(RealEstate, asset_id)
     if not row or not row.token_address:
-        raise HTTPException(status_code=404, detail="Không tìm thấy tài sản hoặc token")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy tài sản hoặc token.", "Property or token not found."))
     return row
 
 
@@ -160,22 +161,48 @@ def estimate(
 def _price_check(asset: RealEstate, price_per_token: int, band: float) -> dict:
     """Compare a per-token price with the latest appraisal (per token = value * 1e18 / totalSupply)."""
     if not O.available():
-        return {"level": "none", "message": "Lab chưa có ValuationOracle"}
+        return {"level": "none", "message": tr("Hệ thống thẩm định giá chưa khả dụng trên môi trường này.", "Valuation service is not available on this environment.")}
     latest = O.latest(asset.token_address)
     if latest is None or not latest["fresh"]:
-        return {"level": "warn", "message": "Tài sản chưa có bản thẩm định còn hạn: giá chưa được đối chiếu", "appraisal": latest}
+        return {
+            "level": "warn",
+            "message": tr("Tài sản chưa có bản thẩm định còn hiệu lực nên giá chưa được đối chiếu.", "No up-to-date appraisal is available yet to benchmark this price."),
+            "appraisal": latest,
+        }
     supply = int(asset_token(asset.token_address).functions.totalSupply().call())
     if supply == 0:
-        return {"level": "warn", "message": "Token chưa phát hành, chưa tính được giá mỗi token", "appraisal": latest}
+        return {
+            "level": "warn",
+            "message": tr("Token chưa được phát hành nên chưa tính được giá mỗi token.", "Tokens have not been issued yet, so per-token value cannot be calculated."),
+            "appraisal": latest,
+        }
     per_token = int(latest["value_usdc"]) * 10**18 // supply
     dev = (price_per_token - per_token) / per_token
     out = {"appraisal": latest, "appraised_per_token": str(per_token), "deviation": round(dev, 4), "band": band}
     if latest["flagged"]:
-        out |= {"level": "warn", "message": "Bản thẩm định đang bị gắn cờ (lệch khoảng AI), nên chờ thêm một thẩm định viên"}
+        out |= {
+            "level": "warn",
+            "message": tr(
+                "Bản thẩm định đang được đánh dấu cần xem xét (chênh lệch so với ước tính tham khảo), nên bổ sung thêm một thẩm định viên độc lập.",
+                "This appraisal is flagged for review (outside the reference range); an additional independent appraiser is recommended.",
+            ),
+        }
     elif abs(dev) > band:
-        out |= {"level": "outside", "message": f"Giá lệch {dev * 100:+.1f}% so với giá thẩm định mỗi token (ngưỡng ±{band * 100:.0f}%)"}
+        out |= {
+            "level": "outside",
+            "message": tr(
+                f"Giá lệch {dev * 100:+.1f}% so với giá thẩm định mỗi token (ngưỡng cho phép ±{band * 100:.0f}%)",
+                f"Price deviates {dev * 100:+.1f}% from appraised value per token (allowed band ±{band * 100:.0f}%)",
+            ),
+        }
     else:
-        out |= {"level": "ok", "message": f"Giá lệch {dev * 100:+.1f}% so với giá thẩm định, trong ngưỡng ±{band * 100:.0f}%"}
+        out |= {
+            "level": "ok",
+            "message": tr(
+                f"Giá lệch {dev * 100:+.1f}% so với giá thẩm định, nằm trong ngưỡng ±{band * 100:.0f}%.",
+                f"Price deviates {dev * 100:+.1f}% from appraised value, within the ±{band * 100:.0f}% band.",
+            ),
+        }
     return out
 
 
@@ -273,7 +300,13 @@ def add_appraiser(body: AddAppraiserBody, admin: User = Depends(require_role("ad
 
     o = _guard(O.oracle)
     if not gov.admin_eoa_holds_admin(o):
-        raise HTTPException(status_code=409, detail="Quyền admin của oracle đã bàn giao cho AdminTimelock: thêm thẩm định viên qua Multisig (add_appraiser, có thời gian khóa)")
+        raise HTTPException(
+            status_code=409,
+            detail=tr(
+                "Quyền quản trị thẩm định đã được bàn giao cho ban phê duyệt quản trị. Vui lòng thêm thẩm định viên qua mục Quản trị & Biểu quyết.",
+                "Valuation administration has been transferred to governance approval. Please add appraisers via Governance.",
+            ),
+        )
     addr = Web3.to_checksum_address(body.address)
     until = O.head_timestamp() + body.license_days * 86400
     tx = send_role_tx("admin", admin.id, "valuation:addAppraiser", "ValuationOracle", o.functions.addAppraiser(addr, body.license_id, until), db)
@@ -299,21 +332,40 @@ def _prepare(db: Session, body: PrepareBody, appraiser_address: str) -> tuple[Ap
     asset = _asset(body.asset_id, db)
     ai = db.get(AiValuation, body.ai_valuation_id)
     if ai is None or ai.real_estate_id != asset.id:
-        raise HTTPException(status_code=404, detail="Không tìm thấy lần định giá AI của tài sản này: chạy định giá AI trước")
+        raise HTTPException(
+            status_code=404,
+            detail=tr("Không tìm thấy kết quả ước tính giá AI của tài sản này. Vui lòng chạy ước tính giá trước.", "No AI valuation estimate found for this property. Please run an estimate first."),
+        )
     if ai.model_hash != get_model().model_hash:
-        raise HTTPException(status_code=409, detail="Lần định giá AI này dùng phiên bản mô hình cũ, hãy chạy định giá lại")
+        raise HTTPException(
+            status_code=409,
+            detail=tr("Kết quả ước tính AI này thuộc phiên bản cũ. Vui lòng chạy ước tính lại.", "This AI estimate used an older model version. Please run a new estimate."),
+        )
     value = parse_positive_int(body.value_usdc, "value_usdc")
     lic = O.license_of(appraiser_address)
     if not lic["active"]:
-        raise HTTPException(status_code=409, detail="Ví này không phải thẩm định viên đang có quyền (chưa đăng ký, bị đình chỉ hoặc hết hạn giấy phép)")
+        raise HTTPException(
+            status_code=409,
+            detail=tr(
+                "Ví này không phải thẩm định viên đang hoạt động (chưa đăng ký, bị đình chỉ hoặc chứng chỉ đã hết hạn).",
+                "This wallet is not an active licensed appraiser (unregistered, suspended, or license expired).",
+            ),
+        )
     params = O.params()
     now = O.head_timestamp()
     valid_until = now + body.valid_days * 86400
     if valid_until - now > params["max_validity_seconds"]:
-        raise HTTPException(status_code=400, detail=f"Hiệu lực tối đa {params['max_validity_seconds'] // 86400} ngày")
+        max_days = params["max_validity_seconds"] // 86400
+        raise HTTPException(
+            status_code=400,
+            detail=tr(f"Thời hạn hiệu lực tối đa là {max_days} ngày.", f"Maximum validity period is {max_days} days."),
+        )
     latest = O.latest(asset.token_address)
     if latest and now <= latest["issued_at"]:
-        raise HTTPException(status_code=409, detail="Vừa có bản thẩm định ghi ở khối này: đợi khối kế tiếp rồi ký lại")
+        raise HTTPException(
+            status_code=409,
+            detail=tr("Vừa có bản thẩm định được ghi nhận. Vui lòng đợi vài giây rồi ký lại.", "An appraisal was just recorded. Please wait a moment and try again."),
+        )
     report = {
         "type": "rwa-appraisal-report/v1",
         "asset": {"id": asset.id, "symbol": asset.symbol, "title": asset.title, "location": asset.location, "token": asset.token_address},
@@ -362,12 +414,24 @@ def _attach_signature(db: Session, row: Appraisal, signature: str) -> Appraisal:
     try:
         signer = O.recover(td, signature)
     except Exception as exc:  # noqa: BLE001
-        raise HTTPException(status_code=400, detail=f"Chữ ký không đọc được: {exc}") from exc
+        raise HTTPException(
+            status_code=400,
+            detail=tr("Chữ ký xác nhận số không hợp lệ.", "Invalid digital signature."),
+        ) from exc
     if signer.lower() != row.appraiser.lower():
-        raise HTTPException(status_code=400, detail=f"Chữ ký thuộc ví {signer}, không phải thẩm định viên {row.appraiser} (sai dữ liệu, sai mạng hoặc sai hợp đồng)")
+        raise HTTPException(
+            status_code=400,
+            detail=tr(
+                f"Chữ ký thuộc ví {signer}, không khớp với ví thẩm định viên {row.appraiser}.",
+                f"Signature belongs to wallet {signer}, expected appraiser wallet {row.appraiser}.",
+            ),
+        )
     s = int(signature[66:130], 16) if len(signature) == 132 else None
     if s is None or s > 0x7FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF5D576E7357A4501DDFE92F46681B20A0:
-        raise HTTPException(status_code=400, detail="Chữ ký phải dài 65 byte, dạng s thấp (chống malleability)")
+        raise HTTPException(
+            status_code=400,
+            detail=tr("Chữ ký xác nhận số không đúng định dạng. Vui lòng ký lại.", "Invalid digital signature format. Please sign again."),
+        )
     row.signature = signature
     row.status = "pending"
     db.commit()
@@ -383,7 +447,7 @@ def prepare(
 ):
     """External wallet flow: returns the EIP-712 typed data to sign (eth_signTypedData_v4 / cast wallet sign --data)."""
     if not body.appraiser:
-        raise HTTPException(status_code=400, detail="Thiếu địa chỉ thẩm định viên")
+        raise HTTPException(status_code=400, detail=tr("Vui lòng cung cấp địa chỉ ví thẩm định viên.", "Appraiser wallet address is required."))
     row, td = _prepare(db, body, Web3.to_checksum_address(body.appraiser))
     return {"appraisal": _appraisal_out(row), "typed_data": O.typed_data_json(td), "digest": O.digest(td)}
 
@@ -401,9 +465,9 @@ def attach_signature(
 ):
     row = db.get(Appraisal, appraisal_id)
     if row is None:
-        raise HTTPException(status_code=404, detail="Không tìm thấy bản thẩm định")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy bản thẩm định.", "Appraisal not found."))
     if row.status != "draft":
-        raise HTTPException(status_code=409, detail="Bản thẩm định này đã có chữ ký")
+        raise HTTPException(status_code=409, detail=tr("Bản thẩm định này đã có chữ ký.", "This appraisal has already been signed."))
     return _appraisal_out(_attach_signature(db, row, body.signature))
 
 
@@ -412,7 +476,7 @@ def lab_sign(body: PrepareBody, db: Session = Depends(get_db), _: User = Depends
     """Lab flow: the server signs with the appraiser's lab key, as the appraiser's own wallet would."""
     labs = O.lab_appraisers()
     if body.appraiser_index is None or not (0 <= body.appraiser_index < len(labs)):
-        raise HTTPException(status_code=400, detail="Chọn thẩm định viên của lab")
+        raise HTTPException(status_code=400, detail=tr("Vui lòng chọn thẩm định viên thử nghiệm hợp lệ.", "Please select a valid demo appraiser."))
     lab = labs[body.appraiser_index]
     row, td = _prepare(db, body, lab.address)
     row = _attach_signature(db, row, O.sign(td, lab.key))
@@ -449,11 +513,17 @@ def relay(
         picked.setdefault(r.appraiser.lower(), r)
     db.commit()
     if not picked:
-        raise HTTPException(status_code=409, detail="Không có bản thẩm định đã ký nào đang chờ nộp")
+        raise HTTPException(status_code=409, detail=tr("Không có bản thẩm định đã ký nào đang chờ gửi.", "There are no signed appraisals ready to submit."))
     batch = sorted(picked.values(), key=lambda r: int(r.appraiser, 16))
     params = O.params()
     if len(batch) < params["min_appraisers"]:
-        raise HTTPException(status_code=409, detail=f"Cần ít nhất {params['min_appraisers']} thẩm định viên khác nhau, mới có {len(batch)}")
+        raise HTTPException(
+            status_code=409,
+            detail=tr(
+                f"Cần ít nhất {params['min_appraisers']} thẩm định viên độc lập, hiện mới có {len(batch)}.",
+                f"At least {params['min_appraisers']} independent appraisers are required ({len(batch)} signed so far).",
+            ),
+        )
     tuples = [tuple(O.message(r).values()) for r in batch]
     sigs = [bytes.fromhex(r.signature.removeprefix("0x")) for r in batch]
     # Lab only: a relayer wallet (e.g. the appraiser) with no ETH cannot pay gas; top it up first.
@@ -482,12 +552,21 @@ def sync_token(asset_id: int, issuer: User = Depends(require_role("issuer")), db
 
     asset = _asset(asset_id, db)
     if asset.issuer_id != issuer.id:
-        raise HTTPException(status_code=403, detail="Chỉ issuer của tài sản được cập nhật định giá token")
+        raise HTTPException(
+            status_code=403,
+            detail=tr("Chỉ đơn vị phát hành của tài sản mới được cập nhật giá thẩm định.", "Only the property issuer can sync the appraised valuation."),
+        )
     latest = _guard(lambda: O.latest(asset.token_address))
     if latest is None or not latest["fresh"]:
-        raise HTTPException(status_code=409, detail="Chưa có bản thẩm định còn hạn")
+        raise HTTPException(status_code=409, detail=tr("Tài sản chưa có bản thẩm định còn hiệu lực.", "No up-to-date appraisal is available yet."))
     if latest["flagged"]:
-        raise HTTPException(status_code=409, detail="Bản thẩm định đang bị gắn cờ, cần thêm một thẩm định viên trước")
+        raise HTTPException(
+            status_code=409,
+            detail=tr(
+                "Bản thẩm định đang bị gắn cờ xem xét. Cần bổ sung thêm một thẩm định viên độc lập trước.",
+                "This appraisal is flagged for review and requires an additional independent appraiser first.",
+            ),
+        )
     tx = _set_valuation_onchain(asset, int(latest["value_usdc"]), issuer, db)
     db.commit()
     return {"tx_hash": tx, "valuation": latest["value_usdc"]}

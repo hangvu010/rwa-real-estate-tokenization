@@ -109,7 +109,7 @@ export function LedgerTab({
           note: note.trim(),
           lease_id: leaseId ? Number(leaseId) : null,
         });
-        onNotify(t("ops.ledger.created", "Đã ghi sổ"), "ok");
+        onNotify(t("ops.ledger.created"), "ok");
         setAmount("");
         setNote("");
         setDocSha("");
@@ -127,7 +127,7 @@ export function LedgerTab({
     void run(`void-${entryId}`, async () => {
       try {
         await api.voidLedgerEntry(entryId, voidReason.trim());
-        onNotify(t("ops.ledger.voided", "Đã void dòng sổ"), "ok");
+        onNotify(t("ops.ledger.voided"), "ok");
         setVoidingId(null);
         setVoidReason("");
         await reloadAll();
@@ -146,7 +146,7 @@ export function LedgerTab({
           vacancy_bps: Number(vacancyBps),
           maintenance_bps: Number(maintBps),
         });
-        onNotify(t("ops.reserve.saved", "Đã lưu chính sách dự phòng"), "ok");
+        onNotify(t("ops.reserve.saved"), "ok");
         setVacancyDraft(null);
         setMaintDraft(null);
         await reloadAll();
@@ -166,10 +166,10 @@ export function LedgerTab({
 
   return (
     <div className="ds-stack">
-      <section className="ds-panel" aria-label={t("ops.ledger.period", "Kỳ")}>
+      <section className="ds-panel" aria-label={t("ops.ledger.period")}>
         <div className="ds-panel-body flex flex-wrap items-end gap-3">
           <label className="ds-field">
-            <span>{t("ops.ledger.period", "Kỳ (YYYY-MM)")}</span>
+            <span>{t("ops.ledger.period")}</span>
             <input
               className="ds-input"
               type="month"
@@ -178,7 +178,7 @@ export function LedgerTab({
             />
           </label>
           {!periodOk && (
-            <p className="ds-muted text-[13px]">{t("ops.ledger.periodInvalid", "Chọn kỳ hợp lệ YYYY-MM")}</p>
+            <p className="ds-muted text-[13px]">{t("ops.ledger.periodInvalid")}</p>
           )}
         </div>
       </section>
@@ -186,8 +186,8 @@ export function LedgerTab({
       {summary && (
         <section className="ds-panel" aria-labelledby="summary-h">
           <div className="ds-panel-head">
-            <h2 id="summary-h">{t("ops.ledger.summaryTitle", "Tổng hợp kỳ")}</h2>
-            {summary.vacant && <Tag tone="action">{t("ops.ledger.vacant", "Kỳ trống")}</Tag>}
+            <h2 id="summary-h">{t("ops.ledger.summaryTitle")}</h2>
+            {summary.vacant && <Tag tone="action">{t("ops.ledger.vacant")}</Tag>}
           </div>
           <div className="ds-panel-body grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
             <div className="ds-sunken">
@@ -200,18 +200,18 @@ export function LedgerTab({
             </div>
             <div className="ds-sunken">
               <div className="ds-muted text-[12px]">
-                {t("ops.ledger.vacancyReserve", "Dự phòng trống phòng")} ({summary.vacancy_bps} bps)
+                {t("ops.ledger.vacancyReserve")} ({(summary.vacancy_bps / 100).toFixed(1)}%)
               </div>
               <div className="num tabular-nums text-[16px] font-semibold">{usdc(summary.vacancy_reserve_raw)}</div>
             </div>
             <div className="ds-sunken">
               <div className="ds-muted text-[12px]">
-                {t("ops.ledger.maintReserve", "Dự phòng bảo trì")} ({summary.maintenance_bps} bps)
+                {t("ops.ledger.maintReserve")} ({(summary.maintenance_bps / 100).toFixed(1)}%)
               </div>
               <div className="num tabular-nums text-[16px] font-semibold">{usdc(summary.maintenance_reserve_raw)}</div>
             </div>
             <div className="ds-sunken">
-              <div className="ds-muted text-[12px]">{t("ops.ledger.distributable", "Lợi nhuận phân phối được")}</div>
+              <div className="ds-muted text-[12px]">{t("ops.ledger.distributable")}</div>
               <div
                 className={`num tabular-nums text-[16px] font-semibold ${
                   distributableNegative ? "text-[var(--ds-red)]" : "text-[var(--ds-jade)]"
@@ -228,11 +228,11 @@ export function LedgerTab({
         <>
           <section className="ds-panel" aria-labelledby="reserve-h">
             <div className="ds-panel-head">
-              <h2 id="reserve-h">{t("ops.reserve.title", "Chính sách dự phòng")}</h2>
+              <h2 id="reserve-h">{t("ops.reserve.title")}</h2>
             </div>
             <form className="ds-panel-body flex flex-wrap items-end gap-3" onSubmit={saveReserves}>
               <label className="ds-field">
-                <span>{t("ops.reserve.vacancy", "Trống phòng (bps, 300–500)")}</span>
+                <span>{t("ops.reserve.vacancy")}</span>
                 <input
                   className="ds-input"
                   type="number"
@@ -243,7 +243,7 @@ export function LedgerTab({
                 />
               </label>
               <label className="ds-field">
-                <span>{t("ops.reserve.maintenance", "Bảo trì (bps, 100–300)")}</span>
+                <span>{t("ops.reserve.maintenance")}</span>
                 <input
                   className="ds-input"
                   type="number"
@@ -254,26 +254,26 @@ export function LedgerTab({
                 />
               </label>
               <button type="submit" className="ds-btn ds-btn-secondary" disabled={!!busy}>
-                {busy === "reserves" ? t("common.saving", "Đang lưu…") : t("ops.reserve.save", "Lưu bps")}
+                {busy === "reserves" ? t("ops.common.saving") : t("ops.reserve.save")}
               </button>
             </form>
           </section>
 
           <section className="ds-panel" aria-labelledby="entry-form-h">
             <div className="ds-panel-head">
-              <h2 id="entry-form-h">{t("ops.ledger.formTitle", "Ghi phiếu thu / chi")}</h2>
+              <h2 id="entry-form-h">{t("ops.ledger.formTitle")}</h2>
             </div>
             <form className="ds-panel-body ds-stack" onSubmit={submitEntry}>
               <div className="grid gap-3 md:grid-cols-3">
                 <label className="ds-field">
-                  <span>{t("ops.ledger.kindLabel", "Loại")}</span>
+                  <span>{t("ops.ledger.kindLabel")}</span>
                   <select className="ds-input" value={kind} onChange={(e) => setKind(e.target.value)}>
                     <option value="income">{kindLabel("income")}</option>
                     <option value="expense">{kindLabel("expense")}</option>
                   </select>
                 </label>
                 <label className="ds-field">
-                  <span>{t("ops.ledger.categoryLabel", "Danh mục")}</span>
+                  <span>{t("ops.ledger.categoryLabel")}</span>
                   <select className="ds-input" value={category} onChange={(e) => setCategory(e.target.value)}>
                     {CATEGORIES.map((c) => (
                       <option key={c} value={c}>
@@ -283,13 +283,13 @@ export function LedgerTab({
                   </select>
                 </label>
                 <label className="ds-field">
-                  <span>{t("ops.ledger.amountInput", "Số tiền (mUSDC)")}</span>
+                  <span>{t("ops.ledger.amountInput")}</span>
                   <input className="ds-input" required value={amount} onChange={(e) => setAmount(e.target.value)} />
                 </label>
                 <label className="ds-field">
-                  <span>{t("ops.ledger.leaseLink", "Hợp đồng thuê (tuỳ chọn)")}</span>
+                  <span>{t("ops.ledger.leaseLink")}</span>
                   <select className="ds-input" value={leaseId} onChange={(e) => setLeaseId(e.target.value)}>
-                    <option value="">{t("ops.ledger.noLease", "— Không gắn —")}</option>
+                    <option value="">{t("ops.ledger.noLease")}</option>
                     {(leases.data ?? []).map((l) => (
                       <option key={l.id} value={l.id}>
                         #{l.id} · {l.tenant_name}
@@ -298,29 +298,29 @@ export function LedgerTab({
                   </select>
                 </label>
                 <label className="ds-field md:col-span-2">
-                  <span>{t("ops.ledger.docHash", "Hash chứng từ (sha256)")}</span>
+                  <span>{t("ops.ledger.docHash")}</span>
                   <input className="ds-input font-mono text-[13px]" required pattern="[0-9a-fA-F]{64}" value={docSha} onChange={(e) => setDocSha(e.target.value)} />
                 </label>
                 <label className="ds-field">
-                  <span>{t("ops.ledger.docUri", "URI chứng từ")}</span>
+                  <span>{t("ops.ledger.docUri")}</span>
                   <input
                     className="ds-input"
                     value={docUri}
                     onChange={(e) => setDocUri(e.target.value)}
-                    placeholder={t("ops.uriPlaceholder", "https://… hoặc ipfs://…")}
+                    placeholder={t("ops.uriPlaceholder")}
                   />
                 </label>
                 <label className="ds-field md:col-span-2">
-                  <span>{t("ops.ledger.currencyNote", "Ghi chú quy đổi")}</span>
+                  <span>{t("ops.ledger.currencyNote")}</span>
                   <input className="ds-input" value={currencyNote} onChange={(e) => setCurrencyNote(e.target.value)} />
                 </label>
                 <label className="ds-field">
-                  <span>{t("ops.ledger.note", "Ghi chú")}</span>
+                  <span>{t("ops.ledger.note")}</span>
                   <input className="ds-input" value={note} onChange={(e) => setNote(e.target.value)} />
                 </label>
               </div>
               <button type="submit" className="ds-btn ds-btn-primary" disabled={!!busy || !periodOk}>
-                {busy === "entry" ? t("common.saving", "Đang lưu…") : t("ops.ledger.submit", "Ghi sổ")}
+                {busy === "entry" ? t("ops.common.saving") : t("ops.ledger.submit")}
               </button>
             </form>
           </section>
@@ -329,23 +329,23 @@ export function LedgerTab({
 
       <section className="ds-panel" aria-labelledby="ledger-table-h">
         <div className="ds-panel-head">
-          <h2 id="ledger-table-h">{t("ops.ledger.tableTitle", "Sổ cái thu chi")}</h2>
+          <h2 id="ledger-table-h">{t("ops.ledger.tableTitle")}</h2>
         </div>
         {!entries.data ? (
-          <p className="ds-empty">{t("common.loading", "Đang tải…")}</p>
+          <p className="ds-empty">{t("ops.common.loading")}</p>
         ) : entries.data.length === 0 ? (
-          <p className="ds-empty">{t("ops.ledger.empty", "Chưa có dòng sổ trong kỳ này.")}</p>
+          <p className="ds-empty">{t("ops.ledger.empty")}</p>
         ) : (
           <table className="ds-table">
             <thead>
               <tr>
-                <th>{t("ops.ledger.date", "Ngày")}</th>
-                <th>{t("ops.ledger.periodCol", "Kỳ")}</th>
-                <th>{t("ops.ledger.kindLabel", "Loại")}</th>
-                <th>{t("ops.ledger.categoryLabel", "Danh mục")}</th>
-                <th className="r">{t("ops.ledger.amountCol", "Số tiền")}</th>
-                <th>{t("ops.lease.docCol", "Chứng từ")}</th>
-                <th>{t("ops.ledger.author", "Người ghi")}</th>
+                <th>{t("ops.ledger.date")}</th>
+                <th>{t("ops.ledger.periodCol")}</th>
+                <th>{t("ops.ledger.kindLabel")}</th>
+                <th>{t("ops.ledger.categoryLabel")}</th>
+                <th className="r">{t("ops.ledger.amountCol")}</th>
+                <th>{t("ops.lease.docCol")}</th>
+                <th>{t("ops.ledger.author")}</th>
                 {canWrite && <th />}
               </tr>
             </thead>
@@ -360,17 +360,17 @@ export function LedgerTab({
                     <td>{catLabel(row.category)}</td>
                     <td className={`r num tabular-nums ${row.voided ? "line-through" : ""}`}>{usdc(row.amount_raw)}</td>
                     <td>
-                      <span className="ds-hash" title={row.doc_sha256}>
-                        {shortHash(row.doc_sha256)}
-                      </span>
                       {href && (
-                        <a className="ds-link ml-2 text-[12px]" href={href} target="_blank" rel="noreferrer">
-                          {t("ops.viewDoc", "Xem")}
+                        <a className="ds-link mr-2 text-[12px]" href={href} target="_blank" rel="noreferrer">
+                          {t("ops.viewDoc")}
                         </a>
                       )}
+                      <span className="ds-hash text-[12px]" title={row.doc_sha256}>
+                        {shortHash(row.doc_sha256)}
+                      </span>
                       {row.voided && (
                         <div className="ds-muted text-[12px] mt-1">
-                          {t("ops.ledger.voidedTag", "Đã void")}: {row.void_reason || "—"}
+                          {t("ops.ledger.voidedTag")}: {row.void_reason || "—"}
                         </div>
                       )}
                     </td>
@@ -387,14 +387,14 @@ export function LedgerTab({
                               setVoidReason("");
                             }}
                           >
-                            {t("ops.ledger.void", "Void")}
+                            {t("ops.ledger.void")}
                           </button>
                         )}
                         {!row.voided && voidingId === row.id && (
                           <div className="ds-stack gap-1 min-w-[180px]">
                             <input
                               className="ds-input text-[13px]"
-                              placeholder={t("ops.ledger.voidReason", "Lý do void")}
+                              placeholder={t("ops.ledger.voidReason")}
                               value={voidReason}
                               onChange={(e) => setVoidReason(e.target.value)}
                             />
@@ -405,14 +405,14 @@ export function LedgerTab({
                                 disabled={!!busy || !voidReason.trim()}
                                 onClick={() => confirmVoid(row.id)}
                               >
-                                {t("ops.ledger.voidConfirm", "Xác nhận")}
+                                {t("ops.ledger.voidConfirm")}
                               </button>
                               <button
                                 type="button"
                                 className="ds-btn ds-btn-secondary ds-btn-sm"
                                 onClick={() => setVoidingId(null)}
                               >
-                                {t("ops.common.cancel", "Hủy")}
+                                {t("ops.common.cancel")}
                               </button>
                             </div>
                           </div>
@@ -424,7 +424,7 @@ export function LedgerTab({
               })}
               <tr>
                 <td colSpan={4} className="font-semibold">
-                  {t("ops.ledger.totals", "Tổng (không gồm void)")}
+                  {t("ops.ledger.totals")}
                 </td>
                 <td className="r num tabular-nums font-semibold">
                   <div>+{usdc(incomeSum.toString())}</div>

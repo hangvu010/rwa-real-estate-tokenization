@@ -92,7 +92,7 @@ test("register with my own wallet, then Compliance approves the KYC", async ({ b
   await page.locator('input[name="password2"]').fill(password);
   await page.locator('input[name="full_name"]').fill(fullName);
   await page.locator('input[name="cccd"]').fill("0790" + String(Date.now()).slice(-8));
-  await page.getByText("Ví MetaMask của tôi").click();
+  await page.getByText("Ví trình duyệt của tôi (MetaMask)").click();
   await page.getByRole("button", { name: "Đăng ký" }).click();
   await page.waitForURL(/\/dashboard/);
   await expect(page.getByText("Chờ duyệt").first()).toBeVisible();
@@ -150,7 +150,7 @@ test("issuer wizard: dossier, review, tokenize, terms, schedule on chain", async
   await page.getByLabel("Hình thức sở hữu").fill("sở hữu riêng");
   await page.getByLabel("Tên chủ sở hữu").fill("Cong ty TNHH Lam Son");
   await page.locator('input[type="file"]').first().setInputFiles({ name: "gcn.pdf", mimeType: "application/pdf", buffer: Buffer.from(`GCN ${stamp}`) });
-  await expect(page.getByLabel("Mã băm SHA-256")).toHaveValue(/^[0-9a-f]{64}$/);
+  await expect(page.getByLabel("Mã xác thực bản scan")).toHaveValue(/^[0-9a-f]{64}$/);
   await page.getByRole("button", { name: "Lưu và tiếp tục", exact: true }).click();
 
   // 3. owner legal papers
@@ -185,7 +185,7 @@ test("issuer wizard: dossier, review, tokenize, terms, schedule on chain", async
     await page.getByLabel("Tên thẩm định viên").nth(i).fill(`TDV ${i + 1}`);
     await page.getByLabel("Giá trị thẩm định").nth(i).fill(String(SUPPLY * 50));
     await page.getByLabel("Hiệu lực đến").nth(i).fill(until);
-    await page.getByLabel("Chữ ký EIP-712").nth(i).fill(`0x${"ab".repeat(65)}`);
+    await page.getByLabel("Chữ ký xác nhận số").nth(i).fill(`0x${"ab".repeat(65)}`);
     await page.locator(".ds-drop").filter({ hasText: "Báo cáo thẩm định" }).nth(i).locator('input[type="file"]').setInputFiles({
       name: `ap${i}.pdf`, mimeType: "application/pdf", buffer: Buffer.from(`ap-${stamp}-${i}`),
     });
@@ -194,9 +194,9 @@ test("issuer wizard: dossier, review, tokenize, terms, schedule on chain", async
 
   // 6. SPV + supply
   await page.getByLabel("Tổng cung tối đa").fill(String(SUPPLY));
-  await page.getByLabel("Tên pháp nhân SPV").fill(`SPV ${title}`);
+  await page.getByLabel("Tên Pháp nhân sở hữu tài sản (SPV)").fill(`SPV ${title}`);
   await page.getByLabel("Mã số doanh nghiệp").fill("0312345678");
-  await page.getByLabel("Vốn điều lệ (đơn vị nhỏ nhất của mUSDC, 6 số lẻ)").fill("1000000000");
+  await page.getByLabel("Vốn điều lệ (đơn vị cơ sở mUSDC)").fill("1000000000");
   await page.getByLabel("Người đại diện").fill("Nguyen Van A");
   const spvFiles = page.locator(".ds-drop").filter({ hasText: /Điều lệ SPV|Hợp đồng chuyển nhượng|GCN mới đứng tên SPV/ });
   for (let i = 0; i < 3; i++) {
@@ -208,19 +208,19 @@ test("issuer wizard: dossier, review, tokenize, terms, schedule on chain", async
 
   // 7. offering terms (draft on dossier; NQ05 stays off)
   await page.getByLabel("Giá mỗi token").fill("50");
-  await page.getByLabel("Soft cap").fill(String(SUPPLY));
-  await page.getByLabel("Hard cap").fill(String(SUPPLY));
-  await page.getByLabel("Hạn mức KYC cấp 1").fill(String(SUPPLY));
-  await page.getByLabel("Hạn mức KYC cấp 2").fill(String(SUPPLY));
+  await page.getByLabel("Mục tiêu tối thiểu (token)").fill(String(SUPPLY));
+  await page.getByLabel("Mục tiêu tối đa (token)").fill(String(SUPPLY));
+  await page.getByLabel("Hạn mức KYC bậc 1").fill(String(SUPPLY));
+  await page.getByLabel("Hạn mức KYC bậc 2").fill(String(SUPPLY));
   const chainNow = await chainNowMs();
-  await page.getByLabel("Mở nhận đăng ký").fill(localInput(new Date(chainNow + 3 * 60_000)));
-  await page.getByLabel("Đóng đợt").fill(localInput(new Date(chainNow + 14 * 86_400_000)));
+  await page.getByLabel("Thời điểm mở bán").fill(localInput(new Date(chainNow + 3 * 60_000)));
+  await page.getByLabel("Thời điểm đóng bán").fill(localInput(new Date(chainNow + 14 * 86_400_000)));
   await page.getByRole("button", { name: "Lưu điều khoản", exact: true }).click();
   await expect(page.getByText("Đã lưu điều khoản")).toBeVisible();
   await expect(page.getByText("Tắt (mặc định)")).toBeVisible();
 
   // Submit from the summary panel (not a wizard step)
-  await page.getByRole("button", { name: "Nộp duyệt", exact: true }).click();
+  await page.getByRole("button", { name: "Gửi duyệt", exact: true }).click();
   await expect(page.getByText("Đã nộp hồ sơ")).toBeVisible();
 
   await approveDossier(dossierId, SUPPLY * 50);
@@ -229,11 +229,11 @@ test("issuer wizard: dossier, review, tokenize, terms, schedule on chain", async
   // Tokenize + create offering from terms draft + schedule (state actions)
   await page.getByLabel("Mã token").fill(symbol);
   await page.getByRole("button", { name: "Tạo token", exact: true }).click();
-  await expect(page.getByText(new RegExp(`Đã tạo token`))).toBeVisible({ timeout: 90_000 });
+  await expect(page.getByText(new RegExp(`Đã khởi tạo token tài sản`))).toBeVisible({ timeout: 90_000 });
   await page.getByRole("button", { name: "Lưu điều khoản", exact: true }).click();
-  await expect(page.getByText("Đã lưu điều khoản (bản nháp)")).toBeVisible();
-  await page.getByRole("button", { name: "Lên lịch trên chain", exact: true }).click();
-  await expect(page.getByText("Đợt chào bán đã ghi lên chain").first()).toBeVisible({ timeout: 90_000 });
+  await expect(page.getByText("Đã lưu bản nháp điều khoản chào bán")).toBeVisible();
+  await page.getByRole("button", { name: "Lên lịch mở bán", exact: true }).click();
+  await expect(page.getByText("Đợt chào bán đã được thiết lập.").first()).toBeVisible({ timeout: 90_000 });
   await page.getByRole("link", { name: "Mở trang đợt chào bán" }).click();
   await page.waitForURL(/\/dashboard\/offerings\/\d+/);
   offeringPath = new URL(page.url()).pathname;
@@ -260,14 +260,14 @@ test("issuer wizard summary lists missing steps until photos and inspection are 
   await page.waitForURL(/\/dashboard\/dossiers\/\d+/);
   await expect(page.getByRole("heading", { name: "Tóm tắt hồ sơ" })).toBeVisible();
   await expect(page.getByText("Thiếu").first()).toBeVisible();
-  await expect(page.getByRole("button", { name: "Nộp duyệt", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Gửi duyệt", exact: true })).toBeDisabled();
 });
 
 test("primary purchase: subscribe into escrow with OTP and wallet, issuer closes and allocates", async ({ browser }) => {
   const page = await investorPage(browser, investorKey);
   await loginWithPassword(page);
-  await page.getByRole("button", { name: /Nhận 10\.000 mUSDC/ }).click();
-  await expect(page.getByText("Đã nhận 10.000 mUSDC")).toBeVisible();
+  await page.getByRole("button", { name: /Nhận tiền thử nghiệm/ }).click();
+  await expect(page.getByText(/Đã nhận 10\.000 mUSDC/)).toBeVisible();
 
   await page.goto("/dashboard/offerings");
   await page.locator("tr").filter({ hasText: title }).getByRole("link", { name: "Xem và đăng ký" }).click();
@@ -281,9 +281,9 @@ test("primary purchase: subscribe into escrow with OTP and wallet, issuer closes
   const issuer = await newTrackedPage(browser);
   await loginLab(issuer, "Issuer Lab");
   await issuer.goto(offeringPath);
-  await issuer.getByRole("button", { name: "Chốt đợt, đạt soft cap", exact: true }).click();
+  await issuer.getByRole("button", { name: "Chốt đợt (đã đạt mục tiêu tối thiểu)", exact: true }).click();
   await expect(issuer.getByText("Đã chốt đợt chào bán")).toBeVisible({ timeout: 90_000 });
-  await issuer.getByRole("button", { name: "Phân bổ token, chuyển tiền cho SPV", exact: true }).click();
+  await issuer.getByRole("button", { name: "Phân bổ token & chuyển tiền cho SPV", exact: true }).click();
   await expect(issuer.getByText("Đã phân bổ token và chuyển tiền")).toBeVisible({ timeout: 90_000 });
 
   await page.reload();
@@ -309,8 +309,8 @@ test("secondary trade: escrow listing, another investor buys", async ({ browser 
   await loginLab(buyer, "Investor B");
   const usdcB = BigInt((await api<{ balance: string }>("GET", `/usdc/balance/${buyerB}`, await login("investorB"))).balance);
   if (usdcB < BigInt(1_000) * BigInt(10) ** BigInt(6)) {
-    await buyer.getByRole("button", { name: /Nhận 10\.000 mUSDC/ }).click();
-    await expect(buyer.getByText("Đã nhận 10.000 mUSDC")).toBeVisible();
+    await buyer.getByRole("button", { name: /Nhận tiền thử nghiệm/ }).click();
+    await expect(buyer.getByText(/Đã nhận 10\.000 mUSDC/)).toBeVisible();
   }
   await buyer.goto("/dashboard/market");
   const row = buyer.locator("tr").filter({ hasText: title });
@@ -347,7 +347,7 @@ test("secondary trading orderbook: compact asset view, EIP-712 limit order match
   // 2. Trading screen has sidebar "Giao dịch" and two tabs
   await expect(seller.getByRole("link", { name: "Giao dịch" })).toBeVisible();
   await expect(seller.getByRole("tab", { name: "Sổ lệnh" })).toBeVisible();
-  await expect(seller.getByRole("tab", { name: "Niêm yết escrow" })).toBeVisible();
+  await expect(seller.getByRole("tab", { name: "Niêm yết ký gửi" })).toBeVisible();
   await expect(seller.getByText(/±20% so với định giá/)).toBeVisible({ timeout: 30_000 });
 
   // 3. Out-of-band warning + fee/tax preview + OrderSettlement approval + EIP-712 sell order
@@ -358,18 +358,18 @@ test("secondary trading orderbook: compact asset view, EIP-712 limit order match
 
   await seller.locator('input[name="price"]').fill("55");
   await expect(seller.getByText("Phí sàn (0,5%) dự kiến")).toBeVisible();
-  await expect(seller.getByText("Thuế TNCN (0,1%) dự kiến")).toBeVisible();
+  await expect(seller.getByText("Thuế chuyển nhượng (0,1%) dự kiến")).toBeVisible();
 
   const approveSellerBtn = seller.getByRole("button", { name: new RegExp(`Cấp quyền ${symbol}`) });
   await expect(approveSellerBtn).toBeVisible({ timeout: 30_000 });
   await approveSellerBtn.click();
-  await expect(seller.getByText(new RegExp(`Đã cấp quyền ${symbol} cho OrderSettlement`))).toBeVisible({
+  await expect(seller.getByText(new RegExp(`Đã cấp quyền giao dịch ${symbol}`))).toBeVisible({
     timeout: 90_000,
   });
   await expect(approveSellerBtn).toBeHidden({ timeout: 30_000 });
 
-  await seller.getByRole("button", { name: "Ký và đặt lệnh", exact: true }).click();
-  await expect(seller.getByText(/Đã ký và đưa lệnh #\d+ lên sổ lệnh/)).toBeVisible({ timeout: 90_000 });
+  await seller.getByRole("button", { name: "Ký xác nhận và đặt lệnh", exact: true }).click();
+  await expect(seller.getByText(/Đã đặt lệnh #\d+ lên sổ lệnh/)).toBeVisible({ timeout: 90_000 });
   const myOrdersSection = seller.locator("section").filter({ hasText: "Lệnh của tôi" });
   await expect(myOrdersSection.locator("tbody tr").filter({ hasText: "55" }).filter({ hasText: "Đang mở" }).first()).toBeVisible();
 
@@ -387,11 +387,11 @@ test("secondary trading orderbook: compact asset view, EIP-712 limit order match
   const approveBuyerBtn = buyer.getByRole("button", { name: /Cấp quyền mUSDC/ });
   await expect(approveBuyerBtn).toBeVisible({ timeout: 30_000 });
   await approveBuyerBtn.click();
-  await expect(buyer.getByText("Đã cấp quyền mUSDC cho OrderSettlement")).toBeVisible({ timeout: 90_000 });
+  await expect(buyer.getByText("Đã cấp quyền giao dịch mUSDC")).toBeVisible({ timeout: 90_000 });
   await expect(approveBuyerBtn).toBeHidden({ timeout: 30_000 });
 
-  await buyer.getByRole("button", { name: "Ký và đặt lệnh", exact: true }).click();
-  await expect(buyer.getByText(/đã khớp \d+ giao dịch trên chain/)).toBeVisible({ timeout: 90_000 });
+  await buyer.getByRole("button", { name: "Ký xác nhận và đặt lệnh", exact: true }).click();
+  await expect(buyer.getByText(/đã khớp thành công \d+ giao dịch/)).toBeVisible({ timeout: 90_000 });
   expect(await balance(buyerB)).toBe(before + BigInt(1) * TOKEN);
 
   // 5. Seller places another order at 58 mUSDC and cancels it with EIP-712 CancelOrder signature
@@ -401,15 +401,15 @@ test("secondary trading orderbook: compact asset view, EIP-712 limit order match
   await seller.locator('input[name="price"]').fill("58");
   await expect(approveSellerBtn).toBeVisible({ timeout: 30_000 });
   await approveSellerBtn.click();
-  await expect(seller.getByText(new RegExp(`Đã cấp quyền ${symbol} cho OrderSettlement`))).toBeVisible({
+  await expect(seller.getByText(new RegExp(`Đã cấp quyền giao dịch ${symbol}`))).toBeVisible({
     timeout: 90_000,
   });
   await expect(approveSellerBtn).toBeHidden({ timeout: 30_000 });
-  await seller.getByRole("button", { name: "Ký và đặt lệnh", exact: true }).click();
-  await expect(seller.getByText(/Đã ký và đưa lệnh #\d+ lên sổ lệnh/)).toBeVisible({ timeout: 90_000 });
+  await seller.getByRole("button", { name: "Ký xác nhận và đặt lệnh", exact: true }).click();
+  await expect(seller.getByText(/Đã đặt lệnh #\d+ lên sổ lệnh/)).toBeVisible({ timeout: 90_000 });
 
   const cancelTargetRow = myOrdersSection.locator("tbody tr").filter({ hasText: "58" }).filter({ hasText: "Đang mở" }).first();
   await cancelTargetRow.getByRole("button", { name: "Hủy", exact: true }).click();
-  await expect(seller.getByText(/Đã ký hủy lệnh #\d+/)).toBeVisible({ timeout: 90_000 });
+  await expect(seller.getByText(/Đã hủy lệnh #\d+/)).toBeVisible({ timeout: 90_000 });
   await expect(myOrdersSection.locator("tbody tr").filter({ hasText: "58" }).filter({ hasText: "Đã hủy" }).first()).toBeVisible();
 });

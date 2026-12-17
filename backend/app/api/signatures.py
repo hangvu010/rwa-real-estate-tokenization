@@ -22,6 +22,7 @@ from web3 import Web3
 
 from app.api.units import fmt_tokens, parse_positive_int
 from app.core.config import get_settings
+from app.core.i18n import tr
 from app.models.db import DocumentSignature, PropertyDocument, RealEstate, User, get_db
 from app.services import eip712
 from app.services.auth import get_current_user
@@ -33,10 +34,15 @@ from app.services.notify import notify
 router = APIRouter(tags=["signatures"])
 
 PURPOSE_LABELS = {
-    eip712.PURPOSE_ISSUER: "Issuer xác nhận hồ sơ",
-    eip712.PURPOSE_COMPLIANCE: "Compliance thẩm định",
-    eip712.PURPOSE_ACK: "Nhà đầu tư xác nhận đã đọc hồ sơ",
+    eip712.PURPOSE_ISSUER: ("Nhà phát hành xác nhận hồ sơ", "Issuer document attestation"),
+    eip712.PURPOSE_COMPLIANCE: ("Tuân thủ thẩm định hồ sơ", "Compliance document review"),
+    eip712.PURPOSE_ACK: ("Nhà đầu tư xác nhận đã đọc hồ sơ", "Investor document acknowledgement"),
 }
+
+
+def _purpose_label(purpose: str) -> str:
+    pair = PURPOSE_LABELS.get(purpose)
+    return tr(pair[0], pair[1]) if pair else purpose
 
 
 class SignBody(BaseModel):
@@ -58,7 +64,13 @@ class AckBody(BaseModel):
 def _asset(asset_id: int, db: Session) -> RealEstate:
     row = db.get(RealEstate, asset_id)
     if not row or not row.token_address:
-        raise HTTPException(status_code=404, detail="Chỉ ký được hồ sơ của tài sản đã token hóa")
+        raise HTTPException(
+            status_code=404,
+            detail=tr(
+                "Chỉ có thể ký hồ sơ cho tài sản đã được phát hành token.",
+                "Documents can only be signed for tokenized assets.",
+            ),
+        )
     return row
 
 
@@ -69,7 +81,10 @@ def _document(row: RealEstate, cid: str, db: Session) -> PropertyDocument:
         .first()
     )
     if doc is None:
-        raise HTTPException(status_code=404, detail="Hồ sơ không thuộc tài sản này")
+        raise HTTPException(
+            status_code=404,
+            detail=tr("Hồ sơ không thuộc tài sản này.", "Document does not belong to this asset."),
+        )
     return doc
 
 
@@ -90,12 +105,30 @@ def _hash0x(doc: PropertyDocument) -> str:
 def _check_role(purpose: str, row: RealEstate, user: User) -> None:
     if purpose == eip712.PURPOSE_ISSUER:
         if user.role_label != "issuer" or row.issuer_id != user.id:
-            raise HTTPException(status_code=403, detail="Chỉ nhà phát hành của tài sản mới ký xác nhận hồ sơ")
+            raise HTTPException(
+                status_code=403,
+                detail=tr(
+                    "Chỉ Nhà phát hành của tài sản mới được ký xác nhận hồ sơ.",
+                    "Only the asset's Issuer can sign this document attestation.",
+                ),
+            )
     elif purpose == eip712.PURPOSE_COMPLIANCE:
         if user.role_label != "compliance":
-            raise HTTPException(status_code=403, detail="Chỉ bộ phận tuân thủ mới ký thẩm định hồ sơ")
+            raise HTTPException(
+                status_code=403,
+                detail=tr(
+                    "Chỉ bộ phận Tuân thủ mới được ký thẩm định hồ sơ.",
+                    "Only Compliance can sign document reviews.",
+                ),
+            )
     else:
-        raise HTTPException(status_code=400, detail="purpose phải là issuer_attest hoặc compliance_review")
+        raise HTTPException(
+            status_code=400,
+            detail=tr(
+                "Mục đích ký không hợp lệ.",
+                "Invalid signing purpose.",
+            ),
+        )
 
 
 def _ipfs_integrity(doc: PropertyDocument) -> None:
@@ -108,7 +141,10 @@ def _ipfs_integrity(doc: PropertyDocument) -> None:
     if got != doc.sha256.lower().removeprefix("0x"):
         raise HTTPException(
             status_code=409,
-            detail=f"Tệp trên IPFS có SHA-256 {got[:16]}… khác bản ghi {doc.sha256[:16]}…: không ký tài liệu đã bị sửa",
+            detail=tr(
+                f"Tệp trong kho lưu trữ hồ sơ có mã kiểm tra {got[:16]}… không khớp với bản ghi {doc.sha256[:16]}… nên không thể ký tài liệu đã bị thay đổi.",
+                f"The stored file checksum ({got[:16]}…) does not match the recorded checksum ({doc.sha256[:16]}…); modified documents cannot be signed.",
+            ),
         )
 
 
@@ -142,7 +178,7 @@ def _sig_dict(sig: DocumentSignature, db: Session) -> dict:
     return {
         "id": sig.id,
         "purpose": sig.purpose,
-        "purpose_label": PURPOSE_LABELS.get(sig.purpose, sig.purpose),
+        "purpose_label": _purpose_label(sig.purpose),
         "signer_address": sig.signer_address,
         "signer_name": user.display_name if user else None,
         "signer_role": user.role_label if user else None,
@@ -223,7 +259,10 @@ def _sign_or_verify(typed: dict, user: User, signature: str | None) -> tuple[str
     try:
         eip712.verify(typed, signature, user.address)
     except eip712.SignatureError as exc:
-        raise HTTPException(status_code=400, detail=f"Chữ ký EIP-712 không hợp lệ: {exc}") from exc
+        raise HTTPException(
+            status_code=400,
+            detail=tr(f"Chữ ký xác nhận số không hợp lệ: {exc}", f"Invalid digital signature: {exc}"),
+        ) from exc
     return signature, via
 
 
@@ -256,16 +295,31 @@ def sign_document(
     doc_hash = _hash0x(doc)
 
     if onchain_attestation(row.token_address, doc_hash, body.purpose):
-        raise HTTPException(status_code=400, detail="Tài liệu này đã được ký cho vai trò này")
+        raise HTTPException(
+            status_code=400,
+            detail=tr("Tài liệu này đã được ký xác nhận cho vai trò này.", "This document has already been signed for this role."),
+        )
     if body.purpose == eip712.PURPOSE_COMPLIANCE and not onchain_attestation(
         row.token_address, doc_hash, eip712.PURPOSE_ISSUER
     ):
-        raise HTTPException(status_code=400, detail="Issuer cần ký xác nhận hồ sơ trước khi Compliance thẩm định")
+        raise HTTPException(
+            status_code=400,
+            detail=tr(
+                "Nhà phát hành cần ký xác nhận hồ sơ trước khi bộ phận Tuân thủ thẩm định.",
+                "The Issuer must attest the document before Compliance can review and sign it.",
+            ),
+        )
     _ipfs_integrity(doc)
 
     w_sig, w_deadline = _wallet_signature(body.signature, body.deadline)
     if w_sig and not w_deadline:
-        raise HTTPException(status_code=400, detail="Chữ ký từ ví cần kèm deadline của typed data")
+        raise HTTPException(
+            status_code=400,
+            detail=tr(
+                "Chữ ký từ ví cần kèm thời hạn hiệu lực.",
+                "A wallet signature must include its expiration deadline.",
+            ),
+        )
     typed = _attestation_typed(row, doc, body.purpose, user.address, w_deadline or eip712.default_deadline())
     signature, via = _sign_or_verify(typed, user, w_sig)
     digest = eip712.digest_of(typed)
@@ -327,11 +381,29 @@ def sign_document(
     link = f"/dashboard/assets/{row.id}"
     if body.purpose == eip712.PURPOSE_ISSUER:
         for c in db.query(User).filter(User.role_label == "compliance").all():
-            notify(db, c.id, "asset", f"{row.symbol}: hồ sơ chờ thẩm định",
-                   f"Issuer đã ký EIP-712 tệp {doc.filename}. Hãy kiểm tra và ký thẩm định.", tx_hash, link)
+            notify(
+                db,
+                c.id,
+                "asset",
+                f"{row.symbol}: hồ sơ chờ thẩm định",
+                f"Nhà phát hành đã ký xác nhận số cho tệp {doc.filename}. Vui lòng kiểm tra và ký thẩm định.",
+                tx_hash,
+                link,
+                title_en=f"{row.symbol}: document awaiting review",
+                message_en=f"The Issuer has digitally signed {doc.filename}. Please review and countersign.",
+            )
     else:
-        notify(db, row.issuer_id, "asset", f"{row.symbol}: Compliance đã ký thẩm định",
-               f"Tệp {doc.filename} đã đủ chữ ký Issuer + Compliance.", tx_hash, link)
+        notify(
+            db,
+            row.issuer_id,
+            "asset",
+            f"{row.symbol}: Tuân thủ đã ký thẩm định",
+            f"Tệp {doc.filename} đã có đủ chữ ký xác nhận của Nhà phát hành và bộ phận Tuân thủ.",
+            tx_hash,
+            link,
+            title_en=f"{row.symbol}: Compliance approved document",
+            message_en=f"{doc.filename} now has digital signatures from both the Issuer and Compliance.",
+        )
 
     return {
         "signature": _sig_dict(sig, db),
@@ -358,7 +430,13 @@ def list_document_signatures(
 def pending_review(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     """Compliance inbox: documents the issuer has signed that compliance has not countersigned."""
     if user.role_label != "compliance":
-        raise HTTPException(status_code=403, detail="Chỉ bộ phận tuân thủ xem được hồ sơ chờ thẩm định")
+        raise HTTPException(
+            status_code=403,
+            detail=tr(
+                "Chỉ bộ phận Tuân thủ mới xem được danh sách hồ sơ chờ thẩm định.",
+                "Only Compliance can view documents awaiting review.",
+            ),
+        )
     issuer_rows = (
         db.query(DocumentSignature)
         .filter(DocumentSignature.purpose == eip712.PURPOSE_ISSUER, DocumentSignature.status == "onchain")
@@ -411,7 +489,10 @@ def _signed_deed_or_400(row: RealEstate, db: Session) -> PropertyDocument:
     if deed is None or not deed_fully_signed(row, deed):
         raise HTTPException(
             status_code=400,
-            detail="Hồ sơ pháp lý (.docx) của tài sản chưa có đủ chữ ký EIP-712 của Issuer và Compliance",
+            detail=tr(
+                "Hồ sơ pháp lý của tài sản chưa có đủ chữ ký xác nhận số của Nhà phát hành và bộ phận Tuân thủ.",
+                "The asset's legal deed does not yet have digital signatures from both the Issuer and Compliance.",
+            ),
         )
     return deed
 
@@ -440,7 +521,7 @@ def ack_typed_data(
     value = parse_positive_int(amount, "amount")
     price, is_open = _sale_terms(row)
     if not is_open:
-        raise HTTPException(status_code=400, detail="Đợt bán đã đóng")
+        raise HTTPException(status_code=400, detail=tr("Đợt bán đã đóng.", "The offering is closed."))
     deed = _signed_deed_or_400(row, db)
     typed = _ack_typed(row, deed, value, price, user.address, eip712.default_deadline())
     return {
@@ -459,19 +540,34 @@ def acknowledge_purchase(
     db: Session = Depends(get_db),
 ):
     if user.role_label not in ("investor", "issuer"):
-        raise HTTPException(status_code=403, detail="Vai trò của bạn không được phép thao tác này")
+        raise HTTPException(
+            status_code=403,
+            detail=tr("Vai trò của bạn không có quyền thực hiện thao tác này.", "Your account role does not have permission for this action."),
+        )
     row = _asset(asset_id, db)
     amount = parse_positive_int(body.amount, "amount")
     price, is_open = _sale_terms(row)
     if not is_open:
-        raise HTTPException(status_code=400, detail="Đợt bán đã đóng")
+        raise HTTPException(status_code=400, detail=tr("Đợt bán đã đóng.", "The offering is closed."))
     deed = _signed_deed_or_400(row, db)
     registry = contract("IdentityRegistry")
     if not registry.functions.isVerified(Web3.to_checksum_address(user.address)).call():
-        raise HTTPException(status_code=400, detail="Ví chưa được KYC / whitelist nên chưa thể xác nhận mua")
+        raise HTTPException(
+            status_code=400,
+            detail=tr(
+                "Ví chưa được xác minh KYC nên chưa thể xác nhận mua.",
+                "Your wallet is not yet KYC verified and cannot confirm a purchase.",
+            ),
+        )
     w_sig, w_deadline = _wallet_signature(body.signature, body.deadline)
     if w_sig and not w_deadline:
-        raise HTTPException(status_code=400, detail="Chữ ký từ ví cần kèm deadline của typed data")
+        raise HTTPException(
+            status_code=400,
+            detail=tr(
+                "Chữ ký từ ví cần kèm thời hạn hiệu lực.",
+                "A wallet signature must include its expiration deadline.",
+            ),
+        )
 
     typed = _ack_typed(row, deed, amount, price, user.address, w_deadline or eip712.default_deadline())
     signature, via = _sign_or_verify(typed, user, w_sig)
@@ -515,7 +611,10 @@ def acknowledge_purchase(
         "typed_data": typed,
         **eip712.parts(typed),
         "tx_hash": tx_hash,
-        "summary": f"Xác nhận mua {fmt_tokens(amount, row.symbol)} theo hồ sơ {deed.filename}",
+        "summary": tr(
+            f"Xác nhận mua {fmt_tokens(amount, row.symbol)} theo hồ sơ {deed.filename}",
+            f"Confirmed purchase of {fmt_tokens(amount, row.symbol)} under document {deed.filename}",
+        ),
     }
 
 
@@ -550,9 +649,9 @@ def consume_purchase_ack(row: RealEstate, user: User, amount: int, price: int, d
             return sig
     raise HTTPException(
         status_code=400,
-        detail=(
-            "Cần ký xác nhận đã đọc hồ sơ pháp lý (EIP-712 PurchaseAck) với đúng số lượng "
-            f"{fmt_tokens(amount, row.symbol)} trước khi thanh toán"
+        detail=tr(
+            f"Bạn cần ký xác nhận số đã đọc hồ sơ pháp lý với đúng số lượng {fmt_tokens(amount, row.symbol)} trước khi thanh toán.",
+            f"Please digitally sign the legal document acknowledgement for {fmt_tokens(amount, row.symbol)} before completing payment.",
         ),
     )
 

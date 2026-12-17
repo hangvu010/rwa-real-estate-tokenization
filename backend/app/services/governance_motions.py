@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from web3 import Web3
 
 from app.core.config import get_settings
+from app.core.i18n import tr
 from app.models.db import (
     GovernanceAsset,
     GovernanceProposal,
@@ -167,7 +168,10 @@ def assert_no_similar_cooldown(db: Session, asset_id: int, key: str, now: dateti
         if staged:
             db.commit()
         raise MotionError(
-            "Đề xuất tương tự đã bị bác bỏ hoặc hết hạn trong 90 ngày gần đây",
+            tr(
+                "Đề xuất tương tự đã bị bác bỏ hoặc hết hạn trong vòng 90 ngày gần đây.",
+                "A similar proposal was rejected or expired within the last 90 days.",
+            ),
             status=409,
             code="similar_proposal_cooldown",
         )
@@ -189,7 +193,13 @@ def _require_proposer(db: Session, ga: GovernanceAsset, asset: RealEstate, user:
         return
     if is_token_holder(ga, user.address):
         return
-    raise MotionError("Chỉ người nắm token của tài sản hoặc Issuer mới tạo đề xuất được", status=403)
+    raise MotionError(
+        tr(
+            "Chỉ nhà đầu tư nắm giữ token của tài sản hoặc Nhà phát hành mới được tạo đề xuất.",
+            "Only token holders of this asset or its Issuer can create proposals.",
+        ),
+        status=403,
+    )
 
 
 def _set_stage(db: Session, row: GovernanceProposal, to_stage: str, actor: User | None, reason: str = "") -> None:
@@ -280,7 +290,7 @@ def actions_for_template(template: str, payload: dict, title: str) -> list[dict]
     if template == "change_manager":
         mgr = payload.get("manager")
         if not mgr:
-            raise MotionError("Thiếu ví đơn vị quản lý mới")
+            raise MotionError(tr("Vui lòng cung cấp địa chỉ ví của đơn vị quản lý mới.", "Please provide the new property manager wallet address."))
         return [
             {
                 "type": "set_manager",
@@ -304,7 +314,7 @@ def actions_for_template(template: str, payload: dict, title: str) -> list[dict]
             {
                 "type": "record_decision",
                 "document_hash": raw,
-                "note": note or f"Chấp nhận buyback @ {payload.get('buyback_price_raw')}",
+                "note": note or f"Chấp nhận mua lại @ {payload.get('buyback_price_raw')}",
             }
         ]
     if template == "new_issuance":
@@ -315,10 +325,10 @@ def actions_for_template(template: str, payload: dict, title: str) -> list[dict]
             {
                 "type": "record_decision",
                 "document_hash": raw,
-                "note": f"{detail} (ghi biên bản; chưa tăng maxSupply on-chain)",
+                "note": f"{detail} (ghi nhận nghị quyết)",
             }
         ]
-    raise MotionError(f"Mẫu đề xuất không hỗ trợ: {template}")
+    raise MotionError(tr(f"Mẫu đề xuất không được hỗ trợ: {template}", f"Unsupported proposal template: {template}"))
 
 
 def _decision_hash(seed: str) -> str:
@@ -333,23 +343,25 @@ def _normalize_payload(template: str, payload: dict) -> None:
             continue
         text = str(raw).strip()
         if not Web3.is_address(text):
-            raise MotionError(f"Địa chỉ ví không hợp lệ: {key}")
+            raise MotionError(tr(f"Địa chỉ ví không hợp lệ ({key}).", f"Invalid wallet address ({key})."))
         payload[key] = _cs(text)
     if template == "change_manager" and not payload.get("manager"):
-        raise MotionError("Thiếu ví đơn vị quản lý mới")
+        raise MotionError(tr("Vui lòng cung cấp địa chỉ ví của đơn vị quản lý mới.", "Please provide the new property manager wallet address."))
     for key in ("budget_raw", "quote_raw", "new_rent_raw", "buyback_price_raw", "additional_supply"):
         raw = payload.get(key)
         if raw is None or raw == "":
             continue
         text = str(raw).strip()
         if not text.isdigit():
-            raise MotionError(f"Giá trị số không hợp lệ: {key}")
+            raise MotionError(tr(f"Giá trị số không hợp lệ ({key}).", f"Invalid numeric value ({key})."))
         payload[key] = text
     doc = payload.get("document_hash")
     if doc:
         raw = str(doc).removeprefix("0x")
         if len(raw) != 64 or any(c not in "0123456789abcdefABCDEF" for c in raw):
-            raise MotionError("Mã băm tài liệu phải là 32 byte hex (sha256)")
+            raise MotionError(
+                tr("Mã kiểm tra tài liệu phải gồm đúng 64 ký tự hex.", "Document checksum must be 64 hex characters.")
+            )
         payload["document_hash"] = raw
 
 
@@ -366,8 +378,10 @@ def assert_confirm_sale_allowed(ga: GovernanceAsset) -> None:
     status = property_status_of(ga)
     if status is not None and status != "ForSale":
         raise MotionError(
-            "Chỉ xác nhận đã bán khi tài sản đang ở trạng thái Đang rao bán (ForSale); hiện tại: "
-            f"{gov.PROPERTY_STATUS_VI.get(status, status)}. Hãy thông qua và thực thi đề xuất Bán tài sản trước.",
+            tr(
+                f"Chỉ xác nhận đã bán khi tài sản đang ở trạng thái Đang rao bán (hiện tại: {gov.PROPERTY_STATUS_VI.get(status, status)}). Vui lòng thông qua và thực thi đề xuất Bán tài sản trước.",
+                f"Sale confirmation is only allowed when the property is For Sale (current status: {gov.PROPERTY_STATUS_EN.get(status, status)}). Please pass and execute a Sell Asset proposal first.",
+            ),
             status=409,
             code="property_not_for_sale",
         )
@@ -384,17 +398,23 @@ def create_motion(
     payload: dict | None = None,
 ) -> GovernanceProposal:
     if template not in TEMPLATES:
-        raise MotionError("Mẫu đề xuất không hợp lệ")
+        raise MotionError(tr("Mẫu đề xuất không hợp lệ.", "Invalid proposal template."))
     if not title or len(title.strip()) < 4:
-        raise MotionError("Tiêu đề đề xuất quá ngắn")
+        raise MotionError(tr("Tiêu đề đề xuất quá ngắn.", "Proposal title is too short."))
     asset = db.get(RealEstate, asset_id)
     if not asset or not asset.token_address:
-        raise MotionError("Không tìm thấy tài sản hoặc token", status=404)
+        raise MotionError(tr("Không tìm thấy tài sản hoặc token.", "Asset or token not found."), status=404)
     ga = db.query(GovernanceAsset).filter(GovernanceAsset.real_estate_id == asset_id).one_or_none()
     if ga is None:
-        raise MotionError('Tài sản này chưa bật biểu quyết (issuer bấm "Bật biểu quyết" trước)', status=409)
+        raise MotionError(
+            tr(
+                'Tài sản này chưa bật biểu quyết. Nhà phát hành cần bấm "Bật biểu quyết" trước.',
+                'Governance voting is not enabled for this asset yet. The Issuer must enable it first.',
+            ),
+            status=409,
+        )
     if not user.address:
-        raise MotionError("Tài khoản chưa gắn ví", status=400)
+        raise MotionError(tr("Tài khoản chưa liên kết ví.", "Your account does not have a linked wallet."), status=400)
     _require_proposer(db, ga, asset, user)
     payload = dict(payload or {})
     _normalize_payload(template, payload)
@@ -449,12 +469,18 @@ def create_motion(
 def submit_motion(db: Session, row_id: int, user: User) -> GovernanceProposal:
     row = db.get(GovernanceProposal, row_id)
     if not row or not row.template:
-        raise MotionError("Không tìm thấy đề xuất nghiệp vụ", status=404)
+        raise MotionError(tr("Không tìm thấy đề xuất.", "Proposal not found."), status=404)
     if row.author_user_id != user.id and user.role_label not in ("admin",):
-        raise MotionError("Chỉ người tạo đề xuất mới nộp được", status=403)
+        raise MotionError(tr("Chỉ người tạo đề xuất mới có thể gửi duyệt.", "Only the proposal author can submit it."), status=403)
     _expire_if_needed(db, row, user)
     if row.stage != "draft":
-        raise MotionError(f"Chỉ nộp được đề xuất ở trạng thái nháp (hiện tại: {row.stage})", status=409)
+        raise MotionError(
+            tr(
+                f"Chỉ có thể gửi đề xuất ở trạng thái nháp (hiện tại: {row.stage}).",
+                f"Only draft proposals can be submitted (current stage: {row.stage}).",
+            ),
+            status=409,
+        )
     assert_no_similar_cooldown(db, row.real_estate_id, row.similarity_key or "")
     row.second_deadline = _now() + timedelta(days=SECOND_DAYS)
     _set_stage(db, row, "awaiting_second", user, "submit")
@@ -466,24 +492,39 @@ def submit_motion(db: Session, row_id: int, user: User) -> GovernanceProposal:
 def second_motion(db: Session, row_id: int, user: User) -> GovernanceProposal:
     row = db.get(GovernanceProposal, row_id)
     if not row or not row.template:
-        raise MotionError("Không tìm thấy đề xuất nghiệp vụ", status=404)
+        raise MotionError(tr("Không tìm thấy đề xuất.", "Proposal not found."), status=404)
     _expire_if_needed(db, row, user)
     if row.stage != "awaiting_second":
-        raise MotionError(f"Đề xuất không đang chờ ủng hộ (hiện tại: {row.stage})", status=409)
+        raise MotionError(
+            tr(
+                f"Đề xuất không ở giai đoạn chờ ủng hộ (hiện tại: {row.stage}).",
+                f"Proposal is not awaiting a second (current stage: {row.stage}).",
+            ),
+            status=409,
+        )
     if not user.address:
-        raise MotionError("Tài khoản chưa gắn ví", status=400)
+        raise MotionError(tr("Tài khoản chưa liên kết ví.", "Your account does not have a linked wallet."), status=400)
     if row.author_user_id == user.id or (row.proposer and row.proposer.lower() == user.address.lower()):
-        raise MotionError("Người đề xuất không tự ủng hộ được; cần người nắm token khác", status=403)
+        raise MotionError(
+            tr(
+                "Người tạo đề xuất không thể tự ủng hộ; cần một nhà đầu tư nắm giữ token khác xác nhận.",
+                "The proposal author cannot second their own proposal; another token holder must second it.",
+            ),
+            status=403,
+        )
     ga = db.query(GovernanceAsset).filter(GovernanceAsset.governor_address == row.governor_address).one()
     if not is_token_holder(ga, user.address):
-        raise MotionError("Chỉ người nắm token mới ủng hộ được", status=403)
+        raise MotionError(
+            tr("Chỉ nhà đầu tư nắm giữ token mới có thể ủng hộ đề xuất.", "Only token holders can second this proposal."),
+            status=403,
+        )
     exists = (
         db.query(ProposalSecond)
         .filter(ProposalSecond.proposal_row_id == row.id, ProposalSecond.user_id == user.id)
         .one_or_none()
     )
     if exists:
-        raise MotionError("Bạn đã ủng hộ đề xuất này rồi", status=409)
+        raise MotionError(tr("Bạn đã ủng hộ đề xuất này rồi.", "You have already seconded this proposal."), status=409)
     db.add(
         ProposalSecond(
             proposal_row_id=row.id,
@@ -503,7 +544,7 @@ def second_motion(db: Session, row_id: int, user: User) -> GovernanceProposal:
 def list_comments(db: Session, row_id: int) -> list[ProposalComment]:
     row = db.get(GovernanceProposal, row_id)
     if not row or not row.template:
-        raise MotionError("Không tìm thấy đề xuất nghiệp vụ", status=404)
+        raise MotionError(tr("Không tìm thấy đề xuất.", "Proposal not found."), status=404)
     return (
         db.query(ProposalComment)
         .filter(ProposalComment.proposal_row_id == row_id)
@@ -515,17 +556,20 @@ def list_comments(db: Session, row_id: int) -> list[ProposalComment]:
 def add_comment(db: Session, row_id: int, user: User, body: str) -> ProposalComment:
     row = db.get(GovernanceProposal, row_id)
     if not row or not row.template:
-        raise MotionError("Không tìm thấy đề xuất nghiệp vụ", status=404)
+        raise MotionError(tr("Không tìm thấy đề xuất.", "Proposal not found."), status=404)
     if row.stage in ("draft", "expired") or not row.stage:
-        raise MotionError("Chỉ bình luận được khi đề xuất đã công khai", status=409)
+        raise MotionError(
+            tr("Chỉ có thể bình luận khi đề xuất đã được công khai.", "Comments are only allowed on published proposals."),
+            status=409,
+        )
     text = (body or "").strip()
     if len(text) < 2:
-        raise MotionError("Nội dung bình luận quá ngắn")
+        raise MotionError(tr("Nội dung bình luận quá ngắn.", "Comment is too short."))
     if len(text) > 4000:
-        raise MotionError("Nội dung bình luận quá dài")
+        raise MotionError(tr("Nội dung bình luận quá dài.", "Comment is too long."))
     # Roles aligned with POST /motions/{id}/comments router.
     if user.role_label not in ("investor", "issuer", "admin", "compliance"):
-        raise MotionError("Không có quyền bình luận", status=403)
+        raise MotionError(tr("Bạn không có quyền bình luận.", "You do not have permission to comment."), status=403)
     c = ProposalComment(proposal_row_id=row.id, author_id=user.id, body=text)
     db.add(c)
     db.flush()
@@ -548,15 +592,30 @@ def open_voting(
     """
     row = db.get(GovernanceProposal, row_id)
     if not row or not row.template:
-        raise MotionError("Không tìm thấy đề xuất nghiệp vụ", status=404)
+        raise MotionError(tr("Không tìm thấy đề xuất.", "Proposal not found."), status=404)
     if row.stage != "discussion":
-        raise MotionError(f"Chỉ mở bỏ phiếu sau thảo luận (hiện tại: {row.stage})", status=409)
+        raise MotionError(
+            tr(
+                f"Chỉ có thể mở bỏ phiếu sau giai đoạn thảo luận (hiện tại: {row.stage}).",
+                f"Voting can only be opened after the discussion period (current stage: {row.stage}).",
+            ),
+            status=409,
+        )
     if row.discussion_ends_at and _now() < row.discussion_ends_at:
-        raise MotionError("Chưa hết 48 giờ thảo luận", status=409)
+        raise MotionError(
+            tr("Chưa hết 48 giờ thảo luận.", "The 48-hour discussion period has not ended yet."),
+            status=409,
+        )
     if not user.address:
-        raise MotionError("Tài khoản chưa gắn ví", status=400)
+        raise MotionError(tr("Tài khoản chưa liên kết ví.", "Your account does not have a linked wallet."), status=400)
     if row.author_user_id != user.id:
-        raise MotionError("Chỉ người tạo đề xuất mới mở bỏ phiếu được (ví ký phải khớp tác giả)", status=403)
+        raise MotionError(
+            tr(
+                "Chỉ người tạo đề xuất mới có thể mở bỏ phiếu.",
+                "Only the proposal author can open voting.",
+            ),
+            status=403,
+        )
 
     ga = db.query(GovernanceAsset).filter(GovernanceAsset.governor_address == row.governor_address).one()
     if row.template == "confirm_sale":
@@ -599,7 +658,7 @@ def _hex_calldata(c: Any) -> str:
 def get_motion(db: Session, row_id: int, actor: User | None = None) -> GovernanceProposal:
     row = db.get(GovernanceProposal, row_id)
     if not row or not row.template:
-        raise MotionError("Không tìm thấy đề xuất nghiệp vụ", status=404)
+        raise MotionError(tr("Không tìm thấy đề xuất.", "Proposal not found."), status=404)
     _expire_if_needed(db, row, actor)
     _sync_stage_from_chain(db, row, actor)
     db.commit()

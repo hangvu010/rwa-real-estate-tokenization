@@ -406,7 +406,7 @@ class GovernanceMotionsUnitTest(unittest.TestCase):
 
         issuance = motions.actions_for_template("new_issuance", {"additional_supply": "1000"}, "Phat hanh")
         self.assertEqual(issuance[0]["type"], "record_decision")
-        self.assertIn("maxSupply", issuance[0]["note"])
+        self.assertIn("ghi nhận nghị quyết", issuance[0]["note"])
 
     def test_open_voting_after_discussion_mocked(self):
         h_a = self.headers("investor_a")

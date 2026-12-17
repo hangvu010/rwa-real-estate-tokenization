@@ -10,6 +10,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
+from app.core.i18n import tr
 from app.models.db import KycApplication, LinkedWallet, User, get_db
 from app.services import workflow as wf
 from app.services.auth import create_access_token, get_current_user, request_token, revoke_token
@@ -57,15 +58,21 @@ def _own_wallet(body: "RegisterBody", username: str) -> str:
     try:
         address = Web3.to_checksum_address(body.wallet_address or "")
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail="Địa chỉ ví không hợp lệ") from exc
+        raise HTTPException(status_code=400, detail=tr("Địa chỉ ví không hợp lệ.", "Invalid wallet address.")) from exc
     try:
         signer = Account.recover_message(
             encode_defunct(text=wallet_link_message(username, address)), signature=body.wallet_signature or ""
         )
     except Exception as exc:  # noqa: BLE001 - malformed signature
-        raise HTTPException(status_code=400, detail="Chữ ký liên kết ví không hợp lệ") from exc
+        raise HTTPException(
+            status_code=400,
+            detail=tr("Chữ ký liên kết ví không hợp lệ.", "Invalid wallet verification signature."),
+        ) from exc
     if signer != address:
-        raise HTTPException(status_code=400, detail="Chữ ký liên kết ví không phải của ví này")
+        raise HTTPException(
+            status_code=400,
+            detail=tr("Chữ ký liên kết ví không khớp với ví này.", "Signature does not match this wallet address."),
+        )
     return address
 
 
@@ -130,20 +137,38 @@ def register(body: RegisterBody, response: Response, db: Session = Depends(get_d
     if not USERNAME_RE.match(username):
         raise HTTPException(
             status_code=400,
-            detail="Tên đăng nhập 3–40 ký tự: chữ thường, số, dấu chấm, gạch dưới hoặc gạch ngang",
+            detail=tr(
+                "Tên đăng nhập cần từ 3–40 ký tự (chữ thường, số, dấu chấm, gạch dưới hoặc gạch ngang).",
+                "Username must be 3–40 characters using lowercase letters, numbers, dots, underscores, or hyphens.",
+            ),
         )
     if not EMAIL_RE.match(email) or len(email) > 255:
-        raise HTTPException(status_code=400, detail="Email không hợp lệ")
+        raise HTTPException(status_code=400, detail=tr("Địa chỉ email không hợp lệ.", "Invalid email address."))
     if len(body.password) < 8 or len(body.password) > 128 or not body.password.strip():
-        raise HTTPException(status_code=400, detail="Mật khẩu phải từ 8 đến 128 ký tự")
+        raise HTTPException(
+            status_code=400,
+            detail=tr("Mật khẩu phải từ 8 đến 128 ký tự.", "Password must be between 8 and 128 characters."),
+        )
     if not 2 <= len(display) <= 100 or not 2 <= len(full_name) <= 200:
-        raise HTTPException(status_code=400, detail="Hãy nhập tên hiển thị và họ tên đầy đủ")
+        raise HTTPException(
+            status_code=400,
+            detail=tr("Vui lòng nhập tên hiển thị và họ tên đầy đủ.", "Please enter a valid display name and full legal name."),
+        )
     if not CCCD_RE.match(cccd):
-        raise HTTPException(status_code=400, detail="Số CCCD phải gồm đúng 12 chữ số")
+        raise HTTPException(
+            status_code=400,
+            detail=tr("Số CCCD phải gồm đúng 12 chữ số.", "National ID number must be exactly 12 digits."),
+        )
     if db.query(User).filter(func.lower(User.username) == username).first():
-        raise HTTPException(status_code=409, detail=f"Tên đăng nhập «{username}» đã có người dùng")
+        raise HTTPException(
+            status_code=409,
+            detail=tr(f"Tên đăng nhập «{username}» đã được sử dụng.", f"Username '{username}' is already taken."),
+        )
     if db.query(User).filter(func.lower(User.email) == email).first():
-        raise HTTPException(status_code=409, detail="Email này đã được đăng ký")
+        raise HTTPException(
+            status_code=409,
+            detail=tr("Email này đã được đăng ký trước đó.", "This email address is already registered."),
+        )
     used = {u.address.lower() for u in db.query(User).all()}
     used.update(
         lw.address_lower
@@ -154,14 +179,20 @@ def register(body: RegisterBody, response: Response, db: Session = Depends(get_d
     if body.wallet_address:
         own = _own_wallet(body, username)
         if own.lower() in used:
-            raise HTTPException(status_code=409, detail="Ví này đã gắn với tài khoản khác")
+            raise HTTPException(
+                status_code=409,
+                detail=tr("Ví này đã được liên kết với một tài khoản khác.", "This wallet is already linked to another account."),
+            )
         free = [own]
     else:
         free = [a for a in extra_lab_addresses() if a.lower() not in used]
     if not free:
         raise HTTPException(
             status_code=409,
-            detail="Đã hết ví lab để cấp (#5–#9): hãy đăng ký bằng ví MetaMask của bạn, hoặc reset DB lab.",
+            detail=tr(
+                "Đã hết ví thử nghiệm có sẵn. Vui lòng kết nối ví cá nhân của bạn để đăng ký.",
+                "All demo wallets are currently in use. Please connect your own wallet to register.",
+            ),
         )
     user = User(
         username=username,
@@ -192,10 +223,25 @@ def register(body: RegisterBody, response: Response, db: Session = Depends(get_d
         wf.transition(db, prof, "pending", user, reason="Tự đăng ký tài khoản")
     db.commit()
     db.refresh(user)
-    notify(db, user.id, "system", "Chào mừng bạn đến với Địa Số",
-           f"Tài khoản dùng ví {user.address}. Hồ sơ KYC đang chờ bộ phận tuân thủ duyệt.")
-    notify_role(db, "compliance", "kyc", "Hồ sơ KYC mới chờ duyệt",
-                f"{display} ({username}) vừa tự đăng ký và nộp hồ sơ KYC.", link="/dashboard/review")
+    notify(
+        db,
+        user.id,
+        "system",
+        "Chào mừng bạn đến với Địa Số",
+        f"Tài khoản của bạn dùng ví {user.address}. Hồ sơ KYC đang chờ bộ phận tuân thủ xét duyệt.",
+        title_en="Welcome to Địa Số",
+        message_en=f"Your account is linked to wallet {user.address}. Your KYC application is awaiting compliance review.",
+    )
+    notify_role(
+        db,
+        "compliance",
+        "kyc",
+        "Hồ sơ KYC mới chờ duyệt",
+        f"{display} ({username}) vừa đăng ký tài khoản và nộp hồ sơ KYC.",
+        title_en="New KYC application pending review",
+        message_en=f"{display} ({username}) registered and submitted a KYC application.",
+        link="/dashboard/review",
+    )
     token = create_access_token(user, db)
     response.set_cookie(key="lab_session", value=token, httponly=True, samesite="lax", max_age=60 * 60 * 12)
     return {"access_token": token, "token_type": "bearer", "user": _public(user)}
@@ -205,7 +251,10 @@ def register(body: RegisterBody, response: Response, db: Session = Depends(get_d
 def login(body: LoginBody, response: Response, db: Session = Depends(get_db)):
     user = db.query(User).filter(User.username == body.username).first()
     if not user or not _check_password(user, body.password):
-        raise HTTPException(status_code=401, detail="Sai tài khoản hoặc mật khẩu")
+        raise HTTPException(
+            status_code=401,
+            detail=tr("Tên đăng nhập hoặc mật khẩu không đúng.", "Incorrect username or password."),
+        )
     token = create_access_token(user, db)
     response.set_cookie(
         key="lab_session",
@@ -247,10 +296,13 @@ def update_profile(body: ProfileBody, user: User = Depends(get_current_user), db
     email = (body.email or "").strip().lower() or None
     if email is not None:
         if not EMAIL_RE.match(email) or len(email) > 255:
-            raise HTTPException(status_code=400, detail="Email không hợp lệ")
+            raise HTTPException(status_code=400, detail=tr("Địa chỉ email không hợp lệ.", "Invalid email address."))
         other = db.query(User).filter(func.lower(User.email) == email, User.id != user.id).first()
         if other:
-            raise HTTPException(status_code=409, detail="Email này đã được tài khoản khác dùng")
+            raise HTTPException(
+                status_code=409,
+                detail=tr("Email này đã được sử dụng bởi tài khoản khác.", "This email address is already used by another account."),
+            )
     user.email = email
     db.commit()
     return _public(user)

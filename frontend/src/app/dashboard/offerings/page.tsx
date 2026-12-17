@@ -1,23 +1,19 @@
 "use client";
 
-/*
- * Đợt chào bán. Câu hỏi: đợt nào đang mở, đã ký quỹ được bao nhiêu so với soft cap, đợt nào sắp đóng?
- * Số liệu: số đợt đang mở, tổng mUSDC đang ký quỹ, số đợt đóng trong 48 giờ (vạch cảnh báo), từng đợt so với soft cap.
- * Màu: xanh lam khi chưa tới soft cap, xanh ngọc khi đã đạt; chỉ "đóng trong 48 giờ" dùng màu nhắc việc.
- */
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { AppShell, useShell } from "@/components/AppShell";
 import { Tag } from "@/components/ds/primitives";
 import { MiniCap, OfferingStateTag, PageHead, musdc, n0 } from "@/components/ds/workflow";
+import { useLanguage } from "@/context/LanguageContext";
 import { api } from "@/lib/api";
 import { isoTime } from "@/lib/format";
 import { useData } from "@/lib/useData";
 
 const TABS = [
-  { key: "live", label: "Đang mở", states: ["open", "paused"] },
-  { key: "soon", label: "Sắp mở", states: ["scheduled"] },
-  { key: "done", label: "Đã kết thúc", states: ["succeeded", "settled", "failed", "cancelled"] },
+  { key: "live", states: ["open", "paused"] },
+  { key: "soon", states: ["scheduled"] },
+  { key: "done", states: ["succeeded", "settled", "failed", "cancelled"] },
 ] as const;
 
 const H48 = 48 * 3600 * 1000;
@@ -29,6 +25,7 @@ const ms = (iso: string | null) => {
 
 function OfferingsPage() {
   const { role, fail } = useShell();
+  const { t } = useLanguage();
   const list = useData(() => api.offerings(), fail);
   const [tab, setTab] = useState<(typeof TABS)[number]["key"]>("live");
   const all = list.data;
@@ -48,65 +45,69 @@ function OfferingsPage() {
     };
   }, [all]);
 
-  const rows = (all ?? []).filter((o) => (TABS.find((t) => t.key === tab)!.states as readonly string[]).includes(o.state));
+  const rows = (all ?? []).filter((o) =>
+    (TABS.find((item) => item.key === tab)!.states as readonly string[]).includes(o.state)
+  );
 
   return (
     <>
       <PageHead
-        title="Đợt chào bán"
-        sub={role === "investor" ? "Tiền đăng ký nằm trong hợp đồng ký quỹ; không đạt soft cap thì được hoàn 100%." : undefined}
+        title={t("trading.offerings.title")}
+        sub={role === "investor" ? t("trading.offerings.investorSub") : undefined}
       />
       <dl className="ds-figures" style={{ marginBottom: 24 }}>
         <div>
-          <dt>Đang mở</dt>
+          <dt>{t("trading.offerings.fig.live")}</dt>
           <dd>
             {all ? n0(figures.live) : "—"}
-            <small>đợt</small>
+            <small>{t("trading.offerings.fig.roundsUnit")}</small>
           </dd>
         </div>
         <div>
-          <dt>Đang ký quỹ</dt>
+          <dt>{t("trading.offerings.fig.escrow")}</dt>
           <dd>
             {all ? musdc(figures.escrow) : "—"}
             <small>mUSDC</small>
           </dd>
         </div>
         <div>
-          <dt>Nhà đầu tư</dt>
+          <dt>{t("trading.offerings.fig.investors")}</dt>
           <dd>{all ? n0(figures.investors) : "—"}</dd>
         </div>
         <div>
-          <dt>Đóng trong 48 giờ</dt>
-          <dd style={figures.closing ? { color: "var(--ds-amber)" } : undefined}>{all ? n0(figures.closing) : "—"}</dd>
+          <dt>{t("trading.offerings.fig.closing48h")}</dt>
+          <dd style={figures.closing ? { color: "var(--ds-amber)" } : undefined}>
+            {all ? n0(figures.closing) : "—"}
+          </dd>
         </div>
       </dl>
-      <section className="ds-panel" aria-label="Danh sách đợt chào bán">
-        <div className="ds-filter" role="group" aria-label="Lọc theo trạng thái">
-          {TABS.map((t) => (
-            <button key={t.key} type="button" aria-pressed={tab === t.key} onClick={() => setTab(t.key)}>
-              {t.label}
-              <span className="num">{(all ?? []).filter((o) => (t.states as readonly string[]).includes(o.state)).length}</span>
+      <section className="ds-panel" aria-label={t("trading.offerings.listAria")}>
+        <div className="ds-filter" role="group" aria-label={t("trading.offerings.filterAria")}>
+          {TABS.map((item) => (
+            <button key={item.key} type="button" aria-pressed={tab === item.key} onClick={() => setTab(item.key)}>
+              {t(`trading.offerings.tab.${item.key}`)}
+              <span className="num">
+                {(all ?? []).filter((o) => (item.states as readonly string[]).includes(o.state)).length}
+              </span>
             </button>
           ))}
         </div>
         {all == null ? (
-          <p className="ds-empty">Đang tải đợt chào bán…</p>
+          <p className="ds-empty">{t("trading.offerings.loading")}</p>
         ) : rows.length === 0 ? (
-          <p className="ds-empty">
-            {tab === "live" ? "Chưa có đợt nào đang nhận đăng ký." : tab === "soon" ? "Chưa có đợt nào lên lịch." : "Chưa có đợt nào kết thúc."}
-          </p>
+          <p className="ds-empty">{t(`trading.offerings.empty.${tab}`)}</p>
         ) : (
           <table className="ds-table">
             <thead>
               <tr>
-                <th>Tài sản</th>
-                <th>Trạng thái</th>
-                <th className="r">Giá / token</th>
-                <th>Đăng ký so với soft cap</th>
-                <th className="r">Nhà đầu tư</th>
-                <th>{tab === "soon" ? "Mở lúc" : "Đóng lúc"}</th>
+                <th>{t("trading.offerings.colAsset")}</th>
+                <th>{t("trading.offerings.colStatus")}</th>
+                <th className="r">{t("trading.offerings.colPrice")}</th>
+                <th>{t("trading.offerings.colProgress")}</th>
+                <th className="r">{t("trading.offerings.colInvestors")}</th>
+                <th>{tab === "soon" ? t("trading.offerings.colOpensAt") : t("trading.offerings.colClosesAt")}</th>
                 <th>
-                  <span className="sr-only">Mở</span>
+                  <span className="sr-only">{t("trading.offerings.colActionSr")}</span>
                 </th>
               </tr>
             </thead>
@@ -122,7 +123,7 @@ function OfferingsPage() {
                       </Link>
                       <div className="ds-parcel">
                         {o.symbol ?? "—"}
-                        {o.foreign_only ? ", chỉ nhà đầu tư nước ngoài" : ""}
+                        {o.foreign_only ? t("trading.offerings.foreignOnlyNote") : ""}
                       </div>
                     </td>
                     <td>
@@ -138,13 +139,15 @@ function OfferingsPage() {
                       {closing && (
                         <>
                           {" "}
-                          <Tag tone="action">Sắp đóng</Tag>
+                          <Tag tone="action">{t("trading.offerings.closingSoon")}</Tag>
                         </>
                       )}
                     </td>
                     <td className="r">
                       <Link href={`/dashboard/offerings/${o.id}`} className="ds-btn ds-btn-secondary ds-btn-sm">
-                        {role === "investor" && o.state === "open" ? "Xem và đăng ký" : "Chi tiết"}
+                        {role === "investor" && o.state === "open"
+                          ? t("trading.offerings.viewAndSubscribe")
+                          : t("trading.offerings.detailsBtn")}
                       </Link>
                     </td>
                   </tr>

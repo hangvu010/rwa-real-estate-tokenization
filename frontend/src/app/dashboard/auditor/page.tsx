@@ -78,22 +78,16 @@ function AuditorPortal() {
 
   const tabs: { id: Tab; label: string }[] = useMemo(
     () => [
-      { id: "log", label: t("auditor.tab.log", "Nhật ký kiểm toán") },
-      { id: "reconcile", label: t("auditor.tab.reconcile", "Đối chiếu Sổ cái–DB") },
-      { id: "reports", label: t("auditor.tab.reports", "Báo cáo kỳ") },
+      { id: "log", label: t("admin.auditor.tab.log") },
+      { id: "reconcile", label: t("admin.auditor.tab.reconcile") },
+      { id: "reports", label: t("admin.auditor.tab.reports") },
     ],
     [t],
   );
 
   return (
     <>
-      <PageHead
-        title={t("auditor.title", "Cổng Kiểm toán")}
-        sub={t(
-          "auditor.sub",
-          "Chỉ đọc: nhật ký hợp nhất, đối chiếu Sổ cái với DB, xuất CSV. Không có quyền ghi.",
-        )}
-      />
+      <PageHead title={t("admin.auditor.title")} sub={t("admin.auditor.subtitle")} />
 
       <div className="mb-4 flex flex-wrap gap-2">
         {tabs.map((tb) => (
@@ -106,17 +100,17 @@ function AuditorPortal() {
       {tab === "log" && (
         <section className="ds-panel" aria-labelledby="audit-log">
           <div className="ds-panel-head">
-            <h2 id="audit-log">{t("auditor.tab.log", "Nhật ký kiểm toán")}</h2>
+            <h2 id="audit-log">{t("admin.auditor.tab.log")}</h2>
             <div className="flex flex-wrap items-center gap-2">
               <Tag tone={verify?.chain_ok === false ? "bad" : "good"}>
                 {verify?.chain_ok === false
-                  ? t("roles.auditor.integrityBroken", "Chuỗi băm bị đứt")
-                  : t("roles.auditor.integrityOk", "Chuỗi băm nguyên vẹn")}
+                  ? t("admin.auditor.integrityBroken")
+                  : t("admin.auditor.integrityOk")}
               </Tag>
               <ExportCsvButton
                 path="/auditor/export/audit-log.csv"
                 filename="auditor-audit-log.csv"
-                label={t("auditor.exportLog", "Xuất CSV nhật ký")}
+                label={t("admin.auditor.exportLog")}
                 onError={(m) => fail(m)}
               />
             </div>
@@ -125,20 +119,31 @@ function AuditorPortal() {
             <div className="flex flex-wrap gap-2">
               <input
                 className="ds-input"
-                placeholder={t("auditor.filterActor", "Lọc người (id/username)")}
+                placeholder={t("admin.auditor.filterActor")}
+                aria-label={t("admin.auditor.filterActor")}
                 value={actor}
                 onChange={(e) => setActor(e.target.value)}
               />
-              <select className="ds-input" value={entityType} onChange={(e) => setEntityType(e.target.value)}>
-                <option value="">{t("auditor.filterAllTypes", "Mọi loại")}</option>
-                <option value="enforcement">enforcement</option>
-                <option value="audit_sign">audit_sign</option>
-                <option value="asset">asset</option>
-                <option value="offering">offering</option>
-                <option value="ticket">ticket</option>
+              <select
+                className="ds-input"
+                value={entityType}
+                onChange={(e) => setEntityType(e.target.value)}
+                aria-label={t("admin.auditor.filterAllTypes")}
+              >
+                <option value="">{t("admin.auditor.filterAllTypes")}</option>
+                <option value="enforcement">{t("admin.auditor.type.enforcement")}</option>
+                <option value="audit_sign">{t("admin.auditor.type.audit_sign")}</option>
+                <option value="asset">{t("admin.auditor.type.asset")}</option>
+                <option value="offering">{t("admin.auditor.type.offering")}</option>
+                <option value="ticket">{t("admin.auditor.type.ticket")}</option>
               </select>
-              <select className="ds-input" value={logAssetFilter} onChange={(e) => setLogAssetFilter(e.target.value)}>
-                <option value="">{t("auditor.filterAllAssets", "Mọi tài sản")}</option>
+              <select
+                className="ds-input"
+                value={logAssetFilter}
+                onChange={(e) => setLogAssetFilter(e.target.value)}
+                aria-label={t("admin.auditor.filterAllAssets")}
+              >
+                <option value="">{t("admin.auditor.filterAllAssets")}</option>
                 {(assets.data ?? []).map((a) => (
                   <option key={a.id} value={a.id}>
                     {a.symbol}
@@ -147,50 +152,62 @@ function AuditorPortal() {
               </select>
             </div>
             {anchor?.anchored?.head && (
-              <p className="ds-faint ds-hash" title={String(anchor.anchored.head)}>
-                {t("auditor.anchoredHead", "Head đã neo")}: {String(anchor.anchored.head).slice(0, 18)}…
-                {anchor.matches === false ? ` · ${t("auditor.anchorMismatch", "không khớp")}` : ""}
-              </p>
+              <details className="text-xs text-[var(--muted)]">
+                <summary className="cursor-pointer select-none">{t("admin.techDetails")}</summary>
+                <p className="ds-faint ds-hash mt-1" title={String(anchor.anchored.head)}>
+                  {t("admin.auditor.anchoredHead")}: {String(anchor.anchored.head).slice(0, 18)}…
+                  {anchor.matches === false ? ` · ${t("admin.auditor.anchorMismatch")}` : ""}
+                </p>
+              </details>
             )}
             {!logQ.data ? (
-              <p className="ds-faint">{t("enf.loading", "Đang tải…")}</p>
+              <p className="ds-faint">{t("admin.loading")}</p>
             ) : items.length === 0 ? (
-              <p className="ds-faint">{t("roles.auditor.noLogs", "Chưa có bản ghi kiểm toán nào.")}</p>
+              <p className="ds-faint">{t("admin.auditor.noLogs")}</p>
             ) : (
               <>
-              <p className="ds-faint text-xs" style={{ marginBottom: 8 }}>
-                {t("auditor.chainTimeNote", "Mốc thời gian của đề xuất quản trị ghi theo giờ chuỗi; trên lab Anvil giờ chuỗi có thể đã được tua nên khác giờ thực.")}
-              </p>
-              <table className="ds-table">
-                <thead>
-                  <tr>
-                    <th>{t("roles.auditor.col.time", "Thời điểm")}</th>
-                    <th>{t("auditor.col.source", "Nguồn")}</th>
-                    <th>{t("roles.auditor.col.actor", "Người thực hiện")}</th>
-                    <th>{t("roles.auditor.col.action", "Hành động")}</th>
-                    <th>{t("enf.reasonCode", "Mã lý do")}</th>
-                    <th>Tx / hash</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {items.map((it) => (
-                    <tr key={`${it.source}-${it.id}`}>
-                      <td className="whitespace-nowrap">{it.created_at ? isoTime(it.created_at) : "—"}</td>
-                      <td>{it.source}</td>
-                      <td>{it.actor_id ?? it.actor_role ?? "—"}</td>
-                      <td>{it.kind || it.action || it.to_state || it.entity_type || "—"}</td>
-                      <td className="mono">{it.reason_code || "—"}</td>
-                      <td className="mono" title={it.tx_hash || it.entry_hash || it.basis_doc_sha256}>
-                        {it.tx_hash
-                          ? shortAddr(it.tx_hash)
-                          : it.attachment_sha256 || it.basis_doc_sha256
-                            ? shortAddr(it.attachment_sha256 || it.basis_doc_sha256)
-                            : "—"}
-                      </td>
+                <p className="ds-faint text-xs" style={{ marginBottom: 8 }}>
+                  {t("admin.auditor.chainTimeNote")}
+                </p>
+                <table className="ds-table">
+                  <thead>
+                    <tr>
+                      <th>{t("admin.auditor.col.time")}</th>
+                      <th>{t("admin.auditor.col.source")}</th>
+                      <th>{t("admin.auditor.col.actor")}</th>
+                      <th>{t("admin.auditor.col.action")}</th>
+                      <th>{t("admin.auditor.col.reason")}</th>
+                      <th>{t("admin.auditor.col.proof")}</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {items.map((it) => {
+                      const proof =
+                        it.tx_hash || it.attachment_sha256 || it.basis_doc_sha256 || it.entry_hash || "";
+                      return (
+                        <tr key={`${it.source}-${it.id}`}>
+                          <td className="whitespace-nowrap">{it.created_at ? isoTime(it.created_at) : "—"}</td>
+                          <td>{it.source}</td>
+                          <td>{it.actor_id ?? it.actor_role ?? "—"}</td>
+                          <td>{it.kind || it.action || it.to_state || it.entity_type || "—"}</td>
+                          <td className="mono">{it.reason_code || "—"}</td>
+                          <td>
+                            {proof ? (
+                              <details className="text-xs text-[var(--muted)]">
+                                <summary className="cursor-pointer select-none">{t("admin.techDetails")}</summary>
+                                <span className="mono" title={proof}>
+                                  {shortAddr(proof)}
+                                </span>
+                              </details>
+                            ) : (
+                              "—"
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
               </>
             )}
           </div>
@@ -201,14 +218,15 @@ function AuditorPortal() {
         <div className="grid gap-4">
           <section className="ds-panel">
             <div className="ds-panel-head">
-              <h2>{t("auditor.holdersTitle", "Sổ cổ đông (Sổ cái) vs DB")}</h2>
+              <h2>{t("admin.auditor.holdersTitle")}</h2>
               <div className="flex flex-wrap gap-2">
                 <select
                   className="ds-input"
                   value={reconcileAssetFilter}
                   onChange={(e) => setReconcileAssetFilter(e.target.value)}
+                  aria-label={t("admin.auditor.pickAsset")}
                 >
-                  <option value="">{t("auditor.pickAsset", "Chọn tài sản")}</option>
+                  <option value="">{t("admin.auditor.pickAsset")}</option>
                   {(assets.data ?? []).map((a) => (
                     <option key={a.id} value={a.id}>
                       {a.title} ({a.symbol})
@@ -219,7 +237,7 @@ function AuditorPortal() {
                   <ExportCsvButton
                     path={`/auditor/export/holders.csv?asset_id=${reconcileAssetId}`}
                     filename={`auditor-holders-${reconcileAssetId}.csv`}
-                    label="CSV"
+                    label={t("admin.auditor.csv")}
                     onError={(m) => fail(m)}
                   />
                 )}
@@ -227,25 +245,25 @@ function AuditorPortal() {
             </div>
             <div className="ds-panel-body">
               {!reconcileAssetId ? (
-                <p className="ds-faint">{t("auditor.pickAsset", "Chọn tài sản")}</p>
+                <p className="ds-faint">{t("admin.auditor.pickAsset")}</p>
               ) : !holdersQ.data ? (
-                <p className="ds-faint">{t("enf.loading", "Đang tải…")}</p>
+                <p className="ds-faint">{t("admin.loading")}</p>
               ) : holdersQ.data.error ? (
                 <p className="ds-faint">
-                  {t("auditor.reconcileError", "Lỗi đối chiếu")}: {String(holdersQ.data.error)}
+                  {t("admin.auditor.reconcileError")}: {String(holdersQ.data.error)}
                 </p>
               ) : (
                 <>
                   <Tag tone={severityTone(undefined, holdersQ.data.match)}>
-                    {holdersQ.data.match ? t("auditor.matchOk", "Khớp") : t("auditor.matchBad", "Có lệch")}
+                    {holdersQ.data.match ? t("admin.auditor.matchOk") : t("admin.auditor.matchBad")}
                   </Tag>
                   <table className="ds-table" style={{ marginTop: 12 }}>
                     <thead>
                       <tr>
-                        <th>{t("enf.wallet", "Ví")}</th>
-                        <th>{t("auditor.col.user", "Người dùng")}</th>
-                        <th className="text-right">{t("enf.balance", "Số dư")}</th>
-                        <th>{t("enf.status", "Trạng thái")}</th>
+                        <th>{t("comp.enf.wallet")}</th>
+                        <th>{t("admin.auditor.col.user")}</th>
+                        <th className="text-right">{t("comp.enf.balance")}</th>
+                        <th>{t("comp.enf.status")}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -253,7 +271,9 @@ function AuditorPortal() {
                         <tr
                           key={r.address}
                           style={{
-                            background: r.match ? undefined : "color-mix(in srgb, var(--ds-rose) 12%, transparent)",
+                            background: r.match
+                              ? undefined
+                              : "color-mix(in srgb, var(--ds-rose) 12%, transparent)",
                           }}
                         >
                           <td className="mono">{shortAddr(r.address)}</td>
@@ -263,7 +283,7 @@ function AuditorPortal() {
                           </td>
                           <td>
                             <Tag tone={severityTone(r.severity, r.match)}>
-                              {r.in_db ? t("auditor.col.db", "DB") : t("auditor.orphan", "Không trong DB")}
+                              {r.in_db ? t("admin.auditor.inDb") : t("admin.auditor.orphan")}
                             </Tag>
                           </td>
                         </tr>
@@ -277,29 +297,29 @@ function AuditorPortal() {
 
           <section className="ds-panel">
             <div className="ds-panel-head">
-              <h2>{t("auditor.escrowTitle", "Ký quỹ Marketplace / OfferingEscrow")}</h2>
+              <h2>{t("admin.auditor.escrowTitle")}</h2>
               <ExportCsvButton
                 path="/auditor/export/reconcile.csv"
                 filename="auditor-reconcile.csv"
-                label={t("auditor.exportReconcile", "Xuất CSV đối chiếu")}
+                label={t("admin.auditor.exportReconcile")}
                 onError={(m) => fail(m)}
               />
             </div>
             <div className="ds-panel-body">
               {!escrowQ.data ? (
-                <p className="ds-faint">{t("enf.loading", "Đang tải…")}</p>
+                <p className="ds-faint">{t("admin.loading")}</p>
               ) : (
                 <>
                   <Tag tone={severityTone(undefined, escrowQ.data.match)}>
-                    {escrowQ.data.match ? t("auditor.matchOk", "Khớp") : t("auditor.matchBad", "Có lệch")}
+                    {escrowQ.data.match ? t("admin.auditor.matchOk") : t("admin.auditor.matchBad")}
                   </Tag>
                   <table className="ds-table" style={{ marginTop: 12 }}>
                     <thead>
                       <tr>
-                        <th>{t("auditor.col.token", "Token / ký quỹ")}</th>
-                        <th>{t("auditor.col.seller", "Người bán")}</th>
-                        <th className="text-right">{t("auditor.col.onchain", "Sổ cái")}</th>
-                        <th className="text-right">{t("auditor.col.db", "DB")}</th>
+                        <th>{t("admin.auditor.col.account")}</th>
+                        <th>{t("admin.auditor.col.seller")}</th>
+                        <th className="text-right">{t("admin.auditor.col.ledger")}</th>
+                        <th className="text-right">{t("admin.auditor.col.db")}</th>
                         <th />
                       </tr>
                     </thead>
@@ -308,12 +328,14 @@ function AuditorPortal() {
                         <tr
                           key={`m-${i}`}
                           style={{
-                            background: r.match ? undefined : "color-mix(in srgb, var(--ds-rose) 12%, transparent)",
+                            background: r.match
+                              ? undefined
+                              : "color-mix(in srgb, var(--ds-rose) 12%, transparent)",
                           }}
                         >
                           <td className="mono">
                             {r.error
-                              ? `${t("auditor.reconcileError", "Lỗi đối chiếu")}: ${String(r.error)}`
+                              ? `${t("admin.auditor.reconcileError")}: ${String(r.error)}`
                               : shortAddr(String(r.token_address || ""))}
                           </td>
                           <td className="mono">{shortAddr(String(r.seller || ""))}</td>
@@ -321,7 +343,7 @@ function AuditorPortal() {
                           <td className="text-right num">{String(r.db_listings_remaining ?? "")}</td>
                           <td>
                             <Tag tone={severityTone(String(r.severity), Boolean(r.match))}>
-                              {r.match ? t("auditor.ok", "OK") : t("auditor.drift", "LỆCH")}
+                              {r.match ? t("admin.auditor.ok") : t("admin.auditor.drift")}
                             </Tag>
                           </td>
                         </tr>
@@ -330,7 +352,7 @@ function AuditorPortal() {
                         <tr key={`o-${i}`}>
                           <td className="mono">
                             {r.error
-                              ? `${t("auditor.reconcileError", "Lỗi đối chiếu")}: ${String(r.error)}`
+                              ? `${t("admin.auditor.reconcileError")}: ${String(r.error)}`
                               : shortAddr(String(r.offering_escrow || ""))}
                           </td>
                           <td>mUSDC</td>
@@ -338,7 +360,7 @@ function AuditorPortal() {
                           <td className="text-right num">{String(r.db_open_offerings ?? "")}</td>
                           <td>
                             <Tag tone={severityTone(String(r.severity), Boolean(r.match))}>
-                              {r.match ? t("auditor.ok", "OK") : t("auditor.drift", "LỆCH")}
+                              {r.match ? t("admin.auditor.ok") : t("admin.auditor.drift")}
                             </Tag>
                           </td>
                         </tr>
@@ -352,33 +374,35 @@ function AuditorPortal() {
 
           <section className="ds-panel">
             <div className="ds-panel-head">
-              <h2>{t("auditor.ordersTitle", "OrderSettlement.filled vs orders.filled_raw")}</h2>
+              <h2>{t("admin.auditor.ordersTitle")}</h2>
             </div>
             <div className="ds-panel-body">
               {!ordersQ.data ? (
-                <p className="ds-faint">{t("enf.loading", "Đang tải…")}</p>
+                <p className="ds-faint">{t("admin.loading")}</p>
               ) : (
                 <>
                   {ordersQ.data.error && (
                     <p className="ds-faint">
-                      {t("auditor.reconcileError", "Lỗi đối chiếu")}: {String(ordersQ.data.error)}
+                      {t("admin.auditor.reconcileError")}: {String(ordersQ.data.error)}
                     </p>
                   )}
                   {ordersQ.data.truncated && (
                     <p className="ds-faint">
-                      {t("auditor.truncated", "Đã cắt bớt kết quả")} ({ordersQ.data.rows.length}/
-                      {String((ordersQ.data as { total_orders?: number }).total_orders ?? "?")})
+                      {t("admin.auditor.truncated", {
+                        shown: ordersQ.data.rows.length,
+                        total: String((ordersQ.data as { total_orders?: number }).total_orders ?? "?"),
+                      })}
                     </p>
                   )}
                   <Tag tone={severityTone(undefined, ordersQ.data.match)}>
-                    {ordersQ.data.match ? t("auditor.matchOk", "Khớp") : t("auditor.matchBad", "Có lệch")}
+                    {ordersQ.data.match ? t("admin.auditor.matchOk") : t("admin.auditor.matchBad")}
                   </Tag>
                   <table className="ds-table" style={{ marginTop: 12 }}>
                     <thead>
                       <tr>
-                        <th>{t("auditor.col.order", "Lệnh")}</th>
-                        <th className="text-right">{t("auditor.col.dbFilled", "Đã khớp (DB)")}</th>
-                        <th className="text-right">{t("auditor.col.chainFilled", "Đã khớp (Sổ cái)")}</th>
+                        <th>{t("admin.auditor.col.order")}</th>
+                        <th className="text-right">{t("admin.auditor.col.dbFilled")}</th>
+                        <th className="text-right">{t("admin.auditor.col.chainFilled")}</th>
                         <th />
                       </tr>
                     </thead>
@@ -387,7 +411,9 @@ function AuditorPortal() {
                         <tr
                           key={r.order_id}
                           style={{
-                            background: r.match ? undefined : "color-mix(in srgb, var(--ds-rose) 12%, transparent)",
+                            background: r.match
+                              ? undefined
+                              : "color-mix(in srgb, var(--ds-rose) 12%, transparent)",
                           }}
                         >
                           <td className="mono" title={r.order_hash}>
@@ -397,7 +423,7 @@ function AuditorPortal() {
                           <td className="text-right num">{r.onchain_filled ?? "—"}</td>
                           <td>
                             <Tag tone={severityTone(r.severity, r.match)}>
-                              {r.match ? t("auditor.ok", "OK") : t("auditor.drift", "LỆCH")}
+                              {r.match ? t("admin.auditor.ok") : t("admin.auditor.drift")}
                             </Tag>
                           </td>
                         </tr>
@@ -414,23 +440,18 @@ function AuditorPortal() {
       {tab === "reports" && (
         <section className="ds-panel">
           <div className="ds-panel-head">
-            <h2>{t("auditor.tab.reports", "Báo cáo kỳ")}</h2>
+            <h2>{t("admin.auditor.tab.reports")}</h2>
           </div>
           <div className="ds-panel-body grid gap-3">
-            <p className="text-sm text-[var(--muted)]">
-              {t(
-                "auditor.reportsHint",
-                "Ký và xem báo cáo kỳ (P2-06) trên màn Cổ tức / Thu nhập. Cổng này chỉ liên kết, không ghi.",
-              )}
-            </p>
+            <p className="text-sm text-[var(--muted)]">{t("admin.auditor.reportsHint")}</p>
             <div className="flex flex-wrap gap-2">
               <Link className="ds-link" href="/dashboard/dividends">
-                {t("roles.auditor.openPeriodReports", "Báo cáo kỳ")} →
+                {t("admin.auditor.openPeriodReports")} →
               </Link>
               <ExportCsvButton
                 path="/auditor/export/enforcement.csv"
                 filename="auditor-enforcement.csv"
-                label={t("auditor.exportEnforcement", "Xuất CSV cưỡng chế")}
+                label={t("admin.auditor.exportEnforcement")}
                 onError={(m) => fail(m)}
               />
             </div>

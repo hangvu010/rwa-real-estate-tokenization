@@ -8,6 +8,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.api.units import parse_positive_int
+from app.core.i18n import tr
 from app.models.db import Order, OrderFill, RealEstate, User, get_db
 from app.services import eip712, orderbook as svc, wallet
 from app.services.auth import get_current_user, require_role
@@ -22,7 +23,7 @@ def _http_err(exc: svc.OrderbookError) -> HTTPException:
 def _asset_or_404(db: Session, asset_id: int) -> RealEstate:
     asset = db.get(RealEstate, asset_id)
     if asset is None or not asset.token_address:
-        raise HTTPException(status_code=404, detail="Không tìm thấy tài sản hoặc token")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy tài sản hoặc token.", "Property or token not found."))
     return asset
 
 
@@ -30,11 +31,18 @@ def _parse_uint_or_400(raw: str | int, label: str, *, allow_zero: bool = False) 
     try:
         val = int(str(raw).strip(), 10)
     except (TypeError, ValueError) as exc:
-        raise HTTPException(status_code=400, detail=f"{label} không hợp lệ") from exc
+        raise HTTPException(status_code=400, detail=tr(f"Giá trị {label} không hợp lệ.", f"Invalid {label}.")) from exc
     if val < 0 or (not allow_zero and val == 0):
-        raise HTTPException(status_code=400, detail=f"{label} phải lớn hơn 0" if not allow_zero else f"{label} không hợp lệ")
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                tr(f"Giá trị {label} phải lớn hơn 0.", f"{label} must be greater than 0.")
+                if not allow_zero
+                else tr(f"Giá trị {label} không hợp lệ.", f"Invalid {label}.")
+            ),
+        )
     if val >= 2**256:
-        raise HTTPException(status_code=400, detail=f"{label} quá lớn")
+        raise HTTPException(status_code=400, detail=tr(f"Giá trị {label} quá lớn.", f"{label} is too large."))
     return val
 
 
@@ -241,9 +249,9 @@ def get_cancel_typed_data(
 ):
     order = db.get(Order, order_id)
     if order is None:
-        raise HTTPException(status_code=404, detail="Không tìm thấy lệnh")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy lệnh giao dịch.", "Order not found."))
     if not svc.is_order_owner(db, order, user):
-        raise HTTPException(status_code=403, detail="Chỉ người tạo lệnh mới được hủy lệnh này")
+        raise HTTPException(status_code=403, detail=tr("Chỉ người đặt lệnh mới được quyền hủy lệnh này.", "Only the order owner can cancel this order."))
     typed = svc.build_cancel_typed_data(order)
     return {"typed_data": wallet.wallet_safe_typed(typed), **eip712.parts(typed), "signer": order.maker}
 
@@ -257,9 +265,9 @@ def cancel_order(
 ):
     order = db.get(Order, order_id)
     if order is None:
-        raise HTTPException(status_code=404, detail="Không tìm thấy lệnh")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy lệnh giao dịch.", "Order not found."))
     if not svc.is_order_owner(db, order, user):
-        raise HTTPException(status_code=403, detail="Chỉ người tạo lệnh mới được hủy lệnh này")
+        raise HTTPException(status_code=403, detail=tr("Chỉ người đặt lệnh mới được quyền hủy lệnh này.", "Only the order owner can cancel this order."))
     sig = body.signature if body is not None and body.signature is not None else wallet.submitted_signature()[0]
     if sig is None:
         wallet.require_typed_signature(svc.build_cancel_typed_data(order), order.maker)
@@ -278,10 +286,13 @@ def get_order_fills(
 ):
     order = db.get(Order, order_id)
     if order is None:
-        raise HTTPException(status_code=404, detail="Không tìm thấy lệnh")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy lệnh giao dịch.", "Order not found."))
     is_owner = svc.is_order_owner(db, order, user)
     if not is_owner and user.role_label not in ("admin", "compliance", "auditor", "issuer"):
-        raise HTTPException(status_code=403, detail="Bạn không có quyền xem lịch sử khớp của lệnh này")
+        raise HTTPException(
+            status_code=403,
+            detail=tr("Bạn không có quyền xem lịch sử khớp của lệnh này.", "You do not have permission to view fills for this order."),
+        )
     fills = (
         db.query(OrderFill)
         .filter((OrderFill.buy_order_id == order_id) | (OrderFill.sell_order_id == order_id))

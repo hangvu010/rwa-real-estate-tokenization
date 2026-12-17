@@ -3,6 +3,7 @@
 import { FormEvent, useState } from "react";
 import { useShell } from "@/components/AppShell";
 import { Badge, Card, Empty, Field } from "@/components/ui";
+import { useLanguage } from "@/context/LanguageContext";
 import {
   governanceApi,
   type GovAsset,
@@ -17,80 +18,74 @@ import { useBusy, useData } from "@/lib/useData";
 
 type Ready = Extract<GovOverview, { available: true }>;
 
-const ACTION_LABEL: Record<MultisigAction, string> = {
-  pause: "Tạm dừng khẩn cấp token",
-  unpause: "Gỡ tạm dừng token",
-  grant_role: "Cấp vai trò",
-  revoke_role: "Thu hồi vai trò",
-  emergency_revoke: "Thu hồi khẩn cấp vai trò",
-  set_governance_config: "Đổi cấu hình biểu quyết",
-  cancel_proposal: "Phủ quyết đề xuất",
-  suspend_appraiser: "Đình chỉ thẩm định viên",
-  add_appraiser: "Cấp quyền thẩm định viên",
-  remove_appraiser: "Gỡ quyền thẩm định viên",
-};
-/** Fast path (runs as soon as 2-of-3 sign) vs slow path (scheduled on AdminTimelock). */
+const ALL_ACTIONS: MultisigAction[] = [
+  "pause",
+  "unpause",
+  "grant_role",
+  "revoke_role",
+  "emergency_revoke",
+  "set_governance_config",
+  "cancel_proposal",
+  "suspend_appraiser",
+  "add_appraiser",
+  "remove_appraiser",
+];
+
+/** Fast path (runs as soon as 2-of-3 approve) vs slow path (scheduled with waiting period). */
 const FAST: MultisigAction[] = ["pause", "emergency_revoke", "cancel_proposal", "suspend_appraiser"];
 
-const SIGNER_NAME: Record<string, string> = {
-  admin: "Admin",
-  board1: "Thành viên HĐQT 1",
-  board2: "Thành viên HĐQT 2",
-};
+const KNOWN_SIGNERS = new Set(["admin", "board1", "board2"]);
 
 function Handover({ ov, onDone }: { ov: Ready; onDone: () => void }) {
   const { notify } = useShell();
+  const { t } = useLanguage();
   const { busy, run } = useBusy();
   const [sure, setSure] = useState(false);
-  const [showAll, setShowAll] = useState(false);
   const h = ov.handover;
   if (!h) return null;
   const go = () =>
     run("handover", async () => {
       try {
         const res = await governanceApi.handover();
-        notify(`Đã bàn giao: ${res.transactions.length} giao dịch; ví admin không còn DEFAULT_ADMIN_ROLE`, "ok");
+        notify(t("gov.ms.handover.ok", { count: res.transactions.length }), "ok");
         onDone();
       } catch (err) {
         notify(friendlyError(err), "err");
       }
     });
   return (
-    <Card title="Bàn giao quyền admin" flush>
+    <Card title={t("gov.ms.handover.title")} flush>
       <div className="space-y-2 px-5 pt-4 text-sm text-[var(--ink)]">
         {h.done ? (
           <p>
-            <Badge tone="ok">Đã bàn giao</Badge> DEFAULT_ADMIN_ROLE của mọi hợp đồng nằm ở AdminTimelock (
-            {duration(ov.admin_timelock.delay_seconds)}); chỉ multisig {ov.multisig.threshold}-of-{ov.multisig.owners.length} lên
-            lịch được. Ví admin chỉ còn là một trong các chữ ký.
+            <Badge tone="ok">{t("gov.ms.handover.doneBadge")}</Badge>{" "}
+            {t("gov.ms.handover.doneDesc", {
+              threshold: ov.multisig.threshold,
+              total: ov.multisig.owners.length,
+              delay: duration(ov.admin_timelock.delay_seconds),
+            })}
           </p>
         ) : (
-          <p className="text-[var(--muted)]">
-            Hiện ví admin (một khóa) vẫn giữ DEFAULT_ADMIN_ROLE. Bàn giao chuyển quyền này sang AdminTimelock, cấp GUARDIAN/PAUSER
-            cho multisig, rồi ví admin tự từ bỏ. Không quay lại được, trừ khi chính multisig + timelock cấp lại.
-          </p>
+          <p className="text-[var(--muted)]">{t("gov.ms.handover.pendingDesc")}</p>
         )}
       </div>
-      {h.done && !showAll ? (
-        <div className="px-5 py-3">
-          <button className="btn btn-ghost btn-sm" aria-expanded={false} onClick={() => setShowAll(true)}>
-            Xem {h.contracts.length} hợp đồng đã bàn giao
-          </button>
-        </div>
-      ) : (
+      <details className="px-5 py-3 text-xs text-[var(--muted)]" open={!h.done}>
+        <summary className="cursor-pointer">
+          {h.done ? t("gov.ms.handover.showAll", { count: h.contracts.length }) : t("ops.techDetails")}
+        </summary>
         <table className="table mt-3">
           <thead>
             <tr>
-              <th>Hợp đồng</th>
-              <th>Ví admin</th>
-              <th>AdminTimelock</th>
+              <th>{t("gov.ms.handover.colModule")}</th>
+              <th>{t("gov.ms.handover.colAdminWallet")}</th>
+              <th>{t("gov.ms.handover.colBoard")}</th>
             </tr>
           </thead>
           <tbody>
             {h.contracts.map((c) => (
               <tr key={c.contract + c.address}>
                 <td>
-                  <div className="font-medium">{c.contract}</div>
+                  <div className="font-medium text-[var(--ink)]">{c.contract}</div>
                   <div className="mono text-xs text-[var(--muted)]">{shortAddr(c.address)}</div>
                 </td>
                 {c.error ? (
@@ -101,16 +96,16 @@ function Handover({ ov, onDone }: { ov: Ready; onDone: () => void }) {
                   <>
                     <td>
                       {c.admin_eoa ? (
-                        <Badge tone="warn">còn quyền</Badge>
+                        <Badge tone="warn">{t("gov.ms.handover.stillHas")}</Badge>
                       ) : (
-                        <span className="text-xs text-[var(--muted)]">không</span>
+                        <span className="text-xs text-[var(--muted)]">{t("gov.ms.handover.none")}</span>
                       )}
                     </td>
                     <td>
                       {c.admin_timelock ? (
-                        <Badge tone="ok">giữ quyền</Badge>
+                        <Badge tone="ok">{t("gov.ms.handover.holds")}</Badge>
                       ) : (
-                        <span className="text-xs text-[var(--muted)]">chưa</span>
+                        <span className="text-xs text-[var(--muted)]">{t("gov.ms.handover.notYet")}</span>
                       )}
                     </td>
                   </>
@@ -119,15 +114,15 @@ function Handover({ ov, onDone }: { ov: Ready; onDone: () => void }) {
             ))}
           </tbody>
         </table>
-      )}
+      </details>
       {!h.done && (
         <div className="flex flex-wrap items-center gap-3 border-t border-[var(--line)] px-5 py-3">
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" checked={sure} onChange={(e) => setSure(e.target.checked)} />
-            Tôi hiểu bước này không hoàn tác được trên lab hiện tại
+            {t("gov.ms.handover.confirmCheck")}
           </label>
           <button className="btn btn-danger btn-sm" disabled={!sure || !!busy} onClick={() => void go()}>
-            {busy === "handover" ? "Đang bàn giao…" : "Bàn giao cho multisig + timelock"}
+            {busy === "handover" ? t("gov.ms.handover.busy") : t("gov.ms.handover.submit")}
           </button>
         </div>
       )}
@@ -149,6 +144,7 @@ function NewMultisigTx({
   onCreated: () => void;
 }) {
   const { notify } = useShell();
+  const { t } = useLanguage();
   const { busy, run } = useBusy();
   const [action, setAction] = useState<MultisigAction>("pause");
   const [assetId, setAssetId] = useState("");
@@ -186,7 +182,14 @@ function NewMultisigTx({
                   ? { action, appraiser: appraiser.trim(), license_id: licenseId.trim() || undefined, note }
                   : { action, user_id: Number(userId), role, note };
         const tx = await governanceApi.submitMultisig(body);
-        notify(`Đã tạo giao dịch multisig #${tx.tx_id} (${tx.confirmations}/${tx.threshold} chữ ký)`, "ok");
+        notify(
+          t("gov.ms.new.createdOk", {
+            id: tx.tx_id,
+            confirmations: tx.confirmations,
+            threshold: tx.threshold,
+          }),
+          "ok",
+        );
         setNote("");
         onCreated();
       } catch (err) {
@@ -196,22 +199,23 @@ function NewMultisigTx({
   };
 
   return (
-    <Card title="Giao dịch multisig mới">
+    <Card title={t("gov.ms.new.title")}>
       <form className="grid gap-3" onSubmit={submit}>
-        <Field label="Hành động">
+        <Field label={t("gov.ms.new.action")}>
           <select className="input" value={action} onChange={(e) => setAction(e.target.value as MultisigAction)}>
-            {(Object.keys(ACTION_LABEL) as MultisigAction[]).map((a) => (
+            {ALL_ACTIONS.map((a) => (
               <option key={a} value={a}>
-                {ACTION_LABEL[a]} {FAST.includes(a) ? "· chạy ngay" : "· qua timelock"}
+                {t(`gov.ms.action.${a}`, a)}{" "}
+                {FAST.includes(a) ? t("gov.ms.new.fastSuffix") : t("gov.ms.new.slowSuffix")}
               </option>
             ))}
           </select>
         </Field>
         {(action === "pause" || action === "unpause") && (
-          <Field label="Tài sản">
+          <Field label={t("gov.ms.new.asset")}>
             <select className="input" required value={assetId} onChange={(e) => setAssetId(e.target.value)}>
               <option value="" disabled>
-                Chọn tài sản
+                {t("gov.ms.new.pickAsset")}
               </option>
               {assets.map((a) => (
                 <option key={a.asset_id} value={a.asset_id}>
@@ -223,29 +227,29 @@ function NewMultisigTx({
         )}
         {(action === "grant_role" || action === "revoke_role" || action === "emergency_revoke") && (
           <>
-            <Field label="Tài khoản">
+            <Field label={t("gov.ms.new.account")}>
               <select className="input" required value={userId} onChange={(e) => setUserId(e.target.value)}>
                 <option value="" disabled>
-                  Chọn tài khoản
+                  {t("gov.ms.new.pickAccount")}
                 </option>
                 {accounts.map((u) => (
                   <option key={u.id} value={u.id}>
-                    {u.display_name} · {u.role_label} · {shortAddr(u.address)}
+                    {u.display_name} · {t(`role.${u.role_label}.short`, u.role_label)} · {shortAddr(u.address)}
                   </option>
                 ))}
               </select>
             </Field>
-            <Field label="Vai trò">
+            <Field label={t("gov.ms.new.role")}>
               <select className="input" value={role} onChange={(e) => setRole(e.target.value as "issuer" | "compliance")}>
-                <option value="issuer">ISSUER_ROLE (phát hành)</option>
-                <option value="compliance">COMPLIANCE_ROLE (KYC, đóng băng)</option>
+                <option value="issuer">{t("gov.ms.new.roleIssuer")}</option>
+                <option value="compliance">{t("gov.ms.new.roleCompliance")}</option>
               </select>
             </Field>
           </>
         )}
         {(action === "add_appraiser" || action === "remove_appraiser" || action === "suspend_appraiser") && (
           <div className="grid gap-3 sm:grid-cols-[2fr_1fr]">
-            <Field label="Địa chỉ ví thẩm định viên">
+            <Field label={t("gov.ms.new.appraiserWallet")}>
               <input
                 className="input mono"
                 required
@@ -256,17 +260,17 @@ function NewMultisigTx({
               />
             </Field>
             {action === "add_appraiser" && (
-              <Field label="Số giấy phép">
+              <Field label={t("gov.ms.new.licenseId")}>
                 <input className="input" required value={licenseId} onChange={(e) => setLicenseId(e.target.value)} />
               </Field>
             )}
           </div>
         )}
         {action === "cancel_proposal" && (
-          <Field label="Đề xuất đang trong timelock">
+          <Field label={t("gov.ms.new.queuedProposal")}>
             <select className="input" required value={proposalId} onChange={(e) => setProposalId(e.target.value)}>
               <option value="" disabled>
-                {queued.length ? "Chọn đề xuất" : "Không có đề xuất nào đang chờ"}
+                {queued.length ? t("gov.ms.new.pickProposal") : t("gov.ms.new.noQueuedProposal")}
               </option>
               {queued.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -278,7 +282,7 @@ function NewMultisigTx({
         )}
         {action === "set_governance_config" && (
           <div className="grid gap-3 sm:grid-cols-3">
-            <Field label="Kỳ bỏ phiếu (khối)">
+            <Field label={t("gov.ms.new.votingBlocks")}>
               <input
                 className="input"
                 inputMode="numeric"
@@ -286,7 +290,7 @@ function NewMultisigTx({
                 onChange={(e) => setCfg({ ...cfg, voting_period_blocks: e.target.value })}
               />
             </Field>
-            <Field label="Ngưỡng (%)">
+            <Field label={t("gov.ms.new.quorumPct")}>
               <input
                 className="input"
                 inputMode="numeric"
@@ -294,7 +298,7 @@ function NewMultisigTx({
                 onChange={(e) => setCfg({ ...cfg, quorum_percent: e.target.value })}
               />
             </Field>
-            <Field label="Khóa timelock (giây)">
+            <Field label={t("gov.ms.new.delaySeconds")}>
               <input
                 className="input"
                 inputMode="numeric"
@@ -304,20 +308,22 @@ function NewMultisigTx({
             </Field>
           </div>
         )}
-        <Field label="Ghi chú cho người ký">
+        <Field label={t("gov.ms.new.note")}>
           <input
             className="input"
-            placeholder="Nghi lộ khóa của ví phát hành"
+            placeholder={t("gov.ms.new.notePh")}
             value={note}
             onChange={(e) => setNote(e.target.value)}
           />
         </Field>
         <button className="btn" type="submit" disabled={!!busy}>
-          {busy === "submit" ? "Đang gửi…" : "Tạo và ký (Admin)"}
+          {busy === "submit" ? t("gov.ms.new.submitting") : t("gov.ms.new.submit")}
         </button>
         <p className="text-xs text-[var(--muted)]">
-          Thu hồi nhanh, cấp chậm: tạm dừng, thu hồi khẩn cấp và phủ quyết chạy ngay khi đủ {ov.multisig.threshold} chữ ký; cấp
-          vai trò, gỡ tạm dừng và đổi cấu hình phải chờ thêm {duration(ov.admin_timelock.delay_seconds)} trong AdminTimelock.
+          {t("gov.ms.new.hint", {
+            threshold: ov.multisig.threshold,
+            delay: duration(ov.admin_timelock.delay_seconds),
+          })}
         </p>
       </form>
     </Card>
@@ -338,7 +344,9 @@ function TxRow({
   onAdvance?: (blocks: number, seconds?: number) => Promise<void>;
 }) {
   const { notify } = useShell();
+  const { t } = useLanguage();
   const { busy, run } = useBusy();
+  const signerName = (label: string) => (KNOWN_SIGNERS.has(label) ? t(`gov.ms.signer.${label}`, label) : label);
   const act = (key: string, fn: () => Promise<MultisigTx>, ok: string) =>
     run(key, async () => {
       try {
@@ -360,13 +368,13 @@ function TxRow({
             <span className="mono text-xs text-[var(--muted)]">#{tx.tx_id}</span>
             {tx.executed ? (
               tl && tl.state !== "Done" ? (
-                <Badge tone="info">{tl.state === "Ready" ? "Hết thời gian khóa" : "Trong timelock"}</Badge>
+                <Badge tone="info">{tl.state === "Ready" ? t("gov.ms.tx.ready") : t("gov.ms.tx.waiting")}</Badge>
               ) : (
-                <Badge tone="ok">Đã thực thi</Badge>
+                <Badge tone="ok">{t("gov.ms.tx.executed")}</Badge>
               )
             ) : (
               <Badge tone={enough ? "info" : "warn"}>
-                {tx.confirmations}/{tx.threshold} chữ ký
+                {t("gov.ms.tx.sigCount", { count: tx.confirmations, threshold: tx.threshold })}
               </Badge>
             )}
           </div>
@@ -374,38 +382,44 @@ function TxRow({
           <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-[var(--muted)]">
             {tx.signers.map((s) => (
               <span key={s.address} title={s.address}>
-                {SIGNER_NAME[s.label] ?? s.label}: {s.confirmed ? <b className="text-[var(--ok)]">đã ký</b> : "chưa ký"}
+                {signerName(s.label)}:{" "}
+                {s.confirmed ? (
+                  <b className="text-[var(--ok)]">{t("gov.ms.tx.signed")}</b>
+                ) : (
+                  t("gov.ms.tx.unsigned")
+                )}
               </span>
             ))}
-            {tl?.state === "Waiting" && tl.ready_at && <span>· chạy được lúc {dateTime(tl.ready_at)}</span>}
+            {tl?.state === "Waiting" && tl.ready_at && (
+              <span>{t("gov.ms.tx.readyAt", { time: dateTime(tl.ready_at) })}</span>
+            )}
           </div>
         </div>
         {canSubmit && (
           <div className="flex flex-wrap items-center gap-2">
             {!tx.executed &&
               tx.signers
-                .filter((s) => !s.confirmed && s.label in SIGNER_NAME)
-                .map((s) => (
-                  <button
-                    key={s.label}
-                    className="btn btn-ghost btn-sm"
-                    disabled={!!busy}
-                    title={
-                      s.label === "admin"
-                        ? "Ký on-chain bằng ví admin"
-                        : "Ký EIP-712 bằng khóa lab của thành viên; ví admin chuyển chữ ký lên chain"
-                    }
-                    onClick={() =>
-                      void act(
-                        `c-${s.label}`,
-                        () => governanceApi.confirmMultisig(tx.id, s.label as "admin" | "board1" | "board2"),
-                        `${SIGNER_NAME[s.label]} đã ký`,
-                      )
-                    }
-                  >
-                    {busy === `c-${s.label}` ? "Đang ký…" : `Ký: ${SIGNER_NAME[s.label]}`}
-                  </button>
-                ))}
+                .filter((s) => !s.confirmed && KNOWN_SIGNERS.has(s.label))
+                .map((s) => {
+                  const name = signerName(s.label);
+                  return (
+                    <button
+                      key={s.label}
+                      className="btn btn-ghost btn-sm"
+                      disabled={!!busy}
+                      title={s.label === "admin" ? t("gov.ms.tx.signAdminTip") : t("gov.ms.tx.signBoardTip")}
+                      onClick={() =>
+                        void act(
+                          `c-${s.label}`,
+                          () => governanceApi.confirmMultisig(tx.id, s.label as "admin" | "board1" | "board2"),
+                          t("gov.ms.tx.signedOk", { name }),
+                        )
+                      }
+                    >
+                      {busy === `c-${s.label}` ? t("gov.ms.tx.signing") : t("gov.ms.tx.signBtn", { name })}
+                    </button>
+                  );
+                })}
             {!tx.executed && (
               <button
                 className="btn btn-sm"
@@ -414,11 +428,15 @@ function TxRow({
                   void act(
                     "exec",
                     () => governanceApi.executeMultisig(tx.id),
-                    tl ? "Đã lên lịch trong AdminTimelock" : "Đã thực thi",
+                    tl ? t("gov.ms.tx.scheduledOk") : t("gov.ms.tx.executedOk"),
                   )
                 }
               >
-                {busy === "exec" ? "Đang thực thi…" : tl ? "Thực thi (lên lịch timelock)" : "Thực thi"}
+                {busy === "exec"
+                  ? t("gov.ms.tx.executing")
+                  : tl
+                    ? t("gov.ms.tx.execScheduleBtn")
+                    : t("gov.ms.tx.execBtn")}
               </button>
             )}
             {tx.executed && tl && tl.state !== "Done" && (
@@ -426,9 +444,9 @@ function TxRow({
                 <button
                   className="btn btn-sm"
                   disabled={tl.state !== "Ready" || !!busy}
-                  onClick={() => void act("tl", () => governanceApi.executeTimelock(tx.id), "AdminTimelock đã thực thi")}
+                  onClick={() => void act("tl", () => governanceApi.executeTimelock(tx.id), t("gov.ms.tx.executedOk"))}
                 >
-                  {busy === "tl" ? "Đang thực thi…" : "Thực thi timelock"}
+                  {busy === "tl" ? t("gov.ms.tx.executing") : t("gov.ms.tx.execQueuedBtn")}
                 </button>
                 {wait > 0 && onAdvance && (
                   <button
@@ -436,7 +454,7 @@ function TxRow({
                     disabled={!!busy}
                     onClick={() => void run("adv", () => onAdvance(1, wait + 1).then(onChanged))}
                   >
-                    Tua {duration(wait)} (lab)
+                    {t("gov.ms.tx.demoSkip", { left: duration(wait) })}
                   </button>
                 )}
               </>
@@ -466,27 +484,32 @@ export function MultisigPanel({
   onChanged: () => void;
 }) {
   const { fail } = useShell();
+  const { t } = useLanguage();
   const list = useData(() => governanceApi.multisigTxs(), fail);
   const refresh = () => {
     void list.reload();
     onChanged();
   };
-  const pending = (list.data ?? []).filter((t) => !t.executed || (t.timelock && t.timelock.state !== "Done"));
-  const done = (list.data ?? []).filter((t) => !pending.includes(t));
+  const pending = (list.data ?? []).filter((tx) => !tx.executed || (tx.timelock && tx.timelock.state !== "Done"));
+  const done = (list.data ?? []).filter((tx) => !pending.includes(tx));
+  const signerName = (label: string) => (KNOWN_SIGNERS.has(label) ? t(`gov.ms.signer.${label}`, label) : label);
   return (
     <div className="grid items-start gap-5 lg:grid-cols-3">
       <div className="space-y-5 lg:col-span-2">
-        <Card title={`Chờ xử lý · multisig ${ov.multisig.threshold}-of-${ov.multisig.owners.length}`} flush>
+        <Card
+          title={t("gov.ms.pendingTitle", { threshold: ov.multisig.threshold, total: ov.multisig.owners.length })}
+          flush
+        >
           {!list.data ? (
-            <Empty>Đang tải…</Empty>
+            <Empty>{t("ops.common.loading")}</Empty>
           ) : pending.length === 0 ? (
-            <Empty>Không có giao dịch nào chờ chữ ký hoặc chờ timelock.</Empty>
+            <Empty>{t("gov.ms.pendingEmpty")}</Empty>
           ) : (
             <ul className="divide-y divide-[var(--line)]">
-              {pending.map((t) => (
+              {pending.map((tx) => (
                 <TxRow
-                  key={t.id}
-                  tx={t}
+                  key={tx.id}
+                  tx={tx}
                   now={ov.now}
                   canSubmit={canSubmit}
                   onChanged={refresh}
@@ -497,25 +520,30 @@ export function MultisigPanel({
           )}
         </Card>
         {done.length > 0 && (
-          <Card title="Đã xong" flush>
+          <Card title={t("gov.ms.doneTitle")} flush>
             <table className="table">
               <thead>
                 <tr>
-                  <th>#</th>
-                  <th>Nội dung</th>
-                  <th>Chữ ký</th>
-                  <th>Tx</th>
+                  <th>{t("gov.ms.colId")}</th>
+                  <th>{t("gov.ms.colDesc")}</th>
+                  <th>{t("gov.ms.colSigs")}</th>
+                  <th>{t("gov.ms.colProof")}</th>
                 </tr>
               </thead>
               <tbody>
-                {done.map((t) => (
-                  <tr key={t.id}>
-                    <td className="mono">{t.tx_id}</td>
-                    <td className="text-sm">{t.description}</td>
+                {done.map((tx) => (
+                  <tr key={tx.id}>
+                    <td className="mono">{tx.tx_id}</td>
+                    <td className="text-sm">{tx.description}</td>
                     <td className="tabular-nums">
-                      {t.confirmations}/{t.threshold}
+                      {tx.confirmations}/{tx.threshold}
                     </td>
-                    <td className="mono text-xs">{shortAddr(t.timelock_execute_tx ?? t.execute_tx)}</td>
+                    <td className="text-xs text-[var(--muted)]">
+                      <details>
+                        <summary className="cursor-pointer">{t("ops.techDetails")}</summary>
+                        <div className="mono mt-1">{shortAddr(tx.timelock_execute_tx ?? tx.execute_tx)}</div>
+                      </details>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -526,21 +554,18 @@ export function MultisigPanel({
       </div>
       <div className="space-y-5">
         {canSubmit && <NewMultisigTx assets={assets} accounts={accounts} proposals={proposals} ov={ov} onCreated={refresh} />}
-        <Card title="Người ký">
+        <Card title={t("gov.ms.signersTitle")}>
           <ul className="space-y-2 text-sm">
             {ov.multisig.owners.map((o) => (
               <li key={o.address} className="flex items-center justify-between gap-2">
-                <span>{SIGNER_NAME[o.label] ?? o.label}</span>
+                <span>{signerName(o.label)}</span>
                 <span className="mono text-xs text-[var(--muted)]" title={o.address}>
                   {shortAddr(o.address)}
                 </span>
               </li>
             ))}
           </ul>
-          <p className="mt-3 text-xs text-[var(--muted)]">
-            Lab: khóa của 2 thành viên HĐQT nằm ở backend để demo được trên một máy; thực tế mỗi người ký EIP-712 trên ví riêng
-            (MetaMask, ví cứng) và chỉ gửi chữ ký.
-          </p>
+          <p className="mt-3 text-xs text-[var(--muted)]">{t("gov.ms.demoNote")}</p>
         </Card>
       </div>
     </div>

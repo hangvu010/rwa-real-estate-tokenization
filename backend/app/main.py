@@ -36,6 +36,7 @@ from app.api import (
     workflow,
 )
 from app.core.config import get_settings
+from app.core.i18n import parse_accept_language, reset_lang, set_lang, tr
 from app.services.chain import ChainError, get_web3, load_deployments
 from app.services.wallet import WalletActionRequired, wallet_headers
 from app.services.mailer import smtp_configured
@@ -52,11 +53,14 @@ async def unhandled_as_json(request: Request, call_next):
     """Any unexpected error becomes JSON 500. Registered before CORSMiddleware, so
     CORS stays the outer layer and the browser can read the error (otherwise the
     UI only sees a network failure)."""
+    lang_token = set_lang(parse_accept_language(request.headers.get("Accept-Language")))
     try:
         return await call_next(request)
     except Exception as exc:  # noqa: BLE001
         log.exception("unhandled error on %s %s", request.method, request.url.path)
-        return JSONResponse(status_code=500, content={"detail": f"Lỗi máy chủ: {exc}"})
+        return JSONResponse(status_code=500, content={"detail": tr(f"Lỗi máy chủ: {exc}", f"Server error: {exc}")})
+    finally:
+        reset_lang(lang_token)
 
 
 origins = [o.strip() for o in settings.cors_origins.split(",") if o.strip()]
@@ -148,7 +152,11 @@ def public_config():
         "chain": current.chain,
         "chain_id": chain_id,
         "rpc_url": current.anvil_rpc_url,
-        "network_name": "Hyperledger Besu QBFT (4 validator)" if current.chain == "besu" else "Anvil (local EVM)",
+        "network_name": (
+            tr("Mạng nội bộ Địa Số (4 nút xác thực)", "Địa Số Private Network (4 validator nodes)")
+            if current.chain == "besu"
+            else tr("Môi trường thử nghiệm nội bộ", "Local Demo Environment")
+        ),
         "contracts": {k: v for k, v in deps.items() if isinstance(v, str) and v.startswith("0x")},
         "payment_otp": current.payment_otp,
         "smtp": smtp_configured(),

@@ -251,10 +251,13 @@ def score_new(db: Session, *, persist_all: bool = False, allow_rpc: bool = True)
                     officer.id,
                     "aml",
                     f"Cảnh báo AML {symbol}".strip(),
-                    f"Giao dịch {row.kind} của {row.wallet[:10]}… đạt điểm {row.risk_score:.0f}/100. "
-                    "AI chỉ gợi ý, hãy xem hàng đợi và quyết định.",
+                    f"Giao dịch {row.kind} của {row.wallet[:10]}… đạt điểm rủi ro {row.risk_score:.0f}/100. "
+                    "Hệ thống chỉ gợi ý — vui lòng xem hàng đợi và quyết định.",
                     tx_hash=row.tx_hash,
                     link="/dashboard/aml",
+                    title_en=f"AML alert {symbol}".strip(),
+                    message_en=f"{row.kind} transaction by {row.wallet[:10]}… scored {row.risk_score:.0f}/100. "
+                    "Automated flag only — please review the queue and decide.",
                 )
     return {"scored_new_flagged": flagged_n, "inserted": created, "trades": len(trades)}
 

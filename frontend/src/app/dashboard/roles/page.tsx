@@ -1,20 +1,30 @@
 "use client";
 
+import { FormEvent } from "react";
 import { AppShell, useShell } from "@/components/AppShell";
 import { Badge, Card, Empty, PageHeader, Who } from "@/components/ui";
-import { useLanguage } from "@/context/LanguageContext";
+import { useLanguage, type TranslateParams } from "@/context/LanguageContext";
 import { api, type ManagedRole, type RoleRow } from "@/lib/api";
-import { ROLE_LABEL, pct } from "@/lib/format";
-import { FormEvent } from "react";
 import { useBusy, useData } from "@/lib/useData";
+
+type TFn = (key: string, paramsOrFallback?: string | TranslateParams, fallback?: string) => string;
 
 type OnchainManaged = "issuer" | "compliance";
 type AppManaged = "appraiser" | "property_manager" | "auditor";
 const APP_ROLES: AppManaged[] = ["appraiser", "property_manager", "auditor"];
 
+function roleText(role: string, t: TFn): string {
+  const known = ["admin", "compliance", "issuer", "investor", "appraiser", "property_manager", "auditor"];
+  return known.includes(role) ? t(`admin.role.${role}`) : role;
+}
+
+function formatPct(bps: number, lang: string): string {
+  return `${(bps / 100).toLocaleString(lang === "en" ? "en-US" : "vi-VN", { maximumFractionDigits: 2 })}%`;
+}
+
 function RolesPage() {
   const { notify, fail } = useShell();
-  const { t } = useLanguage();
+  const { t, lang } = useLanguage();
   const { data, reload } = useData(api.adminRoles, fail);
   const fee = useData(api.marketFee, fail);
   const { busy, run } = useBusy();
@@ -25,7 +35,7 @@ function RolesPage() {
     void run("fee", async () => {
       try {
         await api.setMarketFee(bps);
-        notify(`Phí sàn mới: ${pct(bps)} (áp dụng cho lệnh niêm yết từ giờ)`);
+        notify(t("admin.roles.feeSaved", { pct: formatPct(bps, lang) }));
         await fee.reload();
       } catch (err) {
         fail(err);
@@ -38,7 +48,11 @@ function RolesPage() {
       try {
         if (has) await api.revokeRole(row.id, role);
         else await api.grantRole(row.id, role);
-        notify(`${has ? "Đã thu hồi" : "Đã cấp"} quyền ${ROLE_LABEL[role]} · ${row.display_name}`);
+        notify(
+          has
+            ? t("admin.roles.notifyRevoked", { role: roleText(role, t), name: row.display_name })
+            : t("admin.roles.notifyGranted", { role: roleText(role, t), name: row.display_name }),
+        );
         await reload();
       } catch (e) {
         fail(e);
@@ -50,21 +64,21 @@ function RolesPage() {
     const has = row.roles[role];
     if (!has && APP_ROLES.includes(row.role_label as AppManaged)) {
       return (
-        <span className="text-xs text-[var(--muted)]" title={t("roles.admin.revokeAppFirst", "Thu hồi vai trò ứng dụng trước")}>
-          {t("roles.admin.appRoleLocked", "Đang giữ vai trò ứng dụng")}
+        <span className="text-xs text-[var(--muted)]" title={t("admin.roles.revokeAppFirst")}>
+          {t("admin.roles.appLocked")}
         </span>
       );
     }
     const key = `${row.id}-${role}`;
     return (
       <div className="flex items-center gap-2">
-        {has ? <Badge tone="ok">{t("roles.admin.yes", "Có")}</Badge> : <Badge>{t("roles.admin.no", "Không")}</Badge>}
+        {has ? <Badge tone="ok">{t("admin.yes")}</Badge> : <Badge>{t("admin.no")}</Badge>}
         <button
           className={has ? "btn btn-danger btn-sm" : "btn btn-ghost btn-sm"}
           disabled={busy === key}
           onClick={() => void toggle(row, role, has)}
         >
-          {busy === key ? "…" : has ? t("roles.admin.revoke", "Thu hồi") : t("roles.admin.grant", "Cấp")}
+          {busy === key ? "…" : has ? t("admin.roles.revoke") : t("admin.roles.grant")}
         </button>
       </div>
     );
@@ -72,15 +86,15 @@ function RolesPage() {
 
   const appCell = (row: RoleRow, role: AppManaged) => {
     if (row.roles.admin || row.role_label === "admin") return <span className="text-[var(--muted)]">—</span>;
-    const holdsOnchain =
+    const holdsCore =
       row.roles.issuer ||
       row.roles.compliance ||
       row.role_label === "issuer" ||
       row.role_label === "compliance";
-    if (holdsOnchain) {
+    if (holdsCore) {
       return (
-        <span className="text-xs text-[var(--muted)]" title={t("roles.admin.revokeOnchainFirst", "Thu hồi vai trò on-chain trước")}>
-          {t("roles.admin.onchainLocked", "Đang giữ quyền on-chain")}
+        <span className="text-xs text-[var(--muted)]" title={t("admin.roles.revokeCoreFirst")}>
+          {t("admin.roles.coreLocked")}
         </span>
       );
     }
@@ -88,13 +102,13 @@ function RolesPage() {
     const key = `${row.id}-${role}`;
     return (
       <div className="flex items-center gap-2">
-        {has ? <Badge tone="ok">{t("roles.admin.yes", "Có")}</Badge> : <Badge>{t("roles.admin.no", "Không")}</Badge>}
+        {has ? <Badge tone="ok">{t("admin.yes")}</Badge> : <Badge>{t("admin.no")}</Badge>}
         <button
           className={has ? "btn btn-danger btn-sm" : "btn btn-ghost btn-sm"}
           disabled={busy === key}
           onClick={() => void toggle(row, role, has)}
         >
-          {busy === key ? "…" : has ? t("roles.admin.revoke", "Thu hồi") : t("roles.admin.grant", "Cấp")}
+          {busy === key ? "…" : has ? t("admin.roles.revoke") : t("admin.roles.grant")}
         </button>
       </div>
     );
@@ -102,19 +116,19 @@ function RolesPage() {
 
   return (
     <>
-      <PageHeader title="Quản lý vai trò" subtitle="Cấp / thu hồi vai trò on-chain (AccessControl). Đóng băng và chuyển cưỡng chế chỉ thuộc COMPLIANCE_ROLE, không thuộc Admin." />
-      <Card flush>
+      <PageHeader title={t("admin.roles.title")} subtitle={t("admin.roles.subtitle")} />
+      <Card title={t("admin.roles.coreTitle")} flush>
         {!data ? (
-          <Empty>Đang tải…</Empty>
+          <Empty>{t("admin.loading")}</Empty>
         ) : (
           <table className="table">
             <thead>
               <tr>
-                <th>Ví</th>
-                <th>Tài khoản</th>
-                <th>Quản trị</th>
-                <th>Phát hành</th>
-                <th>Tuân thủ</th>
+                <th>{t("admin.roles.col.wallet")}</th>
+                <th>{t("admin.roles.col.account")}</th>
+                <th>{t("admin.roles.col.admin")}</th>
+                <th>{t("admin.roles.col.issuer")}</th>
+                <th>{t("admin.roles.col.compliance")}</th>
               </tr>
             </thead>
             <tbody>
@@ -123,8 +137,8 @@ function RolesPage() {
                   <td>
                     <Who name={row.display_name} address={row.address} />
                   </td>
-                  <td>{ROLE_LABEL[row.role_label] ?? row.role_label}</td>
-                  <td>{row.roles.admin ? <Badge tone="ok">Có</Badge> : <Badge>Không</Badge>}</td>
+                  <td>{roleText(row.role_label, t)}</td>
+                  <td>{row.roles.admin ? <Badge tone="ok">{t("admin.yes")}</Badge> : <Badge>{t("admin.no")}</Badge>}</td>
                   <td>{cell(row, "issuer")}</td>
                   <td>{cell(row, "compliance")}</td>
                 </tr>
@@ -133,18 +147,18 @@ function RolesPage() {
           </table>
         )}
       </Card>
-      <Card title={t("roles.admin.appRolesTitle", "Vai trò ứng dụng (nghiệp vụ)")} className="mt-5" flush>
+      <Card title={t("admin.roles.appTitle")} className="mt-5" flush>
         {!data ? (
-          <Empty>Đang tải…</Empty>
+          <Empty>{t("admin.loading")}</Empty>
         ) : (
           <table className="table">
             <thead>
               <tr>
-                <th>{t("roles.admin.col.wallet", "Ví")}</th>
-                <th>{t("roles.admin.currentRole", "Vai trò hiện tại")}</th>
-                <th>{t("roles.role.appraiser", ROLE_LABEL.appraiser)}</th>
-                <th>{t("roles.role.property_manager", ROLE_LABEL.property_manager)}</th>
-                <th>{t("roles.role.auditor", ROLE_LABEL.auditor)}</th>
+                <th>{t("admin.roles.col.wallet")}</th>
+                <th>{t("admin.roles.col.account")}</th>
+                <th>{t("admin.role.appraiser")}</th>
+                <th>{t("admin.role.property_manager")}</th>
+                <th>{t("admin.role.auditor")}</th>
               </tr>
             </thead>
             <tbody>
@@ -155,7 +169,7 @@ function RolesPage() {
                   </td>
                   <td>
                     <Badge tone={APP_ROLES.includes(row.role_label as AppManaged) ? "info" : "plain"}>
-                      {ROLE_LABEL[row.role_label] ?? row.role_label}
+                      {roleText(row.role_label, t)}
                     </Badge>
                   </td>
                   <td>{appCell(row, "appraiser")}</td>
@@ -167,13 +181,13 @@ function RolesPage() {
           </table>
         )}
       </Card>
-      <Card title="Phí sàn thứ cấp" className="mt-5">
+      <Card title={t("admin.roles.feeTitle")} className="mt-5">
         {!fee.data ? (
-          <Empty>Đang tải…</Empty>
+          <Empty>{t("admin.loading")}</Empty>
         ) : (
           <form className="flex flex-wrap items-end gap-3" onSubmit={saveFee}>
             <label className="grid gap-1 text-[13px]">
-              <span className="label">Phí (bps, tối đa {fee.data.max_fee_bps})</span>
+              <span className="label">{t("admin.roles.feeLabel", { max: fee.data.max_fee_bps })}</span>
               <input
                 key={fee.data.fee_bps}
                 className="input w-32"
@@ -187,12 +201,17 @@ function RolesPage() {
               />
             </label>
             <button className="btn btn-sm h-9" type="submit" disabled={busy === "fee"}>
-              {busy === "fee" ? "…" : "Lưu"}
+              {busy === "fee" ? "…" : t("admin.save")}
             </button>
             <p className="basis-full text-[12px] text-[var(--muted)]">
-              Hiện {pct(fee.data.fee_bps)}, trả cho ví <span className="mono">{fee.data.fee_recipient}</span>. Lệnh đang
-              mở giữ mức phí lúc niêm yết.
+              {t("admin.roles.feeCurrent", { pct: formatPct(fee.data.fee_bps, lang) })}
             </p>
+            <details className="basis-full text-[12px] text-[var(--muted)]">
+              <summary className="cursor-pointer select-none">{t("admin.techDetails")}</summary>
+              <div className="mt-1">
+                {t("admin.roles.feeRecipient")}: <span className="mono">{fee.data.fee_recipient}</span>
+              </div>
+            </details>
           </form>
         )}
       </Card>

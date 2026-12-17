@@ -94,15 +94,17 @@ class OfferingOtp(unittest.TestCase):
             finally:
                 s.close()
 
+        user = db.get(User, 4)
         app.dependency_overrides[get_db] = _db
-        app.dependency_overrides[get_current_user] = lambda: S().get(User, 4)
+        app.dependency_overrides[get_current_user] = lambda: user
         try:
             r = TestClient(app).post("/payments/otp", json={"tx_type": "OFFERING_SUBSCRIBE", "target_id": 7, "amount": "20"})
             self.assertEqual(r.status_code, 200, r.text)
             self.assertEqual(r.json()["cost"], str(20 * 50_000_000))
             self.assertIn("Căn hộ Lam Sơn", r.json()["summary"])
-            row = S().query(PaymentOtp).one()
-            self.assertEqual((row.tx_type, row.target_id, row.amount), ("OFFERING_SUBSCRIBE", 7, "20"))
+            with S() as check_s:
+                row = check_s.query(PaymentOtp).one()
+                self.assertEqual((row.tx_type, row.target_id, row.amount), ("OFFERING_SUBSCRIBE", 7, "20"))
         finally:
             app.dependency_overrides.clear()
             db.close()

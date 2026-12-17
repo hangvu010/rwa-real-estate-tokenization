@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from web3 import Web3
 from web3.exceptions import BadFunctionCallOutput, ContractLogicError
 
+from app.core.i18n import tr
 from app.models.db import RealEstate, User, get_db
 from app.services.auth import get_current_user, require_role
 from app.services.chain import asset_token, load_deployments, send_role_tx
@@ -24,10 +25,10 @@ MAX_LOCKUP_SECONDS = 3650 * 24 * 3600
 def _escrow_addr(raw: str) -> str:
     cleaned = raw.strip()
     if not cleaned or not Web3.is_address(cleaned):
-        raise HTTPException(status_code=400, detail="Địa chỉ ví escrow không hợp lệ")
+        raise HTTPException(status_code=400, detail=tr("Địa chỉ ví ký quỹ không hợp lệ.", "Invalid escrow address."))
     addr = Web3.to_checksum_address(cleaned)
     if int(addr, 16) == 0:
-        raise HTTPException(status_code=400, detail="Địa chỉ ví escrow không được là địa chỉ 0")
+        raise HTTPException(status_code=400, detail=tr("Địa chỉ ví ký quỹ không được để trống.", "Escrow address cannot be the zero address."))
     return addr
 
 
@@ -74,7 +75,7 @@ def rule_state(token, address: str | None = None, escrow: str | None = None) -> 
 def _asset_or_404(asset_id: int, db: Session) -> RealEstate:
     row = db.get(RealEstate, asset_id)
     if not row or not row.token_address:
-        raise HTTPException(status_code=404, detail="Không tìm thấy tài sản hoặc token")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy tài sản hoặc token.", "Property or token not found."))
     return row
 
 
@@ -153,14 +154,23 @@ def set_foreign_only(
     try:
         current = bool(token.functions.foreignOnly().call())
     except (AttributeError, BadFunctionCallOutput, ContractLogicError) as exc:
-        raise HTTPException(status_code=400, detail="Token cũ chưa hỗ trợ chế độ NQ05 (foreignOnly)") from exc
+        raise HTTPException(
+            status_code=400,
+            detail=tr(
+                "Tài sản phiên bản cũ chưa hỗ trợ chế độ Dành cho NĐT nước ngoài.",
+                "This legacy property token does not support Foreign Investors Only mode.",
+            ),
+        ) from exc
     market = _default_marketplace()
     if current == body.foreign_only:
         return {**_payload(row, escrow=market), "tx_hash": None}
     if body.foreign_only and int(token.functions.foreignCapBps().call()) < BPS:
         raise HTTPException(
             status_code=400,
-            detail="Chế độ NQ05 (chỉ NĐT nước ngoài) yêu cầu nâng trần sở hữu nước ngoài lên 100% (10000 bps) trước khi bật",
+            detail=tr(
+                "Chế độ Dành cho NĐT nước ngoài yêu cầu nâng hạn mức sở hữu nước ngoài lên 100% trước khi bật.",
+                "Foreign Investors Only mode requires setting the foreign ownership cap to 100% first.",
+            ),
         )
     tx_hash = send_role_tx(
         role="compliance",
@@ -186,7 +196,13 @@ def set_trusted_escrow(
     try:
         current = bool(token.functions.trustedEscrow(addr).call())
     except (AttributeError, BadFunctionCallOutput, ContractLogicError) as exc:
-        raise HTTPException(status_code=400, detail="Token cũ chưa hỗ trợ cấu hình trustedEscrow") from exc
+        raise HTTPException(
+            status_code=400,
+            detail=tr(
+                "Tài sản phiên bản cũ chưa hỗ trợ cấu hình ví ký quỹ tin cậy.",
+                "This legacy property token does not support trusted escrow configuration.",
+            ),
+        ) from exc
     if current == body.allowed:
         return {**_payload(row, escrow=addr), "escrow": addr, "allowed": body.allowed, "tx_hash": None}
     tx_hash = send_role_tx(

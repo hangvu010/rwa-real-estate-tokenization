@@ -6,6 +6,7 @@ from web3 import Web3
 
 from app.api.units import parse_positive_int
 from app.core.config import get_settings
+from app.core.i18n import tr
 from app.models.db import User, get_db
 from app.services.auth import get_current_user, require_role
 from app.services.chain import contract, key_for_address, send_address_tx, send_role_tx, top_up_gas
@@ -36,7 +37,7 @@ def balance_of(address: str, _: User = Depends(get_current_user)):
     try:
         checksum = Web3.to_checksum_address(address)
     except Exception as exc:
-        raise HTTPException(status_code=400, detail="Địa chỉ ví không hợp lệ") from exc
+        raise HTTPException(status_code=400, detail=tr("Địa chỉ ví không hợp lệ.", "Invalid wallet address.")) from exc
     return {"address": checksum, "balance": str(_balance(checksum)), "decimals": 6}
 
 
@@ -66,7 +67,10 @@ def faucet(
     """Mint MockUSDC to the logged-in lab wallet. Signing stays server-side."""
     amount = parse_positive_int(body.amount, "amount")
     if amount > _FAUCET_CAP:
-        raise HTTPException(status_code=400, detail="Mỗi lần nhận tối đa 1.000.000 mUSDC")
+        raise HTTPException(
+            status_code=400,
+            detail=tr("Mỗi lần nhận tiền thử nghiệm tối đa 1.000.000 mUSDC.", "You can request up to 1,000,000 mUSDC in demo funds per request."),
+        )
     usdc = contract("MockUSDC")
     if key_for_address(user.address):
         tx_hash = send_address_tx(

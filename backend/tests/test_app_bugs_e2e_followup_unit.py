@@ -112,7 +112,8 @@ class ConfirmSaleTemplateTests(_Base):
     def test_confirm_sale_rejected_unless_for_sale(self):
         r = self._create(0)  # Active
         self.assertEqual(r.status_code, 409, r.text)
-        self.assertIn("ForSale", r.json()["detail"]["message"])
+        self.assertIn("rao bán", r.json()["detail"]["message"])
+        self.assertEqual(r.json()["detail"]["code"], "property_not_for_sale")
 
     def test_confirm_sale_allowed_when_for_sale(self):
         r = self._create(1)  # ForSale
@@ -241,7 +242,16 @@ class DuplicateVoteTests(_Base):
             r = self.client.post(f"/governance/proposals/{row.id}/vote", json={"support": "for"}, headers=self.h("investor_a"))
         self.assertEqual(r.status_code, 409, r.text)
         self.assertIn("đã bỏ phiếu", r.json()["detail"])
-        self.assertIn("already voted", r.json()["detail"])
+        with patch.object(gov, "governor_of", return_value=governor), patch(
+            "app.api.governance.send_address_tx", side_effect=AssertionError("must not send tx")
+        ):
+            r_en = self.client.post(
+                f"/governance/proposals/{row.id}/vote",
+                json={"support": "for"},
+                headers={**self.h("investor_a"), "Accept-Language": "en"},
+            )
+        self.assertEqual(r_en.status_code, 409, r_en.text)
+        self.assertIn("already voted", r_en.json()["detail"])
 
     def test_cached_vote_race_does_not_500(self):
         """Vote succeeds on-chain but the VoteCast row was already cached: no UNIQUE 500."""

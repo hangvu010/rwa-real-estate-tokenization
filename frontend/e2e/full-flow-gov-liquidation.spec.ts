@@ -87,14 +87,14 @@ async function queueAndExecuteUi(browser: Browser, proposalTitle: string) {
   await page.goto("/dashboard/governance", { waitUntil: "load", timeout: 120_000 });
   const item = page.locator("li").filter({ has: page.getByRole("heading", { name: proposalTitle, exact: true }) }).first();
   await expect(item).toBeVisible({ timeout: 60_000 });
-  const endVote = item.getByRole("button", { name: /Kết thúc kỳ bỏ phiếu/ });
+  const endVote = item.getByRole("button", { name: /Kết thúc bỏ phiếu/ });
   if (await endVote.isVisible().catch(() => false)) {
     await endVote.click();
   }
-  const queueBtn = item.getByRole("button", { name: "Đưa vào timelock" });
+  const queueBtn = item.getByRole("button", { name: "Đưa vào hàng chờ" });
   await expect(queueBtn).toBeVisible({ timeout: 60_000 });
   await queueBtn.click();
-  await expect(page.getByText(/Đã đưa vào timelock/).first()).toBeVisible({ timeout: 90_000 });
+  await expect(page.getByText(/Đã chuyển vào hàng chờ thực thi/).first()).toBeVisible({ timeout: 90_000 });
 
   await labAdvance(120, 2);
   await page.reload({ waitUntil: "load", timeout: 120_000 });
@@ -276,11 +276,11 @@ test("liquidation: sell motion -> ForSale -> confirm_sale motion -> Sold -> open
   const topUp = 300;
   await issuerPage.reload({ waitUntil: "load", timeout: 120_000 });
   await sel.selectOption((await aopt.getAttribute("value"))!);
-  const fundBtn = issuerPage.getByRole("button", { name: "Nạp mUSDC" }).first();
+  const fundBtn = issuerPage.getByRole("button", { name: "Nạp thêm mUSDC" }).first();
   await expect(fundBtn).toBeVisible({ timeout: 60_000 });
   issuerPage.once("dialog", (d) => void d.accept(String(topUp)));
   await fundBtn.click();
-  await expect(issuerPage.getByText(/Đã nạp mUSDC vào sổ cái/).first()).toBeVisible({ timeout: 90_000 });
+  await expect(issuerPage.getByText(/Đã nạp mUSDC vào quỹ chi trả/).first()).toBeVisible({ timeout: 90_000 });
   await expect
     .poll(async () => BigInt((await liqAction()).funded_raw), { timeout: 60_000 })
     .toBe(BigInt(valuationUsdc + topUp) * USDC);

@@ -20,6 +20,8 @@ def notify(
     message: str,
     tx_hash: str | None = None,
     link: str | None = None,
+    title_en: str | None = None,
+    message_en: str | None = None,
 ) -> None:
     if user_id is None:
         return
@@ -30,6 +32,8 @@ def notify(
                 category=category,
                 title=title[:160],
                 message=message,
+                title_en=title_en[:160] if title_en is not None else None,
+                message_en=message_en,
                 tx_hash=tx_hash,
                 link=link,
             )
@@ -53,12 +57,30 @@ def user_by_address(db: Session, address: str | None) -> User | None:
     return None
 
 
-def notify_address(db: Session, address: str | None, category: str, title: str, message: str, **kw) -> None:
+def notify_address(
+    db: Session,
+    address: str | None,
+    category: str,
+    title: str,
+    message: str,
+    title_en: str | None = None,
+    message_en: str | None = None,
+    **kw,
+) -> None:
     user = user_by_address(db, address)
     if user is not None:
-        notify(db, user.id, category, title, message, **kw)
+        notify(db, user.id, category, title, message, title_en=title_en, message_en=message_en, **kw)
 
 
-def notify_role(db: Session, role: str, category: str, title: str, message: str, **kw) -> None:
+def notify_role(
+    db: Session,
+    role: str,
+    category: str,
+    title: str,
+    message: str,
+    title_en: str | None = None,
+    message_en: str | None = None,
+    **kw,
+) -> None:
     for user in db.query(User).filter(User.role_label == role).all():
-        notify(db, user.id, category, title, message, **kw)
+        notify(db, user.id, category, title, message, title_en=title_en, message_en=message_en, **kw)

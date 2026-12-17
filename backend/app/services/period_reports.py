@@ -18,6 +18,7 @@ from fastapi import HTTPException
 from sqlalchemy.orm import Session
 from web3 import Web3
 
+from app.core.i18n import tr
 from app.models.db import AssetDossier, PeriodReport, RealEstate, User
 from app.services import eip712
 from app.services import operations as ops
@@ -66,9 +67,9 @@ def raise_http(exc: PeriodReportError) -> None:
 def apply_tax(gross: int, tax_bps: int) -> tuple[int, int, int]:
     """Return (gross, tax, net). tax_bps is configurable; 0 means no withholding."""
     if tax_bps < 0 or tax_bps > 10_000:
-        raise ValueError("tax_bps phải trong [0, 10000]")
+        raise ValueError(tr("Mức thuế suất phải nằm trong khoảng 0% đến 100%.", "Tax rate must be between 0% and 100%."))
     if gross < 0:
-        raise ValueError("gross không được âm")
+        raise ValueError(tr("Số tiền trước thuế không được âm.", "Gross amount cannot be negative."))
     tax = (gross * int(tax_bps)) // 10_000
     return gross, tax, gross - tax
 
@@ -77,7 +78,7 @@ def parse_period(period: str) -> str:
     p = (period or "").strip()
     if PERIOD_RE_MONTH.match(p) or PERIOD_RE_QUARTER.match(p):
         return p
-    raise PeriodReportError("period phải dạng YYYY-MM hoặc YYYY-Qn")
+    raise PeriodReportError(tr("Kỳ báo cáo phải có dạng YYYY-MM hoặc YYYY-Qn.", "Reporting period must use the YYYY-MM or YYYY-Qn format."))
 
 
 def _quarter_months(period: str) -> list[str]:
@@ -144,7 +145,7 @@ def clamp_distributable(summary: dict) -> dict:
 def report_hash_bytes32(sha256_hex: str) -> str:
     raw = bytes.fromhex(sha256_hex.lower().removeprefix("0x"))
     if len(raw) != 32:
-        raise PeriodReportError("report_sha256 phải là 32 byte hex")
+        raise PeriodReportError(tr("Mã xác thực báo cáo không hợp lệ.", "Invalid report verification hash."))
     return "0x" + raw.hex()
 
 
@@ -335,7 +336,10 @@ def require_period_report_for_dossier(
     has_dossier = asset_has_dossier(db, asset_id)
     if has_dossier and period_report_id is None:
         raise PeriodReportError(
-            "Tài sản theo hồ sơ bắt buộc tạo phân phối từ báo cáo kỳ đã duyệt",
+            tr(
+                "Tài sản này yêu cầu tạo đợt chia lợi nhuận từ báo cáo kỳ đã được phê duyệt.",
+                "This property requires an approved periodic financial report before creating a dividend payout.",
+            ),
             status=409,
             code="period_report_required",
         )
@@ -343,10 +347,17 @@ def require_period_report_for_dossier(
         return None
     row = db.get(PeriodReport, period_report_id)
     if row is None or row.asset_id != asset_id:
-        raise PeriodReportError("Không tìm thấy báo cáo kỳ", status=404, code="period_report_not_found")
+        raise PeriodReportError(
+            tr("Không tìm thấy báo cáo kỳ.", "Period report not found."),
+            status=404,
+            code="period_report_not_found",
+        )
     if row.status != ST_APPROVED:
         raise PeriodReportError(
-            "Báo cáo kỳ chưa được duyệt (cần chữ ký Issuer và Auditor)",
+            tr(
+                "Báo cáo kỳ chưa được phê duyệt (cần đủ chữ ký của đơn vị phát hành và kiểm toán viên).",
+                "This period report is not approved yet (requires signatures from both the issuer and auditor).",
+            ),
             status=409,
             code="period_report_not_approved",
         )
@@ -355,12 +366,18 @@ def require_period_report_for_dossier(
 
 def create_period_report(db: Session, asset_id: int, period: str, user: User) -> dict:
     if user.role_label not in ("issuer", "admin"):
-        raise PeriodReportError("Chỉ Issuer được tạo báo cáo kỳ", status=403)
+        raise PeriodReportError(
+            tr("Chỉ đơn vị phát hành mới được tạo báo cáo kỳ.", "Only the issuer can create period reports."),
+            status=403,
+        )
     asset = db.get(RealEstate, asset_id)
     if asset is None or not asset.token_address:
-        raise PeriodReportError("Không tìm thấy tài sản", status=404)
+        raise PeriodReportError(tr("Không tìm thấy tài sản.", "Property not found."), status=404)
     if user.role_label == "issuer" and asset.issuer_id != user.id:
-        raise PeriodReportError("Chỉ nhà phát hành của tài sản mới tạo báo cáo", status=403)
+        raise PeriodReportError(
+            tr("Chỉ đơn vị phát hành của tài sản này mới được tạo báo cáo.", "Only the issuer of this property can create reports."),
+            status=403,
+        )
 
     period = parse_period(period)
     existing = (
@@ -370,7 +387,9 @@ def create_period_report(db: Session, asset_id: int, period: str, user: User) ->
     )
     # Allow recreate while unsigned / draft; lock once approved or distributed.
     if existing and existing.status in (ST_APPROVED, ST_DISTRIBUTED):
-        raise PeriodReportError(f"Đã có báo cáo kỳ {period} (status={existing.status})")
+        raise PeriodReportError(
+            tr(f"Báo cáo kỳ {period} đã được phê duyệt hoặc đã chia lợi nhuận.", f"Period report {period} has already been approved or distributed.")
+        )
 
     try:
         summary = summary_for_period(db, asset_id, period)
@@ -418,7 +437,7 @@ def create_period_report(db: Session, asset_id: int, period: str, user: User) ->
 def get_report(db: Session, report_id: int) -> PeriodReport:
     row = db.get(PeriodReport, report_id)
     if row is None:
-        raise PeriodReportError("Không tìm thấy báo cáo kỳ", status=404)
+        raise PeriodReportError(tr("Không tìm thấy báo cáo kỳ.", "Period report not found."), status=404)
     return row
 
 
@@ -436,7 +455,7 @@ def build_typed_data(db: Session, report_id: int) -> dict:
     row = get_report(db, report_id)
     asset = db.get(RealEstate, row.asset_id)
     if asset is None or not asset.token_address:
-        raise PeriodReportError("Tài sản thiếu token_address", status=400)
+        raise PeriodReportError(tr("Tài sản chưa được số hóa.", "This property has not been tokenized yet."), status=400)
     distributable = max(0, int(row.distributable_raw))
     td = period_report_typed_data(
         period_report_domain(),
@@ -493,7 +512,7 @@ def anchor_report_hash(db: Session, row: PeriodReport, issuer: User) -> str | No
     """
     asset = db.get(RealEstate, row.asset_id)
     if asset is None or not asset.token_address:
-        raise PeriodReportError("Tài sản thiếu token_address để neo DocumentRegistry", status=400)
+        raise PeriodReportError(tr("Tài sản chưa được số hóa để ghi nhận xác thực báo cáo.", "This property has not been tokenized yet."), status=400)
 
     if not _registry_available():
         logger.warning(
@@ -519,14 +538,14 @@ def anchor_report_hash(db: Session, row: PeriodReport, issuer: User) -> str | No
             db=db,
         )
         if not isinstance(tx, str) or not tx.startswith("0x"):
-            raise PeriodReportError(f"send_address_tx trả về không hợp lệ: {type(tx)!r}", status=502)
+            raise PeriodReportError(tr("Không nhận được mã giao dịch xác nhận báo cáo.", "Could not confirm the report verification transaction."), status=502)
         return tx
     except PeriodReportError:
         raise
     except Exception as exc:  # noqa: BLE001
         logger.exception("period_report id=%s: neo DocumentRegistry thất bại", row.id)
         raise PeriodReportError(
-            f"Không neo được hash báo cáo lên DocumentRegistry: {exc}",
+            tr("Không thể ghi nhận xác thực báo cáo kỳ. Vui lòng thử lại sau.", "Could not anchor the period report verification. Please try again later."),
             status=502,
         ) from exc
 
@@ -558,7 +577,7 @@ def _issuer_key(issuer: User) -> str:
         except Exception:  # noqa: BLE001
             continue
     raise PeriodReportError(
-        "Không có khóa ký DocumentRegistry cho Issuer (lab custodial / .env phải khớp địa chỉ)",
+        tr("Không tìm thấy khóa ký xác nhận của đơn vị phát hành. Vui lòng liên hệ quản trị viên.", "Signing key for the issuer is not configured. Please contact the administrator."),
         status=400,
     )
 
@@ -569,7 +588,7 @@ def assert_can_read_report(db: Session, row: PeriodReport, user: User) -> None:
         return
     asset = db.get(RealEstate, row.asset_id)
     if asset is None or asset.issuer_id != user.id:
-        raise PeriodReportError("Không tìm thấy báo cáo kỳ", status=404)
+        raise PeriodReportError(tr("Không tìm thấy báo cáo kỳ.", "Period report not found."), status=404)
 
 
 def assert_can_list_asset(db: Session, asset_id: int, user: User) -> None:
@@ -577,7 +596,7 @@ def assert_can_list_asset(db: Session, asset_id: int, user: User) -> None:
         return
     asset = db.get(RealEstate, asset_id)
     if asset is None or asset.issuer_id != user.id:
-        raise PeriodReportError("Không tìm thấy tài sản", status=404)
+        raise PeriodReportError(tr("Không tìm thấy tài sản.", "Property not found."), status=404)
 
 
 def report_file_basename(row: PeriodReport) -> str:
@@ -594,7 +613,7 @@ def report_file_basename(row: PeriodReport) -> str:
         elif uri.endswith(".docx"):
             name = uri.rsplit("/", 1)[-1]
     if not name or "/" in name or "\\" in name or ".." in name or not name.endswith(".docx"):
-        raise PeriodReportError("report_uri không hợp lệ", status=500)
+        raise PeriodReportError(tr("Đường dẫn tệp báo cáo không hợp lệ.", "Invalid report file path."), status=500)
     return name
 
 
@@ -620,7 +639,7 @@ def assert_can_download_report_file(db: Session, row: PeriodReport, user: User) 
 
     if user.role_label == "investor":
         if row.status not in (ST_APPROVED, ST_DISTRIBUTED):
-            raise PeriodReportError("Không tìm thấy báo cáo kỳ", status=404)
+            raise PeriodReportError(tr("Không tìm thấy báo cáo kỳ.", "Period report not found."), status=404)
         wallets = _investor_wallet_addrs(db, user)
         has = (
             db.query(DividendPayout.id)
@@ -635,7 +654,7 @@ def assert_can_download_report_file(db: Session, row: PeriodReport, user: User) 
             .first()
         )
         if not has:
-            raise PeriodReportError("Không có quyền tải báo cáo kỳ này", status=403)
+            raise PeriodReportError(tr("Bạn không có quyền tải báo cáo kỳ này.", "You do not have permission to download this period report."), status=403)
         return
     assert_can_read_report(db, row, user)
 
@@ -654,18 +673,18 @@ def _finalize_approved(db: Session, row: PeriodReport, asset: RealEstate) -> Non
 def sign_report(db: Session, report_id: int, user: User, signature: str) -> dict:
     row = get_report(db, report_id)
     if row.status not in (ST_PENDING, ST_DRAFT):
-        raise PeriodReportError(f"Báo cáo không còn nhận chữ ký (status={row.status})")
+        raise PeriodReportError(tr("Báo cáo này không còn ở trạng thái chờ ký.", "This report is no longer accepting signatures."))
 
     asset = db.get(RealEstate, row.asset_id)
     if asset is None:
-        raise PeriodReportError("Không tìm thấy tài sản", status=404)
+        raise PeriodReportError(tr("Không tìm thấy tài sản.", "Property not found."), status=404)
 
     # Retry: both signatures already present but still pending (e.g. prior send_address_tx committed mid-flight).
     if row.issuer_signature and row.auditor_signature and row.status == ST_PENDING:
         if user.role_label == "issuer" and asset.issuer_id != user.id:
-            raise PeriodReportError("Chỉ Issuer của tài sản được ký", status=403)
+            raise PeriodReportError(tr("Chỉ đơn vị phát hành của tài sản này mới được ký.", "Only the issuer of this property can sign."), status=403)
         if user.role_label not in ("issuer", "auditor"):
-            raise PeriodReportError("Chỉ Issuer hoặc Auditor được ký báo cáo kỳ", status=403)
+            raise PeriodReportError(tr("Chỉ đơn vị phát hành hoặc kiểm toán viên mới được ký báo cáo kỳ.", "Only the issuer or an auditor can sign period reports."), status=403)
         _finalize_approved(db, row, asset)
         db.commit()
         db.refresh(row)
@@ -680,7 +699,7 @@ def sign_report(db: Session, report_id: int, user: User, signature: str) -> dict
 
     if Web3.to_checksum_address(signer) != Web3.to_checksum_address(user.address):
         raise PeriodReportError(
-            f"Chữ ký thuộc ví {signer}, không phải {user.address}",
+            tr(f"Chữ ký thuộc ví {signer}, không khớp với ví {user.address}.", f"Signature belongs to wallet {signer}, expected {user.address}."),
             status=400,
         )
 
@@ -690,9 +709,9 @@ def sign_report(db: Session, report_id: int, user: User, signature: str) -> dict
 
     if user.role_label == "issuer":
         if asset.issuer_id != user.id:
-            raise PeriodReportError("Chỉ Issuer của tài sản được ký", status=403)
+            raise PeriodReportError(tr("Chỉ đơn vị phát hành của tài sản này mới được ký.", "Only the issuer of this property can sign."), status=403)
         if row.issuer_signature:
-            raise PeriodReportError("Issuer đã ký báo cáo này")
+            raise PeriodReportError(tr("Đơn vị phát hành đã ký báo cáo này trước đó.", "The issuer has already signed this report."))
         if row.auditor_signature:
             # Completing pair — delay write until after successful anchor.
             pending_issuer = (signature, now)
@@ -701,14 +720,14 @@ def sign_report(db: Session, report_id: int, user: User, signature: str) -> dict
             row.issuer_signed_at = now
     elif user.role_label == "auditor":
         if row.auditor_signature:
-            raise PeriodReportError("Auditor đã ký báo cáo này")
+            raise PeriodReportError(tr("Kiểm toán viên đã ký báo cáo này trước đó.", "The auditor has already signed this report."))
         if row.issuer_signature:
             pending_auditor = (signature, now)
         else:
             row.auditor_signature = signature
             row.auditor_signed_at = now
     else:
-        raise PeriodReportError("Chỉ Issuer hoặc Auditor được ký báo cáo kỳ", status=403)
+        raise PeriodReportError(tr("Chỉ đơn vị phát hành hoặc kiểm toán viên mới được ký báo cáo kỳ.", "Only the issuer or an auditor can sign period reports."), status=403)
 
     row.status = ST_PENDING
     if pending_issuer or pending_auditor:

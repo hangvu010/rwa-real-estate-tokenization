@@ -4,13 +4,12 @@ import { useEffect, useRef, useState } from "react";
 import { KeyRound, Mail, ShieldCheck, X } from "lucide-react";
 import { api, ApiError, type OtpAnswer, type OtpTicket } from "@/lib/api";
 import { friendlyError, usdc } from "@/lib/format";
+import { useLanguage } from "@/context/LanguageContext";
 
 export type OtpRequest = { tx_type: "PRIMARY_BUY" | "MARKET_BUY" | "OFFERING_SUBSCRIBE"; target_id: number; amount: string };
 
 /**
  * Email OTP step before a payment.
- * The code is bound to (tx type, target, amount) on the backend. Without SMTP the backend
- * runs in lab mode and returns the code here so the demo still works; that is shown clearly.
  */
 export function PaymentOtpModal({
   request,
@@ -21,6 +20,7 @@ export function PaymentOtpModal({
   onConfirm: (otp: OtpAnswer) => Promise<void>;
   onClose: () => void;
 }) {
+  const { lang, t } = useLanguage();
   const [ticket, setTicket] = useState<OtpTicket | null>(null);
   const [code, setCode] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -31,10 +31,10 @@ export function PaymentOtpModal({
     setError(null);
     setBusy(true);
     try {
-      const t = await api.requestOtp(request);
-      setTicket(t);
+      const nextTicket = await api.requestOtp(request);
+      setTicket(nextTicket);
       setCode("");
-      setLeft(t.ttl_seconds);
+      setLeft(nextTicket.ttl_seconds);
     } catch (err) {
       setError(friendlyError(err));
     } finally {
@@ -42,8 +42,6 @@ export function PaymentOtpModal({
     }
   };
 
-  // Request the code once. React dev (StrictMode) runs mount effects twice; a second request
-  // would expire the first code on the server while the modal could still show the first one.
   const requested = useRef(false);
   useEffect(() => {
     if (requested.current) return;
@@ -73,6 +71,7 @@ export function PaymentOtpModal({
 
   const mm = String(Math.floor(left / 60)).padStart(2, "0");
   const ss = String(left % 60).padStart(2, "0");
+  const timeStr = `${mm}:${ss}`;
 
   return (
     <div
@@ -87,14 +86,15 @@ export function PaymentOtpModal({
               <ShieldCheck className="h-4 w-4 text-[#2C5584]" strokeWidth={1.75} />
             </div>
             <div>
-              <h3 className="text-sm font-semibold text-[#142030]">Xác thực thanh toán (OTP)</h3>
-              <p className="text-[11px] text-[#142030]/55">Bảo vệ 2 lớp cho giao dịch mua bằng mUSDC</p>
+              <h3 className="text-sm font-semibold text-[#142030]">{t("otp.title")}</h3>
+              <p className="text-[11px] text-[#142030]/55">{t("otp.subtitle")}</p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
             disabled={busy}
+            aria-label={t("common.close")}
             className="rounded-lg p-1.5 text-[#142030]/45 hover:bg-[#E4E8ED]/70 hover:text-[#142030]"
           >
             <X className="h-4 w-4" strokeWidth={1.75} />
@@ -106,7 +106,7 @@ export function PaymentOtpModal({
             <div className="rounded-md border border-[#142030]/12 bg-[#EEF1F4]/70 px-3.5 py-2.5">
               <div className="font-semibold text-[#142030]">{ticket.summary}</div>
               <div className="mt-0.5 text-xs text-[#142030]/65">
-                Thanh toán: <b className="text-[#142030] tabular-nums">{usdc(ticket.cost)}</b>
+                {t("otp.paying")} <b className="text-[#142030] tabular-nums">{usdc(ticket.cost, true, lang)}</b>
               </div>
             </div>
           )}
@@ -115,28 +115,27 @@ export function PaymentOtpModal({
             <div className="flex items-start gap-2 text-xs text-[#142030]/75">
               <Mail className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#2C5584]" strokeWidth={1.75} />
               <span>
-                Mã 6 số đã gửi tới <b>{ticket.email_masked}</b>. Hết hạn sau{" "}
-                <b className="tabular-nums">
-                  {mm}:{ss}
-                </b>
-                , tối đa {ticket.max_attempts} lần nhập.
+                {t("otp.sentSmtp", {
+                  email: ticket.email_masked ?? "",
+                  time: timeStr,
+                  max: ticket.max_attempts,
+                })}
               </span>
             </div>
           )}
 
           {ticket && ticket.delivery === "lab" && (
             <div className="rounded-md border border-[#2C5584]/35 bg-[#F9EED9] px-3.5 py-2.5 text-xs text-[#8A5300]">
-              <div className="font-semibold">Chế độ lab: chưa cấu hình SMTP</div>
+              <div className="font-semibold">{t("otp.demoBannerTitle")}</div>
               <div className="mt-0.5">
-                Email {ticket.email_masked ?? ""} không được gửi thật; mã được ghi vào log backend
-                {ticket.lab_code ? " và hiện ở đây" : ""}. Hết hạn sau{" "}
-                <b className="tabular-nums">
-                  {mm}:{ss}
-                </b>
-                .
+                {t("otp.demoBannerBody", {
+                  email: ticket.email_masked ?? "",
+                  shown: ticket.lab_code ? t("otp.demoShownSuffix") : "",
+                  time: timeStr,
+                })}
               </div>
               {ticket.lab_code && (
-                <div className="mt-1.5 font-mono text-base font-bold tracking-[0.3em] text-[#142030]" data-no-i18n="true">
+                <div className="mt-1.5 font-mono text-base font-bold tracking-[0.3em] text-[#142030]">
                   {ticket.lab_code}
                 </div>
               )}
@@ -144,7 +143,7 @@ export function PaymentOtpModal({
           )}
 
           <label className="block">
-            <span className="label">Mã OTP</span>
+            <span className="label">{t("otp.codeLabel")}</span>
             <div className="relative">
               <KeyRound className="pointer-events-none absolute top-1/2 left-2.5 h-4 w-4 -translate-y-1/2 text-[#142030]/40" strokeWidth={1.75} />
               <input
@@ -156,7 +155,6 @@ export function PaymentOtpModal({
                 onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
                 onKeyDown={(e) => e.key === "Enter" && code.length === 6 && void confirm()}
                 placeholder="••••••"
-                data-no-i18n="true"
               />
             </div>
           </label>
@@ -166,11 +164,11 @@ export function PaymentOtpModal({
 
         <div className="flex items-center justify-between gap-2 border-t border-[#142030]/10 bg-[#F7F9FA] px-5 py-3">
           <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => void send()}>
-            Gửi lại mã
+            {t("otp.resend")}
           </button>
           <div className="flex gap-2">
             <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={onClose}>
-              Hủy
+              {t("common.cancel")}
             </button>
             <button
               type="button"
@@ -178,7 +176,7 @@ export function PaymentOtpModal({
               disabled={busy || !ticket || code.length !== 6 || left === 0}
               onClick={() => void confirm()}
             >
-              {busy ? "Đang xử lý…" : "Xác nhận & thanh toán"}
+              {busy ? t("otp.processing") : t("otp.confirmPay")}
             </button>
           </div>
         </div>

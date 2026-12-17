@@ -42,7 +42,7 @@ export function formatNotifTime(iso: string | null | undefined, lang: string) {
   return isNaN(d.getTime()) ? iso : d.toLocaleString(lang === "en" ? "en-US" : "vi-VN");
 }
 
-/** Bell with unread count; wired to our /notifications API. */
+/** Bell with unread count; wired to /notifications API and re-fetches on language change. */
 export function NotificationBell() {
   const { lang, t } = useLanguage();
   const { user } = useAuth();
@@ -80,7 +80,7 @@ export function NotificationBell() {
       window.removeEventListener("rwa:notifications-updated", onRefresh);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [load]);
+  }, [load, lang]);
 
   useEffect(() => {
     if (!open) return;
@@ -168,52 +168,51 @@ export function NotificationBell() {
               items.map((item) => {
                 const clickable = Boolean(item.link) || (!isReadOnly && !item.is_read);
                 return (
-                <div
-                  key={item.id}
-                  role={clickable ? "button" : undefined}
-                  tabIndex={clickable ? 0 : undefined}
-                  aria-label={clickable ? (item.link ? item.title : "Đánh dấu đã đọc") : undefined}
-                  onClick={() => clickable && openItem(item)}
-                  onKeyDown={(e) => clickable && (e.key === "Enter" || e.key === " ") && (e.preventDefault(), openItem(item))}
-                  className={`${clickable ? "cursor-pointer" : ""} px-4 py-3 text-xs transition-colors hover:bg-[#EEF1F4]/70 ${
-                    !item.is_read ? "bg-[#EAF0F7]" : "bg-white"
-                  }`}
-                >
-                  <div className="flex items-start gap-2.5">
-                    <div className="mt-0.5">{notificationIcon(item.category)}</div>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <p className={`text-[#142030] ${!item.is_read ? "font-semibold" : "font-medium"}`}>{item.title}</p>
-                        {!item.is_read && <span className="h-2 w-2 shrink-0 rounded-full bg-[#2C5584]" />}
-                      </div>
-                      <p className="mt-0.5 leading-relaxed text-[#142030]/65">{item.message}</p>
-                      <div className="mt-1.5 flex items-center justify-between gap-2">
-                        <span className="text-[11px] text-[#142030]/45 tabular-nums">
-                          {formatNotifTime(item.created_at, lang)}
-                        </span>
-                        {item.tx_hash && (
-                          <button
-                            type="button"
-                            data-no-i18n="true"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void copyTx(item.id, item.tx_hash!);
-                            }}
-                            title={item.tx_hash}
-                            className="inline-flex items-center gap-1 font-mono text-[11px] text-[#2C5584] hover:text-[#142030]"
-                          >
-                            {copiedId === item.id ? (
-                              <Check className="h-3 w-3 text-[#0D6A5B]" strokeWidth={1.75} />
-                            ) : (
-                              <Copy className="h-3 w-3" strokeWidth={1.75} />
-                            )}
-                            <span>{item.tx_hash.slice(0, 10)}…</span>
-                          </button>
-                        )}
+                  <div
+                    key={item.id}
+                    role={clickable ? "button" : undefined}
+                    tabIndex={clickable ? 0 : undefined}
+                    aria-label={clickable ? (item.link ? item.title : t("notif.markAll")) : undefined}
+                    onClick={() => clickable && openItem(item)}
+                    onKeyDown={(e) => clickable && (e.key === "Enter" || e.key === " ") && (e.preventDefault(), openItem(item))}
+                    className={`${clickable ? "cursor-pointer" : ""} px-4 py-3 text-xs transition-colors hover:bg-[#EEF1F4]/70 ${
+                      !item.is_read ? "bg-[#EAF0F7]" : "bg-white"
+                    }`}
+                  >
+                    <div className="flex items-start gap-2.5">
+                      <div className="mt-0.5">{notificationIcon(item.category)}</div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <p className={`text-[#142030] ${!item.is_read ? "font-semibold" : "font-medium"}`}>{item.title}</p>
+                          {!item.is_read && <span className="h-2 w-2 shrink-0 rounded-full bg-[#2C5584]" />}
+                        </div>
+                        <p className="mt-0.5 leading-relaxed text-[#142030]/65">{item.message}</p>
+                        <div className="mt-1.5 flex items-center justify-between gap-2">
+                          <span className="text-[11px] text-[#142030]/45 tabular-nums">
+                            {formatNotifTime(item.created_at, lang)}
+                          </span>
+                          {item.tx_hash && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void copyTx(item.id, item.tx_hash!);
+                              }}
+                              title={item.tx_hash}
+                              className="inline-flex items-center gap-1 font-mono text-[11px] text-[#2C5584] hover:text-[#142030]"
+                            >
+                              {copiedId === item.id ? (
+                                <Check className="h-3 w-3 text-[#0D6A5B]" strokeWidth={1.75} />
+                              ) : (
+                                <Copy className="h-3 w-3" strokeWidth={1.75} />
+                              )}
+                              <span>{item.tx_hash.slice(0, 10)}…</span>
+                            </button>
+                          )}
+                        </div>
                       </div>
                     </div>
                   </div>
-                </div>
                 );
               })
             )}
@@ -223,7 +222,7 @@ export function NotificationBell() {
             onClick={() => setOpen(false)}
             className="block border-t border-[#142030]/10 bg-[#F7F9FA] px-4 py-2.5 text-center text-xs font-semibold text-[#142030] hover:bg-[#E4E8ED]/60"
           >
-            Xem tất cả thông báo
+            {t("notifPage.viewAll")}
           </Link>
         </div>
       )}

@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 from web3 import Web3
 
+from app.core.i18n import tr
 from app.models.db import AmlAlert, RealEstate, User, get_db
 from app.services.aml.constants import DECISION_DISMISSED, DECISION_ESCALATED, DECISION_FROZEN
 from app.services.aml.pipeline import index_and_score, score_new
@@ -149,7 +150,13 @@ def index_events(
     try:
         return index_and_score(db)
     except Exception as exc:  # noqa: BLE001
-        raise HTTPException(status_code=503, detail=f"Không đọc được event on-chain: {exc}") from exc
+        raise HTTPException(
+            status_code=503,
+            detail=tr(
+                f"Không thể đồng bộ dữ liệu giao dịch từ hệ thống: {exc}",
+                f"Could not sync transaction events from the network: {exc}",
+            ),
+        ) from exc
 
 
 @router.post("/score")
@@ -160,7 +167,13 @@ def rescore(
     try:
         return score_new(db)
     except Exception as exc:  # noqa: BLE001
-        raise HTTPException(status_code=500, detail=f"Không chấm được điểm AML: {exc}") from exc
+        raise HTTPException(
+            status_code=500,
+            detail=tr(
+                f"Không thể chấm điểm rủi ro giao dịch: {exc}",
+                f"Could not calculate AML risk scores: {exc}",
+            ),
+        ) from exc
 
 
 @router.get("/alerts")
@@ -191,15 +204,27 @@ def get_alert(
 ):
     row = db.get(AmlAlert, alert_id)
     if not row:
-        raise HTTPException(status_code=404, detail="Không tìm thấy cảnh báo AML")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy cảnh báo AML.", "AML alert not found."))
     return _payload(row, db)
 
 
 def _review(row: AmlAlert, officer: User, body: ReviewBody, status: str, decision: int, db: Session) -> AmlAlert:
     if row.status in ("dismissed", "frozen"):
-        raise HTTPException(status_code=400, detail=f"Cảnh báo đã xử lý ({row.status})")
+        raise HTTPException(
+            status_code=400,
+            detail=tr(
+                f"Cảnh báo này đã được xử lý ({row.status}).",
+                f"This alert has already been resolved ({row.status}).",
+            ),
+        )
     if status != "frozen" and row.status != "open":
-        raise HTTPException(status_code=400, detail=f"Cảnh báo đã ở trạng thái «{row.status}»")
+        raise HTTPException(
+            status_code=400,
+            detail=tr(
+                f"Cảnh báo đang ở trạng thái «{row.status}», không thể cập nhật.",
+                f"This alert is already in '{row.status}' status.",
+            ),
+        )
     row.status = status
     row.reviewer_id = officer.id
     row.reviewed_at = datetime.utcnow()
@@ -208,7 +233,10 @@ def _review(row: AmlAlert, officer: User, body: ReviewBody, status: str, decisio
         _anchor(row, decision, officer, db)
     except Exception as exc:  # noqa: BLE001
         # Decision is still recorded off-chain; the officer can see the error in the payload.
-        row.note = ((row.note or "") + f" (neo on-chain lỗi: {exc})").strip()
+        row.note = (
+            (row.note or "")
+            + tr(f" (lỗi ghi nhận lên hệ thống: {exc})", f" (network recording failed: {exc})")
+        ).strip()
     db.commit()
     db.refresh(row)
     return row
@@ -223,7 +251,7 @@ def dismiss_alert(
 ):
     row = db.get(AmlAlert, alert_id)
     if not row:
-        raise HTTPException(status_code=404, detail="Không tìm thấy cảnh báo AML")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy cảnh báo AML.", "AML alert not found."))
     row = _review(row, officer, body, "dismissed", DECISION_DISMISSED, db)
     return _payload(row, db)
 
@@ -237,7 +265,7 @@ def escalate_alert(
 ):
     row = db.get(AmlAlert, alert_id)
     if not row:
-        raise HTTPException(status_code=404, detail="Không tìm thấy cảnh báo AML")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy cảnh báo AML.", "AML alert not found."))
     row = _review(row, officer, body, "escalated", DECISION_ESCALATED, db)
     return _payload(row, db)
 
@@ -252,11 +280,23 @@ def freeze_from_alert(
     """Freeze the flagged wallet on the asset token, then anchor the decision. Never automatic."""
     row = db.get(AmlAlert, alert_id)
     if not row:
-        raise HTTPException(status_code=404, detail="Không tìm thấy cảnh báo AML")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy cảnh báo AML.", "AML alert not found."))
     if row.status in ("dismissed", "frozen"):
-        raise HTTPException(status_code=400, detail=f"Cảnh báo đã xử lý ({row.status})")
+        raise HTTPException(
+            status_code=400,
+            detail=tr(
+                f"Cảnh báo này đã được xử lý ({row.status}).",
+                f"This alert has already been resolved ({row.status}).",
+            ),
+        )
     if not row.token_address or not row.wallet:
-        raise HTTPException(status_code=400, detail="Cảnh báo thiếu địa chỉ token hoặc ví để đóng băng")
+        raise HTTPException(
+            status_code=400,
+            detail=tr(
+                "Cảnh báo thiếu thông tin tài sản hoặc ví để tạm khóa tài khoản.",
+                "Alert is missing token or wallet information required to freeze the account.",
+            ),
+        )
     token = asset_token(row.token_address)
     addr = Web3.to_checksum_address(row.wallet)
     freeze_tx = send_role_tx(
@@ -271,13 +311,16 @@ def freeze_from_alert(
     target = user_by_address(db, addr)
     asset = db.get(RealEstate, row.real_estate_id) if row.real_estate_id else None
     if target:
+        sym = asset.symbol if asset else "token"
         notify(
             db,
             target.id,
             "freeze",
-            f"Ví bị đóng băng với {asset.symbol if asset else 'token'}",
-            f"Bộ phận tuân thủ đã đóng băng ví của bạn sau cảnh báo AML #{row.id}.",
+            f"Tài khoản bị tạm khóa với {sym}",
+            f"Bộ phận Tuân thủ đã tạm khóa tài khoản của bạn sau cảnh báo AML #{row.id}.",
             tx_hash=freeze_tx,
+            title_en=f"Account frozen for {sym}",
+            message_en=f"Compliance has temporarily frozen your account following AML alert #{row.id}.",
         )
     row = _review(row, officer, body, "frozen", DECISION_FROZEN, db)
     from app.api.auditor import record_enforcement

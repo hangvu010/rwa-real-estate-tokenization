@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from web3 import Web3
 
 from app.core.config import get_settings
+from app.core.i18n import tr
 from app.models.db import InvestorProfile, KycApplication, LinkedWallet, LinkedWalletChallenge, RealEstate, User, get_db
 from app.services.auth import get_current_user, require_role
 from app.services.chain import asset_token, contract, send_role_tx
@@ -74,9 +75,21 @@ def _country(foreign: bool | None, country: int | None) -> int:
     """Residency claim value: explicit ISO numeric code, else 0 (foreign, not recorded) or 704."""
     if country is not None:
         if foreign is True and country == onchainid.VIETNAM:
-            raise HTTPException(status_code=400, detail="Nhà đầu tư nước ngoài không thể có mã cư trú 704 (Việt Nam)")
+            raise HTTPException(
+                status_code=400,
+                detail=tr(
+                    "Nhà đầu tư nước ngoài không thể dùng mã cư trú 704 (Việt Nam).",
+                    "Foreign investors cannot use residency country code 704 (Vietnam).",
+                ),
+            )
         if foreign is False and country != onchainid.VIETNAM:
-            raise HTTPException(status_code=400, detail="Nhà đầu tư trong nước phải có mã cư trú 704")
+            raise HTTPException(
+                status_code=400,
+                detail=tr(
+                    "Nhà đầu tư trong nước phải dùng mã cư trú 704 (Việt Nam).",
+                    "Domestic investors must use residency country code 704 (Vietnam).",
+                ),
+            )
         return country
     return 0 if foreign else onchainid.VIETNAM
 
@@ -147,20 +160,35 @@ def _sniff_selfie(data: bytes) -> str | None:
 def _validate_questionnaire(answers: dict | None) -> dict:
     """Return a cleaned answers dict or raise HTTPException."""
     if not isinstance(answers, dict):
-        raise HTTPException(status_code=400, detail="Bảng hỏi không hợp lệ")
+        raise HTTPException(status_code=400, detail=tr("Bảng câu hỏi không hợp lệ.", "Invalid questionnaire data."))
     missing = [k for k in _QUESTIONNAIRE_KEYS if k not in answers]
     if missing:
-        raise HTTPException(status_code=400, detail=f"Thiếu câu trả lời: {', '.join(missing)}")
+        raise HTTPException(
+            status_code=400,
+            detail=tr(f"Thiếu câu trả lời cho các mục: {', '.join(missing)}.", f"Missing required answers: {', '.join(missing)}."),
+        )
     cleaned: dict = {}
     for key, allowed in _QUESTIONNAIRE_ENUMS.items():
         raw = answers.get(key)
         if not isinstance(raw, str) or not raw.strip() or raw.strip() not in allowed:
-            raise HTTPException(status_code=400, detail=f"Giá trị bảng hỏi không hợp lệ: {key}")
+            raise HTTPException(
+                status_code=400,
+                detail=tr(f"Giá trị bảng câu hỏi không hợp lệ ({key}).", f"Invalid questionnaire value ({key})."),
+            )
         cleaned[key] = raw.strip()
     if not isinstance(answers.get("professional"), bool):
-        raise HTTPException(status_code=400, detail="Giá trị bảng hỏi không hợp lệ: professional")
+        raise HTTPException(
+            status_code=400,
+            detail=tr("Giá trị bảng câu hỏi không hợp lệ (professional).", "Invalid questionnaire value (professional)."),
+        )
     if answers.get("understands_rwa_risks") is not True:
-        raise HTTPException(status_code=400, detail="Bạn phải xác nhận đã hiểu rủi ro RWA")
+        raise HTTPException(
+            status_code=400,
+            detail=tr(
+                "Bạn cần xác nhận đã hiểu rõ rủi ro đầu tư tài sản số hóa.",
+                "You must confirm that you understand the investment risks.",
+            ),
+        )
     cleaned["professional"] = answers["professional"]
     cleaned["understands_rwa_risks"] = True
     return cleaned
@@ -186,17 +214,26 @@ def _assert_can_edit_onboarding(db: Session, user: User) -> None:
     if prof is not None and prof.locked_until is not None and prof.locked_until > datetime.utcnow():
         raise HTTPException(
             status_code=409,
-            detail="Hồ sơ KYC đang tạm khóa 30 ngày do bị từ chối nhiều lần; vui lòng thử lại sau.",
+            detail=tr(
+                "Hồ sơ KYC đang tạm khóa 30 ngày do bị từ chối nhiều lần. Vui lòng thử lại sau.",
+                "KYC submission is locked for 30 days due to repeated rejections. Please try again later.",
+            ),
         )
     if not can_renew and _on_chain_verified(user.address):
-        raise HTTPException(status_code=409, detail="Ví của bạn đã được xác minh, không cần gửi lại hồ sơ")
+        raise HTTPException(
+            status_code=409,
+            detail=tr("Ví của bạn đã được xác minh, không cần nộp lại hồ sơ.", "Your wallet is already verified; no resubmission is needed."),
+        )
     pending = (
         db.query(KycApplication)
         .filter(KycApplication.user_id == user.id, KycApplication.status == "pending")
         .first()
     )
     if pending:
-        raise HTTPException(status_code=409, detail="Bạn đã có hồ sơ KYC đang chờ duyệt")
+        raise HTTPException(
+            status_code=409,
+            detail=tr("Bạn đã có hồ sơ KYC đang chờ duyệt.", "You already have a KYC application pending review."),
+        )
 
 
 def _get_draft(db: Session, user: User) -> KycApplication | None:
@@ -359,7 +396,10 @@ def save_onboarding_profile(
     db: Session = Depends(get_db),
 ):
     if not body.full_name.strip() or not body.id_number.strip():
-        raise HTTPException(status_code=400, detail="Hãy nhập họ tên và số giấy tờ")
+        raise HTTPException(
+            status_code=400,
+            detail=tr("Vui lòng nhập đầy đủ họ tên và số giấy tờ tùy thân.", "Please enter your full name and ID number."),
+        )
     _assert_can_edit_onboarding(db, user)
     draft = _ensure_draft(db, user)
     draft.full_name = body.full_name.strip()
@@ -382,7 +422,10 @@ def save_onboarding_documents(
     draft = _ensure_draft(db, user)
     extraction = db.get(OcrExtraction, body.ocr_extraction_id)
     if not extraction or extraction.kind != "cccd" or extraction.user_id not in {user.id, None}:
-        raise HTTPException(status_code=400, detail="Kết quả OCR không hợp lệ hoặc không thuộc về bạn")
+        raise HTTPException(
+            status_code=400,
+            detail=tr("Kết quả quét giấy tờ không hợp lệ hoặc không thuộc về tài khoản của bạn.", "Document scan result is invalid or does not belong to you."),
+        )
     draft.ocr_extraction_id = extraction.id
     draft.ocr_fields_hash = extraction.fields_hash
     db.commit()
@@ -399,15 +442,15 @@ def save_onboarding_selfie(
     # Cap the read so a huge upload cannot exhaust RAM before the size check.
     data = file.file.read(_SELFIE_MAX_BYTES + 1)
     if not data:
-        raise HTTPException(status_code=400, detail="Hãy chọn ảnh selfie")
+        raise HTTPException(status_code=400, detail=tr("Vui lòng chọn ảnh chân dung (selfie).", "Please select a selfie image."))
     if len(data) > _SELFIE_MAX_BYTES:
-        raise HTTPException(status_code=400, detail="Ảnh selfie tối đa 8 MB")
+        raise HTTPException(status_code=400, detail=tr("Ảnh chân dung tối đa 8 MB.", "Selfie image must be 8 MB or smaller."))
     declared = _normalize_selfie_ctype(file.content_type)
     if declared not in _SELFIE_TYPES:
-        raise HTTPException(status_code=400, detail="Selfie phải là ảnh JPEG/PNG/WebP")
+        raise HTTPException(status_code=400, detail=tr("Ảnh chân dung phải ở định dạng JPEG, PNG hoặc WebP.", "Selfie must be a JPEG, PNG, or WebP image."))
     sniffed = _sniff_selfie(data)
     if sniffed is None:
-        raise HTTPException(status_code=400, detail="Selfie không phải JPEG/PNG/WebP hợp lệ")
+        raise HTTPException(status_code=400, detail=tr("Tệp ảnh chân dung không hợp lệ (chỉ hỗ trợ JPEG, PNG, WebP).", "Invalid selfie file (only JPEG, PNG, or WebP is supported)."))
     draft = _ensure_draft(db, user)
     digest = hashlib.sha256(data).hexdigest()
     draft.selfie_sha256 = digest
@@ -440,11 +483,17 @@ def submit_onboarding(
     _assert_can_edit_onboarding(db, user)
     draft = _get_draft(db, user)
     if not draft:
-        raise HTTPException(status_code=400, detail="Chưa có bản nháp onboarding")
+        raise HTTPException(status_code=400, detail=tr("Chưa có bản nháp hồ sơ KYC.", "No KYC onboarding draft found."))
     steps = _step_flags(draft, user)
     missing = [k for k in ("profile", "documents", "selfie", "questionnaire", "wallet") if not steps[k]["done"]]
     if missing:
-        raise HTTPException(status_code=400, detail=f"Thiếu bước onboarding: {', '.join(missing)}")
+        raise HTTPException(
+            status_code=400,
+            detail=tr(
+                f"Vui lòng hoàn tất các bước còn thiếu trước khi nộp: {', '.join(missing)}.",
+                f"Please complete the remaining onboarding steps before submitting: {', '.join(missing)}.",
+            ),
+        )
     draft.status = "pending"
     _profile_to(db, user, "pending", user)
     if draft.ocr_extraction_id:
@@ -456,8 +505,14 @@ def submit_onboarding(
     db.commit()
     db.refresh(draft)
     notify_role(
-        db, "compliance", "kyc", "Hồ sơ KYC mới chờ duyệt",
-        f"{user.display_name} ({user.username}) vừa nộp hồ sơ KYC (wizard).", link="/dashboard/review",
+        db,
+        "compliance",
+        "kyc",
+        "Hồ sơ KYC mới chờ duyệt",
+        f"{user.display_name} ({user.username}) vừa nộp hồ sơ KYC.",
+        link="/dashboard/review",
+        title_en="New KYC application awaiting review",
+        message_en=f"{user.display_name} ({user.username}) submitted a KYC application.",
     )
     return {"id": draft.id, "status": draft.status}
 
@@ -469,24 +524,36 @@ def submit_kyc(
     db: Session = Depends(get_db),
 ):
     if not body.full_name.strip() or not body.id_number.strip():
-        raise HTTPException(status_code=400, detail="Hãy nhập họ tên và số giấy tờ")
+        raise HTTPException(
+            status_code=400,
+            detail=tr("Vui lòng nhập đầy đủ họ tên và số giấy tờ tùy thân.", "Please enter your full name and ID number."),
+        )
     pending = (
         db.query(KycApplication)
         .filter(KycApplication.user_id == user.id, KycApplication.status == "pending")
         .first()
     )
     if pending:
-        raise HTTPException(status_code=409, detail="Bạn đã có hồ sơ KYC đang chờ duyệt")
+        raise HTTPException(
+            status_code=409,
+            detail=tr("Bạn đã có hồ sơ KYC đang chờ duyệt.", "You already have a KYC application pending review."),
+        )
     _, can_renew = _can_renew_profile(db, user)
     if not can_renew and _on_chain_verified(user.address):
-        raise HTTPException(status_code=409, detail="Ví của bạn đã được xác minh, không cần gửi lại hồ sơ")
+        raise HTTPException(
+            status_code=409,
+            detail=tr("Ví của bạn đã được xác minh, không cần nộp lại hồ sơ.", "Your wallet is already verified; no resubmission is needed."),
+        )
     extraction = None
     if body.ocr_extraction_id:
         from app.models.db import OcrExtraction
 
         extraction = db.get(OcrExtraction, body.ocr_extraction_id)
         if not extraction or extraction.kind != "cccd" or extraction.user_id not in {user.id, None}:
-            raise HTTPException(status_code=400, detail="Kết quả OCR không hợp lệ hoặc không thuộc về bạn")
+            raise HTTPException(
+                status_code=400,
+                detail=tr("Kết quả quét giấy tờ không hợp lệ hoặc không thuộc về tài khoản của bạn.", "Document scan result is invalid or does not belong to you."),
+            )
     app = KycApplication(
         user_id=user.id,
         full_name=body.full_name,
@@ -505,8 +572,16 @@ def submit_kyc(
     if extraction:
         extraction.kyc_application_id = app.id
         db.commit()
-    notify_role(db, "compliance", "kyc", "Hồ sơ KYC mới chờ duyệt",
-                f"{user.display_name} ({user.username}) vừa nộp hồ sơ KYC.", link="/dashboard/review")
+    notify_role(
+        db,
+        "compliance",
+        "kyc",
+        "Hồ sơ KYC mới chờ duyệt",
+        f"{user.display_name} ({user.username}) vừa nộp hồ sơ KYC.",
+        link="/dashboard/review",
+        title_en="New KYC application awaiting review",
+        message_en=f"{user.display_name} ({user.username}) submitted a KYC application.",
+    )
     return {"id": app.id, "status": app.status}
 
 
@@ -590,46 +665,58 @@ def linked_wallet_message(
 
 def _require_onchainid_available() -> None:
     if not onchainid.available():
-        raise HTTPException(status_code=503, detail="ONCHAINID / ClaimIdentityRegistry chưa sẵn sàng trên blockchain")
+        raise HTTPException(
+            status_code=503,
+            detail=tr(
+                "Hệ thống Hồ sơ định danh số hiện chưa sẵn sàng.",
+                "Digital Identity service is not currently available.",
+            ),
+        )
 
 
 def _validate_new_wallet_address(raw: str, primary_address: str | None) -> str:
     if not primary_address or not Web3.is_address(primary_address):
-        raise HTTPException(status_code=400, detail="Tài khoản chưa có địa chỉ ví chính hợp lệ")
+        raise HTTPException(
+            status_code=400,
+            detail=tr("Tài khoản chưa có địa chỉ ví chính hợp lệ.", "Your account does not have a valid primary wallet address."),
+        )
     cleaned = (raw or "").strip()
     if not cleaned or not Web3.is_address(cleaned):
-        raise HTTPException(status_code=400, detail="Địa chỉ ví không hợp lệ")
+        raise HTTPException(status_code=400, detail=tr("Địa chỉ ví không hợp lệ.", "Invalid wallet address."))
     addr = Web3.to_checksum_address(cleaned)
     if int(addr, 16) == 0:
-        raise HTTPException(status_code=400, detail="Không thể liên kết địa chỉ 0")
+        raise HTTPException(status_code=400, detail=tr("Không thể liên kết địa chỉ ví rỗng.", "Cannot link the zero address."))
     if addr.lower() == primary_address.lower():
-        raise HTTPException(status_code=400, detail="Ví này đã là ví chính của bạn")
+        raise HTTPException(status_code=400, detail=tr("Ví này đã là ví chính của bạn.", "This wallet is already your primary wallet."))
     return addr
 
 
 def _verify_wallet_ownership_sig(message: str, signature: str, expected_address: str) -> str:
     sig_hex = (signature or "").strip()
     if not sig_hex:
-        raise HTTPException(status_code=400, detail="Thiếu chữ ký xác nhận sở hữu ví")
+        raise HTTPException(status_code=400, detail=tr("Thiếu chữ ký xác nhận sở hữu ví.", "Wallet ownership signature is required."))
     try:
         raw = bytes.fromhex(sig_hex.lower().removeprefix("0x"))
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail="Chữ ký không đúng định dạng hex") from exc
+        raise HTTPException(status_code=400, detail=tr("Chữ ký không đúng định dạng.", "Signature format is invalid.")) from exc
     if len(raw) != 65:
-        raise HTTPException(status_code=400, detail="Chữ ký phải dài 65 byte")
+        raise HTTPException(status_code=400, detail=tr("Chữ ký không đúng độ dài tiêu chuẩn.", "Signature has an invalid length."))
     s = int.from_bytes(raw[32:64], "big")
     v = raw[64]
     if s == 0 or s > eip712.SECP256K1_N // 2:
-        raise HTTPException(status_code=400, detail="Chữ ký có s không hợp lệ (malleable)")
+        raise HTTPException(status_code=400, detail=tr("Chữ ký xác nhận ví không hợp lệ.", "Wallet signature is invalid."))
     if v not in (0, 1, 27, 28):
-        raise HTTPException(status_code=400, detail="Chữ ký có giá trị v không hợp lệ")
+        raise HTTPException(status_code=400, detail=tr("Chữ ký xác nhận ví không hợp lệ.", "Wallet signature is invalid."))
     try:
         signer = Account.recover_message(encode_defunct(text=message), signature=sig_hex)
     except Exception as exc:  # noqa: BLE001
-        raise HTTPException(status_code=400, detail="Chữ ký xác nhận ví không hợp lệ") from exc
+        raise HTTPException(status_code=400, detail=tr("Chữ ký xác nhận ví không hợp lệ.", "Wallet signature is invalid.")) from exc
     expected_cs = Web3.to_checksum_address(expected_address)
     if Web3.to_checksum_address(signer) != expected_cs:
-        raise HTTPException(status_code=400, detail="Chữ ký không khớp với địa chỉ ví mới")
+        raise HTTPException(
+            status_code=400,
+            detail=tr("Chữ ký không khớp với địa chỉ ví mới.", "Signature does not match the new wallet address."),
+        )
     return expected_cs
 
 
@@ -658,8 +745,8 @@ def _assert_wallet_unclaimed(
     existing_user = db.query(User).filter(func.lower(User.address) == addr.lower()).first()
     if existing_user is not None:
         if existing_user.id == owner_user_id:
-            raise HTTPException(status_code=400, detail="Ví này đã là ví chính của bạn")
-        raise HTTPException(status_code=409, detail="Ví này đã gắn với tài khoản khác")
+            raise HTTPException(status_code=400, detail=tr("Ví này đã là ví chính của bạn.", "This wallet is already your primary wallet."))
+        raise HTTPException(status_code=409, detail=tr("Ví này đã được liên kết với tài khoản khác.", "This wallet is already linked to another account."))
     q = db.query(LinkedWallet).filter(
         LinkedWallet.address_lower == addr.lower(),
         LinkedWallet.status.in_(ACTIVE_LINKED_STATUSES),
@@ -667,14 +754,23 @@ def _assert_wallet_unclaimed(
     if exclude_link_id is not None:
         q = q.filter(LinkedWallet.id != exclude_link_id)
     if q.first() is not None:
-        raise HTTPException(status_code=409, detail="Ví này đã có yêu cầu đang chờ hoặc đã được liên kết")
+        raise HTTPException(
+            status_code=409,
+            detail=tr("Ví này đã có yêu cầu đang chờ hoặc đã được liên kết.", "This wallet already has a pending or active link request."),
+        )
     try:
         chain_ident = onchainid.identity_of(addr)
     except Exception as exc:  # noqa: BLE001
         logger.warning("Failed to query ONCHAINID identity_of(%s): %s", addr, exc)
-        raise HTTPException(status_code=503, detail="Không kiểm tra được ONCHAINID trên blockchain") from exc
+        raise HTTPException(
+            status_code=503,
+            detail=tr("Không thể kiểm tra Hồ sơ định danh số lúc này.", "Could not verify Digital Identity status right now."),
+        ) from exc
     if chain_ident is not None and (not expected_identity or chain_ident.lower() != expected_identity.lower()):
-        raise HTTPException(status_code=409, detail="Ví này đã thuộc ONCHAINID khác trên blockchain")
+        raise HTTPException(
+            status_code=409,
+            detail=tr("Ví này đã thuộc Hồ sơ định danh số của tài khoản khác.", "This wallet is already attached to another Digital Identity."),
+        )
 
 
 def _active_linked_count(db: Session, user_id: int) -> int:
@@ -720,15 +816,24 @@ def _require_approved_investor_identity(db: Session, user: User, *, now: datetim
     if prof.kyc_status != "approved":
         raise HTTPException(
             status_code=409,
-            detail="Cần hoàn tất duyệt KYC và có ONCHAINID trước khi liên kết ví phụ",
+            detail=tr(
+                "Bạn cần hoàn tất duyệt KYC và có Hồ sơ định danh số trước khi liên kết ví phụ.",
+                "You need an approved KYC and Digital Identity before linking a secondary wallet.",
+            ),
         )
     if prof.kyc_expires_at is not None and prof.kyc_expires_at <= now:
-        raise HTTPException(status_code=409, detail="Hồ sơ KYC đã hết hạn; hãy gia hạn KYC trước")
+        raise HTTPException(
+            status_code=409,
+            detail=tr("Hồ sơ KYC đã hết hạn. Vui lòng gia hạn KYC trước.", "Your KYC has expired. Please renew your KYC first."),
+        )
     identity = _resolve_user_identity(db, user)
     if not identity:
         raise HTTPException(
             status_code=409,
-            detail="Tài khoản chưa có ONCHAINID hợp lệ; không thể liên kết ví phụ",
+            detail=tr(
+                "Tài khoản chưa có Hồ sơ định danh số hợp lệ nên chưa thể liên kết ví phụ.",
+                "Your account does not have a valid Digital Identity yet and cannot link a secondary wallet.",
+            ),
         )
     return prof, Web3.to_checksum_address(identity)
 
@@ -747,7 +852,10 @@ def linked_wallet_challenge(
     if _active_linked_count(db, user.id) >= MAX_LINKED_WALLETS_PER_USER:
         raise HTTPException(
             status_code=409,
-            detail=f"Đã đạt giới hạn tối đa {MAX_LINKED_WALLETS_PER_USER} ví phụ đang chờ hoặc đã liên kết",
+            detail=tr(
+                f"Đã đạt giới hạn tối đa {MAX_LINKED_WALLETS_PER_USER} ví phụ đang chờ hoặc đã liên kết.",
+                f"You have reached the maximum of {MAX_LINKED_WALLETS_PER_USER} pending or linked secondary wallets.",
+            ),
         )
     _assert_wallet_unclaimed(db, addr, owner_user_id=user.id, expected_identity=identity)
     # Invalidate any prior unused challenges for (user, address) before issuing a new one.
@@ -826,7 +934,10 @@ def request_linked_wallet(
     if _active_linked_count(db, user.id) >= MAX_LINKED_WALLETS_PER_USER:
         raise HTTPException(
             status_code=409,
-            detail=f"Đã đạt giới hạn tối đa {MAX_LINKED_WALLETS_PER_USER} ví phụ đang chờ hoặc đã liên kết",
+            detail=tr(
+                f"Đã đạt giới hạn tối đa {MAX_LINKED_WALLETS_PER_USER} ví phụ đang chờ hoặc đã liên kết.",
+                f"You have reached the maximum of {MAX_LINKED_WALLETS_PER_USER} pending or linked secondary wallets.",
+            ),
         )
 
     q_ch = db.query(LinkedWalletChallenge).filter(
@@ -839,13 +950,25 @@ def request_linked_wallet(
         q_ch = q_ch.filter(LinkedWalletChallenge.used_at.is_(None)).order_by(LinkedWalletChallenge.id.desc())
     ch = q_ch.first()
     if ch is None:
-        raise HTTPException(status_code=400, detail="Không tìm thấy thử thách ký cho ví này; hãy tạo thông điệp mới")
+        raise HTTPException(
+            status_code=400,
+            detail=tr("Không tìm thấy yêu cầu ký cho ví này. Vui lòng tạo thông điệp xác nhận mới.", "No signing challenge found for this wallet. Please request a new message."),
+        )
     if ch.used_at is not None:
-        raise HTTPException(status_code=400, detail="Thử thách ký đã được sử dụng; hãy tạo thông điệp mới")
+        raise HTTPException(
+            status_code=400,
+            detail=tr("Thông điệp xác nhận này đã được sử dụng. Vui lòng tạo thông điệp mới.", "This signing challenge has already been used. Please request a new message."),
+        )
     if ch.expires_at < now:
-        raise HTTPException(status_code=400, detail="Thử thách ký đã hết hạn; hãy tạo thông điệp mới")
+        raise HTTPException(
+            status_code=400,
+            detail=tr("Thông điệp xác nhận đã hết hạn. Vui lòng tạo thông điệp mới.", "This signing challenge has expired. Please request a new message."),
+        )
     if ch.identity.lower() != identity.lower():
-        raise HTTPException(status_code=409, detail="ONCHAINID của tài khoản đã thay đổi; hãy ký lại thông điệp mới")
+        raise HTTPException(
+            status_code=409,
+            detail=tr("Hồ sơ định danh số của tài khoản đã thay đổi. Vui lòng ký lại thông điệp mới.", "Your Digital Identity has changed. Please sign a new message."),
+        )
 
     _verify_wallet_ownership_sig(ch.message, body.signature, addr)
     _assert_wallet_unclaimed(db, addr, owner_user_id=user.id, expected_identity=identity)
@@ -857,7 +980,7 @@ def request_linked_wallet(
     )
     if consumed != 1:
         db.rollback()
-        raise HTTPException(status_code=409, detail="Thử thách ký đã được sử dụng")
+        raise HTTPException(status_code=409, detail=tr("Thông điệp xác nhận này đã được sử dụng.", "This signing challenge has already been used."))
 
     row = LinkedWallet(
         user_id=user.id,
@@ -885,7 +1008,10 @@ def request_linked_wallet(
         db.commit()
     except IntegrityError as exc:
         db.rollback()
-        raise HTTPException(status_code=409, detail="Ví này đã có yêu cầu đang chờ hoặc đã được liên kết") from exc
+        raise HTTPException(
+            status_code=409,
+            detail=tr("Ví này đã có yêu cầu đang chờ hoặc đã được liên kết.", "This wallet already has a pending or active link request."),
+        ) from exc
     db.refresh(row)
     notify_role(
         db,
@@ -894,6 +1020,8 @@ def request_linked_wallet(
         "Yêu cầu liên kết ví phụ mới",
         f"{user.display_name} ({user.username}) yêu cầu liên kết ví {addr}.",
         link="/dashboard/review",
+        title_en="New secondary wallet link request",
+        message_en=f"{user.display_name} ({user.username}) requested to link wallet {addr}.",
     )
     return _linked_wallet_dict(row)
 
@@ -907,7 +1035,7 @@ def list_linked_wallets_queue(
     q = db.query(LinkedWallet)
     if status is not None and status != "":
         if status not in LINKED_WALLET_STATUSES:
-            raise HTTPException(status_code=400, detail="Trạng thái lọc không hợp lệ")
+            raise HTTPException(status_code=400, detail=tr("Trạng thái lọc không hợp lệ.", "Invalid filter status."))
         q = q.filter(LinkedWallet.status == status)
     rows = q.order_by(LinkedWallet.id.desc()).all()
     user_ids = {r.user_id for r in rows}
@@ -928,49 +1056,64 @@ def approve_linked_wallet(
     _require_onchainid_available()
     row = db.get(LinkedWallet, link_id)
     if not row:
-        raise HTTPException(status_code=404, detail="Không tìm thấy yêu cầu liên kết ví")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy yêu cầu liên kết ví.", "Wallet link request not found."))
     if row.status not in ("pending", "approving"):
-        raise HTTPException(status_code=400, detail="Yêu cầu liên kết ví này đã được xử lý")
+        raise HTTPException(status_code=400, detail=tr("Yêu cầu liên kết ví này đã được xử lý.", "This wallet link request has already been processed."))
     from_state = row.status
     prev_reviewed_at = row.reviewed_at
     owner = db.get(User, row.user_id)
     if not owner or not owner.address or not Web3.is_address(owner.address):
-        raise HTTPException(status_code=400, detail="Không tìm thấy tài khoản hoặc ví chính hợp lệ")
+        raise HTTPException(
+            status_code=400,
+            detail=tr("Không tìm thấy tài khoản hoặc địa chỉ ví chính hợp lệ.", "Account or valid primary wallet address not found."),
+        )
 
     _verify_wallet_ownership_sig(row.message, row.signature, row.address)
     now = datetime.utcnow()
     prof, identity = _require_approved_investor_identity(db, owner, now=now)
     if not row.identity or row.identity.lower() != identity.lower():
-        raise HTTPException(status_code=409, detail="Chữ ký không khớp ONCHAINID hiện tại; nhà đầu tư cần ký lại")
+        raise HTTPException(
+            status_code=409,
+            detail=tr("Chữ ký không khớp với Hồ sơ định danh số hiện tại. Nhà đầu tư cần ký lại.", "Signature does not match the current Digital Identity; the investor must re-sign."),
+        )
 
     try:
         chain_st = onchainid.status(owner.address)
     except Exception as exc:  # noqa: BLE001
         logger.warning("Failed to query ONCHAINID status(%s): %s", owner.address, exc)
-        raise HTTPException(status_code=503, detail="Không kiểm tra được trạng thái ONCHAINID trên blockchain") from exc
+        raise HTTPException(
+            status_code=503,
+            detail=tr("Không thể kiểm tra trạng thái Hồ sơ định danh số lúc này.", "Could not check Digital Identity status right now."),
+        ) from exc
     if not chain_st.get("verified"):
         raise HTTPException(
             status_code=409,
-            detail="Ví chính của nhà đầu tư chưa được xác minh ONCHAINID hợp lệ trên blockchain",
+            detail=tr("Ví chính của nhà đầu tư chưa được xác minh Hồ sơ định danh số.", "The investor's primary wallet does not have a verified Digital Identity."),
         )
     chain_ident = chain_st.get("identity")
     if not chain_ident or chain_ident.lower() != identity.lower():
         raise HTTPException(
             status_code=409,
-            detail="ONCHAINID trên blockchain không khớp với hồ sơ nhà đầu tư",
+            detail=tr("Hồ sơ định danh số trên hệ thống không khớp với hồ sơ nhà đầu tư.", "Recorded Digital Identity does not match the investor's profile."),
         )
     if prof.residency_country is not None:
         country = int(prof.residency_country)
     elif chain_st.get("country") is not None:
         country = int(chain_st["country"])
     else:
-        raise HTTPException(status_code=409, detail="Thiếu thông tin quốc gia cư trú; hãy cập nhật hồ sơ KYC trước")
+        raise HTTPException(
+            status_code=409,
+            detail=tr("Thiếu thông tin quốc gia cư trú. Vui lòng cập nhật hồ sơ KYC trước.", "Missing residency country information. Please update the KYC profile first."),
+        )
 
     try:
         chain_w_ident = onchainid.identity_of(row.address)
     except Exception as exc:  # noqa: BLE001
         logger.warning("Failed to query ONCHAINID identity_of(%s): %s", row.address, exc)
-        raise HTTPException(status_code=503, detail="Không kiểm tra được ONCHAINID trên blockchain") from exc
+        raise HTTPException(
+            status_code=503,
+            detail=tr("Không thể kiểm tra Hồ sơ định danh số lúc này.", "Could not check Digital Identity status right now."),
+        ) from exc
 
     if from_state == "approving":
         if chain_w_ident is not None and chain_w_ident.lower() == identity.lower():
@@ -996,7 +1139,7 @@ def approve_linked_wallet(
             )
             if finalized != 1:
                 db.rollback()
-                raise HTTPException(status_code=409, detail="Yêu cầu liên kết ví này đã được xử lý")
+                raise HTTPException(status_code=409, detail=tr("Yêu cầu liên kết ví này đã được xử lý.", "This wallet link request has already been processed."))
             db.expire(row)
             row = db.get(LinkedWallet, link_id)
             wf.append_audit(
@@ -1018,22 +1161,27 @@ def approve_linked_wallet(
                 db,
                 owner.id,
                 "kyc",
-                "Ví phụ đã được liên kết vào ONCHAINID",
-                f"Ví {row.address} đã được duyệt và gắn vào danh tính {identity}.",
+                "Ví phụ đã được liên kết vào Hồ sơ định danh số",
+                f"Ví {row.address} đã được duyệt và gắn vào Hồ sơ định danh số của bạn.",
                 tx_hash=row.tx_hash,
                 link="/dashboard/profile",
+                title_en="Secondary wallet linked to Digital Identity",
+                message_en=f"Wallet {row.address} has been approved and linked to your Digital Identity.",
             )
             return _linked_wallet_dict(row, owner)
 
         is_stale = prev_reviewed_at is None or (now - prev_reviewed_at).total_seconds() >= LINKED_WALLET_STUCK_SECONDS
         if not is_stale:
-            raise HTTPException(status_code=409, detail="Yêu cầu liên kết ví này đang được xử lý")
+            raise HTTPException(status_code=409, detail=tr("Yêu cầu liên kết ví này đang được xử lý.", "This wallet link request is currently being processed."))
         if chain_w_ident is not None:
             db.query(LinkedWallet).filter(
                 LinkedWallet.id == link_id, LinkedWallet.status == "approving"
             ).update({"status": "pending", "reviewed_at": None}, synchronize_session=False)
             db.commit()
-            raise HTTPException(status_code=409, detail="Ví này đã thuộc ONCHAINID khác trên blockchain")
+            raise HTTPException(
+                status_code=409,
+                detail=tr("Ví này đã thuộc Hồ sơ định danh số của tài khoản khác.", "This wallet is already attached to another Digital Identity."),
+            )
         _assert_wallet_unclaimed(
             db,
             row.address,
@@ -1053,7 +1201,7 @@ def approve_linked_wallet(
         )
         if claimed != 1:
             db.rollback()
-            raise HTTPException(status_code=409, detail="Yêu cầu liên kết ví này đang được xử lý")
+            raise HTTPException(status_code=409, detail=tr("Yêu cầu liên kết ví này đang được xử lý.", "This wallet link request is currently being processed."))
         db.commit()
     else:
         _assert_wallet_unclaimed(
@@ -1072,7 +1220,7 @@ def approve_linked_wallet(
         )
         if claimed != 1:
             db.rollback()
-            raise HTTPException(status_code=409, detail="Yêu cầu liên kết ví này đang được xử lý")
+            raise HTTPException(status_code=409, detail=tr("Yêu cầu liên kết ví này đang được xử lý.", "This wallet link request is currently being processed."))
         db.commit()
 
     try:
@@ -1112,10 +1260,12 @@ def approve_linked_wallet(
         db,
         owner.id,
         "kyc",
-        "Ví phụ đã được liên kết vào ONCHAINID",
-        f"Ví {row.address} đã được duyệt và gắn vào danh tính {identity}.",
+        "Ví phụ đã được liên kết vào Hồ sơ định danh số",
+        f"Ví {row.address} đã được duyệt và gắn vào Hồ sơ định danh số của bạn.",
         tx_hash=tx_hash,
         link="/dashboard/profile",
+        title_en="Secondary wallet linked to Digital Identity",
+        message_en=f"Wallet {row.address} has been approved and linked to your Digital Identity.",
     )
     return _linked_wallet_dict(row, owner)
 
@@ -1129,12 +1279,12 @@ def reject_linked_wallet(
 ):
     row = db.get(LinkedWallet, link_id)
     if not row:
-        raise HTTPException(status_code=404, detail="Không tìm thấy yêu cầu liên kết ví")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy yêu cầu liên kết ví.", "Wallet link request not found."))
     if row.status != "pending":
-        raise HTTPException(status_code=400, detail="Yêu cầu liên kết ví này đã được xử lý")
+        raise HTTPException(status_code=400, detail=tr("Yêu cầu liên kết ví này đã được xử lý.", "This wallet link request has already been processed."))
     if body is not None and body.reason is not None and not body.reason.strip():
-        raise HTTPException(status_code=400, detail="Hãy nhập lý do từ chối")
-    reason = (body.reason.strip() if body and body.reason else "Yêu cầu liên kết ví bị từ chối")
+        raise HTTPException(status_code=400, detail=tr("Vui lòng nhập lý do từ chối.", "Please enter a rejection reason."))
+    reason = (body.reason.strip() if body and body.reason else tr("Yêu cầu liên kết ví bị từ chối", "Wallet link request rejected"))
     reason_code = (body.reason_code.strip() if body and body.reason_code else "WALLET_LINK_REJECTED")
     now = datetime.utcnow()
     updated = (
@@ -1152,7 +1302,7 @@ def reject_linked_wallet(
     )
     if updated != 1:
         db.rollback()
-        raise HTTPException(status_code=409, detail="Yêu cầu liên kết ví này đã được xử lý")
+        raise HTTPException(status_code=409, detail=tr("Yêu cầu liên kết ví này đã được xử lý.", "This wallet link request has already been processed."))
     db.expire(row)
     row = db.get(LinkedWallet, link_id)
     wf.append_audit(
@@ -1173,6 +1323,8 @@ def reject_linked_wallet(
         "Yêu cầu liên kết ví bị từ chối",
         f"Yêu cầu liên kết ví {row.address} bị từ chối: {reason}.",
         link="/dashboard/profile",
+        title_en="Secondary wallet link rejected",
+        message_en=f"Your request to link wallet {row.address} was rejected: {reason}.",
     )
     return _linked_wallet_dict(row, db.get(User, row.user_id))
 
@@ -1187,12 +1339,15 @@ def unlink_linked_wallet(
     _require_onchainid_available()
     row = db.get(LinkedWallet, link_id)
     if not row:
-        raise HTTPException(status_code=404, detail="Không tìm thấy ví liên kết")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy ví phụ đã liên kết.", "Linked wallet not found."))
     if row.status not in ("approved", "unlinking"):
-        raise HTTPException(status_code=400, detail="Chỉ gỡ được ví phụ đang ở trạng thái đã liên kết")
+        raise HTTPException(
+            status_code=400,
+            detail=tr("Chỉ có thể gỡ ví phụ đang ở trạng thái đã liên kết.", "Only currently linked secondary wallets can be unlinked."),
+        )
     if body is not None and body.reason is not None and not body.reason.strip():
-        raise HTTPException(status_code=400, detail="Hãy nhập lý do gỡ liên kết")
-    reason = (body.reason.strip() if body and body.reason else "Compliance gỡ liên kết ví phụ")
+        raise HTTPException(status_code=400, detail=tr("Vui lòng nhập lý do gỡ liên kết.", "Please enter a reason for unlinking."))
+    reason = (body.reason.strip() if body and body.reason else tr("Bộ phận Tuân thủ gỡ liên kết ví phụ", "Compliance unlinked secondary wallet"))
     reason_code = (body.reason_code.strip() if body and body.reason_code else "WALLET_UNLINKED")
     from_state = row.status
     prev_unlinked_at = row.unlinked_at
@@ -1203,7 +1358,10 @@ def unlink_linked_wallet(
             chain_w_ident = onchainid.identity_of(row.address)
         except Exception as exc:  # noqa: BLE001
             logger.warning("Failed to query ONCHAINID identity_of(%s): %s", row.address, exc)
-            raise HTTPException(status_code=503, detail="Không kiểm tra được ONCHAINID trên blockchain") from exc
+            raise HTTPException(
+                status_code=503,
+                detail=tr("Không thể kiểm tra Hồ sơ định danh số lúc này.", "Could not check Digital Identity status right now."),
+            ) from exc
         if chain_w_ident is None:
             finalized = (
                 db.query(LinkedWallet)
@@ -1220,7 +1378,7 @@ def unlink_linked_wallet(
             )
             if finalized != 1:
                 db.rollback()
-                raise HTTPException(status_code=409, detail="Ví phụ này đã được xử lý gỡ liên kết")
+                raise HTTPException(status_code=409, detail=tr("Ví phụ này đã được gỡ liên kết.", "This secondary wallet has already been unlinked."))
             db.expire(row)
             row = db.get(LinkedWallet, link_id)
             wf.append_audit(
@@ -1243,16 +1401,18 @@ def unlink_linked_wallet(
                 db,
                 row.user_id,
                 "kyc",
-                "Ví phụ đã bị gỡ khỏi ONCHAINID",
-                f"Bộ phận tuân thủ đã gỡ liên kết ví {row.address}: {reason}.",
+                "Ví phụ đã bị gỡ khỏi Hồ sơ định danh số",
+                f"Bộ phận Tuân thủ đã gỡ liên kết ví {row.address}: {reason}.",
                 tx_hash=row.unlink_tx_hash,
                 link="/dashboard/profile",
+                title_en="Secondary wallet unlinked from Digital Identity",
+                message_en=f"Compliance has unlinked wallet {row.address}: {reason}.",
             )
             return _linked_wallet_dict(row, db.get(User, row.user_id))
 
         is_stale = prev_unlinked_at is None or (now - prev_unlinked_at).total_seconds() >= LINKED_WALLET_STUCK_SECONDS
         if not is_stale:
-            raise HTTPException(status_code=409, detail="Ví phụ này đang được xử lý gỡ liên kết")
+            raise HTTPException(status_code=409, detail=tr("Ví phụ này đang được xử lý gỡ liên kết.", "This secondary wallet is currently being unlinked."))
         stale_cond = (
             LinkedWallet.unlinked_at.is_(None)
             if prev_unlinked_at is None
@@ -1265,7 +1425,7 @@ def unlink_linked_wallet(
         )
         if claimed != 1:
             db.rollback()
-            raise HTTPException(status_code=409, detail="Ví phụ này đang được xử lý gỡ liên kết")
+            raise HTTPException(status_code=409, detail=tr("Ví phụ này đang được xử lý gỡ liên kết.", "This secondary wallet is currently being unlinked."))
         db.commit()
     else:
         claimed = (
@@ -1275,7 +1435,7 @@ def unlink_linked_wallet(
         )
         if claimed != 1:
             db.rollback()
-            raise HTTPException(status_code=409, detail="Ví phụ này đang được xử lý gỡ liên kết")
+            raise HTTPException(status_code=409, detail=tr("Ví phụ này đang được xử lý gỡ liên kết.", "This secondary wallet is currently being unlinked."))
         db.commit()
 
     try:
@@ -1310,10 +1470,12 @@ def unlink_linked_wallet(
         db,
         row.user_id,
         "kyc",
-        "Ví phụ đã bị gỡ khỏi ONCHAINID",
-        f"Bộ phận tuân thủ đã gỡ liên kết ví {row.address}: {reason}.",
+        "Ví phụ đã bị gỡ khỏi Hồ sơ định danh số",
+        f"Bộ phận Tuân thủ đã gỡ liên kết ví {row.address}: {reason}.",
         tx_hash=tx_hash,
         link="/dashboard/profile",
+        title_en="Secondary wallet unlinked from Digital Identity",
+        message_en=f"Compliance has unlinked wallet {row.address}: {reason}.",
     )
     return _linked_wallet_dict(row, db.get(User, row.user_id))
 
@@ -1327,19 +1489,19 @@ def get_kyc_selfie(
     """Decrypt the stored selfie for compliance review (image bytes, not IPFS)."""
     app = db.get(KycApplication, kyc_id)
     if not app:
-        raise HTTPException(status_code=404, detail="Không tìm thấy hồ sơ KYC")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy hồ sơ KYC.", "KYC application not found."))
     if not app.selfie_enc:
-        raise HTTPException(status_code=404, detail="Hồ sơ này không có selfie")
+        raise HTTPException(status_code=404, detail=tr("Hồ sơ này chưa có ảnh chân dung.", "This application does not have a selfie image."))
     try:
         data = decrypt_bytes(app.selfie_enc)
     except Exception as exc:  # noqa: BLE001
-        raise HTTPException(status_code=500, detail="Không giải mã được selfie") from exc
+        raise HTTPException(status_code=500, detail=tr("Không thể mở ảnh chân dung đã mã hóa.", "Could not decrypt the stored selfie image.")) from exc
     # Prefer sniffed bytes over any stored/client type (blocks SVG/XSS even if legacy rows exist).
     ctype = _sniff_selfie(data) or (
         app.selfie_content_type if app.selfie_content_type in _SELFIE_TYPES else None
     )
     if ctype is None:
-        raise HTTPException(status_code=400, detail="Selfie lưu trữ không hợp lệ")
+        raise HTTPException(status_code=400, detail=tr("Ảnh chân dung lưu trữ không hợp lệ.", "Stored selfie image is invalid."))
     return Response(
         content=data,
         media_type=ctype,
@@ -1362,12 +1524,15 @@ def reveal_identity(
 
     app = db.get(KycApplication, kyc_id)
     if not app:
-        raise HTTPException(status_code=404, detail="Không tìm thấy hồ sơ KYC")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy hồ sơ KYC.", "KYC application not found."))
     if app.id_number_enc:
         try:
             number = decrypt_pii(app.id_number_enc)
         except Exception as exc:  # noqa: BLE001
-            raise HTTPException(status_code=500, detail="Không giải mã được CCCD (sai PII_ENC_KEY?)") from exc
+            raise HTTPException(
+                status_code=500,
+                detail=tr("Không thể giải mã số giấy tờ tùy thân. Vui lòng kiểm tra cấu hình khóa bảo mật.", "Could not decrypt the ID number. Please check server encryption configuration."),
+            ) from exc
     else:
         number = app.id_number  # legacy row from before encryption
     db.add(
@@ -1520,7 +1685,7 @@ def set_nationality(
     """Mark a lab wallet as foreign (người nước ngoài) or Vietnamese on-chain."""
     target = db.get(User, body.user_id)
     if not target:
-        raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy tài khoản.", "Account not found."))
     # Residency claim first: offering assets read isForeign from it when syncForeignStatus runs.
     hashes = onchainid.update_residency(db, wallet=target.address, country=_country(body.foreign, None),
                                         actor_id=reviewer.id)
@@ -1557,7 +1722,10 @@ def list_lab_wallets(
         try:
             verified = _on_chain_verified(u.address)
         except Exception as exc:
-            raise HTTPException(status_code=503, detail=f"Không kết nối được blockchain: {exc}") from exc
+            raise HTTPException(
+                status_code=503,
+                detail=tr(f"Không thể kết nối đến hệ thống: {exc}", f"Could not connect to the network: {exc}"),
+            ) from exc
         out.append(
             {
                 "id": u.id,
@@ -1586,11 +1754,11 @@ def whitelist_lab_wallet(
     """Whitelist any lab wallet on-chain without a KYC submit (needed for Issuer Lab mint/transfer)."""
     target = db.get(User, user_id)
     if not target:
-        raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy tài khoản.", "Account not found."))
 
     addr = Web3.to_checksum_address(target.address)
     if tier not in (1, 2):
-        raise HTTPException(status_code=400, detail="Bậc KYC phải là 1 hoặc 2")
+        raise HTTPException(status_code=400, detail=tr("Bậc KYC phải là 1 hoặc 2.", "KYC tier must be 1 or 2."))
     residency = _country(foreign, country)
     if _on_chain_verified(addr):
         if foreign is not None:
@@ -1661,15 +1829,15 @@ def approve_kyc(
 ):
     app = db.get(KycApplication, kyc_id)
     if not app:
-        raise HTTPException(status_code=404, detail="Không tìm thấy hồ sơ KYC")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy hồ sơ KYC.", "KYC application not found."))
     if app.status != "pending":
-        raise HTTPException(status_code=400, detail="Hồ sơ KYC này đã được xử lý")
+        raise HTTPException(status_code=400, detail=tr("Hồ sơ KYC này đã được xử lý.", "This KYC application has already been processed."))
     applicant = db.get(User, app.user_id)
     if not applicant:
-        raise HTTPException(status_code=400, detail="Không tìm thấy người nộp hồ sơ")
+        raise HTTPException(status_code=400, detail=tr("Không tìm thấy người nộp hồ sơ.", "Applicant account not found."))
 
     if tier not in (1, 2):
-        raise HTTPException(status_code=400, detail="Bậc KYC phải là 1 hoặc 2")
+        raise HTTPException(status_code=400, detail=tr("Bậc KYC phải là 1 hoặc 2.", "KYC tier must be 1 or 2."))
     residency = _country(foreign, country)
     addr = Web3.to_checksum_address(applicant.address)
     if _on_chain_verified(addr):
@@ -1736,8 +1904,17 @@ def approve_kyc(
     except Exception:
         pass
     db.commit()
-    notify(db, applicant.id, "kyc", "Hồ sơ KYC đã được duyệt",
-           "Ví của bạn đã vào whitelist on-chain, bạn có thể mua và nhận token.", tx_hash=tx_hash, link="/dashboard")
+    notify(
+        db,
+        applicant.id,
+        "kyc",
+        "Hồ sơ KYC đã được duyệt",
+        "Ví của bạn đã được xác minh, bạn có thể mua và nhận token.",
+        tx_hash=tx_hash,
+        link="/dashboard",
+        title_en="KYC application approved",
+        message_en="Your wallet is now verified. You can buy and receive property tokens.",
+    )
     return {
         "id": app.id,
         "status": app.status,
@@ -1767,9 +1944,9 @@ def reject_kyc(
 ):
     app = db.get(KycApplication, kyc_id)
     if not app:
-        raise HTTPException(status_code=404, detail="Không tìm thấy hồ sơ KYC")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy hồ sơ KYC.", "KYC application not found."))
     if app.status != "pending":
-        raise HTTPException(status_code=400, detail="Hồ sơ KYC này đã được xử lý")
+        raise HTTPException(status_code=400, detail=tr("Hồ sơ KYC này đã được xử lý.", "This KYC application has already been processed."))
     body = body or RejectBody()
     applicant = db.get(User, app.user_id)
     if applicant is not None:
@@ -1779,8 +1956,16 @@ def reject_kyc(
     app.reviewed_at = datetime.utcnow()
     app.reviewer_id = reviewer.id
     db.commit()
-    notify(db, app.user_id, "kyc", "Hồ sơ KYC bị từ chối",
-           "Bộ phận tuân thủ đã từ chối hồ sơ. Hãy kiểm tra thông tin và nộp lại.", link="/dashboard/kyc")
+    notify(
+        db,
+        app.user_id,
+        "kyc",
+        "Hồ sơ KYC bị từ chối",
+        "Bộ phận Tuân thủ đã từ chối hồ sơ. Vui lòng kiểm tra lại thông tin và nộp lại.",
+        link="/dashboard/kyc",
+        title_en="KYC application rejected",
+        message_en="Compliance rejected your KYC application. Please review your details and resubmit.",
+    )
     return {"id": app.id, "status": app.status}
 
 
@@ -1792,7 +1977,7 @@ def unwhitelist_lab_wallet(
 ):
     target = db.get(User, user_id)
     if not target:
-        raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy tài khoản.", "Account not found."))
     addr = Web3.to_checksum_address(target.address)
     if not _on_chain_verified(addr):
         return {"user_id": target.id, "address": addr, "verified": False, "tx_hash": None}
@@ -1806,7 +1991,7 @@ def unwhitelist_lab_wallet(
         db=db,
     )
     onchainid.revoke_claims(db, wallet=addr, actor_id=reviewer.id)
-    _profile_to(db, target, "revoked", reviewer, reason="Compliance gỡ ví khỏi whitelist",
+    _profile_to(db, target, "revoked", reviewer, reason="Bộ phận Tuân thủ gỡ trạng thái xác minh ví",
                 reason_code="COMPLIANCE_REMOVED")
     # Record the removal so the investor's dashboard can say so (not "Chưa KYC").
     db.add(
@@ -1822,15 +2007,23 @@ def unwhitelist_lab_wallet(
         )
     )
     db.commit()
-    notify(db, target.id, "kyc", "Ví đã bị gỡ khỏi whitelist",
-           "Bộ phận tuân thủ đã gỡ ví của bạn khỏi whitelist; bạn tạm thời không giao dịch được.", tx_hash=tx_hash)
+    notify(
+        db,
+        target.id,
+        "kyc",
+        "Trạng thái xác minh ví đã bị gỡ",
+        "Bộ phận Tuân thủ đã gỡ trạng thái xác minh ví của bạn; bạn tạm thời không thể giao dịch.",
+        tx_hash=tx_hash,
+        title_en="Wallet verification removed",
+        message_en="Compliance has removed your wallet's verified status; trading is temporarily unavailable.",
+    )
     return {"user_id": target.id, "address": addr, "verified": False, "tx_hash": tx_hash}
 
 
 def _asset_or_404(asset_id: int, db: Session) -> RealEstate:
     row = db.get(RealEstate, asset_id)
     if not row or not row.token_address:
-        raise HTTPException(status_code=404, detail="Không tìm thấy tài sản hoặc token")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy tài sản hoặc token.", "Asset or token not found."))
     return row
 
 
@@ -1892,7 +2085,7 @@ def set_frozen(
     row = _asset_or_404(body.asset_id, db)
     target = db.get(User, body.user_id)
     if not target:
-        raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy tài khoản.", "Account not found."))
     addr = Web3.to_checksum_address(target.address)
     token = asset_token(row.token_address)
     kind = "freeze" if body.frozen else "unfreeze"
@@ -1925,13 +2118,27 @@ def set_frozen(
         tx_hash=tx_hash,
     )
     if body.frozen:
-        notify(db, target.id, "freeze", f"Ví bị đóng băng với {row.symbol}",
-               f"Bộ phận tuân thủ đã đóng băng ví của bạn với tài sản «{row.title}». Lý do: {reason['reason_text']}",
-               tx_hash=tx_hash)
+        notify(
+            db,
+            target.id,
+            "freeze",
+            f"Tài khoản bị tạm khóa với {row.symbol}",
+            f"Bộ phận Tuân thủ đã tạm khóa tài khoản của bạn với tài sản «{row.title}». Lý do: {reason['reason_text']}",
+            tx_hash=tx_hash,
+            title_en=f"Account frozen for {row.symbol}",
+            message_en=f"Compliance has temporarily frozen your account for «{row.title}». Reason: {reason['reason_text']}",
+        )
     else:
-        notify(db, target.id, "freeze", f"Ví được mở băng với {row.symbol}",
-               f"Ví của bạn đã giao dịch lại được với tài sản «{row.title}». Lý do: {reason['reason_text']}",
-               tx_hash=tx_hash)
+        notify(
+            db,
+            target.id,
+            "freeze",
+            f"Tài khoản đã được mở khóa với {row.symbol}",
+            f"Tài khoản của bạn đã có thể giao dịch trở lại với tài sản «{row.title}». Lý do: {reason['reason_text']}",
+            tx_hash=tx_hash,
+            title_en=f"Account unfrozen for {row.symbol}",
+            message_en=f"Your account can trade «{row.title}» again. Reason: {reason['reason_text']}",
+        )
     result = {
         "asset_id": row.id,
         "user_id": target.id,

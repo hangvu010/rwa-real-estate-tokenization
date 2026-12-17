@@ -19,6 +19,7 @@ contract with the prepared calldata, succeeded, and was not used before (audit_s
 from __future__ import annotations
 
 import json
+import logging
 from contextvars import ContextVar
 from typing import Callable
 from uuid import uuid4
@@ -26,7 +27,10 @@ from uuid import uuid4
 from fastapi import Request
 from web3 import Web3
 
+from app.core.i18n import tr
 from app.services.chain import ChainError, _revert_text, expected_chain_id, fee_fields, friendly_revert, get_web3
+
+log = logging.getLogger("rwa.wallet")
 
 _tx_hashes: ContextVar[tuple[str, ...]] = ContextVar("wallet_tx_hashes", default=())
 _signature: ContextVar[tuple[str | None, int | None]] = ContextVar("wallet_signature", default=(None, None))
@@ -94,7 +98,16 @@ def tx_request(fn, sender: str) -> dict:
         estimated = int(fn.estimate_gas(base))
     except Exception as exc:  # noqa: BLE001
         text = _revert_text(exc)
-        raise ChainError(friendly_revert(text) or f"Transaction would revert: {text}") from exc
+        friendly = friendly_revert(text)
+        if not friendly:
+            log.warning("unmapped wallet tx revert during gas estimation: %s", text)
+        raise ChainError(
+            friendly
+            or tr(
+                "Giao dịch không thể thực hiện. Vui lòng kiểm tra lại thông tin và thử lại.",
+                "Transaction could not be completed. Please review the details and try again.",
+            )
+        ) from exc
     tx = {
         "from": sender,
         "to": Web3.to_checksum_address(fn.address),
@@ -135,7 +148,13 @@ def verify_submitted(db, *, sender: str, to: str, data: str, candidates: tuple[s
             continue
         receipt = w3.eth.wait_for_transaction_receipt(h, timeout=120, poll_latency=0.25)
         if int(receipt["status"]) != 1:
-            raise ChainError(f"Giao dịch từ ví đã bị revert: {h}")
+            log.warning("wallet transaction reverted: %s", h)
+            raise ChainError(
+                tr(
+                    "Giao dịch từ ví không thành công. Vui lòng thử lại.",
+                    "Your wallet transaction did not succeed. Please try again.",
+                )
+            )
         return h, receipt
     return None
 
@@ -153,7 +172,10 @@ def require_tx(db, *, fn, sender: str, action: str, contract_name: str, user_id:
         "contract": contract_name,
         "tx": tx,
         "action_id": None,
-        "message": f"Hãy ký giao dịch «{action}» bằng ví của bạn ({tx['from']})",
+        "message": tr(
+            f"Vui lòng ký xác nhận giao dịch bằng ví của bạn ({tx['from']}).",
+            f"Please sign and confirm this transaction in your wallet ({tx['from']}).",
+        ),
     }
     if wallet_action is not None:
         kind, ctx = wallet_action
@@ -198,6 +220,9 @@ def require_typed_signature(typed: dict, signer: str) -> None:
             "typed_data": wallet_safe_typed(typed),
             "deadline": int(typed.get("message", {}).get("deadline") or 0),
             "action_id": None,
-            "message": "Hãy ký dữ liệu EIP-712 bằng ví của bạn",
+            "message": tr(
+                "Vui lòng ký xác nhận số bằng ví của bạn.",
+                "Please sign the digital confirmation in your wallet.",
+            ),
         }
     )

@@ -22,6 +22,7 @@ from datetime import datetime
 from sqlalchemy.orm import Session
 from web3 import Web3
 
+from app.core.i18n import tr
 from app.models.db import ChainEvent, DividendDistribution, DividendPayout, RealEstate
 from app.services.chain import asset_token, contract, get_web3
 from app.services.holders import snapshot_balances, token_start_block, with_escrow_owners
@@ -40,7 +41,9 @@ def merkle_plan(row: RealEstate, total: int, db: Session, snapshot_block: int | 
     head = int(w3.eth.block_number)
     block = head if snapshot_block is None else int(snapshot_block)
     if block < 0 or block > head:
-        raise ValueError(f"Khối snapshot phải nằm trong [0, {head}]")
+        raise ValueError(
+            tr(f"Thời điểm chốt danh sách phải nằm trong khoảng [0, {head}].", f"Snapshot block must be between 0 and {head}.")
+        )
     start = min(token_start_block(w3, row.create_tx_hash), block)
     balances, check = snapshot_balances(token, block, start)
     # Tokens listed on the Marketplace sit in its escrow but still belong to the seller.
@@ -58,17 +61,23 @@ def merkle_plan(row: RealEstate, total: int, db: Session, snapshot_block: int | 
             "display_name": user.display_name if user else None,
         }
         if token.functions.hasRole(issuer_role, addr).call():
-            excluded.append({**who, "reason": "Ví phát hành (kho token chưa bán)"})
+            excluded.append({**who, "reason": tr("Ví phát hành (kho token chưa bán)", "Issuer treasury wallet (unsold tokens)")})
             continue
         code = w3.eth.get_code(addr)
         if code and len(code) > 0:
-            excluded.append({**who, "reason": "Địa chỉ hợp đồng, không tự claim được"})
+            excluded.append({**who, "reason": tr("Ví hệ thống, không thể nhận trực tiếp", "System contract address, cannot claim directly")})
             continue
         blocked = None
         if token.functions.isFrozen(addr).call():
-            blocked = "Ví đang bị đóng băng: chỉ nhận được sau khi Compliance gỡ đóng băng"
+            blocked = tr(
+                "Tài khoản đang bị tạm khóa: bạn chỉ có thể nhận sau khi bộ phận tuân thủ mở khóa.",
+                "Account is frozen: you can claim once compliance lifts the freeze.",
+            )
         elif not registry.functions.isVerified(addr).call():
-            blocked = "Ví không còn trong whitelist KYC: chỉ nhận được sau khi KYC lại"
+            blocked = tr(
+                "Ví chưa được xác minh KYC: bạn chỉ có thể nhận sau khi hoàn tất xác minh lại.",
+                "Wallet is not KYC verified: you can claim once re-verified.",
+            )
         eligible[addr] = bal
         info[addr] = {**who, "claim_blocked": blocked}
 

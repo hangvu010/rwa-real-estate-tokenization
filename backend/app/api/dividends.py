@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session
 from web3 import Web3
 
 from app.api.units import fmt_tokens, fmt_usdc, parse_positive_int
+from app.core.i18n import tr
 from app.models.db import DividendDistribution, DividendPayout, LinkedWallet, RealEstate, User, get_db
 from app.services.auth import get_current_user, require_role
 from app.services.wallet import finalizer
@@ -82,7 +83,7 @@ def pro_rata(total: int, balances: dict[str, int]) -> dict[str, tuple[int, int]]
 def _asset(asset_id: int, db: Session) -> RealEstate:
     row = db.get(RealEstate, asset_id)
     if not row or not row.token_address:
-        raise HTTPException(status_code=404, detail="Không tìm thấy tài sản hoặc token")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy tài sản hoặc token.", "Property or token not found."))
     return row
 
 
@@ -101,11 +102,11 @@ def plan(row: RealEstate, total: int, db: Session) -> dict:
         who = {"address": addr, "balance": str(bal), "user_id": user.id if user else None,
                "display_name": user.display_name if user else None}
         if token.functions.hasRole(issuer_role, addr).call():
-            excluded.append({**who, "reason": "Ví phát hành (kho token chưa bán)"})
+            excluded.append({**who, "reason": tr("Ví phát hành (kho token chưa bán)", "Issuer treasury wallet (unsold tokens)")})
         elif token.functions.isFrozen(addr).call():
-            excluded.append({**who, "reason": "Ví đang bị đóng băng với tài sản này"})
+            excluded.append({**who, "reason": tr("Tài khoản ví đang bị tạm khóa đối với tài sản này", "Wallet account is frozen for this property")})
         elif not registry.functions.isVerified(addr).call():
-            excluded.append({**who, "reason": "Ví không còn trong whitelist KYC"})
+            excluded.append({**who, "reason": tr("Ví chưa được xác minh KYC", "Wallet is not KYC verified")})
         else:
             eligible.append({**who, "_bal": bal})
     supply = sum(h["_bal"] for h in eligible)
@@ -156,21 +157,30 @@ def distribute(
 ):
     row = _asset(body.asset_id, db)
     if row.issuer_id != issuer.id:
-        raise HTTPException(status_code=403, detail="Chỉ nhà phát hành của tài sản mới được chia cổ tức")
+        raise HTTPException(
+            status_code=403,
+            detail=tr("Chỉ đơn vị phát hành của tài sản mới được chia lợi nhuận.", "Only the property issuer can distribute dividends."),
+        )
     total = parse_positive_int(body.total_amount, "total_amount")
     p = plan(row, total, db)
     payable = [x for x in p["payouts"] if int(x["amount"]) > 0]
     if not payable:
         raise HTTPException(
             status_code=400,
-            detail="Không có nhà đầu tư hợp lệ nào đang nắm giữ token (đã KYC, không bị đóng băng) để chia",
+            detail=tr(
+                "Không có nhà đầu tư đủ điều kiện nào đang nắm giữ token (đã xác minh KYC và không bị tạm khóa) để chia lợi nhuận.",
+                "No eligible verified, unfrozen investors currently hold tokens for this payout.",
+            ),
         )
     usdc = contract("MockUSDC")
     balance = int(usdc.functions.balanceOf(Web3.to_checksum_address(issuer.address)).call())
     if balance < int(p["distributed_amount"]):
         raise HTTPException(
             status_code=400,
-            detail=f"Ví phát hành có {fmt_usdc(balance)}, cần {fmt_usdc(p['distributed_amount'])}. Hãy nhận thêm mUSDC trước.",
+            detail=tr(
+                f"Ví phát hành chỉ có {fmt_usdc(balance)}, cần {fmt_usdc(p['distributed_amount'])}. Vui lòng nạp thêm mUSDC trước.",
+                f"Issuer wallet holds {fmt_usdc(balance)}, but {fmt_usdc(p['distributed_amount'])} is required. Please top up mUSDC first.",
+            ),
         )
     dist = DividendDistribution(
         real_estate_id=row.id,
@@ -227,9 +237,14 @@ def distribute(
             db,
             item["user_id"],
             "dividend",
-            f"Nhận cổ tức {row.symbol} ({dist.period_label})",
-            f"Bạn nhận {fmt_usdc(item['amount'])} từ «{row.title}», tương ứng "
-            f"{fmt_tokens(item['balance'], row.symbol)} ({item['share_bps'] / 100:.2f}% phần hợp lệ) tại khối #{dist.snapshot_block}.",
+            f"Nhận lợi nhuận {row.symbol} ({dist.period_label})",
+            f"Bạn đã nhận {fmt_usdc(item['amount'])} từ «{row.title}», tương ứng "
+            f"{fmt_tokens(item['balance'], row.symbol)} ({item['share_bps'] / 100:.2f}% phần hợp lệ).",
+            title_en=f"Dividend received: {row.symbol} ({dist.period_label})",
+            message_en=(
+                f"You received {fmt_usdc(item['amount'])} from '{row.title}' for holding "
+                f"{fmt_tokens(item['balance'], row.symbol)} ({item['share_bps'] / 100:.2f}% eligible share)."
+            ),
             tx_hash=tx_hash,
             link="/dashboard/dividends",
         )
@@ -250,7 +265,10 @@ def _distributor(d: DividendDistribution | None = None):
     if not load_deployments().get("DividendDistributor"):
         raise HTTPException(
             status_code=503,
-            detail="Chưa deploy DividendDistributor trên chain này. Chạy lại make demo-up để bổ sung.",
+            detail=tr(
+                "Chức năng phân bổ lợi nhuận xác thực hiện chưa sẵn sàng trên môi trường này.",
+                "Verified dividend distribution is not available on this environment yet.",
+            ),
         )
     return contract("DividendDistributor")
 
@@ -266,7 +284,10 @@ def _wait_past_block(w3, block: int, timeout: float = 12.0) -> None:
             w3.provider.make_request("evm_mine", [])
             continue
         if time.monotonic() > deadline:
-            raise HTTPException(status_code=503, detail="Chain chưa sinh khối mới sau khối snapshot, thử lại sau")
+            raise HTTPException(
+                status_code=503,
+                detail=tr("Hệ thống chưa xác nhận xong thời điểm chốt danh sách. Vui lòng thử lại sau.", "Network has not finalized the snapshot block yet. Please try again shortly."),
+            )
         time.sleep(0.5)
 
 
@@ -359,10 +380,13 @@ def _publish_zero_distribution(
         if dup is not None:
             raise HTTPException(
                 status_code=409,
-                detail={"code": "period_report_already_distributed", "message": "Báo cáo kỳ đã có phân phối"},
+                detail={
+                    "code": "period_report_already_distributed",
+                    "message": tr("Báo cáo kỳ này đã được dùng cho một đợt chia lợi nhuận trước đó.", "This period report already has a dividend distribution."),
+                },
             )
 
-    reason = (report.zero_reason if report else "") or "Kỳ phân phối 0 đồng"
+    reason = (report.zero_reason if report else "") or tr("Kỳ phân phối 0 đồng", "Zero-payout period")
     notes = (body.notes.strip() + " | " if body.notes.strip() else "") + reason
 
     payout_rows: list[dict] = []
@@ -444,7 +468,10 @@ def create_merkle_distribution(
 ):
     row = _asset(body.asset_id, db)
     if row.issuer_id != issuer.id:
-        raise HTTPException(status_code=403, detail="Chỉ nhà phát hành của tài sản mới được chia cổ tức")
+        raise HTTPException(
+            status_code=403,
+            detail=tr("Chỉ đơn vị phát hành của tài sản mới được chia lợi nhuận.", "Only the property issuer can distribute dividends."),
+        )
 
     try:
         report = pr.require_period_report_for_dossier(db, row.id, body.period_report_id)
@@ -461,7 +488,10 @@ def create_merkle_distribution(
         if dup is not None:
             raise HTTPException(
                 status_code=409,
-                detail={"code": "period_report_already_distributed", "message": "Báo cáo kỳ đã có phân phối"},
+                detail={
+                    "code": "period_report_already_distributed",
+                    "message": tr("Báo cáo kỳ này đã được dùng cho một đợt chia lợi nhuận trước đó.", "This period report already has a dividend distribution."),
+                },
             )
         # Totals come from the approved report — never trust a hand-typed amount for dossier assets.
         total = int(report.distributable_raw)
@@ -477,18 +507,27 @@ def create_merkle_distribution(
     if not p.get("payouts") or int(p.get("eligible_supply") or 0) <= 0:
         raise HTTPException(
             status_code=400,
-            detail="Không có nhà đầu tư nào nắm giữ token tại khối snapshot (ngoài ví phát hành) để chia",
+            detail=tr(
+                "Không có nhà đầu tư nào đang nắm giữ token tại thời điểm chốt danh sách để chia lợi nhuận.",
+                "No investors held tokens at the record date for this dividend payout.",
+            ),
         )
     p, net_total, tax_total = _apply_tax_to_plan(p, tax_bps)
     if net_total <= 0:
         raise HTTPException(
             status_code=400,
-            detail="Sau thuế khấu trừ không còn số tiền phân phối (kiểm tra tax_bps hoặc số tiền gộp)",
+            detail=tr(
+                "Sau khi khấu trừ thuế không còn số tiền phân bổ. Vui lòng kiểm tra lại mức thuế hoặc tổng tiền chia.",
+                "No distributable amount remains after tax withholding. Please check the tax rate or gross amount.",
+            ),
         )
     if not p["merkle_root"]:
         raise HTTPException(
             status_code=400,
-            detail="Không tạo được cây Merkle — không có khoản thực nhận dương sau thuế",
+            detail=tr(
+                "Không thể tạo bảng phân bổ xác thực vì không có khoản thực nhận dương sau thuế.",
+                "Could not generate the verified distribution table because no positive net payouts remain after tax.",
+            ),
         )
     usdc = contract("MockUSDC")
     issuer_cs = Web3.to_checksum_address(issuer.address)
@@ -496,7 +535,10 @@ def create_merkle_distribution(
     if balance < net_total:
         raise HTTPException(
             status_code=400,
-            detail=f"Ví phát hành có {fmt_usdc(balance)}, cần {fmt_usdc(net_total)} (sau thuế). Hãy nhận thêm mUSDC trước.",
+            detail=tr(
+                f"Ví phát hành chỉ có {fmt_usdc(balance)}, cần {fmt_usdc(net_total)} (sau thuế). Vui lòng nạp thêm mUSDC trước.",
+                f"Issuer wallet holds {fmt_usdc(balance)}, but {fmt_usdc(net_total)} (net of tax) is required. Please top up mUSDC first.",
+            ),
         )
     w3 = get_web3()
     _wait_past_block(w3, int(p["snapshot_block"]))
@@ -535,14 +577,17 @@ def create_merkle_distribution(
     receipt = w3.eth.get_transaction_receipt(tx_hash)
     created = dd.events.DistributionCreated().process_receipt(receipt)
     if not created:
-        raise HTTPException(status_code=500, detail="Không đọc được sự kiện DistributionCreated")
+        raise HTTPException(
+            status_code=500,
+            detail=tr("Không thể xác nhận đợt chia lợi nhuận vừa tạo. Vui lòng thử lại.", "Could not confirm the newly created dividend distribution. Please try again."),
+        )
     onchain_id = int(created[0]["args"]["distributionId"])
 
     tax_note = ""
     if tax_total > 0:
-        tax_note = (
-            f" Thuế khấu trừ {tax_bps} bps = {fmt_usdc(tax_total)} ghi nhận off-chain "
-            "(DividendDistributor không đổi; phần thuế giữ tại ví phát hành / taxWallet)."
+        tax_note = tr(
+            f" Thuế khấu trừ {tax_bps / 100:.2f}% ({fmt_usdc(tax_total)}) được ghi nhận tách riêng.",
+            f" Withholding tax {tax_bps / 100:.2f}% ({fmt_usdc(tax_total)}) recorded separately.",
         )
     dist = DividendDistribution(
         real_estate_id=row.id,
@@ -601,10 +646,15 @@ def create_merkle_distribution(
             db,
             item["user_id"],
             "dividend",
-            f"Có cổ tức {row.symbol} chờ nhận ({dist.period_label})",
-            f"Bạn được chia {fmt_usdc(item['amount'])} từ «{row.title}», tương ứng "
-            f"{fmt_tokens(item['balance'], row.symbol)} tại khối #{dist.snapshot_block}. "
-            "Vào trang Cổ tức và bấm «Nhận cổ tức» trước hạn.",
+            f"Có lợi nhuận {row.symbol} chờ nhận ({dist.period_label})",
+            f"Bạn được phân bổ {fmt_usdc(item['amount'])} từ «{row.title}» tương ứng "
+            f"{fmt_tokens(item['balance'], row.symbol)}. "
+            "Vui lòng vào mục Lợi nhuận và bấm «Nhận lợi nhuận» trước hạn.",
+            title_en=f"Dividend ready to claim: {row.symbol} ({dist.period_label})",
+            message_en=(
+                f"You have {fmt_usdc(item['amount'])} ready to claim from '{row.title}' for holding "
+                f"{fmt_tokens(item['balance'], row.symbol)}. Visit Dividends to claim before the deadline."
+            ),
             tx_hash=tx_hash,
             link="/dashboard/dividends",
         )
@@ -629,7 +679,7 @@ def _user_wallets(db: Session, user: User) -> list[str]:
 def _my_merkle_payout(dist_id: int, user: User, db: Session) -> tuple[DividendDistribution, DividendPayout]:
     d = db.get(DividendDistribution, dist_id)
     if d is None or d.mode != "merkle":
-        raise HTTPException(status_code=404, detail="Không tìm thấy đợt chia cổ tức Merkle")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy đợt chia lợi nhuận này.", "Dividend distribution not found."))
     wallets = _user_wallets(db, user)
     p = (
         db.query(DividendPayout)
@@ -650,7 +700,10 @@ def _my_merkle_payout(dist_id: int, user: User, db: Session) -> tuple[DividendDi
             .first()
         )
     if p is None:
-        raise HTTPException(status_code=404, detail="Ví của bạn không có phần trong đợt chia này")
+        raise HTTPException(
+            status_code=404,
+            detail=tr("Ví của bạn không có khoản phân bổ trong đợt chia này.", "Your wallet does not have an allocation in this dividend payout."),
+        )
     return d, p
 
 
@@ -736,8 +789,10 @@ def finish_claim(db: Session, user: User, tx_hash: str, ctx: dict) -> dict:
         db,
         user.id,
         "dividend",
-        f"Đã nhận cổ tức {asset.symbol if asset else ''} ({d.period_label})".strip(),
-        f"{fmt_usdc(p.amount)} đã về ví của bạn (claim bằng Merkle proof).",
+        f"Đã nhận lợi nhuận {asset.symbol if asset else ''} ({d.period_label})".strip(),
+        f"{fmt_usdc(p.amount)} đã được chuyển về ví của bạn qua bảng phân bổ xác thực.",
+        title_en=f"Dividend claimed: {asset.symbol if asset else ''} ({d.period_label})".strip(),
+        message_en=f"{fmt_usdc(p.amount)} has been transferred to your wallet via Verified Distribution.",
         tx_hash=tx_hash,
         link="/dashboard/dividends",
     )
@@ -749,7 +804,7 @@ def finish_claim(db: Session, user: User, tx_hash: str, ctx: dict) -> dict:
 def reclaim(dist_id: int, issuer: User = Depends(require_role("issuer")), db: Session = Depends(get_db)):
     d = db.get(DividendDistribution, dist_id)
     if d is None or d.mode != "merkle" or d.distributed_by != issuer.id:
-        raise HTTPException(status_code=404, detail="Không tìm thấy đợt chia cổ tức Merkle của bạn")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy đợt chia lợi nhuận của bạn.", "Your dividend distribution was not found."))
     if d.status == "reclaimed":
         raise HTTPException(status_code=400, detail=revert_detail("AlreadyReclaimed(uint256)"))
     dd = _distributor(d)
@@ -955,7 +1010,7 @@ def distribution_detail(
 ):
     d = db.get(DividendDistribution, dist_id)
     if d is None or (user.role_label == "issuer" and d.distributed_by != user.id):
-        raise HTTPException(status_code=404, detail="Không tìm thấy đợt chia cổ tức")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy đợt chia lợi nhuận.", "Dividend distribution not found."))
     if d.mode == "merkle" and user.role_label != "auditor":
         _try_sync(db)
         db.refresh(d)
@@ -967,5 +1022,5 @@ def distribution_tree(dist_id: int, _: User = Depends(get_current_user), db: Ses
     """Full Merkle tree (OpenZeppelin standard-v1 JSON): anyone logged in can recompute the root."""
     d = db.get(DividendDistribution, dist_id)
     if d is None or d.mode != "merkle" or not d.tree_json:
-        raise HTTPException(status_code=404, detail="Không tìm thấy cây Merkle của đợt này")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy dữ liệu bảng phân bổ xác thực của đợt này.", "Verified distribution data not found for this payout."))
     return json.loads(d.tree_json)

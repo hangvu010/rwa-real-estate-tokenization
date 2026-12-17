@@ -68,7 +68,7 @@ class ForcedTransferApi(unittest.TestCase):
                 self.as_role(uid)
                 res = self.post()
                 self.assertEqual(res.status_code, 403, res.text)
-                self.assertIn("không được phép", res.json()["detail"])
+                self.assertIn("không có quyền", res.json()["detail"])
                 self.assertEqual(self.client.get("/compliance/forced-transfers").status_code, 403)
 
     def test_validation_is_vietnamese_and_before_chain(self):
@@ -102,13 +102,13 @@ class ForcedTransferApi(unittest.TestCase):
             ):
                 res = self.post()
                 self.assertEqual(res.status_code, 400)
-                self.assertIn("chưa được KYC", res.json()["detail"])
+                self.assertIn("chưa được xác minh KYC", res.json()["detail"])
             with patch("app.api.forced.asset_token", return_value=fake_token(10 * TOKEN, frozen=True)), patch(
                 "app.api.forced._on_chain_verified", return_value=True
             ):
                 res = self.post()
                 self.assertEqual(res.status_code, 400)
-                self.assertIn("đóng băng", res.json()["detail"])
+                self.assertIn("tạm khóa", res.json()["detail"])
             with patch("app.api.forced.asset_token", return_value=fake_token(10 * TOKEN)), patch(
                 "app.api.forced._on_chain_verified", return_value=True
             ):
@@ -161,7 +161,7 @@ class ChainHelpers(unittest.TestCase):
         with patch.object(chain_mod, "get_settings", return_value=settings):
             with self.assertRaises(chain_mod.ChainError) as ctx:
                 chain_mod.expected_chain_id(self.w3(0, chain_id=2026))
-            self.assertIn("Sai mạng", str(ctx.exception))
+            self.assertIn("không khớp cấu hình", str(ctx.exception))
             settings.chain_id = 2026
             self.assertEqual(chain_mod.expected_chain_id(self.w3(0, chain_id=2026)), 2026)
 

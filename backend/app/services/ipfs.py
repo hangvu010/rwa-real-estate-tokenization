@@ -9,6 +9,7 @@ from urllib.parse import urlparse
 import httpx
 
 from app.core.config import get_settings
+from app.core.i18n import tr
 
 _CID_RE = re.compile(r"^(?:Qm[1-9A-HJ-NP-Za-km-z]{44}|baf[a-z2-7]{20,})$")
 
@@ -27,8 +28,10 @@ def _api_base() -> str:
     host = (parsed.hostname or "").lower()
     if parsed.scheme != "http" or host not in {"127.0.0.1", "localhost"}:
         raise IpfsError(
-            f"IPFS_API_URL must be an http URL on 127.0.0.1 (got {base}). "
-            "This lab does not use a hosted IPFS service."
+            tr(
+                "Cấu hình kho lưu trữ hồ sơ không hợp lệ. Vui lòng liên hệ quản trị viên.",
+                "Document storage configuration is invalid. Please contact the administrator.",
+            )
         )
     return base
 
@@ -46,16 +49,25 @@ def _post(method: str, *, params: dict | None = None, files=None, timeout: float
         )
     except httpx.ConnectError as exc:
         raise IpfsUnavailable(
-            f"IPFS node is not running at {base}. Install Kubo with `bash scripts/install-kubo.sh` "
-            "and start the lab with `make demo-up`. The API only talks to 127.0.0.1."
+            tr(
+                "Kho lưu trữ hồ sơ hiện đang ngoại tuyến. Vui lòng thử lại sau.",
+                "Document storage service is currently offline. Please try again later.",
+            )
         ) from exc
     except httpx.TimeoutException as exc:
         raise IpfsUnavailable(
-            f"IPFS node at {base} did not respond in time. See scripts/.run/ipfs.log."
+            tr(
+                "Kho lưu trữ hồ sơ không phản hồi kịp thời. Vui lòng thử lại sau.",
+                "Document storage service timed out. Please try again later.",
+            )
         ) from exc
     if response.status_code >= 400:
-        body = response.text[:300].strip()
-        raise IpfsError(f"IPFS {method} failed ({response.status_code}): {body or 'empty response'}")
+        raise IpfsError(
+            tr(
+                "Không thể xử lý yêu cầu với kho lưu trữ hồ sơ. Vui lòng thử lại sau.",
+                "Document storage could not process the request. Please try again later.",
+            )
+        )
     return response
 
 
@@ -80,14 +92,18 @@ def add_bytes(data: bytes, filename: str) -> str:
     try:
         payload = json.loads(line)
     except json.JSONDecodeError as exc:
-        raise IpfsError(f"IPFS add returned non-JSON: {response.text[:200]}") from exc
+        raise IpfsError(
+            tr("Kho lưu trữ hồ sơ trả về dữ liệu không hợp lệ.", "Document storage returned an invalid response.")
+        ) from exc
     cid = payload.get("Hash") or payload.get("hash") or ""
     if not _CID_RE.match(cid):
-        raise IpfsError(f"IPFS add returned an unexpected CID: {cid!r}")
+        raise IpfsError(
+            tr("Kho lưu trữ hồ sơ trả về mã tài liệu không hợp lệ.", "Document storage returned an invalid document ID.")
+        )
     return cid
 
 
 def cat(cid: str) -> bytes:
     if not _CID_RE.match(cid):
-        raise IpfsError(f"Refusing to fetch an unexpected CID: {cid!r}")
+        raise IpfsError(tr("Mã tài liệu không hợp lệ.", "Invalid document ID."))
     return _post("cat", params={"arg": cid}).content

@@ -1,30 +1,28 @@
 /**
- * Trạng thái nghiệp vụ dùng chung cho giao diện mới (theo đặc tả P0).
- * Mỗi trạng thái có nhãn tiếng Việt và một "tông" quyết định màu thẻ:
- * neutral = chưa bắt đầu, review = đang chờ người khác xử lý, action = cần mình làm,
- * good = đã qua, live = đang hoạt động, bad = thất bại, legal = giấy tờ pháp lý, closed = đã kết thúc.
+ * Shared business lifecycle states and tones.
+ * Each state carries both VI and EN labels plus a semantic tone.
  */
 export type Tone = "neutral" | "review" | "action" | "good" | "live" | "bad" | "legal" | "closed";
 
-type StateDef = { label: string; tone: Tone };
+type StateDef = { label: string; labelEn: string; tone: Tone };
 
 export const ASSET_STATES = {
-  draft: { label: "Nháp", tone: "neutral" },
-  submitted: { label: "Đã nộp", tone: "review" },
-  legal_review: { label: "Thẩm định pháp lý", tone: "legal" },
-  needs_info: { label: "Cần bổ sung", tone: "action" },
-  listing_review: { label: "Chờ duyệt niêm yết", tone: "review" },
-  approved: { label: "Đã duyệt niêm yết", tone: "good" },
-  offering: { label: "Đang chào bán", tone: "live" },
-  operating: { label: "Đang vận hành", tone: "good" },
-  offering_failed: { label: "Chào bán không đạt", tone: "bad" },
-  liquidating: { label: "Đang thanh lý", tone: "action" },
-  closed: { label: "Đã đóng", tone: "closed" },
-  rejected: { label: "Từ chối", tone: "bad" },
+  draft: { label: "Nháp", labelEn: "Draft", tone: "neutral" },
+  submitted: { label: "Đã nộp", labelEn: "Submitted", tone: "review" },
+  legal_review: { label: "Thẩm định pháp lý", labelEn: "Legal review", tone: "legal" },
+  needs_info: { label: "Cần bổ sung", labelEn: "Changes requested", tone: "action" },
+  listing_review: { label: "Chờ duyệt niêm yết", labelEn: "Listing review", tone: "review" },
+  approved: { label: "Đã duyệt niêm yết", labelEn: "Approved for listing", tone: "good" },
+  offering: { label: "Đang chào bán", labelEn: "Offering", tone: "live" },
+  operating: { label: "Đang vận hành", labelEn: "Operating", tone: "good" },
+  offering_failed: { label: "Chào bán không đạt", labelEn: "Offering unsuccessful", tone: "bad" },
+  liquidating: { label: "Đang thanh lý", labelEn: "Liquidating", tone: "action" },
+  closed: { label: "Đã đóng", labelEn: "Closed", tone: "closed" },
+  rejected: { label: "Từ chối", labelEn: "Declined", tone: "bad" },
 } satisfies Record<string, StateDef>;
 export type AssetState = keyof typeof ASSET_STATES;
 
-/** Thứ tự các bước của hồ sơ (máy trạng thái backend), dùng cho thanh tiến trình. */
+/** Standard linear progression of a dossier for progress tracks. */
 export const ASSET_FLOW: AssetState[] = [
   "draft",
   "submitted",
@@ -36,33 +34,33 @@ export const ASSET_FLOW: AssetState[] = [
 ];
 
 export const OFFERING_STATES = {
-  draft: { label: "Nháp", tone: "neutral" },
-  scheduled: { label: "Đã lên lịch", tone: "review" },
-  open: { label: "Đang mở", tone: "live" },
-  paused: { label: "Tạm dừng", tone: "action" },
-  succeeded: { label: "Thành công, chờ phân bổ", tone: "good" },
-  settled: { label: "Đã phân bổ token", tone: "good" },
-  failed: { label: "Không đạt soft cap, hoàn tiền", tone: "bad" },
-  cancelled: { label: "Đã hủy, hoàn tiền", tone: "bad" },
+  draft: { label: "Nháp", labelEn: "Draft", tone: "neutral" },
+  scheduled: { label: "Đã lên lịch", labelEn: "Scheduled", tone: "review" },
+  open: { label: "Đang mở bán", labelEn: "Open", tone: "live" },
+  paused: { label: "Tạm dừng", labelEn: "Paused", tone: "action" },
+  succeeded: { label: "Đạt mục tiêu, chờ phân bổ", labelEn: "Target met, awaiting allocation", tone: "good" },
+  settled: { label: "Đã phân bổ token", labelEn: "Tokens allocated", tone: "good" },
+  failed: { label: "Chưa đạt mục tiêu, hoàn tiền", labelEn: "Target not met, refunding", tone: "bad" },
+  cancelled: { label: "Đã hủy, hoàn tiền", labelEn: "Cancelled, refunding", tone: "bad" },
 } satisfies Record<string, StateDef>;
 export type OfferingState = keyof typeof OFFERING_STATES;
 
 export const KYC_STATES = {
-  none: { label: "Chưa định danh", tone: "neutral" },
-  pending: { label: "eKYC chờ duyệt", tone: "review" },
-  tier1: { label: "Cấp 1, cơ bản", tone: "good" },
-  tier2: { label: "Cấp 2, chuyên nghiệp", tone: "good" },
-  expired: { label: "KYC hết hạn", tone: "action" },
-  suspended: { label: "Tạm khóa", tone: "bad" },
+  none: { label: "Chưa xác minh", labelEn: "Not verified", tone: "neutral" },
+  pending: { label: "Chờ duyệt KYC", labelEn: "KYC pending", tone: "review" },
+  tier1: { label: "Bậc 1 — Phổ thông", labelEn: "Tier 1 — Retail", tone: "good" },
+  tier2: { label: "Bậc 2 — Chuyên nghiệp", labelEn: "Tier 2 — Professional", tone: "good" },
+  expired: { label: "KYC hết hạn", labelEn: "KYC expired", tone: "action" },
+  suspended: { label: "Tạm khóa tài khoản", labelEn: "Account Frozen", tone: "bad" },
 } satisfies Record<string, StateDef>;
 export type KycState = keyof typeof KYC_STATES;
 
-/** OfferingEscrow.PositionState */
+/** Escrow subscription position states. */
 export const SUBSCRIPTION_STATES = {
-  None: { label: "Chưa đăng ký", tone: "neutral" },
-  Escrowed: { label: "Đã ký quỹ", tone: "review" },
-  Held: { label: "Bị giữ, chờ Compliance", tone: "action" },
-  Allocated: { label: "Đã nhận token", tone: "good" },
-  Refunded: { label: "Đã hoàn tiền", tone: "closed" },
+  None: { label: "Chưa đăng ký", labelEn: "Not subscribed", tone: "neutral" },
+  Escrowed: { label: "Đã ký quỹ", labelEn: "In escrow", tone: "review" },
+  Held: { label: "Tạm giữ, chờ Tuân thủ", labelEn: "Held for compliance", tone: "action" },
+  Allocated: { label: "Đã nhận token", labelEn: "Allocated", tone: "good" },
+  Refunded: { label: "Đã hoàn tiền", labelEn: "Refunded", tone: "closed" },
 } satisfies Record<string, StateDef>;
 export type SubscriptionState = keyof typeof SUBSCRIPTION_STATES;

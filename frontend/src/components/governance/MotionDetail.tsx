@@ -5,7 +5,7 @@ import { FormEvent, useState } from "react";
 import { useShell } from "@/components/AppShell";
 import { SaleAppraisalNotice } from "@/components/governance/SaleAppraisalNotice";
 import { useLanguage } from "@/context/LanguageContext";
-import { governanceApi, type GovernanceMotion, type MotionStage } from "@/lib/api";
+import { governanceApi, type GovernanceMotion, type MotionStage, type MotionTemplate } from "@/lib/api";
 import { duration, friendlyError, shortAddr, tokens } from "@/lib/format";
 import { useBusy, useData } from "@/lib/useData";
 
@@ -29,6 +29,16 @@ const STAGE_KEYS: Record<MotionStage, string> = {
   queued: "gov.motion.stage.queued",
   executed: "gov.motion.stage.executed",
   expired: "gov.motion.stage.expired",
+};
+
+const TEMPLATE_KEYS: Record<MotionTemplate, string> = {
+  sell_asset: "gov.motion.tpl.sell",
+  major_renovation: "gov.motion.tpl.reno",
+  change_manager: "gov.motion.tpl.manager",
+  change_rent: "gov.motion.tpl.rent",
+  accept_buyback: "gov.motion.tpl.buyback",
+  new_issuance: "gov.motion.tpl.issuance",
+  confirm_sale: "gov.motion.tpl.confirmSale",
 };
 
 function stageIndex(stage: MotionStage): number {
@@ -65,7 +75,7 @@ export function MotionDetail({ motionId }: { motionId: number }) {
       try {
         await governanceApi.addMotionComment(motionId, comment.trim());
         setComment("");
-        notify(t("gov.motion.commentOk", "Đã gửi bình luận"), "ok");
+        notify(t("gov.motion.commentOk"), "ok");
         await comments.reload();
       } catch (err) {
         notify(friendlyError(err), "err");
@@ -74,19 +84,20 @@ export function MotionDetail({ motionId }: { motionId: number }) {
   };
 
   if (!m) {
-    return <p className="ds-muted text-sm">{t("common.loading", "Đang tải…")}</p>;
+    return <p className="ds-muted text-sm">{t("ops.common.loading")}</p>;
   }
 
   const idx = stageIndex(m.stage);
   const thresholdLabel = lang === "en" ? m.threshold.label_en : m.threshold.label_vi;
+  const tplLabel = t(TEMPLATE_KEYS[m.template] ?? m.template, m.template);
   const canComment = !["draft", "expired"].includes(m.stage);
 
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <p className="text-xs text-[var(--muted)] mono">
-            {m.symbol} · #{m.id} · {m.template}
+          <p className="text-xs text-[var(--muted)]">
+            <span className="mono">{m.symbol} · #{m.id}</span> · {tplLabel}
           </p>
           <h1 className="text-xl font-semibold text-[var(--ink)]">{m.title}</h1>
           <p className="mt-1 text-sm text-[var(--muted)]">
@@ -94,11 +105,11 @@ export function MotionDetail({ motionId }: { motionId: number }) {
           </p>
         </div>
         <Link className="ds-link text-sm" href="/dashboard/governance">
-          {t("gov.motion.back", "← Quản trị")}
+          {t("gov.motion.back")}
         </Link>
       </div>
 
-      <ol className="flex flex-wrap gap-1.5" aria-label={t("gov.motion.stageBar", "Thanh giai đoạn")}>
+      <ol className="flex flex-wrap gap-1.5" aria-label={t("gov.motion.stageBar")}>
         {STAGE_ORDER.map((s, i) => {
           const done = idx >= 0 && i <= idx;
           const current = m.stage === s;
@@ -126,13 +137,13 @@ export function MotionDetail({ motionId }: { motionId: number }) {
 
       {m.stage === "awaiting_second" && m.second_seconds_left != null && (
         <p className="text-sm text-[var(--muted)]">
-          {t("gov.motion.secondCountdown", "Còn thời gian ủng hộ")}:{" "}
+          {t("gov.motion.secondCountdown")}:{" "}
           <strong className="tabular-nums text-[var(--ink)]">{duration(m.second_seconds_left)}</strong>
         </p>
       )}
       {m.stage === "discussion" && m.discussion_seconds_left != null && (
         <p className="text-sm text-[var(--muted)]">
-          {t("gov.motion.discussionCountdown", "Còn thời gian thảo luận")}:{" "}
+          {t("gov.motion.discussionCountdown")}:{" "}
           <strong className="tabular-nums text-[var(--ink)]">{duration(m.discussion_seconds_left)}</strong>
         </p>
       )}
@@ -153,15 +164,15 @@ export function MotionDetail({ motionId }: { motionId: number }) {
                     await governanceApi.advance(1, left + 60);
                     return governanceApi.motion(motionId);
                   },
-                  t("gov.motion.skipWaitOk", "Đã tua hết thời gian chờ (lab)"),
+                  t("gov.motion.skipWaitOk"),
                 );
               }}
             >
               {busy === "skip-wait"
                 ? "…"
                 : m.stage === "discussion"
-                  ? t("gov.motion.skipDiscussion", "Bỏ qua thời gian thảo luận (lab)")
-                  : t("gov.motion.skipSecond", "Bỏ qua thời gian ủng hộ (lab)")}
+                  ? t("gov.motion.skipDiscussion")
+                  : t("gov.motion.skipSecond")}
             </button>
           </div>
         )}
@@ -175,23 +186,17 @@ export function MotionDetail({ motionId }: { motionId: number }) {
         m.property_status !== "Sold" &&
         !["executed", "rejected", "expired"].includes(m.stage) && (
           <p role="alert" className="rounded-md border border-[var(--warn)] bg-[var(--warn-soft)] px-3 py-2 text-xs">
-            {t(
-              "gov.motion.confirmSaleNeedsForSale",
-              "Chỉ xác nhận đã bán khi tài sản đang ở trạng thái Đang rao bán. Hãy thông qua và thực thi đề xuất Bán tài sản trước.",
-            )}
+            {t("gov.motion.confirmSaleNeedsForSale")}
           </p>
         )}
       {m.template === "sell_asset" && m.stage === "executed" && m.property_status === "ForSale" && (
         <p className="rounded-md bg-[var(--ds-surface)] px-3 py-2 text-xs">
-          {t(
-            "gov.motion.nextConfirmSale",
-            "Tài sản đang rao bán. Khi đã ký hợp đồng mua bán, tạo đề xuất “Xác nhận đã bán” để chuyển sang Đã bán và mở được thanh lý.",
-          )}{" "}
+          {t("gov.motion.nextConfirmSale")}{" "}
           <Link
             className="ds-link underline"
             href={`/dashboard/governance/new?asset_id=${m.asset_id}&template=confirm_sale`}
           >
-            {t("gov.motion.tpl.confirmSale", "Xác nhận đã bán (chuyển Đã bán)")}
+            {t("gov.motion.tpl.confirmSale")}
           </Link>
         </p>
       )}
@@ -199,20 +204,15 @@ export function MotionDetail({ motionId }: { motionId: number }) {
       <div className="ds-panel space-y-2 text-sm">
         {m.body && <p className="whitespace-pre-wrap">{m.body}</p>}
         <p>
-          <span className="text-[var(--muted)]">{t("gov.motion.threshold", "Ngưỡng áp dụng")}: </span>
+          <span className="text-[var(--muted)]">{t("gov.motion.threshold")}: </span>
           <strong>{thresholdLabel}</strong>
         </p>
         {m.issuer_votes_excluded && (
-          <p className="text-xs text-[var(--muted)]">
-            {t(
-              "gov.motion.coi",
-              "Xung đột lợi ích: phiếu của ví Issuer không được tính trên đề xuất buyback này (ép on-chain).",
-            )}
-          </p>
+          <p className="text-xs text-[var(--muted)]">{t("gov.motion.coi")}</p>
         )}
         {m.on_chain && (
           <div className="text-xs text-[var(--muted)] tabular-nums">
-            {t("gov.motion.tally", "Phiếu")}: {tokens(m.for_votes)} / {tokens(m.against_votes)} / {tokens(m.abstain_votes)}
+            {t("gov.motion.tally")}: {tokens(m.for_votes)} / {tokens(m.against_votes)} / {tokens(m.abstain_votes)}
           </div>
         )}
       </div>
@@ -223,11 +223,9 @@ export function MotionDetail({ motionId }: { motionId: number }) {
             type="button"
             className="ds-btn ds-btn-primary"
             disabled={!!busy}
-            onClick={() =>
-              act("submit", () => governanceApi.submitMotion(m.id), t("gov.motion.submitted", "Đã nộp đề xuất"))
-            }
+            onClick={() => act("submit", () => governanceApi.submitMotion(m.id), t("gov.motion.submitted"))}
           >
-            {busy === "submit" ? "…" : t("gov.motion.submit", "Nộp đề xuất")}
+            {busy === "submit" ? "…" : t("gov.motion.submit")}
           </button>
         )}
         {m.can_second && (
@@ -235,11 +233,9 @@ export function MotionDetail({ motionId }: { motionId: number }) {
             type="button"
             className="ds-btn ds-btn-primary"
             disabled={!!busy}
-            onClick={() =>
-              act("second", () => governanceApi.secondMotion(m.id), t("gov.motion.seconded", "Đã ủng hộ đề xuất"))
-            }
+            onClick={() => act("second", () => governanceApi.secondMotion(m.id), t("gov.motion.seconded"))}
           >
-            {busy === "second" ? "…" : t("gov.motion.second", "Ủng hộ")}
+            {busy === "second" ? "…" : t("gov.motion.second")}
           </button>
         )}
         {m.can_open_voting && (
@@ -247,34 +243,28 @@ export function MotionDetail({ motionId }: { motionId: number }) {
             type="button"
             className="ds-btn ds-btn-primary"
             disabled={!!busy}
-            onClick={() =>
-              act(
-                "open",
-                () => governanceApi.openMotionVoting(m.id),
-                t("gov.motion.opened", "Đã mở bỏ phiếu on-chain"),
-              )
-            }
+            onClick={() => act("open", () => governanceApi.openMotionVoting(m.id), t("gov.motion.opened"))}
           >
-            {busy === "open" ? "…" : t("gov.motion.openVoting", "Mở bỏ phiếu")}
+            {busy === "open" ? "…" : t("gov.motion.openVoting")}
           </button>
         )}
         <button type="button" className="ds-btn ds-btn-secondary" disabled={!!busy} onClick={() => void motion.reload()}>
-          {t("common.reload", "Tải lại")}
+          {t("ops.common.reload")}
         </button>
       </div>
 
       {canComment && (
         <section className="ds-panel space-y-3">
-          <h2 className="text-sm font-semibold">{t("gov.motion.comments", "Thảo luận công khai")}</h2>
+          <h2 className="text-sm font-semibold">{t("gov.motion.comments")}</h2>
           <ul className="space-y-2">
             {(comments.data ?? []).length === 0 ? (
-              <li className="text-sm text-[var(--muted)]">{t("gov.motion.noComments", "Chưa có bình luận.")}</li>
+              <li className="text-sm text-[var(--muted)]">{t("gov.motion.noComments")}</li>
             ) : (
               (comments.data ?? []).map((c) => (
                 <li key={c.id} className="border-b border-[var(--ds-line)] pb-2 text-sm">
                   <div className="text-xs text-[var(--muted)]">
                     {c.author_name ?? `#${c.author_id}`}
-                    {c.author_role ? ` · ${c.author_role}` : ""}
+                    {c.author_role ? ` · ${t(`role.${c.author_role}.short`, t(`roles.role.${c.author_role}`, c.author_role))}` : ""}
                   </div>
                   <p className="mt-0.5 whitespace-pre-wrap">{c.body}</p>
                 </li>
@@ -286,11 +276,11 @@ export function MotionDetail({ motionId }: { motionId: number }) {
               className="ds-input flex-1"
               value={comment}
               onChange={(e) => setComment(e.target.value)}
-              placeholder={t("gov.motion.commentPh", "Viết bình luận…")}
-              aria-label={t("gov.motion.comments", "Thảo luận công khai")}
+              placeholder={t("gov.motion.commentPh")}
+              aria-label={t("gov.motion.comments")}
             />
             <button type="submit" className="ds-btn ds-btn-secondary" disabled={!!busy || !comment.trim()}>
-              {t("gov.motion.commentSend", "Gửi")}
+              {t("gov.motion.commentSend")}
             </button>
           </form>
         </section>

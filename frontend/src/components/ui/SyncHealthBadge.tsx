@@ -9,7 +9,7 @@ import { api, type SyncReport } from "@/lib/api";
 const CAN_VIEW = ["admin", "compliance", "issuer", "auditor"];
 const CAN_RECONCILE = ["admin", "compliance", "issuer"];
 
-/** Sidebar chip: chain ↔ DB sync status, wired to /system/sync-status. */
+/** Sidebar chip: ledger ↔ DB sync status, wired to /system/sync-status. */
 export function SyncHealthBadge({ compact = false, role }: { compact?: boolean; role: string }) {
   const { t } = useLanguage();
   const [report, setReport] = useState<SyncReport | null>(null);
@@ -33,24 +33,19 @@ export function SyncHealthBadge({ compact = false, role }: { compact?: boolean; 
   }, [canView, load]);
 
   if (!canView || !report) return null;
-  const net = report.chain === "besu" ? "Besu" : "Anvil";
 
   if (report.status === "SYNCED") {
     return (
       <Link
         href="/dashboard/sync"
-        title={`Chain ${net} & DB đồng bộ (block #${report.block_number})`}
+        title={t("sync.titleOk", { block: report.block_number ?? 0 })}
         className={`ds-sync is-ok${compact ? " is-compact" : ""}`}
       >
         <span className="inline-flex items-center gap-1.5 truncate">
           <span className="ds-sync-dot" aria-hidden="true" />
-          {!compact && <span className="truncate">{t("sync.badge.ok", "Chain và DB khớp")}</span>}
+          {!compact && <span className="truncate">{t("sync.badge.ok")}</span>}
         </span>
-        {!compact && (
-          <span className="num ds-faint">
-            #{report.block_number}
-          </span>
-        )}
+        {!compact && <span className="num ds-faint">#{report.block_number}</span>}
       </Link>
     );
   }
@@ -59,15 +54,15 @@ export function SyncHealthBadge({ compact = false, role }: { compact?: boolean; 
     return (
       <Link
         href="/dashboard/sync"
-        title={`${report.drift_count} sai lệch cần người xử lý`}
+        title={t("sync.titleReview", { count: report.drift_count })}
         className="ds-sync is-warn"
       >
         <span className="ds-sync-dot" aria-hidden="true" />
         {!compact && (
           <span className="truncate">
             {canReconcile
-              ? `${t("sync.badge.review", "Cần xem")} (${report.drift_count})`
-              : `${t("sync.badge.drift", "Lệch chain")} (${report.drift_count})`}
+              ? `${t("sync.badge.review")} (${report.drift_count})`
+              : `${t("sync.badge.drift")} (${report.drift_count})`}
           </span>
         )}
       </Link>
@@ -90,7 +85,7 @@ export function SyncHealthBadge({ compact = false, role }: { compact?: boolean; 
             setSyncing(false);
           }
         }}
-        title={`Phát hiện ${report.drift_count} sai lệch DB ↔ on-chain. Nhấn để đồng bộ cache.`}
+        title={t("sync.titleReconcile", { count: report.drift_count })}
         className="ds-sync is-warn"
       >
         <span className="inline-flex items-center gap-1.5 truncate">
@@ -101,7 +96,7 @@ export function SyncHealthBadge({ compact = false, role }: { compact?: boolean; 
           )}
           {!compact && (
             <span className="truncate">
-              {syncing ? t("sync.badge.syncing", "Đang đồng bộ…") : `${t("sync.badge.drift", "Lệch chain")} (${report.drift_count})`}
+              {syncing ? t("sync.badge.syncing") : `${t("sync.badge.drift")} (${report.drift_count})`}
             </span>
           )}
         </span>
@@ -110,13 +105,9 @@ export function SyncHealthBadge({ compact = false, role }: { compact?: boolean; 
   }
 
   return (
-    <Link
-      href="/dashboard/sync"
-      title={`Node ${net} (${report.rpc_url}) không phản hồi`}
-      className="ds-sync is-down"
-    >
+    <Link href="/dashboard/sync" title={t("sync.titleOffline")} className="ds-sync is-down">
       <WifiOff className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-      {!compact && <span className="truncate">{net} offline</span>}
+      {!compact && <span className="truncate">{t("sync.offline")}</span>}
     </Link>
   );
 }

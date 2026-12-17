@@ -1,4 +1,7 @@
+"use client";
+
 import type { ButtonHTMLAttributes, ReactNode } from "react";
+import { useLanguage } from "@/context/LanguageContext";
 import type { Tone } from "./states";
 import { num } from "./format";
 
@@ -18,8 +21,9 @@ export function Button({ variant = "secondary", size = "md", block, className = 
   return <button type="button" className={cls} {...rest} />;
 }
 
-/** Số tiền đã gọi so với soft cap và hard cap (mUSDC). Mốc soft cap là vạch đứng trên thanh. */
+/** Raised amount vs min/max target (mUSDC). Min target marker shown as a vertical tick. */
 export function CapBar({ raised, softCap, hardCap }: { raised: number; softCap: number; hardCap: number }) {
+  const { t } = useLanguage();
   const fill = hardCap > 0 ? Math.min(100, (raised / hardCap) * 100) : 0;
   const soft = hardCap > 0 ? Math.min(100, (softCap / hardCap) * 100) : 0;
   const reached = raised >= softCap;
@@ -31,22 +35,22 @@ export function CapBar({ raised, softCap, hardCap }: { raised: number; softCap: 
         aria-valuemin={0}
         aria-valuemax={hardCap}
         aria-valuenow={raised}
-        aria-label={`Đã ký quỹ ${num(raised)} trên hard cap ${num(hardCap)} mUSDC, soft cap ${num(softCap)}`}
+        aria-label={t("wf.cap.aria", { raised: num(raised), hard: num(hardCap), soft: num(softCap) })}
       >
         <div className={`ds-cap-fill${reached ? "" : " below"}`} style={{ width: `${fill}%` }} />
         <div className="ds-cap-mark" style={{ left: `${soft}%` }} />
       </div>
       <dl className="ds-cap-legend">
         <div>
-          <dt>Đã ký quỹ</dt>
+          <dt>{t("wf.cap.escrowed")}</dt>
           <dd className="num">{num(raised)}</dd>
         </div>
         <div>
-          <dt>Soft cap{reached ? ", đã đạt" : ""}</dt>
+          <dt>{reached ? t("wf.cap.minReached") : t("wf.cap.minTarget")}</dt>
           <dd className="num">{num(softCap)}</dd>
         </div>
         <div>
-          <dt>Hard cap</dt>
+          <dt>{t("wf.cap.maxTarget")}</dt>
           <dd className="num">{num(hardCap)}</dd>
         </div>
       </dl>

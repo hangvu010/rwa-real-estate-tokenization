@@ -5,11 +5,13 @@ import { FormEvent, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowRight } from "lucide-react";
 import { AuthFrame } from "@/components/AuthBrandPanel";
+import { useLanguage } from "@/context/LanguageContext";
 import { api, type LabUser, type PublicConfig } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { ROLE_LABEL, friendlyError, shortAddr } from "@/lib/format";
+import { friendlyError, roleLabel, shortAddr } from "@/lib/format";
 
 export default function LoginPage() {
+  const { lang, t } = useLanguage();
   const [accounts, setAccounts] = useState<LabUser[]>([]);
   const [config, setConfig] = useState<PublicConfig | null>(null);
   const [error, setError] = useState("");
@@ -21,10 +23,10 @@ export default function LoginPage() {
   useEffect(() => {
     if (!user) return;
     router.replace("/dashboard");
-    const t = setTimeout(() => {
+    const timer = setTimeout(() => {
       if (window.location.pathname.startsWith("/login")) window.location.assign("/dashboard");
     }, 2500);
-    return () => clearTimeout(t);
+    return () => clearTimeout(timer);
   }, [user, router]);
 
   useEffect(() => {
@@ -33,7 +35,6 @@ export default function LoginPage() {
       .accounts()
       .then(setAccounts)
       .catch(() => {
-        // Outside LAB_MODE, GET /auth/accounts intentionally returns 404.
         setAccounts([]);
       });
   }, []);
@@ -68,7 +69,7 @@ export default function LoginPage() {
     }
   }
 
-  const lab = accounts.filter((a) => !a.self_registered);
+  const demoAccounts = accounts.filter((a) => !a.self_registered);
   const registered = accounts.filter((a) => a.self_registered);
   const labMode = config ? config.lab_mode : accounts.length > 0;
   const showSelect = labMode && registered.length > 0;
@@ -78,15 +79,13 @@ export default function LoginPage() {
       config={config}
       nav={
         <Link href="/" className="ds-btn ds-btn-quiet ds-btn-sm">
-          Trang giới thiệu
+          {t("nav.landingPage")}
         </Link>
       }
     >
-      <h1>Đăng nhập</h1>
+      <h1>{t("login.title")}</h1>
       <p className="ds-muted" style={{ marginTop: 6 }}>
-        {labMode
-          ? "Tài khoản lab vào thẳng bằng một lần bấm; tài khoản nhà đầu tư tự đăng ký dùng mật khẩu."
-          : "Đăng nhập bằng tên tài khoản và mật khẩu đã đăng ký."}
+        {labMode ? t("login.subDemo") : t("login.subProd")}
       </p>
 
       {error && (
@@ -95,14 +94,14 @@ export default function LoginPage() {
         </p>
       )}
 
-      {(labMode && (lab.length > 0 || config == null)) && (
-        <section className="ds-panel" style={{ marginTop: 24 }} aria-labelledby="lab-accounts">
+      {labMode && (demoAccounts.length > 0 || config == null) && (
+        <section className="ds-panel" style={{ marginTop: 24 }} aria-labelledby="demo-accounts">
           <div className="ds-panel-head" style={{ flexDirection: "column", alignItems: "flex-start", gap: 4 }}>
-            <h2 id="lab-accounts">Tài khoản lab</h2>
-            <span className="ds-faint">Lab: đăng nhập bằng mật khẩu; giao dịch được ký bằng ví trên trình duyệt</span>
+            <h2 id="demo-accounts">{t("login.demoAccountsTitle")}</h2>
+            <span className="ds-faint">{t("login.demoAccountsHint")}</span>
           </div>
           <ul className="ds-acct-list">
-            {lab.map((a) => (
+            {demoAccounts.map((a) => (
               <li key={a.id}>
                 <button type="button" disabled={!!busy} onClick={() => void pick(a)} className="ds-acct">
                   <span className="ds-avatar" aria-hidden="true">
@@ -112,27 +111,36 @@ export default function LoginPage() {
                     <strong>{a.display_name}</strong>
                     <span className="ds-hash ds-faint">{shortAddr(a.address)}</span>
                   </span>
-                  <span className="ds-tag ds-tone-neutral">{busy === a.username ? "Đang vào…" : (ROLE_LABEL[a.role_label] ?? a.role_label)}</span>
+                  <span className="ds-tag ds-tone-neutral">
+                    {busy === a.username ? t("login.entering") : roleLabel(a.role_label, lang)}
+                  </span>
                   <ArrowRight className="ds-acct-go" aria-hidden="true" strokeWidth={1.5} />
                 </button>
               </li>
             ))}
-            {lab.length === 0 && !error && <li className="ds-empty">Đang tải tài khoản…</li>}
+            {demoAccounts.length === 0 && !error && <li className="ds-empty">{t("login.loadingAccounts")}</li>}
           </ul>
         </section>
       )}
 
       <form className="ds-panel" style={{ marginTop: 16 }} onSubmit={onPassword} aria-labelledby="pw-login">
         <div className="ds-panel-head">
-          <h2 id="pw-login">Đăng nhập bằng mật khẩu</h2>
+          <h2 id="pw-login">{t("login.passwordTitle")}</h2>
         </div>
         <div className="ds-panel-body ds-stack">
           <div className="ds-field">
-            <label htmlFor="username">Tài khoản</label>
+            <label htmlFor="username">{t("login.usernameLabel")}</label>
             {showSelect ? (
-              <select id="username" className="ds-input" name="username" value={needPassword ?? ""} onChange={(e) => setNeedPassword(e.target.value)} required>
+              <select
+                id="username"
+                className="ds-input"
+                name="username"
+                value={needPassword ?? ""}
+                onChange={(e) => setNeedPassword(e.target.value)}
+                required
+              >
                 <option value="" disabled>
-                  Chọn tài khoản đã đăng ký
+                  {t("login.selectRegistered")}
                 </option>
                 {registered.map((a) => (
                   <option key={a.id} value={a.username}>
@@ -147,7 +155,7 @@ export default function LoginPage() {
                 name="username"
                 type="text"
                 autoComplete="username"
-                placeholder="Tên đăng nhập…"
+                placeholder={t("login.usernamePlaceholder")}
                 value={needPassword ?? ""}
                 onChange={(e) => setNeedPassword(e.target.value)}
                 required
@@ -155,19 +163,19 @@ export default function LoginPage() {
             )}
           </div>
           <div className="ds-field">
-            <label htmlFor="password">Mật khẩu</label>
+            <label htmlFor="password">{t("login.passwordLabel")}</label>
             <input id="password" className="ds-input" name="password" type="password" required autoComplete="current-password" />
           </div>
           <button className="ds-btn ds-btn-primary ds-block" type="submit" disabled={!!busy || !(needPassword ?? "").trim()}>
-            {busy && busy === needPassword ? "Đang đăng nhập…" : "Đăng nhập"}
+            {busy && busy === needPassword ? t("login.signingIn") : t("login.submit")}
           </button>
         </div>
       </form>
 
       <p className="ds-muted" style={{ marginTop: 20 }}>
-        Chưa có tài khoản?{" "}
+        {t("login.noAccount")}{" "}
         <Link href="/register" className="ds-link">
-          Đăng ký nhà đầu tư
+          {t("login.registerCta")}
         </Link>
       </p>
     </AuthFrame>

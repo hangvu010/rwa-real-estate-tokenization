@@ -16,6 +16,7 @@ from datetime import datetime
 from sqlalchemy.orm import Session
 from web3 import Web3
 
+from app.core.i18n import tr
 from app.models.db import AssetDossier, ChainSyncCursor, Offering, RealEstate
 from app.services import onchainid
 from app.services import workflow as wf
@@ -132,7 +133,12 @@ def identity_subscribed(
             ) // E18
         except Exception as exc:  # noqa: BLE001
             log.warning("Failed to read OfferingEscrow.identitySubscribed(%s, %s): %s", o.chain_offering_id, ident, exc)
-            raise ChainError("Không đọc được hạn mức đã đăng ký theo ONCHAINID trên blockchain") from exc
+            raise ChainError(
+                tr(
+                    "Không thể kiểm tra hạn mức đăng ký theo hồ sơ định danh số. Vui lòng thử lại sau.",
+                    "Could not verify your subscription limit under your Digital Identity. Please try again later.",
+                )
+            ) from exc
     seen: set[str] = set()
     wallet_total = 0
     for w in [*(wallets or []), wallet]:
@@ -147,7 +153,12 @@ def identity_subscribed(
                 w_ident = onchainid.identity_of(w)
             except Exception as exc:  # noqa: BLE001
                 log.warning("Failed to read ClaimIdentityRegistry.identity(%s): %s", w, exc)
-                raise ChainError("Không kiểm tra được ONCHAINID của ví liên kết trên blockchain") from exc
+                raise ChainError(
+                    tr(
+                        "Không thể kiểm tra hồ sơ định danh số của ví liên kết. Vui lòng thử lại sau.",
+                        "Could not verify the Digital Identity of the linked wallet. Please try again later.",
+                    )
+                ) from exc
             if w_ident is not None and w_ident.lower() != ident.lower():
                 continue
         pos = position(o, w)
@@ -162,11 +173,26 @@ def eligibility(o: Offering, wallet: str | None) -> dict:
     limit = o.tier2_max_tokens if tier >= 2 else o.tier1_max_tokens if tier == 1 else 0
     reasons = []
     if not st.get("verified"):
-        reasons.append("Ví chưa được KYC (chưa có danh tính ONCHAINID hợp lệ)")
+        reasons.append(
+            tr(
+                "Ví của bạn chưa được xác minh KYC (chưa có hồ sơ định danh số hợp lệ).",
+                "Your wallet is not KYC verified yet (missing an active Digital Identity).",
+            )
+        )
     elif limit <= 0:
-        reasons.append(f"Bậc KYC {tier} không được mua trong đợt này")
+        reasons.append(
+            tr(
+                f"Hạng KYC {tier} không đủ điều kiện tham gia đợt chào bán này.",
+                f"KYC Tier {tier} is not eligible to participate in this offering.",
+            )
+        )
     if o.foreign_only and not st.get("foreign"):
-        reasons.append("Đợt này chỉ dành cho nhà đầu tư nước ngoài")
+        reasons.append(
+            tr(
+                "Đợt chào bán này chỉ dành cho NĐT nước ngoài.",
+                "This offering is for Foreign Investors Only.",
+            )
+        )
     return {"eligible": not reasons, "reasons": reasons, "tier": tier, "foreign": st.get("foreign"),
             "limit_tokens": limit}
 
@@ -181,9 +207,15 @@ def tokenize(db: Session, d: AssetDossier, issuer, symbol: str) -> RealEstate:
     from app.services.ipfs import IpfsError
 
     if d.state != "approved":
-        raise wf.TransitionError("dossier_not_approved", "Chỉ token hóa hồ sơ đã được duyệt niêm yết")
+        raise wf.TransitionError(
+            "dossier_not_approved",
+            tr("Chỉ có thể số hóa hồ sơ đã được phê duyệt niêm yết.", "Only approved property dossiers can be tokenized."),
+        )
     if d.token_address:
-        raise wf.TransitionError("already_tokenized", "Hồ sơ đã được token hóa")
+        raise wf.TransitionError(
+            "already_tokenized",
+            tr("Hồ sơ tài sản này đã được số hóa trước đó.", "This property dossier has already been tokenized."),
+        )
     row = RealEstate(title=d.title, subtype=d.subtype or "apartment", location=d.address, description=d.description,
                      area_m2=d.area_m2, legal_status=f"GCN {d.certificate_no}".strip(), symbol=symbol,
                      issuer_id=d.issuer_id, status="pending", valuation=d.valuation_raw or "")
@@ -207,7 +239,12 @@ def tokenize(db: Session, d: AssetDossier, issuer, symbol: str) -> RealEstate:
     events = f.events.OfferingAssetCreated().process_receipt(receipt)
     if not events:
         db.rollback()
-        raise ChainError("Không đọc được token vừa tạo")
+        raise ChainError(
+            tr(
+                "Không thể xác nhận thông tin token vừa khởi tạo. Vui lòng thử lại.",
+                "Could not confirm the newly created property token. Please try again.",
+            )
+        )
     row.token_address = Web3.to_checksum_address(events[0]["args"]["token"])
     row.metadata_uri, row.metadata_cid, row.metadata_sha256 = uri, cid, "0x" + digest.hex()
     row.create_tx_hash = tx_hash

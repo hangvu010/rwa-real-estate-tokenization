@@ -98,10 +98,10 @@ export function LeasesTab({
       try {
         if (editingId != null) {
           await api.updateLease(editingId, toBody());
-          onNotify(t("ops.lease.updated", "Đã cập nhật hợp đồng"), "ok");
+          onNotify(t("ops.lease.updated"), "ok");
         } else {
           await api.createLease(assetId, toBody());
-          onNotify(t("ops.lease.created", "Đã tạo hợp đồng thuê"), "ok");
+          onNotify(t("ops.lease.created"), "ok");
         }
         setForm(emptyForm());
         setEditingId(null);
@@ -128,46 +128,44 @@ export function LeasesTab({
         <section className="ds-panel" aria-labelledby="lease-form-h">
           <div className="ds-panel-head">
             <h2 id="lease-form-h">
-              {editingId != null
-                ? t("ops.lease.editTitle", "Sửa hợp đồng thuê")
-                : t("ops.lease.formTitle", "Thêm hợp đồng thuê")}
+              {editingId != null ? t("ops.lease.editTitle") : t("ops.lease.formTitle")}
             </h2>
           </div>
           <form className="ds-panel-body ds-stack" onSubmit={submit}>
             <div className="grid gap-3 md:grid-cols-2">
               <label className="ds-field">
-                <span>{t("ops.lease.tenant", "Bên thuê")}</span>
+                <span>{t("ops.lease.tenant")}</span>
                 <input className="ds-input" required value={form.tenant} onChange={(e) => set("tenant", e.target.value)} />
               </label>
               <label className="ds-field">
-                <span>{t("ops.lease.taxCode", "Mã số thuế")}</span>
+                <span>{t("ops.lease.taxCode")}</span>
                 <input className="ds-input" value={form.tax} onChange={(e) => set("tax", e.target.value)} />
               </label>
               <label className="ds-field">
-                <span>{t("ops.lease.rentInput", "Giá thuê (mUSDC)")}</span>
+                <span>{t("ops.lease.rentInput")}</span>
                 <input className="ds-input" required value={form.rent} onChange={(e) => set("rent", e.target.value)} />
               </label>
               <label className="ds-field">
-                <span>{t("ops.lease.deposit", "Tiền cọc (mUSDC)")}</span>
+                <span>{t("ops.lease.deposit")}</span>
                 <input className="ds-input" value={form.deposit} onChange={(e) => set("deposit", e.target.value)} />
               </label>
               <label className="ds-field">
-                <span>{t("ops.lease.start", "Bắt đầu")}</span>
+                <span>{t("ops.lease.start")}</span>
                 <input className="ds-input" type="date" required value={form.start} onChange={(e) => set("start", e.target.value)} />
               </label>
               <label className="ds-field">
-                <span>{t("ops.lease.end", "Kết thúc")}</span>
+                <span>{t("ops.lease.end")}</span>
                 <input className="ds-input" type="date" required value={form.end} onChange={(e) => set("end", e.target.value)} />
               </label>
               <label className="ds-field">
-                <span>{t("ops.lease.periodLabel", "Kỳ thanh toán")}</span>
+                <span>{t("ops.lease.periodLabel")}</span>
                 <select className="ds-input" value={form.period} onChange={(e) => set("period", e.target.value)}>
                   <option value="month">{periodLabel("month")}</option>
                   <option value="quarter">{periodLabel("quarter")}</option>
                 </select>
               </label>
               <label className="ds-field">
-                <span>{t("ops.lease.statusLabel", "Trạng thái")}</span>
+                <span>{t("ops.lease.statusLabel")}</span>
                 <select className="ds-input" value={form.status} onChange={(e) => set("status", e.target.value)}>
                   {LEASE_STATUSES.map((s) => (
                     <option key={s} value={s}>
@@ -177,34 +175,34 @@ export function LeasesTab({
                 </select>
               </label>
               <label className="ds-field md:col-span-2">
-                <span>{t("ops.lease.escalation", "Điều khoản tăng giá (JSON)")}</span>
+                <span>{t("ops.lease.escalation")}</span>
                 <input className="ds-input" value={form.escalation} onChange={(e) => set("escalation", e.target.value)} placeholder='{"annual_pct":5}' />
               </label>
               <label className="ds-field">
-                <span>{t("ops.lease.fileHash", "Hash tệp hợp đồng (sha256)")}</span>
+                <span>{t("ops.lease.fileHash")}</span>
                 <input className="ds-input font-mono text-[13px]" required pattern="[0-9a-fA-F]{64}" value={form.sha} onChange={(e) => set("sha", e.target.value)} />
               </label>
               <label className="ds-field">
-                <span>{t("ops.lease.fileUri", "URI tệp")}</span>
+                <span>{t("ops.lease.fileUri")}</span>
                 <input
                   className="ds-input"
                   value={form.uri}
                   onChange={(e) => set("uri", e.target.value)}
-                  placeholder={t("ops.uriPlaceholder", "https://… hoặc ipfs://…")}
+                  placeholder={t("ops.uriPlaceholder")}
                 />
               </label>
             </div>
             <div className="flex flex-wrap gap-2">
               <button type="submit" className="ds-btn ds-btn-primary" disabled={!!busy}>
                 {busy === "save"
-                  ? t("common.saving", "Đang lưu…")
+                  ? t("ops.common.saving")
                   : editingId != null
-                    ? t("ops.lease.saveEdit", "Lưu thay đổi")
-                    : t("ops.lease.submit", "Lưu hợp đồng")}
+                    ? t("ops.lease.saveEdit")
+                    : t("ops.lease.submit")}
               </button>
               {editingId != null && (
                 <button type="button" className="ds-btn ds-btn-secondary" onClick={cancelEdit}>
-                  {t("ops.lease.cancelEdit", "Hủy sửa")}
+                  {t("ops.lease.cancelEdit")}
                 </button>
               )}
             </div>
@@ -214,21 +212,21 @@ export function LeasesTab({
 
       <section className="ds-panel" aria-labelledby="lease-list-h">
         <div className="ds-panel-head">
-          <h2 id="lease-list-h">{t("ops.lease.listTitle", "Danh sách hợp đồng")}</h2>
+          <h2 id="lease-list-h">{t("ops.lease.listTitle")}</h2>
         </div>
         {!leases.data ? (
-          <p className="ds-empty">{t("common.loading", "Đang tải…")}</p>
+          <p className="ds-empty">{t("ops.common.loading")}</p>
         ) : leases.data.length === 0 ? (
-          <p className="ds-empty">{t("ops.lease.empty", "Chưa có hợp đồng thuê.")}</p>
+          <p className="ds-empty">{t("ops.lease.empty")}</p>
         ) : (
           <table className="ds-table">
             <thead>
               <tr>
-                <th>{t("ops.lease.tenant", "Bên thuê")}</th>
-                <th className="r">{t("ops.lease.rentCol", "Giá thuê")}</th>
-                <th>{t("ops.lease.term", "Thời hạn")}</th>
-                <th>{t("ops.lease.docCol", "Chứng từ")}</th>
-                <th>{t("ops.lease.statusLabel", "Trạng thái")}</th>
+                <th>{t("ops.lease.tenant")}</th>
+                <th className="r">{t("ops.lease.rentCol")}</th>
+                <th>{t("ops.lease.term")}</th>
+                <th>{t("ops.lease.docCol")}</th>
+                <th>{t("ops.lease.statusLabel")}</th>
                 {canWrite && <th />}
               </tr>
             </thead>
@@ -247,14 +245,14 @@ export function LeasesTab({
                       <div className="ds-muted">{periodLabel(row.payment_period)}</div>
                     </td>
                     <td>
-                      <span className="ds-hash" title={row.file_sha256}>
-                        {shortHash(row.file_sha256)}
-                      </span>
                       {href && (
-                        <a className="ds-link ml-2 text-[12px]" href={href} target="_blank" rel="noreferrer">
-                          {t("ops.viewDoc", "Xem")}
+                        <a className="ds-link mr-2 text-[12px]" href={href} target="_blank" rel="noreferrer">
+                          {t("ops.viewDoc")}
                         </a>
                       )}
+                      <span className="ds-hash text-[12px]" title={row.file_sha256}>
+                        {shortHash(row.file_sha256)}
+                      </span>
                     </td>
                     <td>
                       <Tag tone={row.status === "active" ? "good" : "neutral"}>{statusLabel(row.status)}</Tag>
@@ -262,7 +260,7 @@ export function LeasesTab({
                     {canWrite && (
                       <td className="r whitespace-nowrap">
                         <button type="button" className="ds-btn ds-btn-secondary ds-btn-sm" disabled={!!busy} onClick={() => startEdit(row)}>
-                          {t("ops.lease.edit", "Sửa")}
+                          {t("ops.lease.edit")}
                         </button>
                       </td>
                     )}

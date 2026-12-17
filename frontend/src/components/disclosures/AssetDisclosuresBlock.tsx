@@ -20,13 +20,11 @@ function safeFileHref(uri: string): string | null {
 }
 
 function verifyLabel(
-  t: (k: string, fb: string) => string,
+  t: (k: string, fb?: string) => string,
   res: { matched: boolean; offline?: boolean },
 ): string {
-  if (res.offline) return t("disc.verifyOffline", "Chưa thể đối chiếu với sổ cái (offline)");
-  return res.matched
-    ? t("disc.verifyOk", "Hash khớp sổ cái")
-    : t("disc.verifyFail", "Hash không khớp hoặc chưa neo");
+  if (res.offline) return t("disc.verifyOffline");
+  return res.matched ? t("disc.verifyOk") : t("disc.verifyFail");
 }
 
 export function AssetDisclosuresBlock({ assetId }: { assetId: number }) {
@@ -60,11 +58,11 @@ export function AssetDisclosuresBlock({ assetId }: { assetId: number }) {
   }
 
   if (!listQ.data) {
-    return <p className="ds-faint text-sm">{t("common.loading", "Đang tải…")}</p>;
+    return <p className="ds-faint text-sm">{t("ops.common.loading")}</p>;
   }
 
   if (published.length === 0) {
-    return <p className="ds-faint text-sm">{t("disc.assetEmpty", "Chưa có công bố công khai.")}</p>;
+    return <p className="ds-faint text-sm">{t("disc.assetEmpty")}</p>;
   }
 
   return (
@@ -76,46 +74,51 @@ export function AssetDisclosuresBlock({ assetId }: { assetId: number }) {
           <li key={row.id}>
             <Tag tone={row.category === "extraordinary" ? "action" : "review"}>
               {row.category === "extraordinary"
-                ? t("disc.badge.extraordinary", "Bất thường")
-                : t("disc.badge.periodic", "Định kỳ")}
+                ? t("disc.badge.extraordinary")
+                : t("disc.badge.periodic")}
             </Tag>
             <span>
               <strong>{row.title}</strong>
               <span className="block ds-faint">
                 {t(`disc.kind.${row.kind}`, row.kind)}
                 {row.period ? ` · ${row.period}` : ""}
-                {row.halt_trading ? ` · ${t("disc.haltedTag", "Có tạm dừng GD")}` : ""}
+                {row.halt_trading ? ` · ${t("disc.haltedTag")}` : ""}
               </span>
               {row.published_at ? (
                 <span className="block ds-faint num">
-                  {t("disc.publishedAt", "Công bố lúc")} {isoTime(row.published_at)}
+                  {t("disc.publishedAt")} {isoTime(row.published_at)}
                 </span>
-              ) : null}
-              <span className="block ds-hash num">{shortAddr(`0x${row.file_sha256}`)}</span>
-              {row.registry_tx ? (
-                <span className="block ds-hash num">tx {shortAddr(row.registry_tx)}</span>
               ) : null}
               {open ? (
                 <span className="block ds-stack" style={{ marginTop: 6, gap: 4 }}>
-                  {row.body ? <span className="ds-muted">{row.body}</span> : (
-                    <span className="ds-faint">{t("disc.noBody", "Không có nội dung văn bản.")}</span>
+                  {row.body ? (
+                    <span className="ds-muted">{row.body}</span>
+                  ) : (
+                    <span className="ds-faint">{t("disc.noBody")}</span>
                   )}
                   {fileHref ? (
                     <a className="ds-link" href={fileHref} target="_blank" rel="noreferrer">
-                      {t("disc.openFile", "Mở tệp đính kèm")}
+                      {t("disc.openFile")}
                     </a>
                   ) : row.file_uri ? (
                     <span className="ds-faint num">{row.file_uri}</span>
                   ) : null}
                 </span>
               ) : null}
+              <details className="mt-1 text-xs text-[var(--muted)]">
+                <summary className="cursor-pointer">{t("ops.techDetails")}</summary>
+                <span className="block ds-hash num">{shortAddr(`0x${row.file_sha256}`)}</span>
+                {row.registry_tx ? (
+                  <span className="block ds-hash num">{shortAddr(row.registry_tx)}</span>
+                ) : null}
+              </details>
               <span style={{ display: "flex", gap: 12, marginTop: 4, flexWrap: "wrap" }}>
                 <button
                   className="ds-link"
                   type="button"
                   onClick={() => setExpanded((m) => ({ ...m, [row.id]: !open }))}
                 >
-                  {open ? t("disc.collapse", "Thu gọn") : t("disc.expand", "Xem nội dung")}
+                  {open ? t("disc.collapse") : t("disc.expand")}
                 </button>
                 <button
                   className="ds-link"
@@ -123,7 +126,7 @@ export function AssetDisclosuresBlock({ assetId }: { assetId: number }) {
                   disabled={busy === `ver-${row.id}`}
                   onClick={() => void onVerify(row.id)}
                 >
-                  {t("disc.verifyBtn", "Đối chiếu hash")}
+                  {t("disc.verifyBtn")}
                 </button>
               </span>
               {verifyMsg[row.id] ? <span className="block ds-muted">{verifyMsg[row.id]}</span> : null}

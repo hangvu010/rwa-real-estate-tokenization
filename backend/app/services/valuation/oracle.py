@@ -12,6 +12,7 @@ from eth_account.messages import encode_typed_data
 from web3 import Web3
 
 from app.core.config import get_settings
+from app.core.i18n import tr
 from app.services.chain import contract, expected_chain_id, get_web3, load_deployments
 
 APPRAISAL_FIELDS = [
@@ -53,7 +54,13 @@ def available() -> bool:
 
 def oracle():
     if not available():
-        raise OracleError("Lab chưa triển khai ValuationOracle. Chạy lại bash scripts/demo-up.sh", 409)
+        raise OracleError(
+            tr(
+                "Hệ thống ghi nhận thẩm định giá chưa khả dụng trên môi trường này.",
+                "The valuation registry service is not available on this environment yet.",
+            ),
+            409,
+        )
     return contract("ValuationOracle")
 
 

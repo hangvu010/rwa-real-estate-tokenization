@@ -193,7 +193,7 @@ class FreezeRevoke(RevokeBase):
         rev = r.json()["kyc_revocation"]
         self.assertFalse(rev["ok"])
         self.assertTrue(rev["partial"])
-        self.assertIn("Đã đóng băng", rev["message_vi"])
+        self.assertIn("tạm khóa", rev["message_vi"])
         self.assertIn("frozen", rev["message_en"])
         self.assertIn("ETH", rev["error"])
         self.assertEqual(len(self.rows("freeze")), 1)
@@ -331,7 +331,8 @@ class ForcedReceiverClaims(unittest.TestCase):
     def test_receiver_with_revoked_claims_is_refused(self):
         res, send, c = self.post(claims_verified=False)
         self.assertEqual(res.status_code, 400, res.text)
-        self.assertIn("ONCHAINID", res.json()["detail"])
+        self.assertIn("định danh số", res.json()["detail"])
+        self.assertNotIn("ONCHAINID", res.json()["detail"])
         c.assert_called_with("ClaimIdentityRegistry")
         send.assert_not_called()
 

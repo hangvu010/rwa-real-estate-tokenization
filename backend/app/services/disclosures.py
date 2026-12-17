@@ -15,6 +15,7 @@ from fastapi import HTTPException
 from sqlalchemy.orm import Session
 from web3 import Web3
 
+from app.core.i18n import tr
 from app.models.db import Disclosure, RealEstate, User
 from app.services import eip712
 from app.services import workflow as wf
@@ -76,19 +77,23 @@ def _now() -> datetime:
 def _sha256_hex(value: str) -> str:
     text = (value or "").strip().lower().removeprefix("0x")
     if len(text) != 64 or any(c not in "0123456789abcdef" for c in text):
-        raise DisclosureError("file_sha256 phải là 64 ký tự hex (SHA-256)")
+        raise DisclosureError(
+            tr("Mã xác thực tệp (SHA-256) không đúng định dạng.", "Invalid file verification hash (SHA-256).")
+        )
     return text
 
 
 def _validate_kind(category: str, kind: str) -> None:
     if category not in CATEGORIES:
-        raise DisclosureError("category phải là periodic hoặc extraordinary")
+        raise DisclosureError(
+            tr("Nhóm công bố phải là định kỳ hoặc bất thường.", "Disclosure category must be periodic or extraordinary.")
+        )
     if kind not in ALL_KINDS:
-        raise DisclosureError(f"kind không hợp lệ: {kind}")
+        raise DisclosureError(tr("Loại công bố không hợp lệ.", "Invalid disclosure type."))
     if category == CATEGORY_PERIODIC and kind not in PERIODIC_KINDS:
-        raise DisclosureError(f"kind {kind} không thuộc công bố định kỳ")
+        raise DisclosureError(tr("Loại công bố này không thuộc nhóm định kỳ.", "This disclosure type is not a periodic report."))
     if category == CATEGORY_EXTRAORDINARY and kind not in EXTRAORDINARY_KINDS:
-        raise DisclosureError(f"kind {kind} không thuộc công bố bất thường")
+        raise DisclosureError(tr("Loại công bố này không thuộc nhóm bất thường.", "This disclosure type is not an extraordinary disclosure."))
 
 
 def _normalize_period(category: str, kind: str, period: str | None) -> str | None:
@@ -96,20 +101,22 @@ def _normalize_period(category: str, kind: str, period: str | None) -> str | Non
     if category != CATEGORY_PERIODIC:
         return p
     if not p:
-        raise DisclosureError("Công bố định kỳ cần period (YYYY-MM / YYYY-Qn / YYYY)")
+        raise DisclosureError(
+            tr("Công bố định kỳ cần nhập kỳ báo cáo (YYYY-MM, YYYY-Qn hoặc YYYY).", "Periodic disclosures require a reporting period (YYYY-MM, YYYY-Qn, or YYYY).")
+        )
     if kind == "monthly_operations" and not PERIOD_RE_MONTH.match(p):
-        raise DisclosureError("period tháng phải dạng YYYY-MM")
+        raise DisclosureError(tr("Kỳ báo cáo tháng phải có dạng YYYY-MM.", "Monthly reporting period must use the YYYY-MM format."))
     if kind == "quarterly_finance" and not PERIOD_RE_QUARTER.match(p):
-        raise DisclosureError("period quý phải dạng YYYY-Qn")
+        raise DisclosureError(tr("Kỳ báo cáo quý phải có dạng YYYY-Qn.", "Quarterly reporting period must use the YYYY-Qn format."))
     if kind in ("annual_audited", "annual_valuation") and not PERIOD_RE_YEAR.match(p):
-        raise DisclosureError("period năm phải dạng YYYY")
+        raise DisclosureError(tr("Kỳ báo cáo năm phải có dạng YYYY.", "Annual reporting period must use the YYYY format."))
     return p
 
 
 def _asset_or_404(db: Session, asset_id: int) -> RealEstate:
     asset = db.get(RealEstate, asset_id)
     if asset is None:
-        raise DisclosureError("Không tìm thấy tài sản", status=404)
+        raise DisclosureError(tr("Không tìm thấy tài sản.", "Property not found."), status=404)
     return asset
 
 
@@ -117,7 +124,10 @@ def _assert_issuer_owns(asset: RealEstate, user: User) -> None:
     if user.role_label == "admin":
         return
     if user.role_label != "issuer" or asset.issuer_id != user.id:
-        raise DisclosureError("Chỉ Issuer của tài sản mới được tạo/công bố", status=403)
+        raise DisclosureError(
+            tr("Chỉ đơn vị phát hành của tài sản mới được tạo hoặc công bố thông tin.", "Only the property issuer can create or publish disclosures."),
+            status=403,
+        )
 
 
 def _can_see_drafts(user: User, asset: RealEstate) -> bool:
@@ -131,7 +141,7 @@ def _assert_can_read(row: Disclosure, asset: RealEstate, user: User) -> None:
     if row.status == ST_PUBLISHED:
         return
     if not _can_see_drafts(user, asset):
-        raise DisclosureError("Công bố chưa được phát hành", status=404)
+        raise DisclosureError(tr("Công bố này chưa được phát hành.", "This disclosure has not been published yet."), status=404)
 
 
 KIND_LABELS_VI = {
@@ -143,8 +153,21 @@ KIND_LABELS_VI = {
     "damage": "hư hỏng",
     "litigation": "kiện tụng",
     "valuation_change": "thay đổi định giá > 10%",
-    "manager_change": "thay đổi quản lý",
+    "manager_change": "thay đổi đơn vị quản lý",
     "other": "khác",
+}
+
+KIND_LABELS_EN = {
+    "monthly_operations": "monthly operations report",
+    "quarterly_finance": "quarterly financial report",
+    "annual_audited": "annual audited report",
+    "annual_valuation": "annual revaluation report",
+    "vacancy": "vacancy notice",
+    "damage": "property damage notice",
+    "litigation": "legal / litigation notice",
+    "valuation_change": "valuation change (>10%)",
+    "manager_change": "property manager change",
+    "other": "other notice",
 }
 
 
@@ -189,7 +212,7 @@ def create_draft(
     _validate_kind(category, kind)
     title = (title or "").strip()
     if not title:
-        raise DisclosureError("title không được trống")
+        raise DisclosureError(tr("Tiêu đề công bố không được để trống.", "Disclosure title is required."))
     period_n = _normalize_period(category, kind, period)
     sha = _sha256_hex(file_sha256)
 
@@ -199,7 +222,9 @@ def create_draft(
         .first()
     )
     if dup_hash is not None:
-        raise DisclosureError("file_sha256 đã được dùng cho một công bố khác của tài sản này")
+        raise DisclosureError(
+            tr("Tệp tài liệu này đã được dùng cho một công bố khác của tài sản.", "This document file has already been used in another disclosure for this property.")
+        )
 
     if category == CATEGORY_PERIODIC and period_n:
         dup_period = (
@@ -213,7 +238,9 @@ def create_draft(
             .first()
         )
         if dup_period is not None:
-            raise DisclosureError(f"Đã có công bố định kỳ {kind} cho kỳ {period_n}")
+            raise DisclosureError(
+                tr(f"Đã có công bố định kỳ cho kỳ {period_n}.", f"A periodic disclosure for period {period_n} has already been published.")
+            )
 
     row = Disclosure(
         asset_id=asset.id,
@@ -247,7 +274,7 @@ def list_for_asset(db: Session, asset_id: int, user: User) -> list[dict]:
 def get_one(db: Session, disclosure_id: int, user: User) -> dict:
     row = db.get(Disclosure, disclosure_id)
     if row is None:
-        raise DisclosureError("Không tìm thấy công bố", status=404)
+        raise DisclosureError(tr("Không tìm thấy công bố.", "Disclosure not found."), status=404)
     asset = _asset_or_404(db, row.asset_id)
     _assert_can_read(row, asset, user)
     return serialize(row)
@@ -323,7 +350,10 @@ def _issuer_key(issuer: User) -> str:
         except Exception:  # noqa: BLE001
             continue
     raise DisclosureError(
-        "Không có khóa ký DocumentRegistry cho Issuer (lab custodial / .env phải khớp địa chỉ)",
+        tr(
+            "Không tìm thấy khóa ký xác nhận của đơn vị phát hành. Vui lòng liên hệ quản trị viên.",
+            "Signing key for the issuer is not configured. Please contact the administrator.",
+        ),
         status=400,
     )
 
@@ -335,7 +365,10 @@ def anchor_disclosure_hash(db: Session, row: Disclosure, issuer: User) -> str | 
     """
     asset = db.get(RealEstate, row.asset_id)
     if asset is None or not asset.token_address:
-        raise DisclosureError("Tài sản thiếu token_address để neo DocumentRegistry", status=400)
+        raise DisclosureError(
+            tr("Tài sản chưa được số hóa nên chưa thể ghi nhận xác thực công bố.", "This property has not been tokenized yet, so the disclosure cannot be anchored."),
+            status=400,
+        )
 
     if not _registry_available():
         log.warning(
@@ -361,14 +394,20 @@ def anchor_disclosure_hash(db: Session, row: Disclosure, issuer: User) -> str | 
             db=db,
         )
         if not isinstance(tx, str) or not tx.startswith("0x"):
-            raise DisclosureError(f"send_address_tx trả về không hợp lệ: {type(tx)!r}", status=502)
+            raise DisclosureError(
+                tr("Không nhận được mã giao dịch xác nhận công bố.", "Could not confirm the disclosure transaction."),
+                status=502,
+            )
         return tx
     except DisclosureError:
         raise
     except Exception as exc:  # noqa: BLE001
         log.exception("disclosure id=%s: neo DocumentRegistry thất bại", row.id)
         raise DisclosureError(
-            f"Không neo được hash công bố lên DocumentRegistry: {exc}",
+            tr(
+                "Không thể ghi nhận xác thực công bố lên hệ thống. Vui lòng thử lại sau.",
+                "Could not anchor the disclosure verification. Please try again later.",
+            ),
             status=502,
         ) from exc
 
@@ -383,15 +422,29 @@ def halt_secondary_trading(db: Session, asset: RealEstate, *, reason: str, tx_ha
 def _notify_investors(db: Session, row: Disclosure, asset: RealEstate) -> None:
     link = f"/dashboard/assets/{asset.id}"
     title = f"Công bố mới: {row.title}"[:160]
+    title_en = f"New disclosure: {row.title}"[:160]
     kind_vi = KIND_LABELS_VI.get(row.kind, row.kind)
-    extra = " [Bất thường]" if row.category == CATEGORY_EXTRAORDINARY else ""
+    kind_en = KIND_LABELS_EN.get(row.kind, row.kind)
+    extra_vi = " [Bất thường]" if row.category == CATEGORY_EXTRAORDINARY else ""
+    extra_en = " [Extraordinary]" if row.category == CATEGORY_EXTRAORDINARY else ""
     message = (
-        f"Tài sản {asset.symbol}: {kind_vi}{extra}. "
+        f"Tài sản {asset.symbol}: {kind_vi}{extra_vi}. "
         + ("Giao dịch thứ cấp đã tạm dừng. " if row.halt_trading else "")
         + (row.body[:240] if row.body else "")
     )
-    notify_role(db, "investor", "disclosure", title, message, tx_hash=row.registry_tx, link=link)
-    notify(db, row.created_by, "disclosure", title, message, tx_hash=row.registry_tx, link=link)
+    message_en = (
+        f"Property {asset.symbol}: {kind_en}{extra_en}. "
+        + ("Secondary trading has been paused. " if row.halt_trading else "")
+        + (row.body[:240] if row.body else "")
+    )
+    notify_role(
+        db, "investor", "disclosure", title, message,
+        title_en=title_en, message_en=message_en, tx_hash=row.registry_tx, link=link,
+    )
+    notify(
+        db, row.created_by, "disclosure", title, message,
+        title_en=title_en, message_en=message_en, tx_hash=row.registry_tx, link=link,
+    )
 
 
 def _signing_issuer(db: Session, asset: RealEstate, actor: User) -> User:
@@ -400,7 +453,10 @@ def _signing_issuer(db: Session, asset: RealEstate, actor: User) -> User:
         return actor
     issuer = db.get(User, asset.issuer_id)
     if issuer is None:
-        raise DisclosureError("Không tìm thấy Issuer của tài sản để ký DocumentRegistry", status=400)
+        raise DisclosureError(
+            tr("Không tìm thấy đơn vị phát hành của tài sản để ký xác nhận.", "Could not find the property issuer to sign the disclosure."),
+            status=400,
+        )
     return issuer
 
 
@@ -412,13 +468,17 @@ def publish(db: Session, user: User, disclosure_id: int) -> dict:
         .one_or_none()
     )
     if row is None:
-        raise DisclosureError("Không tìm thấy công bố", status=404)
+        raise DisclosureError(tr("Không tìm thấy công bố.", "Disclosure not found."), status=404)
     asset = _asset_or_404(db, row.asset_id)
     _assert_issuer_owns(asset, user)
     if row.status != ST_DRAFT:
-        raise DisclosureError("Công bố đã được phát hành", status=409, code="already_published")
+        raise DisclosureError(
+            tr("Công bố này đã được phát hành trước đó.", "This disclosure has already been published."),
+            status=409,
+            code="already_published",
+        )
     if not row.file_sha256:
-        raise DisclosureError("Thiếu file_sha256 để neo lên sổ cái")
+        raise DisclosureError(tr("Thiếu mã xác thực tệp tài liệu để phát hành.", "Missing document verification hash for publishing."))
 
     signer = _signing_issuer(db, asset, user)
     tx = anchor_disclosure_hash(db, row, signer)
@@ -426,7 +486,11 @@ def publish(db: Session, user: User, disclosure_id: int) -> dict:
     # Re-check after chain call (another worker may have published).
     db.refresh(row)
     if row.status != ST_DRAFT:
-        raise DisclosureError("Công bố đã được phát hành", status=409, code="already_published")
+        raise DisclosureError(
+            tr("Công bố này đã được phát hành trước đó.", "This disclosure has already been published."),
+            status=409,
+            code="already_published",
+        )
 
     now = _now()
     row.status = ST_PUBLISHED
@@ -497,7 +561,10 @@ def verify_onchain_hash(db: Session, row: Disclosure) -> dict:
         base["offline"] = True
         base["matched"] = False
         base["onchain_doc_type"] = expected_doc
-        base["reason"] = "DocumentRegistry unavailable — cannot verify against ledger"
+        base["reason"] = tr(
+            "Hệ thống xác thực hồ sơ hiện chưa khả dụng — chưa thể đối chiếu.",
+            "Document verification registry is currently unavailable.",
+        )
         return base
 
     try:
@@ -535,7 +602,7 @@ def verify(
 ) -> dict:
     row = db.get(Disclosure, disclosure_id)
     if row is None:
-        raise DisclosureError("Không tìm thấy công bố", status=404)
+        raise DisclosureError(tr("Không tìm thấy công bố.", "Disclosure not found."), status=404)
     asset = _asset_or_404(db, row.asset_id)
     _assert_can_read(row, asset, user)
     out = verify_onchain_hash(db, row)
@@ -563,9 +630,15 @@ def _current_periods(now: datetime) -> dict[str, str]:
 def due_reports(db: Session, asset_id: int, user: User) -> dict:
     asset = _asset_or_404(db, asset_id)
     if user.role_label == "issuer" and asset.issuer_id != user.id:
-        raise DisclosureError("Chỉ Issuer của tài sản mới xem hạn công bố", status=403)
+        raise DisclosureError(
+            tr("Chỉ đơn vị phát hành của tài sản mới được xem lịch hạn công bố.", "Only the property issuer can view disclosure deadlines."),
+            status=403,
+        )
     if user.role_label not in ("issuer", "admin", "compliance", "auditor", "property_manager"):
-        raise DisclosureError("Không có quyền xem hạn công bố", status=403)
+        raise DisclosureError(
+            tr("Bạn không có quyền xem lịch hạn công bố.", "You do not have permission to view disclosure deadlines."),
+            status=403,
+        )
 
     now = _now()
     expected = _current_periods(now)

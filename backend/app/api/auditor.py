@@ -14,6 +14,7 @@ from fastapi.responses import Response
 from sqlalchemy.orm import Session
 from web3 import Web3
 
+from app.core.i18n import tr
 from app.models.db import (
     ENFORCEMENT_BASIS_EXEMPT,
     ENFORCEMENT_REASON_CODES,
@@ -82,12 +83,18 @@ def parse_enforcement_reason(
                 "basis_doc_uri": uri,
                 "legacy": True,
             }
-        raise HTTPException(status_code=400, detail="Bắt buộc chọn mã lý do (reason_code)")
+        raise HTTPException(
+            status_code=400,
+            detail=tr("Vui lòng chọn mã lý do thực hiện.", "Please select a reason code."),
+        )
 
     if code not in ENFORCEMENT_REASON_CODES:
         raise HTTPException(
             status_code=400,
-            detail=f"Mã lý do không hợp lệ. Cho phép: {', '.join(ENFORCEMENT_REASON_CODES)}",
+            detail=tr(
+                f"Mã lý do không hợp lệ. Các mã được phép: {', '.join(ENFORCEMENT_REASON_CODES)}.",
+                f"Invalid reason code. Allowed values: {', '.join(ENFORCEMENT_REASON_CODES)}.",
+            ),
         )
 
     if not text and legacy:
@@ -95,19 +102,34 @@ def parse_enforcement_reason(
     if code == "OTHER" and len(text) < OTHER_REASON_MIN:
         raise HTTPException(
             status_code=400,
-            detail=f"Mã OTHER bắt buộc mô tả ít nhất {OTHER_REASON_MIN} ký tự",
+            detail=tr(
+                f"Với lý do khác (OTHER), vui lòng mô tả ít nhất {OTHER_REASON_MIN} ký tự.",
+                f"For reason code OTHER, please provide a description of at least {OTHER_REASON_MIN} characters.",
+            ),
         )
     if not text:
-        raise HTTPException(status_code=400, detail="Hãy nhập mô tả lý do")
+        raise HTTPException(
+            status_code=400,
+            detail=tr("Vui lòng nhập mô tả lý do.", "Please enter a reason description."),
+        )
 
     if code not in ENFORCEMENT_BASIS_EXEMPT:
         if not basis or not _SHA256_RE.match(basis):
             raise HTTPException(
                 status_code=400,
-                detail="Bắt buộc kèm hash SHA-256 văn bản căn cứ (basis_doc_sha256)",
+                detail=tr(
+                    "Vui lòng đính kèm mã xác thực văn bản căn cứ (SHA-256).",
+                    "Please provide the supporting legal document verification hash (SHA-256).",
+                ),
             )
     elif basis and not _SHA256_RE.match(basis):
-        raise HTTPException(status_code=400, detail="basis_doc_sha256 phải là SHA-256 hex 64 ký tự")
+        raise HTTPException(
+            status_code=400,
+            detail=tr(
+                "Mã xác thực văn bản căn cứ phải gồm 64 ký tự hex (SHA-256).",
+                "The supporting document hash must be a 64-character SHA-256 hex string.",
+            ),
+        )
 
     return {
         "reason_code": code,
@@ -205,7 +227,10 @@ def _parse_dt(value: str | None) -> datetime | None:
     try:
         parsed = datetime.fromisoformat(raw)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=f"Thời gian không hợp lệ: {value}") from exc
+        raise HTTPException(
+            status_code=400,
+            detail=tr(f"Định dạng thời gian không hợp lệ: {value}", f"Invalid timestamp format: {value}"),
+        ) from exc
     if parsed.tzinfo is not None:
         parsed = parsed.astimezone(timezone.utc).replace(tzinfo=None)
     return parsed
@@ -427,7 +452,7 @@ def audit_log(
 def _reconcile_holders(db: Session, asset_id: int) -> dict:
     row = db.get(RealEstate, asset_id)
     if not row or not row.token_address:
-        raise HTTPException(status_code=404, detail="Không tìm thấy tài sản hoặc token")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy tài sản hoặc token.", "Property or token not found."))
     try:
         token = asset_token(row.token_address)
         block = int(get_web3().eth.block_number)
@@ -712,7 +737,10 @@ def export_report(
 
     if name == "holders":
         if asset_id is None:
-            raise HTTPException(status_code=400, detail="holders.csv cần asset_id")
+            raise HTTPException(
+                status_code=400,
+                detail=tr("Vui lòng chọn tài sản cần xuất danh sách nhà đầu tư.", "Please specify an asset ID to export the holders list."),
+            )
         data = _reconcile_holders(db, asset_id)
         return _csv(
             f"auditor-holders-{asset_id}",
@@ -797,4 +825,7 @@ def export_report(
             out,
         )
 
-    raise HTTPException(status_code=404, detail=f"Báo cáo không hỗ trợ: {report}")
+    raise HTTPException(
+        status_code=404,
+        detail=tr(f"Loại báo cáo không được hỗ trợ: {report}", f"Unsupported report type: {report}"),
+    )

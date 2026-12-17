@@ -259,14 +259,14 @@ class Nq05RulesApiTests(unittest.TestCase):
                 with patch("app.api.rules.asset_token", return_value=token):
                     r_fo = self.client.put(f"/rules/{self.asset_id}/foreign-only", json={"foreign_only": True})
                     self.assertEqual(r_fo.status_code, 400, r_fo.text)
-                    self.assertIn("foreignOnly", r_fo.json()["detail"])
+                    self.assertIn("Dành cho NĐT nước ngoài", r_fo.json()["detail"])
 
                     r_esc = self.client.put(
                         f"/rules/{self.asset_id}/trusted-escrow",
                         json={"escrow": escrow_addr, "allowed": True},
                     )
                     self.assertEqual(r_esc.status_code, 400, r_esc.text)
-                    self.assertIn("trustedEscrow", r_esc.json()["detail"])
+                    self.assertIn("ví ký quỹ tin cậy", r_esc.json()["detail"])
 
     def test_put_foreign_only_requires_compliance(self):
         for role in ("admin", "issuer", "investor"):
@@ -295,7 +295,7 @@ class Nq05RulesApiTests(unittest.TestCase):
             # Enabling NQ05 while foreign_cap_bps < 10000 is refused with HTTP 400 (0 txs sent).
             r_low_cap = self.client.put(f"/rules/{self.asset_id}/foreign-only", json={"foreign_only": True})
             self.assertEqual(r_low_cap.status_code, 400, r_low_cap.text)
-            self.assertIn("10000 bps", r_low_cap.json()["detail"])
+            self.assertIn("100%", r_low_cap.json()["detail"])
             self.assertEqual(state["calls"], [])
 
             # Once foreign_cap_bps == 10000, toggling NQ05 on and off succeeds.
@@ -414,7 +414,8 @@ class Nq05RulesApiTests(unittest.TestCase):
         msg = friendly_revert(f"execution reverted: custom error {sel}000000000000000000000000")
         self.assertIsNotNone(msg)
         self.assertIn("nước ngoài", msg)
-        self.assertIn(sel, msg)
+        self.assertNotIn(sel, msg)
+        self.assertNotIn("[0x", msg)
 
 
 if __name__ == "__main__":

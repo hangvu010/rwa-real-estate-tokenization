@@ -16,6 +16,7 @@ from web3 import Web3
 
 from app.api.kyc import _asset_or_404, _on_chain_verified
 from app.api.units import fmt_tokens, parse_positive_int
+from app.core.i18n import tr
 from app.models.db import AuditSign, User, get_db
 from app.services.auth import require_role
 from app.services import onchainid
@@ -59,20 +60,41 @@ def forced_transfer(
     )
     reason = parsed["reason_text"]
     if len(reason) < REASON_MIN:
-        raise HTTPException(status_code=400, detail=f"Hãy nhập lý do chuyển giao cưỡng chế (ít nhất {REASON_MIN} ký tự)")
+        raise HTTPException(
+            status_code=400,
+            detail=tr(
+                f"Vui lòng nhập lý do chuyển giao thu hồi (ít nhất {REASON_MIN} ký tự).",
+                f"Please enter a recovery transfer reason (at least {REASON_MIN} characters).",
+            ),
+        )
     if len(reason) > REASON_MAX:
-        raise HTTPException(status_code=400, detail=f"Lý do quá dài (tối đa {REASON_MAX} ký tự)")
+        raise HTTPException(
+            status_code=400,
+            detail=tr(
+                f"Lý do quá dài (tối đa {REASON_MAX} ký tự).",
+                f"Reason is too long (maximum {REASON_MAX} characters).",
+            ),
+        )
     amount = parse_positive_int(body.amount, "amount")
     if body.from_user_id == body.to_user_id:
-        raise HTTPException(status_code=400, detail="Ví nguồn và ví nhận phải khác nhau")
+        raise HTTPException(
+            status_code=400,
+            detail=tr("Ví nguồn và ví nhận phải khác nhau.", "Source and destination wallets must be different."),
+        )
 
     row = _asset_or_404(body.asset_id, db)
     src = db.get(User, body.from_user_id)
     dst = db.get(User, body.to_user_id)
     if not src or not dst:
-        raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản")
+        raise HTTPException(status_code=404, detail=tr("Không tìm thấy tài khoản.", "Account not found."))
     if dst.role_label not in ("investor", "issuer"):
-        raise HTTPException(status_code=400, detail="Chỉ chuyển cho ví nhà đầu tư hoặc nhà phát hành")
+        raise HTTPException(
+            status_code=400,
+            detail=tr(
+                "Chỉ có thể chuyển đến ví của nhà đầu tư hoặc đơn vị phát hành.",
+                "Tokens can only be transferred to an investor or issuer wallet.",
+            ),
+        )
 
     token = asset_token(row.token_address)
     src_addr = Web3.to_checksum_address(src.address)
@@ -81,11 +103,17 @@ def forced_transfer(
     if amount > balance:
         raise HTTPException(
             status_code=400,
-            detail=f"Ví nguồn chỉ có {fmt_tokens(balance, row.symbol or '')}, không đủ để chuyển {fmt_tokens(amount, row.symbol or '')}",
+            detail=tr(
+                f"Ví nguồn chỉ có {fmt_tokens(balance, row.symbol or '')}, không đủ để chuyển {fmt_tokens(amount, row.symbol or '')}.",
+                f"Source wallet only holds {fmt_tokens(balance, row.symbol or '')}, which is not enough to transfer {fmt_tokens(amount, row.symbol or '')}.",
+            ),
         )
     # forcedTransfer skips every on-chain check, so the receiver is checked here.
     if not _on_chain_verified(dst_addr):
-        raise HTTPException(status_code=400, detail="Ví nhận chưa được KYC / whitelist, không thể nhận token")
+        raise HTTPException(
+            status_code=400,
+            detail=tr("Ví nhận chưa được xác minh KYC nên không thể nhận token.", "The recipient wallet is not KYC verified and cannot receive tokens."),
+        )
     # Revoked KYC claims leave the wallet unverified on ONCHAINID even if the legacy list lags.
     if onchainid.available():
         try:
@@ -95,11 +123,16 @@ def forced_transfer(
         if not claims_ok:
             raise HTTPException(
                 status_code=400,
-                detail="Ví nhận chưa có KYC hợp lệ trên ONCHAINID (claim đã bị thu hồi hoặc chưa cấp), "
-                "không thể nhận token",
+                detail=tr(
+                    "Ví nhận chưa có hồ sơ định danh số KYC hợp lệ (đã bị thu hồi hoặc chưa cấp) nên không thể nhận token.",
+                    "The recipient wallet does not have an active verified Digital Identity and cannot receive tokens.",
+                ),
             )
     if bool(token.functions.isFrozen(dst_addr).call()):
-        raise HTTPException(status_code=400, detail="Ví nhận đang bị đóng băng với tài sản này")
+        raise HTTPException(
+            status_code=400,
+            detail=tr("Tài khoản ví nhận đang bị tạm khóa đối với tài sản này.", "The recipient account is frozen for this property."),
+        )
 
     note = json.dumps(
         {
@@ -135,10 +168,26 @@ def forced_transfer(
         tx_hash=tx_hash,
     )
     moved = fmt_tokens(amount, row.symbol or "")
-    notify(db, src.id, "freeze", f"Chuyển giao cưỡng chế {row.symbol}",
-           f"Bộ phận tuân thủ đã chuyển {moved} khỏi ví của bạn. Lý do: {reason}", tx_hash=tx_hash)
-    notify(db, dst.id, "freeze", f"Nhận chuyển giao cưỡng chế {row.symbol}",
-           f"Ví của bạn nhận {moved} theo quyết định của bộ phận tuân thủ. Lý do: {reason}", tx_hash=tx_hash)
+    notify(
+        db,
+        src.id,
+        "freeze",
+        f"Chuyển giao thu hồi {row.symbol}",
+        f"Bộ phận tuân thủ đã chuyển {moved} khỏi ví của bạn. Lý do: {reason}",
+        title_en=f"Recovery transfer: {row.symbol}",
+        message_en=f"Compliance transferred {moved} out of your wallet. Reason: {reason}",
+        tx_hash=tx_hash,
+    )
+    notify(
+        db,
+        dst.id,
+        "freeze",
+        f"Nhận chuyển giao thu hồi {row.symbol}",
+        f"Ví của bạn nhận {moved} theo quyết định của bộ phận tuân thủ. Lý do: {reason}",
+        title_en=f"Recovery transfer received: {row.symbol}",
+        message_en=f"Your wallet received {moved} via a compliance recovery transfer. Reason: {reason}",
+        tx_hash=tx_hash,
+    )
     return {
         "asset_id": row.id,
         "from": src_addr,

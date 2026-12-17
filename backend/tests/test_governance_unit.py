@@ -169,8 +169,8 @@ class ProposalActions(unittest.TestCase):
             ([], "ít nhất"),
             ([{"type": "set_status", "status": "Demolished"}], "Trạng thái"),
             ([{"type": "treasury_payout", "recipient": "0x" + "12" * 20, "amount": "0"}], "lớn hơn 0"),
-            ([{"type": "record_decision", "document_hash": "0x1234"}], "32 byte"),
-            ([{"type": "selfdestruct"}], "không hỗ trợ"),
+            ([{"type": "record_decision", "document_hash": "0x1234"}], "64 ký tự hex"),
+            ([{"type": "selfdestruct"}], "không được hỗ trợ"),
         ):
             with self.subTest(bad=bad):
                 with self.assertRaises(gov.GovernanceError) as ctx:
@@ -246,5 +246,5 @@ class WrappedRevert(unittest.TestCase):
         inner = Web3.keccak(text="AccessControlUnauthorizedAccount(address,bytes32)")[:4] + bytes(64)
         data = Web3.keccak(text="CallFailed(uint256,bytes)")[:4] + encode(["uint256", "bytes"], [3, inner])
         text = friendly_revert(f"execution reverted: custom error 0x{data.hex()}")
-        self.assertIn("Lệnh bên trong giao dịch multisig bị revert", text)
-        self.assertIn("không giữ vai trò", text)
+        self.assertIn("Thao tác trong yêu cầu quản trị không thể thực hiện", text)
+        self.assertIn("không có quyền", text)

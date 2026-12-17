@@ -4,7 +4,7 @@ import Link from "next/link";
 import { LanguageSwitcher } from "@/components/ui/LanguageSwitcher";
 import { useLanguage } from "@/context/LanguageContext";
 import { useAuth } from "@/lib/auth";
-import { APP_NAME, APP_TAGLINE } from "@/lib/brand";
+import { APP_NAME } from "@/lib/brand";
 
 export function PublicHeader() {
   const { user } = useAuth();
@@ -18,7 +18,7 @@ export function PublicHeader() {
         </span>
         <span>
           <strong>{APP_NAME}</strong>
-          <small>{APP_TAGLINE}</small>
+          <small>{t("trading.brand.tagline")}</small>
         </span>
       </Link>
       <nav aria-label={t("public.nav.label")} className="ds-land-nav">

@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.core.i18n import tr
 from app.models.db import User, get_db
 from app.services import corporate_actions as svc
 from app.services import workflow as wf
@@ -76,7 +77,10 @@ def get_chain_time(_: User = Depends(get_current_user)):
     try:
         block = get_web3().eth.get_block("latest")
     except Exception as exc:  # noqa: BLE001
-        raise HTTPException(status_code=503, detail="Không đọc được thời gian chuỗi") from exc
+        raise HTTPException(
+            status_code=503,
+            detail=tr("Không thể đọc thời gian hệ thống.", "Could not read current network time."),
+        ) from exc
     return {"block_number": int(block["number"]), "timestamp": int(block["timestamp"])}
 
 

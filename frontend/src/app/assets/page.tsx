@@ -6,10 +6,10 @@ import { Building2, Search } from "lucide-react";
 import { AssetStatusBadge } from "@/components/asset/AssetOverviewView";
 import { PublicHeader } from "@/components/asset/PublicHeader";
 import { Tag } from "@/components/ds/primitives";
-import { PageHead, SUBTYPES, musdc, n0 } from "@/components/ds/workflow";
+import { PageHead, musdc, n0 } from "@/components/ds/workflow";
 import { useLanguage } from "@/context/LanguageContext";
 import { api, type PublicAssetItem } from "@/lib/api";
-import { APP_NAME, APP_TAGLINE } from "@/lib/brand";
+import { APP_NAME } from "@/lib/brand";
 import { friendlyError, isoTime, pct } from "@/lib/format";
 
 const FILTER_STATUSES = ["all", "offering", "upcoming", "trading", "liquidating"] as const;
@@ -79,7 +79,7 @@ export default function PublicAssetsPage() {
     });
   }, [items, statusFilter, nq05Only, query]);
 
-  const subtypeLabel = (value: string) => SUBTYPES.find((s) => s.value === value)?.label ?? value;
+  const subtypeLabel = (value: string) => t(`trading.subtype.${value}`, value);
 
   return (
     <div className="ds-land">
@@ -288,7 +288,7 @@ export default function PublicAssetsPage() {
 
       <footer className="ds-land-foot">
         <span>
-          {APP_NAME}, {APP_TAGLINE.toLowerCase()}
+          {APP_NAME}, {t("trading.brand.tagline").toLowerCase()}
         </span>
         <Link href="/login" className="ds-link">
           {t("public.nav.login")}

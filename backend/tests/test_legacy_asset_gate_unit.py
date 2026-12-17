@@ -25,7 +25,7 @@ DRAFT_BODY = {
     "symbol": "GATE",
 }
 
-ROLE_DENIED = "Vai trò của bạn không được phép thao tác này"
+ROLE_DENIED = "Tài khoản của bạn không có quyền thực hiện thao tác này."
 
 # Strong secrets so Settings accepts LAB_MODE=false (public Anvil keys are refused).
 _STRONG = {
@@ -131,7 +131,7 @@ class LegacyAssetGate(unittest.TestCase):
         detail = response.json()["detail"]
         self.assertIsInstance(detail, dict)
         self.assertEqual(detail["code"], "use_dossier_flow")
-        self.assertIn("/workflow/dossiers", detail["message"])
+        self.assertIn("hồ sơ phát hành", detail["message"])
 
     def _assert_role_denied(self, response):
         self.assertEqual(response.status_code, 403, response.text)

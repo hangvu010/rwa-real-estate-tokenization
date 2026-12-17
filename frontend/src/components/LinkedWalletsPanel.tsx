@@ -32,18 +32,18 @@ export function LinkedWalletsPanel({ compact = false }: { compact?: boolean }) {
   const canLink = Boolean(data?.identity);
 
   function statusLabel(status: LinkedWallet["status"]) {
-    if (status === "approving") return t("linkedWallets.status.approving", "Đang đăng ký on-chain");
-    if (status === "approved") return t("linkedWallets.status.approved", "Đã liên kết");
-    if (status === "unlinking") return t("linkedWallets.status.unlinking", "Đang gỡ liên kết");
-    if (status === "rejected") return t("linkedWallets.status.rejected", "Đã từ chối");
-    if (status === "unlinked") return t("linkedWallets.status.unlinked", "Đã gỡ liên kết");
-    return t("linkedWallets.status.pending", "Chờ Compliance duyệt");
+    if (status === "approving") return t("comp.linkedWallets.status.approving");
+    if (status === "approved") return t("comp.linkedWallets.status.approved");
+    if (status === "unlinking") return t("comp.linkedWallets.status.unlinking");
+    if (status === "rejected") return t("comp.linkedWallets.status.rejected");
+    if (status === "unlinked") return t("comp.linkedWallets.status.unlinked");
+    return t("comp.linkedWallets.status.pending");
   }
 
   function onGetChallenge() {
     const trimmed = address.trim();
     if (!trimmed) {
-      fail(new Error(t("linkedWallets.err.address", "Hãy nhập địa chỉ ví hợp lệ (0x...)")));
+      fail(new Error(t("comp.linkedWallets.err.address")));
       return;
     }
     void run("challenge", async () => {
@@ -61,7 +61,7 @@ export function LinkedWalletsPanel({ compact = false }: { compact?: boolean }) {
   function onSignWithWallet() {
     const trimmed = address.trim();
     if (!trimmed) {
-      fail(new Error(t("linkedWallets.err.address", "Hãy nhập địa chỉ ví hợp lệ (0x...)")));
+      fail(new Error(t("comp.linkedWallets.err.address")));
       return;
     }
     void run("sign", async () => {
@@ -73,7 +73,7 @@ export function LinkedWalletsPanel({ compact = false }: { compact?: boolean }) {
         await connectWallet(res.address);
         const sig = await personalSign(res.address, res.message);
         setSignature(sig);
-        notify(t("linkedWallets.notify.signed", "Đã ký xác nhận bằng ví mới"));
+        notify(t("comp.linkedWallets.notify.signed"));
       } catch (err) {
         fail(err);
       }
@@ -85,11 +85,11 @@ export function LinkedWalletsPanel({ compact = false }: { compact?: boolean }) {
     const trimmedAddr = address.trim();
     const trimmedSig = signature.trim();
     if (!trimmedAddr) {
-      fail(new Error(t("linkedWallets.err.address", "Hãy nhập địa chỉ ví hợp lệ (0x...)")));
+      fail(new Error(t("comp.linkedWallets.err.address")));
       return;
     }
     if (!trimmedSig) {
-      fail(new Error(t("linkedWallets.err.signature", "Hãy ký hoặc dán chữ ký xác nhận của ví mới")));
+      fail(new Error(t("comp.linkedWallets.err.signature")));
       return;
     }
     void run("submit", async () => {
@@ -100,7 +100,7 @@ export function LinkedWalletsPanel({ compact = false }: { compact?: boolean }) {
           nonce: challengeNonce || undefined,
           label: label.trim(),
         });
-        notify(t("linkedWallets.notify.requested", "Đã gửi yêu cầu liên kết ví — chờ Compliance duyệt"));
+        notify(t("comp.linkedWallets.notify.requested"));
         setAddress("");
         setLabel("");
         setChallengeMsg("");
@@ -118,37 +118,32 @@ export function LinkedWalletsPanel({ compact = false }: { compact?: boolean }) {
       {!compact && (
         <div>
           <h2 style={{ fontSize: 16, fontWeight: 600, marginBottom: 4 }}>
-            {t("linkedWallets.title", "Ví liên kết ONCHAINID")}
+            {t("comp.linkedWallets.title")}
           </h2>
           <p className="ds-muted" style={{ fontSize: 13 }}>
-            {t(
-              "linkedWallets.subtitle",
-              "Gắn thêm ví vào cùng một ONCHAINID. Mọi hạn mức bậc KYC được tính gộp theo danh tính."
-            )}
+            {t("comp.linkedWallets.subtitle")}
           </p>
         </div>
       )}
 
       <dl className="ds-figures" style={{ margin: 0 }}>
         <div>
-          <dt>{t("linkedWallets.primary", "Ví chính")}</dt>
+          <dt>{t("comp.linkedWallets.primary")}</dt>
           <dd className="mono" style={{ fontSize: 13 }}>
             {data?.primary_address ? shortAddr(data.primary_address) : "—"}
           </dd>
         </div>
         <div>
-          <dt>{t("linkedWallets.identity", "ONCHAINID")}</dt>
+          <dt>{t("comp.linkedWallets.identity")}</dt>
           <dd className="mono" style={{ fontSize: 13 }}>
-            {data?.identity
-              ? shortAddr(data.identity)
-              : t("linkedWallets.identityPending", "Chưa cấp (cần duyệt KYC)")}
+            {data?.identity ? shortAddr(data.identity) : t("comp.linkedWallets.identityPending")}
           </dd>
         </div>
       </dl>
 
       {data && data.wallets.length === 0 ? (
         <p className="ds-muted" style={{ fontSize: 13 }}>
-          {t("linkedWallets.empty", "Chưa có ví phụ nào được liên kết.")}
+          {t("comp.linkedWallets.empty")}
         </p>
       ) : data ? (
         <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 10 }}>
@@ -178,10 +173,25 @@ export function LinkedWalletsPanel({ compact = false }: { compact?: boolean }) {
                 </div>
                 <div className="ds-muted" style={{ fontSize: 12, marginTop: 2 }}>
                   {isoTime(w.created_at)}
-                  {w.tx_hash ? ` · tx ${shortAddr(w.tx_hash)}` : ""}
-                  {w.unlink_tx_hash ? ` · unlink ${shortAddr(w.unlink_tx_hash)}` : ""}
                   {w.review_note ? ` · ${w.review_note}` : ""}
                 </div>
+                {(w.tx_hash || w.unlink_tx_hash) && (
+                  <details className="ds-muted" style={{ fontSize: 11, marginTop: 4 }}>
+                    <summary style={{ cursor: "pointer" }}>{t("admin.techDetails")}</summary>
+                    <div className="mono" style={{ marginTop: 2 }}>
+                      {w.tx_hash && (
+                        <div title={w.tx_hash}>
+                          {t("admin.txId")}: {shortAddr(w.tx_hash)}
+                        </div>
+                      )}
+                      {w.unlink_tx_hash && (
+                        <div title={w.unlink_tx_hash}>
+                          {t("comp.linkedWallets.unlinkTx")}: {shortAddr(w.unlink_tx_hash)}
+                        </div>
+                      )}
+                    </div>
+                  </details>
+                )}
               </div>
               <Tag tone={STATUS_TONE[w.status]}>{statusLabel(w.status)}</Tag>
             </li>
@@ -194,22 +204,17 @@ export function LinkedWalletsPanel({ compact = false }: { compact?: boolean }) {
         className="grid gap-3"
         style={{ borderTop: "1px solid var(--ds-line)", paddingTop: 14, maxWidth: 540 }}
       >
-        <div style={{ fontWeight: 600, fontSize: 14 }}>
-          {t("linkedWallets.addHeading", "Thêm ví phụ mới")}
-        </div>
+        <div style={{ fontWeight: 600, fontSize: 14 }}>{t("comp.linkedWallets.addHeading")}</div>
         {data && !canLink && (
           <p className="ds-empty" style={{ fontSize: 13 }}>
-            {t(
-              "linkedWallets.needKyc",
-              "Cần hoàn tất duyệt KYC và được cấp ONCHAINID trước khi yêu cầu liên kết ví phụ."
-            )}
+            {t("comp.linkedWallets.needKyc")}
           </p>
         )}
-        <Field id={`lw-addr-${compact ? "c" : "p"}`} label={t("linkedWallets.field.address", "Địa chỉ ví mới")}>
+        <Field id={`lw-addr-${compact ? "c" : "p"}`} label={t("comp.linkedWallets.field.address")}>
           <input
             id={`lw-addr-${compact ? "c" : "p"}`}
             className="ds-input mono"
-            placeholder="0x..."
+            placeholder={t("comp.linkedWallets.field.addressPlaceholder")}
             value={address}
             disabled={!canLink || Boolean(busy)}
             onChange={(e) => {
@@ -220,11 +225,11 @@ export function LinkedWalletsPanel({ compact = false }: { compact?: boolean }) {
             }}
           />
         </Field>
-        <Field id={`lw-label-${compact ? "c" : "p"}`} label={t("linkedWallets.field.label", "Nhãn gợi nhớ (tuỳ chọn)")}>
+        <Field id={`lw-label-${compact ? "c" : "p"}`} label={t("comp.linkedWallets.field.label")}>
           <input
             id={`lw-label-${compact ? "c" : "p"}`}
             className="ds-input"
-            placeholder={t("linkedWallets.field.labelPlaceholder", "Ví dụ: Ví cứng Ledger")}
+            placeholder={t("comp.linkedWallets.field.labelPlaceholder")}
             value={label}
             disabled={!canLink || Boolean(busy)}
             onChange={(e) => setLabel(e.target.value)}
@@ -233,16 +238,16 @@ export function LinkedWalletsPanel({ compact = false }: { compact?: boolean }) {
 
         <div className="flex flex-wrap gap-2">
           <Button type="button" disabled={!canLink || Boolean(busy) || !address.trim()} onClick={onSignWithWallet}>
-            {t("linkedWallets.signWallet", "Ký bằng ví mới (MetaMask)")}
+            {t("comp.linkedWallets.signWallet")}
           </Button>
           <Button type="button" variant="quiet" disabled={!canLink || Boolean(busy) || !address.trim()} onClick={onGetChallenge}>
-            {t("linkedWallets.getChallenge", "Lấy thông điệp ký")}
+            {t("comp.linkedWallets.getChallenge")}
           </Button>
         </div>
 
         {challengeMsg && (
           <div className="ds-muted" style={{ fontSize: 12 }}>
-            <div style={{ fontWeight: 600 }}>{t("linkedWallets.challenge", "Thông điệp cần ký")}:</div>
+            <div style={{ fontWeight: 600 }}>{t("comp.linkedWallets.challenge")}:</div>
             <pre className="mono" style={{ whiteSpace: "pre-wrap", wordBreak: "break-all", marginTop: 2 }}>
               {challengeMsg}
             </pre>
@@ -251,12 +256,12 @@ export function LinkedWalletsPanel({ compact = false }: { compact?: boolean }) {
 
         <Field
           id={`lw-sig-${compact ? "c" : "p"}`}
-          label={t("linkedWallets.field.signature", "Chữ ký xác nhận sở hữu (EIP-191)")}
+          label={t("comp.linkedWallets.field.signature")}
         >
           <input
             id={`lw-sig-${compact ? "c" : "p"}`}
             className="ds-input mono"
-            placeholder="0x..."
+            placeholder={t("comp.linkedWallets.field.addressPlaceholder")}
             value={signature}
             disabled={!canLink || Boolean(busy)}
             onChange={(e) => setSignature(e.target.value)}
@@ -269,9 +274,7 @@ export function LinkedWalletsPanel({ compact = false }: { compact?: boolean }) {
             type="submit"
             disabled={!canLink || Boolean(busy) || !address.trim() || !signature.trim()}
           >
-            {busy === "submit"
-              ? t("linkedWallets.submitting", "Đang gửi…")
-              : t("linkedWallets.submit", "Gửi yêu cầu liên kết ví")}
+            {busy === "submit" ? t("comp.linkedWallets.submitting") : t("comp.linkedWallets.submit")}
           </Button>
         </div>
       </form>
@@ -280,7 +283,7 @@ export function LinkedWalletsPanel({ compact = false }: { compact?: boolean }) {
 
   if (compact) return body;
   return (
-    <section className="ds-panel" aria-label={t("linkedWallets.title", "Ví liên kết ONCHAINID")}>
+    <section className="ds-panel" aria-label={t("comp.linkedWallets.title")}>
       <div className="ds-panel-body">{body}</div>
     </section>
   );

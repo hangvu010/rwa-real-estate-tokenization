@@ -3,7 +3,7 @@
 import { useLanguage } from "@/context/LanguageContext";
 import type { KycRevocationResult } from "@/lib/api";
 
-/** Opt-in "Thu hồi KYC (ONCHAINID)" checkbox shown next to a freeze action. */
+/** Opt-in KYC revocation checkbox shown alongside an account freeze action. */
 export function KycRevokeCheckbox({
   checked,
   onChange,
@@ -27,19 +27,16 @@ export function KycRevokeCheckbox({
           onChange={(e) => onChange(e.target.checked)}
           aria-describedby={`${id}-help`}
         />
-        {t("revoke.label", "Thu hồi KYC (ONCHAINID)")}
+        {t("comp.revoke.label")}
       </label>
       <p id={`${id}-help`} className="pl-6 text-xs text-[var(--muted)]">
-        {t(
-          "revoke.help",
-          "Thu hồi claim KYC trên ONCHAINID và gỡ ví khỏi whitelist: chặn nhà đầu tư trên mọi tài sản; vẫn rút vốn được qua thanh lý/mua lại.",
-        )}
+        {t("comp.revoke.help")}
       </p>
     </div>
   );
 }
 
-/** Outcome of the revocation, including a partial failure after a successful freeze. */
+/** Outcome of KYC revocation, including a partial failure after a successful freeze. */
 export function KycRevokeResult({ result }: { result: KycRevocationResult | null | undefined }) {
   const { t, lang } = useLanguage();
   if (!result) return null;
@@ -54,20 +51,21 @@ export function KycRevokeResult({ result }: { result: KycRevocationResult | null
       }`}
     >
       <p className="font-medium">
-        {bad
-          ? t("revoke.partialTitle", "Đóng băng thành công, thu hồi KYC chưa hoàn tất")
-          : t("revoke.okTitle", "Kết quả thu hồi KYC")}
+        {bad ? t("comp.revoke.partialTitle") : t("comp.revoke.okTitle")}
       </p>
       <p>{lang === "en" ? result.message_en : result.message_vi}</p>
       {result.error && <p className="text-xs">{result.error}</p>}
       {result.tx_hashes.length > 0 && (
-        <ul className="mt-1 grid gap-0.5 text-xs">
-          {result.tx_hashes.map((h) => (
-            <li key={h} className="mono ds-hash" title={h}>
-              tx {h}
-            </li>
-          ))}
-        </ul>
+        <details className="mt-1.5 text-xs text-[var(--muted)]">
+          <summary className="cursor-pointer select-none">{t("admin.techDetails")}</summary>
+          <ul className="mt-1 grid gap-0.5">
+            {result.tx_hashes.map((h) => (
+              <li key={h} className="mono ds-hash" title={h}>
+                {t("admin.txId")}: {h}
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
     </div>
   );

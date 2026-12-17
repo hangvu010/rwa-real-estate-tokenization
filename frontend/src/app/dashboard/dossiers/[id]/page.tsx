@@ -1,10 +1,5 @@
 "use client";
 
-/*
- * Hồ sơ phát hành — wizard 7 bước thu thập theo đặc tả P1-03.
- * Nộp duyệt / token hóa / lên lịch là hành động theo trạng thái (cột phải + thanh hành động),
- * không còn là "bước" trong wizard. Mọi chuyển trạng thái vẫn qua POST .../transitions.
- */
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { FormEvent, Suspense, useEffect, useMemo, useState } from "react";
@@ -29,11 +24,11 @@ import {
   sha256File,
   utcToLocalInput,
 } from "@/components/ds/workflow";
+import { useLanguage } from "@/context/LanguageContext";
 import { api, missingLabel, type AppraisalInput, type Dossier, type SpvInput, type TermsDraft, type WfOffering } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { isoTime, shortAddr } from "@/lib/format";
 import { useBusy } from "@/lib/useData";
-import { useLanguage } from "@/context/LanguageContext";
 
 const EDITABLE = ["draft", "needs_info"];
 const LIVE = ["scheduled", "open", "paused", "succeeded", "settled"];
@@ -155,13 +150,7 @@ function DossierPage() {
       ) : (
         <>
           {role === "issuer" && d && !EDITABLE.includes(d.state) && (
-            <ActionBar
-              d={d}
-              busy={busy}
-              act={act}
-              notify={notify}
-              reload={reload}
-            />
+            <ActionBar d={d} busy={busy} act={act} notify={notify} reload={reload} />
           )}
           <div className="ds-wizard-layout">
             <div className="ds-panel ds-wizard">
@@ -322,7 +311,7 @@ function DossierPage() {
                   {(completeness?.steps ?? STEPS.map((s) => ({ key: s.key, label: t(s.titleKey), ok: false }))).map((c) => (
                     <li key={c.key}>
                       <Tag tone={c.ok ? "good" : "action"}>{c.ok ? t("wizard.summary.ok") : t("wizard.summary.missing")}</Tag>
-                      <span>{c.label}</span>
+                      <span>{t(`wizard.step.${c.key}`, c.label)}</span>
                     </li>
                   ))}
                 </ul>
@@ -388,7 +377,11 @@ function DossierPage() {
 }
 
 function ActionBar({
-  d, busy, act, notify, reload,
+  d,
+  busy,
+  act,
+  notify,
+  reload,
 }: {
   d: Dossier;
   busy: string | null;
@@ -483,7 +476,11 @@ function ActionBar({
 }
 
 function CreateOfferingForm({
-  d, busy, act, reload, notify,
+  d,
+  busy,
+  act,
+  reload,
+  notify,
 }: {
   d: Dossier;
   busy: string | null;
@@ -491,7 +488,8 @@ function CreateOfferingForm({
   reload: () => Promise<Dossier>;
   notify: (t: string) => void;
 }) {
-  const { t } = useLanguage();
+  const { t, lang } = useLanguage();
+  const dtLang = lang === "en" ? "en-US" : "vi-VN";
   const td = d.terms_draft ?? {};
   const defaults = useMemo(() => {
     const nowMs = Date.now();
@@ -502,13 +500,9 @@ function CreateOfferingForm({
     };
     const origOpen = parseMs(td.opens_at);
     const origClose = parseMs(td.closes_at);
-    const opensIso = Number.isFinite(origOpen) && origOpen > nowMs
-      ? td.opens_at!
-      : new Date(nowMs + 10 * 60 * 1000).toISOString();
+    const opensIso = Number.isFinite(origOpen) && origOpen > nowMs ? td.opens_at! : new Date(nowMs + 10 * 60 * 1000).toISOString();
     const minCloseMs = new Date(/[zZ]$/.test(opensIso) ? opensIso : `${opensIso}Z`).getTime() + 49 * 3600 * 1000;
-    const closesIso = Number.isFinite(origClose) && origClose > minCloseMs
-      ? td.closes_at!
-      : new Date(Math.max(minCloseMs, nowMs + 14 * 86400 * 1000)).toISOString();
+    const closesIso = Number.isFinite(origClose) && origClose > minCloseMs ? td.closes_at! : new Date(Math.max(minCloseMs, nowMs + 14 * 86400 * 1000)).toISOString();
     return {
       opens: utcToLocalInput(opensIso),
       closes: utcToLocalInput(closesIso),
@@ -550,10 +544,10 @@ function CreateOfferingForm({
             <span>mUSDC</span>
           </div>
         </Field>
-        <Field id="co-soft" label="Soft cap">
+        <Field id="co-soft" label={t("ops.dossier.field.softCap")}>
           <input id="co-soft" name="soft" className="ds-input num" type="number" min="1" required defaultValue={td.soft_cap_tokens ?? ""} />
         </Field>
-        <Field id="co-hard" label="Hard cap">
+        <Field id="co-hard" label={t("ops.dossier.field.hardCap")}>
           <input id="co-hard" name="hard" className="ds-input num" type="number" min="1" required defaultValue={td.hard_cap_tokens ?? ""} />
         </Field>
         <Field id="co-min" label={t("wizard.field.minBuy")}>
@@ -565,11 +559,11 @@ function CreateOfferingForm({
         <Field id="co-tier2" label={t("wizard.field.tier2")}>
           <input id="co-tier2" name="tier2" className="ds-input num" type="number" min="0" required defaultValue={td.tier2_max_tokens ?? 0} />
         </Field>
-        <Field id="co-opens" label={t("wizard.field.opens")} hint={t("wizard.field.dtHint", "Ngày/tháng/năm, giờ 24h (theo giờ máy)")}>
-          <input id="co-opens" name="opens" className="ds-input" type="datetime-local" lang="vi-VN" required defaultValue={defaults.opens} />
+        <Field id="co-opens" label={t("wizard.field.opens")} hint={t("wizard.field.dtHint")}>
+          <input id="co-opens" name="opens" className="ds-input" type="datetime-local" lang={dtLang} required defaultValue={defaults.opens} />
         </Field>
-        <Field id="co-closes" label={t("wizard.field.closes")} hint={t("wizard.field.dtHint", "Ngày/tháng/năm, giờ 24h (theo giờ máy)")}>
-          <input id="co-closes" name="closes" className="ds-input" type="datetime-local" lang="vi-VN" required defaultValue={defaults.closes} />
+        <Field id="co-closes" label={t("wizard.field.closes")} hint={t("wizard.field.dtHint")}>
+          <input id="co-closes" name="closes" className="ds-input" type="datetime-local" lang={dtLang} required defaultValue={defaults.closes} />
         </Field>
         <Field id="co-fee" label={t("wizard.field.fee")}>
           <input id="co-fee" name="fee_bps" className="ds-input num" type="number" min="0" max="1000" defaultValue={td.fee_bps ?? 150} />
@@ -594,7 +588,12 @@ function CreateOfferingForm({
   );
 }
 
-function StepInfo({ d, editable, busy, onSave }: {
+function StepInfo({
+  d,
+  editable,
+  busy,
+  onSave,
+}: {
   d: Dossier | null;
   editable: boolean;
   busy: boolean;
@@ -632,7 +631,9 @@ function StepInfo({ d, editable, busy, onSave }: {
         <Field id="subtype" label={t("wizard.field.subtype")}>
           <select id="subtype" name="subtype" className="ds-input" defaultValue={d?.subtype || "apartment"} disabled={!editable}>
             {SUBTYPES.map((s) => (
-              <option key={s.value} value={s.value}>{s.label}</option>
+              <option key={s.value} value={s.value}>
+                {t(`ops.dossier.subtype.${s.value}`, s.label)}
+              </option>
             ))}
           </select>
         </Field>
@@ -698,7 +699,14 @@ function StepInfo({ d, editable, busy, onSave }: {
   );
 }
 
-function StepCertificate({ d, editable, busy, onPrev, onFail, onSave }: {
+function StepCertificate({
+  d,
+  editable,
+  busy,
+  onPrev,
+  onFail,
+  onSave,
+}: {
   d: Dossier;
   editable: boolean;
   busy: boolean;
@@ -787,16 +795,26 @@ function StepCertificate({ d, editable, busy, onPrev, onFail, onSave }: {
       </Field>
       {editable && (
         <div className="ds-wizard-foot">
-          <Button variant="secondary" onClick={onPrev}>{t("wizard.prev")}</Button>
+          <Button variant="secondary" onClick={onPrev}>
+            {t("wizard.prev")}
+          </Button>
           <span className="ds-faint">2 / 7</span>
-          <Button type="submit" variant="primary" disabled={busy}>{busy ? t("wizard.saving") : t("wizard.saveNext")}</Button>
+          <Button type="submit" variant="primary" disabled={busy}>
+            {busy ? t("wizard.saving") : t("wizard.saveNext")}
+          </Button>
         </div>
       )}
     </form>
   );
 }
 
-function StepLegal({ d, editable, busy, onPrev, onSave }: {
+function StepLegal({
+  d,
+  editable,
+  busy,
+  onPrev,
+  onSave,
+}: {
   d: Dossier;
   editable: boolean;
   busy: boolean;
@@ -805,7 +823,7 @@ function StepLegal({ d, editable, busy, onPrev, onSave }: {
 }) {
   const { t } = useLanguage();
   const [checks, setChecks] = useState<Record<string, boolean>>(
-    Object.fromEntries(OWNER_LEGAL_ITEMS.map((i) => [i.key, !!d.owner_legal?.[i.key]]))
+    Object.fromEntries(OWNER_LEGAL_ITEMS.map((i) => [i.key, !!d.owner_legal?.[i.key]])),
   );
   return (
     <form
@@ -827,22 +845,34 @@ function StepLegal({ d, editable, busy, onPrev, onSave }: {
               onChange={(e) => setChecks({ ...checks, [i.key]: e.target.checked })}
               style={{ width: 16, height: 16, accentColor: "var(--ds-jade)" }}
             />
-            <label htmlFor={`ol-${i.key}`}>{i.label}</label>
+            <label htmlFor={`ol-${i.key}`}>{t(`ops.dossier.ownerLegal.${i.key}`, i.label)}</label>
           </li>
         ))}
       </ul>
       {editable && (
         <div className="ds-wizard-foot">
-          <Button variant="secondary" onClick={onPrev}>{t("wizard.prev")}</Button>
+          <Button variant="secondary" onClick={onPrev}>
+            {t("wizard.prev")}
+          </Button>
           <span className="ds-faint">3 / 7</span>
-          <Button type="submit" variant="primary" disabled={busy}>{busy ? t("wizard.saving") : t("wizard.saveNext")}</Button>
+          <Button type="submit" variant="primary" disabled={busy}>
+            {busy ? t("wizard.saving") : t("wizard.saveNext")}
+          </Button>
         </div>
       )}
     </form>
   );
 }
 
-function StepPhotos({ d, editable, busy, act, onChanged, onPrev, onNext }: {
+function StepPhotos({
+  d,
+  editable,
+  busy,
+  act,
+  onChanged,
+  onPrev,
+  onNext,
+}: {
   d: Dossier;
   editable: boolean;
   busy: boolean;
@@ -926,8 +956,10 @@ function StepPhotos({ d, editable, busy, act, onChanged, onPrev, onNext }: {
       <ul className="ds-check">
         {[...photos, ...inspections].map((doc) => (
           <li key={doc.id} style={{ gridTemplateColumns: "92px 1fr auto", alignItems: "center" }}>
-            <Tag tone="good">{doc.kind}</Tag>
-            <span>{doc.filename} <span className="ds-hash">{doc.sha256.slice(0, 12)}…</span></span>
+            <Tag tone="good">{t(`ops.dossier.docKind.${doc.kind}`, doc.kind)}</Tag>
+            <span>
+              {doc.filename} <span className="ds-hash">{doc.sha256.slice(0, 12)}…</span>
+            </span>
             {editable && (
               <Button size="sm" variant="danger" disabled={busy} onClick={() => removeDoc(doc.id)}>
                 {t("wizard.deleteDoc")}
@@ -938,9 +970,13 @@ function StepPhotos({ d, editable, busy, act, onChanged, onPrev, onNext }: {
       </ul>
       {editable && (
         <div className="ds-wizard-foot">
-          <Button variant="secondary" onClick={onPrev}>{t("wizard.prev")}</Button>
+          <Button variant="secondary" onClick={onPrev}>
+            {t("wizard.prev")}
+          </Button>
           <span className="ds-faint">4 / 7</span>
-          <Button variant="primary" disabled={!ok || busy} onClick={onNext}>{t("wizard.saveNext")}</Button>
+          <Button variant="primary" disabled={!ok || busy} onClick={onNext}>
+            {t("wizard.saveNext")}
+          </Button>
         </div>
       )}
     </div>
@@ -949,7 +985,6 @@ function StepPhotos({ d, editable, busy, act, onChanged, onPrev, onNext }: {
 
 type AppraisalFormRow = {
   appraiser: string;
-  /** Human-entered value in mUSDC (not raw 6-decimal units). */
   valueMusdc: string;
   report_sha256: string;
   valid_until: string;
@@ -973,7 +1008,14 @@ function emptyAppraisalRow(src?: AppraisalInput): AppraisalFormRow {
   };
 }
 
-function StepValuation({ d, editable, busy, onPrev, onFail, onSave }: {
+function StepValuation({
+  d,
+  editable,
+  busy,
+  onPrev,
+  onFail,
+  onSave,
+}: {
   d: Dossier;
   editable: boolean;
   busy: boolean;
@@ -981,7 +1023,8 @@ function StepValuation({ d, editable, busy, onPrev, onFail, onSave }: {
   onFail: (err: unknown) => void;
   onSave: (appraisals: AppraisalInput[], ai?: string) => void;
 }) {
-  const { t } = useLanguage();
+  const { t, lang } = useLanguage();
+  const dtLang = lang === "en" ? "en-US" : "vi-VN";
   const existing = d.appraisals ?? [];
   const [rows, setRows] = useState<AppraisalFormRow[]>(() =>
     existing.length >= 2
@@ -1018,22 +1061,24 @@ function StepValuation({ d, editable, busy, onPrev, onFail, onSave }: {
       </Field>
       {rows.map((r, i) => (
         <div key={i} className="ds-stack" style={{ borderTop: "1px solid var(--ds-line)", paddingTop: 12 }}>
-          <strong>{t("wizard.appraiser")} {i + 1}</strong>
+          <strong>
+            {t("wizard.appraiser")} {i + 1}
+          </strong>
           <div className="ds-grid2">
             <Field id={`ap-name-${i}`} label={t("wizard.field.appraiser")}>
-              <input id={`ap-name-${i}`} className="ds-input" required value={r.appraiser} disabled={!editable} onChange={(e) => setRows(rows.map((x, j) => j === i ? { ...x, appraiser: e.target.value } : x))} />
+              <input id={`ap-name-${i}`} className="ds-input" required value={r.appraiser} disabled={!editable} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, appraiser: e.target.value } : x)))} />
             </Field>
             <Field id={`ap-val-${i}`} label={t("wizard.field.appraisedValue")}>
               <div className="ds-affix">
-                <input id={`ap-val-${i}`} className="ds-input num" type="number" min="1" step="any" required value={r.valueMusdc} disabled={!editable} onChange={(e) => setRows(rows.map((x, j) => j === i ? { ...x, valueMusdc: e.target.value } : x))} />
+                <input id={`ap-val-${i}`} className="ds-input num" type="number" min="1" step="any" required value={r.valueMusdc} disabled={!editable} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, valueMusdc: e.target.value } : x)))} />
                 <span>mUSDC</span>
               </div>
             </Field>
-            <Field id={`ap-until-${i}`} label={t("wizard.field.validUntil")} hint={t("wizard.field.dtHint", "Ngày/tháng/năm, giờ 24h (theo giờ máy)")}>
-              <input id={`ap-until-${i}`} className="ds-input" type="datetime-local" lang="vi-VN" value={utcToLocalInput(r.valid_until || null)} disabled={!editable} onChange={(e) => setRows(rows.map((x, j) => j === i ? { ...x, valid_until: e.target.value ? localToUtcIso(e.target.value) : "" } : x))} />
+            <Field id={`ap-until-${i}`} label={t("wizard.field.validUntil")} hint={t("wizard.field.dtHint")}>
+              <input id={`ap-until-${i}`} className="ds-input" type="datetime-local" lang={dtLang} value={utcToLocalInput(r.valid_until || null)} disabled={!editable} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, valid_until: e.target.value ? localToUtcIso(e.target.value) : "" } : x)))} />
             </Field>
             <Field id={`ap-sig-${i}`} label={t("wizard.field.eip712")}>
-              <input id={`ap-sig-${i}`} className="ds-input ds-hash" required maxLength={200} value={r.signature} disabled={!editable} onChange={(e) => setRows(rows.map((x, j) => j === i ? { ...x, signature: e.target.value } : x))} />
+              <input id={`ap-sig-${i}`} className="ds-input ds-hash" required maxLength={200} value={r.signature} disabled={!editable} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, signature: e.target.value } : x)))} />
             </Field>
           </div>
           <div className="ds-drop">
@@ -1044,16 +1089,21 @@ function StepValuation({ d, editable, busy, onPrev, onFail, onSave }: {
             {editable && (
               <label className="ds-btn ds-btn-secondary">
                 {t("wizard.chooseFile")}
-                <input type="file" className="sr-only" accept=".pdf" onChange={async (e) => {
-                  const f = e.target.files?.[0];
-                  if (!f) return;
-                  try {
-                    const sha = await sha256File(f);
-                    setRows(rows.map((x, j) => j === i ? { ...x, report_sha256: sha } : x));
-                  } catch (err) {
-                    onFail(err);
-                  }
-                }} />
+                <input
+                  type="file"
+                  className="sr-only"
+                  accept=".pdf"
+                  onChange={async (e) => {
+                    const f = e.target.files?.[0];
+                    if (!f) return;
+                    try {
+                      const sha = await sha256File(f);
+                      setRows(rows.map((x, j) => (j === i ? { ...x, report_sha256: sha } : x)));
+                    } catch (err) {
+                      onFail(err);
+                    }
+                  }}
+                />
               </label>
             )}
           </div>
@@ -1061,16 +1111,28 @@ function StepValuation({ d, editable, busy, onPrev, onFail, onSave }: {
       ))}
       {editable && (
         <div className="ds-wizard-foot">
-          <Button variant="secondary" onClick={onPrev}>{t("wizard.prev")}</Button>
+          <Button variant="secondary" onClick={onPrev}>
+            {t("wizard.prev")}
+          </Button>
           <span className="ds-faint">{reportsReady ? "5 / 7" : t("wizard.valuation.needReports")}</span>
-          <Button type="submit" variant="primary" disabled={busy || !reportsReady}>{busy ? t("wizard.saving") : t("wizard.saveNext")}</Button>
+          <Button type="submit" variant="primary" disabled={busy || !reportsReady}>
+            {busy ? t("wizard.saving") : t("wizard.saveNext")}
+          </Button>
         </div>
       )}
     </form>
   );
 }
 
-function StepSpv({ d, editable, busy, defaultWallet, onPrev, onFail, onSave }: {
+function StepSpv({
+  d,
+  editable,
+  busy,
+  defaultWallet,
+  onPrev,
+  onFail,
+  onSave,
+}: {
   d: Dossier;
   editable: boolean;
   busy: boolean;
@@ -1107,7 +1169,7 @@ function StepSpv({ d, editable, busy, defaultWallet, onPrev, onFail, onSave }: {
       <Field id="supply" label={t("wizard.field.supply")}>
         <div className="ds-affix">
           <input id="supply" name="supply" className="ds-input num" type="number" min="1" step="1" required defaultValue={d.max_supply_tokens || ""} disabled={!editable} />
-          <span>token</span>
+          <span>{t("ops.dossier.unit.token")}</span>
         </div>
       </Field>
       <div className="ds-grid2">
@@ -1163,23 +1225,34 @@ function StepSpv({ d, editable, busy, defaultWallet, onPrev, onFail, onSave }: {
       ))}
       {editable && (
         <div className="ds-wizard-foot">
-          <Button variant="secondary" onClick={onPrev}>{t("wizard.prev")}</Button>
+          <Button variant="secondary" onClick={onPrev}>
+            {t("wizard.prev")}
+          </Button>
           <span className="ds-faint">6 / 7</span>
-          <Button type="submit" variant="primary" disabled={busy}>{busy ? t("wizard.saving") : t("wizard.saveNext")}</Button>
+          <Button type="submit" variant="primary" disabled={busy}>
+            {busy ? t("wizard.saving") : t("wizard.saveNext")}
+          </Button>
         </div>
       )}
     </form>
   );
 }
 
-function StepTerms({ d, editable, busy, onPrev, onSave }: {
+function StepTerms({
+  d,
+  editable,
+  busy,
+  onPrev,
+  onSave,
+}: {
   d: Dossier;
   editable: boolean;
   busy: boolean;
   onPrev: () => void;
   onSave: (terms: TermsDraft, yieldBps: number) => void;
 }) {
-  const { t } = useLanguage();
+  const { t, lang } = useLanguage();
+  const dtLang = lang === "en" ? "en-US" : "vi-VN";
   const td = d.terms_draft ?? {};
   const defaults = useMemo(() => {
     const now = new Date(Date.now() + 10 * 60 * 1000);
@@ -1233,10 +1306,10 @@ function StepTerms({ d, editable, busy, onPrev, onSave }: {
             <span>mUSDC</span>
           </div>
         </Field>
-        <Field id="soft" label="Soft cap">
+        <Field id="soft" label={t("ops.dossier.field.softCap")}>
           <input id="soft" name="soft" className="ds-input num" type="number" min="1" required defaultValue={td.soft_cap_tokens ?? ""} disabled={!editable} />
         </Field>
-        <Field id="hard" label="Hard cap">
+        <Field id="hard" label={t("ops.dossier.field.hardCap")}>
           <input id="hard" name="hard" className="ds-input num" type="number" min="1" required defaultValue={td.hard_cap_tokens ?? ""} disabled={!editable} />
         </Field>
         <Field id="min" label={t("wizard.field.minBuy")}>
@@ -1248,11 +1321,11 @@ function StepTerms({ d, editable, busy, onPrev, onSave }: {
         <Field id="tier2" label={t("wizard.field.tier2")}>
           <input id="tier2" name="tier2" className="ds-input num" type="number" min="0" required defaultValue={td.tier2_max_tokens ?? ""} disabled={!editable} />
         </Field>
-        <Field id="opens" label={t("wizard.field.opens")} hint={t("wizard.field.dtHint", "Ngày/tháng/năm, giờ 24h (theo giờ máy)")}>
-          <input id="opens" name="opens" className="ds-input" type="datetime-local" lang="vi-VN" required defaultValue={defaults.opens} disabled={!editable} />
+        <Field id="opens" label={t("wizard.field.opens")} hint={t("wizard.field.dtHint")}>
+          <input id="opens" name="opens" className="ds-input" type="datetime-local" lang={dtLang} required defaultValue={defaults.opens} disabled={!editable} />
         </Field>
-        <Field id="closes" label={t("wizard.field.closes")} hint={t("wizard.field.dtHint", "Ngày/tháng/năm, giờ 24h (theo giờ máy)")}>
-          <input id="closes" name="closes" className="ds-input" type="datetime-local" lang="vi-VN" required defaultValue={defaults.closes} disabled={!editable} />
+        <Field id="closes" label={t("wizard.field.closes")} hint={t("wizard.field.dtHint")}>
+          <input id="closes" name="closes" className="ds-input" type="datetime-local" lang={dtLang} required defaultValue={defaults.closes} disabled={!editable} />
         </Field>
         <Field id="fee_bps" label={t("wizard.field.fee")}>
           <input id="fee_bps" name="fee_bps" className="ds-input num" type="number" min="0" max="1000" defaultValue={td.fee_bps ?? 150} disabled={!editable} />
@@ -1273,9 +1346,13 @@ function StepTerms({ d, editable, busy, onPrev, onSave }: {
       </label>
       {editable && (
         <div className="ds-wizard-foot">
-          <Button variant="secondary" onClick={onPrev}>{t("wizard.prev")}</Button>
+          <Button variant="secondary" onClick={onPrev}>
+            {t("wizard.prev")}
+          </Button>
           <span className="ds-faint">7 / 7</span>
-          <Button type="submit" variant="primary" disabled={busy}>{busy ? t("wizard.saving") : t("wizard.saveTerms")}</Button>
+          <Button type="submit" variant="primary" disabled={busy}>
+            {busy ? t("wizard.saving") : t("wizard.saveTerms")}
+          </Button>
         </div>
       )}
     </form>
@@ -1283,21 +1360,34 @@ function StepTerms({ d, editable, busy, onPrev, onSave }: {
 }
 
 function TermsSummary({ o }: { o: WfOffering }) {
+  const { t } = useLanguage();
   return (
     <dl className="ds-dl">
-      <dt>Trạng thái</dt>
-      <dd><OfferingStateTag state={o.state} /></dd>
-      <dt>Giá</dt>
-      <dd className="num">{musdc(o.price_raw)} mUSDC mỗi token</dd>
-      <dt>Soft cap, hard cap</dt>
-      <dd className="num">{n0(o.soft_cap_tokens)} / {n0(o.hard_cap_tokens)} token</dd>
-      <dt>Thời gian</dt>
-      <dd>{isoTime(o.opens_at)} đến {isoTime(o.closes_at)}</dd>
+      <dt>{t("ops.dossier.terms.status")}</dt>
+      <dd>
+        <OfferingStateTag state={o.state} />
+      </dd>
+      <dt>{t("ops.dossier.terms.price")}</dt>
+      <dd className="num">{t("ops.dossier.terms.priceVal", { price: musdc(o.price_raw) })}</dd>
+      <dt>{t("ops.dossier.terms.caps")}</dt>
+      <dd className="num">
+        {t("ops.dossier.terms.capsVal", { soft: n0(o.soft_cap_tokens), hard: n0(o.hard_cap_tokens) })}
+      </dd>
+      <dt>{t("ops.dossier.terms.window")}</dt>
+      <dd>
+        {t("ops.dossier.terms.windowVal", { start: isoTime(o.opens_at), end: isoTime(o.closes_at) })}
+      </dd>
     </dl>
   );
 }
 
-function ReviewPanel({ d, reload, act, busy, notify }: {
+function ReviewPanel({
+  d,
+  reload,
+  act,
+  busy,
+  notify,
+}: {
   d: Dossier;
   reload: () => Promise<Dossier>;
   act: (key: string, fn: () => Promise<void>) => void;
@@ -1305,13 +1395,14 @@ function ReviewPanel({ d, reload, act, busy, notify }: {
   notify: (msg: string) => void;
 }) {
   const { role } = useShell();
-  const { t } = useLanguage();
+  const { t, lang } = useLanguage();
+  const dtLang = lang === "en" ? "en-US" : "vi-VN";
   const canReview = role === "compliance" && d.state === "legal_review";
   const [checks, setChecks] = useState<Record<string, boolean>>(
-    Object.fromEntries(LEGAL_ITEMS.map((i) => [i.key, !!d.legal_checklist?.[i.key]?.passed]))
+    Object.fromEntries(LEGAL_ITEMS.map((i) => [i.key, !!d.legal_checklist?.[i.key]?.passed])),
   );
   const [notes, setNotes] = useState<Record<string, string>>(
-    Object.fromEntries(LEGAL_ITEMS.map((i) => [i.key, d.legal_checklist?.[i.key]?.note ?? ""]))
+    Object.fromEntries(LEGAL_ITEMS.map((i) => [i.key, d.legal_checklist?.[i.key]?.note ?? ""])),
   );
   const [reason, setReason] = useState("");
   const [code, setCode] = useState("");
@@ -1320,6 +1411,10 @@ function ReviewPanel({ d, reload, act, busy, notify }: {
   const inspections = (d.documents ?? []).filter((x) => x.kind === "inspection");
   const otherDocs = (d.documents ?? []).filter((x) => x.kind !== "photo" && x.kind !== "inspection");
   const td = d.terms_draft ?? {};
+  const subtypeLabel = t(
+    `ops.dossier.subtype.${d.subtype}`,
+    SUBTYPES.find((s) => s.value === d.subtype)?.label ?? d.subtype,
+  );
 
   return (
     <div className="ds-split">
@@ -1330,66 +1425,135 @@ function ReviewPanel({ d, reload, act, busy, notify }: {
           </div>
           <div className="ds-panel-body ds-stack">
             <dl className="ds-dl">
-              <dt>1. Loại, diện tích</dt>
-              <dd>{SUBTYPES.find((s) => s.value === d.subtype)?.label ?? d.subtype}, {n0(d.area_m2)} m² (đất {n0(d.land_area_m2)} m², sàn {n0(d.floor_area_m2)} m²)</dd>
-              <dt>Địa chỉ</dt>
-              <dd>{[d.address, d.commune, d.province].filter(Boolean).join(", ") || "—"}</dd>
-              <dt>Hiện trạng / Xây dựng</dt>
-              <dd>{[d.condition, d.year_built ? `năm ${d.year_built}` : "", d.floors != null ? `${d.floors} tầng` : ""].filter(Boolean).join(" · ") || "—"}</dd>
-              <dt>2. Giấy chứng nhận</dt>
-              <dd className="num">
-                {d.certificate_no || "—"} {d.certificate_issue_no ? `(phát hành: ${d.certificate_issue_no})` : ""}
-                {d.certificate_sha256 && <div className="ds-hash">SHA-256: {d.certificate_sha256}</div>}
-              </dd>
-              <dt>Thửa / Tờ / Mục đích</dt>
-              <dd>{[d.parcel_no && `Thửa ${d.parcel_no}`, d.map_sheet && `Tờ ${d.map_sheet}`, d.land_purpose, d.land_term, d.ownership_form].filter(Boolean).join(" · ") || "—"}</dd>
-              <dt>Chủ sở hữu</dt>
-              <dd>{d.owner_name || "—"}</dd>
-              <dt>3. Pháp lý chủ sở hữu</dt>
+              <dt>{t("ops.dossier.review.step1")}</dt>
               <dd>
-                {OWNER_LEGAL_ITEMS.filter((i) => d.owner_legal?.[i.key]).map((i) => i.label).join("; ") || "Chưa tích mục nào"}
+                {t("ops.dossier.review.areaDetail", {
+                  type: subtypeLabel,
+                  area: n0(d.area_m2),
+                  land: n0(d.land_area_m2),
+                  floor: n0(d.floor_area_m2),
+                })}
               </dd>
-              <dt>4. Ảnh / kiểm định</dt>
+              <dt>{t("ops.dossier.review.address")}</dt>
+              <dd>{[d.address, d.commune, d.province].filter(Boolean).join(", ") || "—"}</dd>
+              <dt>{t("ops.dossier.review.condition")}</dt>
+              <dd>
+                {[
+                  d.condition,
+                  d.year_built ? t("ops.dossier.review.yearBuilt", { year: d.year_built }) : "",
+                  d.floors != null ? t("ops.dossier.review.floors", { count: d.floors }) : "",
+                ]
+                  .filter(Boolean)
+                  .join(" · ") || "—"}
+              </dd>
+              <dt>{t("ops.dossier.review.step2")}</dt>
               <dd className="num">
-                {photos.length} ảnh, {inspections.length} báo cáo kiểm định{otherDocs.length ? `, ${otherDocs.length} tài liệu khác` : ""}
+                {d.certificate_no || "—"}{" "}
+                {d.certificate_issue_no ? t("ops.dossier.review.issueNo", { no: d.certificate_issue_no }) : ""}
+                {d.certificate_sha256 && (
+                  <details className="mt-1 text-xs text-[var(--muted)]">
+                    <summary className="cursor-pointer">{t("ops.techDetails")}</summary>
+                    <div className="ds-hash break-all">{d.certificate_sha256}</div>
+                  </details>
+                )}
+              </dd>
+              <dt>{t("ops.dossier.review.parcel")}</dt>
+              <dd>
+                {[
+                  d.parcel_no && t("ops.dossier.review.parcelNo", { no: d.parcel_no }),
+                  d.map_sheet && t("ops.dossier.review.mapSheet", { no: d.map_sheet }),
+                  d.land_purpose,
+                  d.land_term,
+                  d.ownership_form,
+                ]
+                  .filter(Boolean)
+                  .join(" · ") || "—"}
+              </dd>
+              <dt>{t("ops.dossier.review.owner")}</dt>
+              <dd>{d.owner_name || "—"}</dd>
+              <dt>{t("ops.dossier.review.step3")}</dt>
+              <dd>
+                {OWNER_LEGAL_ITEMS.filter((i) => d.owner_legal?.[i.key])
+                  .map((i) => t(`ops.dossier.ownerLegal.${i.key}`, i.label))
+                  .join("; ") || t("ops.dossier.review.noneChecked")}
+              </dd>
+              <dt>{t("ops.dossier.review.step4")}</dt>
+              <dd className="num">
+                {t("ops.dossier.review.mediaSummary", { photos: photos.length, inspections: inspections.length })}
+                {otherDocs.length ? t("ops.dossier.review.otherDocs", { count: otherDocs.length }) : ""}
                 {(d.documents ?? []).length > 0 && (
                   <ul className="ds-stack" style={{ gap: 4, marginTop: 6 }}>
                     {(d.documents ?? []).map((doc) => (
                       <li key={doc.id} className="text-xs">
-                        <strong>[{doc.kind}]</strong> {doc.filename} <span className="ds-hash">({doc.sha256.slice(0, 12)}…)</span>
+                        <strong>[{t(`ops.dossier.docKind.${doc.kind}`, doc.kind)}]</strong> {doc.filename}{" "}
+                        <span className="ds-hash">({doc.sha256.slice(0, 12)}…)</span>
                       </li>
                     ))}
                   </ul>
                 )}
               </dd>
-              <dt>5. AI & Thẩm định viên</dt>
+              <dt>{t("ops.dossier.review.step5")}</dt>
               <dd>
-                <div className="num">AI ước tính: {d.ai_valuation_raw ? `${musdc(d.ai_valuation_raw)} mUSDC` : "—"}</div>
-                {(d.appraisals ?? []).length === 0 ? "Chưa có báo cáo" : (
+                <div className="num">
+                  {t("ops.dossier.review.aiEst", {
+                    val: d.ai_valuation_raw ? `${musdc(d.ai_valuation_raw)} mUSDC` : "—",
+                  })}
+                </div>
+                {(d.appraisals ?? []).length === 0 ? (
+                  t("ops.dossier.review.noReports")
+                ) : (
                   <ul className="ds-stack" style={{ gap: 4, marginTop: 4 }}>
                     {(d.appraisals ?? []).map((a, idx) => (
                       <li key={idx} className="text-xs">
                         <strong>{a.appraiser}</strong>: <span className="num">{musdc(a.value_raw)} mUSDC</span>
-                        {a.valid_until ? ` · hạn ${isoTime(a.valid_until)}` : ""}
-                        <div className="ds-hash">Báo cáo: {a.report_sha256.slice(0, 16)}… · EIP-712: {a.signature.slice(0, 18)}…</div>
+                        {a.valid_until ? t("ops.dossier.review.validUntil", { date: isoTime(a.valid_until) }) : ""}
+                        <details className="mt-0.5 text-[var(--muted)]">
+                          <summary className="cursor-pointer">{t("ops.techDetails")}</summary>
+                          <div className="ds-hash">
+                            {t("ops.dossier.review.reportProof", {
+                              report: `${a.report_sha256.slice(0, 16)}…`,
+                              sig: `${a.signature.slice(0, 18)}…`,
+                            })}
+                          </div>
+                        </details>
                       </li>
                     ))}
                   </ul>
                 )}
               </dd>
-              <dt>6. Tổng cung & SPV</dt>
+              <dt>{t("ops.dossier.review.step6")}</dt>
               <dd>
-                <div className="num">{n0(d.max_supply_tokens)} token</div>
+                <div className="num">
+                  {n0(d.max_supply_tokens)} {t("ops.dossier.unit.token")}
+                </div>
                 {d.spv ? (
                   <div className="text-xs">
-                    {d.spv.name}, MSDN {d.spv.enterprise_code || "—"}, ĐDPL {d.spv.representative_name || "—"}, ví <span className="ds-hash">{d.spv.wallet_address || "—"}</span>
+                    {t("ops.dossier.review.spvSummary", {
+                      name: d.spv.name,
+                      code: d.spv.enterprise_code || "—",
+                      rep: d.spv.representative_name || "—",
+                    })}
+                    {d.spv.wallet_address && (
+                      <div className="ds-muted">
+                        {t("ops.dossier.review.spvWalletLabel")}:{" "}
+                        <span className="ds-hash">{shortAddr(d.spv.wallet_address)}</span>
+                      </div>
+                    )}
                   </div>
-                ) : "Chưa có"}
+                ) : (
+                  t("ops.dossier.review.notSet")
+                )}
               </dd>
-              <dt>7. Điều khoản chào bán</dt>
+              <dt>{t("ops.dossier.review.step7")}</dt>
               <dd className="num">
-                Giá {musdc(td.price_raw ?? String(DEFAULT_PRICE_MUSDC * 1e6))} mUSDC · Soft/Hard {n0(td.soft_cap_tokens)}/{n0(td.hard_cap_tokens)} ·
-                Tier1/2 {n0(td.tier1_max_tokens)}/{n0(td.tier2_max_tokens)} · NQ05: {td.foreign_only ? "Bật" : "Tắt"}
+                {t("ops.dossier.review.termsLine", {
+                  price: musdc(td.price_raw ?? String(DEFAULT_PRICE_MUSDC * 1e6)),
+                  soft: n0(td.soft_cap_tokens),
+                  hard: n0(td.hard_cap_tokens),
+                  t1: n0(td.tier1_max_tokens),
+                  t2: n0(td.tier2_max_tokens),
+                  foreign: td.foreign_only ? t("ops.dossier.review.on") : t("ops.dossier.review.off"),
+                })}
               </dd>
             </dl>
           </div>
@@ -1409,43 +1573,60 @@ function ReviewPanel({ d, reload, act, busy, notify }: {
                 spv_status: d.spv ? (fd.get("spv_registered") === "on" ? "registered" : "pending") : undefined,
               });
               await reload();
-              notify("Đã lưu kết quả thẩm định");
+              notify(t("ops.dossier.review.legalSaved"));
             });
           }}
         >
           <div className="ds-panel-head">
-            <h2 id="legal">Thẩm định pháp lý</h2>
-            {!canReview && <span className="ds-faint">Chỉ sửa được ở bước thẩm định pháp lý</span>}
+            <h2 id="legal">{t("ops.dossier.review.legalTitle")}</h2>
+            {!canReview && <span className="ds-faint">{t("ops.dossier.review.legalLocked")}</span>}
           </div>
           <div className="ds-panel-body ds-stack">
-            <ul className="ds-check" aria-label="Danh mục pháp lý">
-              {LEGAL_ITEMS.map((i) => (
-                <li key={i.key} style={{ gridTemplateColumns: "28px 1fr 220px", alignItems: "center" }}>
-                  <input type="checkbox" id={`chk-${i.key}`} checked={checks[i.key]} disabled={!canReview} onChange={(e) => setChecks({ ...checks, [i.key]: e.target.checked })} style={{ width: 16, height: 16, accentColor: "var(--ds-jade)" }} />
-                  <label htmlFor={`chk-${i.key}`}>{i.label}</label>
-                  <input className="ds-input" aria-label={`Ghi chú: ${i.label}`} placeholder="Ghi chú…" value={notes[i.key]} disabled={!canReview} onChange={(e) => setNotes({ ...notes, [i.key]: e.target.value })} />
-                </li>
-              ))}
+            <ul className="ds-check" aria-label={t("ops.dossier.review.legalAria")}>
+              {LEGAL_ITEMS.map((i) => {
+                const label = t(`ops.dossier.legalItem.${i.key}`, i.label);
+                return (
+                  <li key={i.key} style={{ gridTemplateColumns: "28px 1fr 220px", alignItems: "center" }}>
+                    <input
+                      type="checkbox"
+                      id={`chk-${i.key}`}
+                      checked={checks[i.key]}
+                      disabled={!canReview}
+                      onChange={(e) => setChecks({ ...checks, [i.key]: e.target.checked })}
+                      style={{ width: 16, height: 16, accentColor: "var(--ds-jade)" }}
+                    />
+                    <label htmlFor={`chk-${i.key}`}>{label}</label>
+                    <input
+                      className="ds-input"
+                      aria-label={t("ops.dossier.review.noteAria", { label })}
+                      placeholder={t("ops.dossier.review.notePh")}
+                      value={notes[i.key]}
+                      disabled={!canReview}
+                      onChange={(e) => setNotes({ ...notes, [i.key]: e.target.value })}
+                    />
+                  </li>
+                );
+              })}
             </ul>
             <div className="ds-grid2">
-              <Field id="valuation" label="Định giá độc lập">
+              <Field id="valuation" label={t("ops.dossier.review.indepVal")}>
                 <div className="ds-affix">
                   <input id="valuation" name="valuation" className="ds-input num" type="number" min="1" step="1" defaultValue={d.valuation_raw ? Number(d.valuation_raw) / 1e6 : ""} disabled={!canReview} />
                   <span>mUSDC</span>
                 </div>
               </Field>
-              <Field id="valid_until" label="Chứng thư còn hạn đến" hint={t("wizard.field.dtHint", "Ngày/tháng/năm, giờ 24h (theo giờ máy)")}>
-                <input id="valid_until" name="valid_until" className="ds-input" type="datetime-local" lang="vi-VN" defaultValue={utcToLocalInput(d.valuation_valid_until)} disabled={!canReview} />
+              <Field id="valid_until" label={t("ops.dossier.review.certValidUntil")} hint={t("wizard.field.dtHint")}>
+                <input id="valid_until" name="valid_until" className="ds-input" type="datetime-local" lang={dtLang} defaultValue={utcToLocalInput(d.valuation_valid_until)} disabled={!canReview} />
               </Field>
             </div>
             <label className="ds-checkrow">
               <input type="checkbox" name="spv_registered" defaultChecked={d.spv?.status === "registered"} disabled={!canReview || !d.spv} />
-              <span>Đã đối chiếu đăng ký doanh nghiệp của SPV</span>
+              <span>{t("ops.dossier.review.spvVerified")}</span>
             </label>
             {canReview && (
               <div>
                 <Button type="submit" variant="secondary" disabled={busy === "legal"}>
-                  {busy === "legal" ? "Đang lưu…" : "Lưu kết quả thẩm định"}
+                  {busy === "legal" ? t("ops.common.saving") : t("ops.dossier.review.saveLegal")}
                 </Button>
               </div>
             )}
@@ -1454,44 +1635,60 @@ function ReviewPanel({ d, reload, act, busy, notify }: {
       </div>
       <aside className="ds-panel ds-sticky" aria-labelledby="decide">
         <div className="ds-panel-head">
-          <h2 id="decide">Quyết định</h2>
+          <h2 id="decide">{t("ops.dossier.review.decideTitle")}</h2>
           <AssetStateTag state={d.state} />
         </div>
         <div className="ds-panel-body ds-stack">
           {moves.length === 0 ? (
-            <p className="ds-muted">Không có bước nào vai trò của bạn được làm ở trạng thái này.</p>
+            <p className="ds-muted">{t("ops.dossier.review.noMoves")}</p>
           ) : (
             <>
               {moves.some((m) => NEEDS_REASON.has(m)) && (
-                <Field id="reason" label="Lý do">
+                <Field id="reason" label={t("ops.dossier.review.reason")}>
                   <textarea id="reason" className="ds-textarea" value={reason} onChange={(e) => setReason(e.target.value)} />
                 </Field>
               )}
               {moves.some((m) => NEEDS_REASON_CODE.has(m)) && (
-                <Field id="code" label="Mã lý do từ chối">
+                <Field id="code" label={t("ops.dossier.review.rejectCode")}>
                   <input id="code" className="ds-input num" value={code} onChange={(e) => setCode(e.target.value)} />
                 </Field>
               )}
-              {moves.map((to) => (
-                <Button
-                  key={to}
-                  block
-                  variant={to === "rejected" ? "danger" : NEEDS_REASON.has(to) || (to === "legal_review" && d.state === "listing_review") ? "secondary" : "primary"}
-                  disabled={busy === `move-${to}` || (NEEDS_REASON.has(to) && !reason.trim()) || (NEEDS_REASON_CODE.has(to) && !code.trim())}
-                  onClick={() =>
-                    (to !== "rejected" || window.confirm("Từ chối hồ sơ này? Issuer sẽ phải lập hồ sơ mới.")) &&
-                    act(`move-${to}`, async () => {
-                      await api.moveDossier(d.id, { to, reason: reason.trim(), reason_code: code.trim() });
-                      await reload();
-                      setReason("");
-                      setCode("");
-                      notify(`Đã chuyển: ${MOVE_LABEL[to] ?? to}`);
-                    })
-                  }
-                >
-                  {to === "legal_review" && d.state === "listing_review" ? "Trả về thẩm định" : (MOVE_LABEL[to] ?? to)}
-                </Button>
-              ))}
+              {moves.map((to) => {
+                const moveLabel =
+                  to === "legal_review" && d.state === "listing_review"
+                    ? t("ops.dossier.move.returnLegal")
+                    : t(`ops.dossier.move.${to}`, MOVE_LABEL[to] ?? to);
+                return (
+                  <Button
+                    key={to}
+                    block
+                    variant={
+                      to === "rejected"
+                        ? "danger"
+                        : NEEDS_REASON.has(to) || (to === "legal_review" && d.state === "listing_review")
+                          ? "secondary"
+                          : "primary"
+                    }
+                    disabled={
+                      busy === `move-${to}` ||
+                      (NEEDS_REASON.has(to) && !reason.trim()) ||
+                      (NEEDS_REASON_CODE.has(to) && !code.trim())
+                    }
+                    onClick={() =>
+                      (to !== "rejected" || window.confirm(t("ops.dossier.review.rejectConfirm"))) &&
+                      act(`move-${to}`, async () => {
+                        await api.moveDossier(d.id, { to, reason: reason.trim(), reason_code: code.trim() });
+                        await reload();
+                        setReason("");
+                        setCode("");
+                        notify(t("ops.dossier.review.movedOk", { label: moveLabel }));
+                      })
+                    }
+                  >
+                    {moveLabel}
+                  </Button>
+                );
+              })}
             </>
           )}
         </div>
@@ -1500,10 +1697,15 @@ function ReviewPanel({ d, reload, act, busy, notify }: {
   );
 }
 
+function DossierFallback() {
+  const { t } = useLanguage();
+  return <p className="ds-empty">{t("ops.common.loading")}</p>;
+}
+
 export default function Page() {
   return (
     <AppShell allow={["issuer", "compliance", "admin", "appraiser", "auditor"]}>
-      <Suspense fallback={<p className="ds-empty">Đang tải…</p>}>
+      <Suspense fallback={<DossierFallback />}>
         <DossierPage />
       </Suspense>
     </AppShell>

@@ -18,6 +18,8 @@ import logging
 import shutil
 from dataclasses import dataclass, field
 
+from app.core.i18n import tr
+
 log = logging.getLogger("rwa.ocr")
 
 _TESS_CHECKED: bool | None = None
@@ -96,8 +98,10 @@ def ocr_image(
 ) -> OcrPage:
     if not ocr_available():
         raise OcrUnavailable(
-            "Tesseract chưa sẵn sàng (cần gói tesseract-ocr và tesseract-ocr-vie). "
-            "Trên WSL: sudo apt install tesseract-ocr tesseract-ocr-vie"
+            tr(
+                "Tính năng quét tài liệu tự động (OCR) hiện chưa sẵn sàng trên máy chủ.",
+                "Automatic document scanning (OCR) is not available on this server right now.",
+            )
         )
     import pytesseract
 

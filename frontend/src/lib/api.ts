@@ -168,6 +168,19 @@ export function filenameFromContentDisposition(header: string | null, fallback: 
   return ascii || fallback;
 }
 
+function activeLang(): "vi" | "en" {
+  if (typeof window === "undefined") return "vi";
+  try {
+    return window.localStorage.getItem("rwa_platform_lang") === "en" ? "en" : "vi";
+  } catch {
+    return "vi";
+  }
+}
+
+function tr(vi: string, en: string): string {
+  return activeLang() === "en" ? en : vi;
+}
+
 function authHeaders(): HeadersInit {
   if (typeof window === "undefined") return {};
   const token = localStorage.getItem("lab_token");
@@ -188,11 +201,13 @@ async function errorText(res: Response): Promise<string> {
           const row = e as { loc?: unknown[]; msg?: string };
           const loc = Array.isArray(row.loc) ? row.loc.filter((x) => x !== "body") : [];
           const field = loc.length ? String(loc[loc.length - 1]) : "";
-          const msg = row.msg ? String(row.msg) : "không hợp lệ";
+          const msg = row.msg ? String(row.msg) : tr("không hợp lệ", "invalid");
           return field ? `${field}: ${msg}` : msg;
         })
         .filter(Boolean);
-      return items.length ? `Dữ liệu gửi lên không hợp lệ (${items.join("; ")})` : "Dữ liệu gửi lên không hợp lệ";
+      return items.length
+        ? tr(`Dữ liệu gửi lên không hợp lệ (${items.join("; ")})`, `Invalid input (${items.join("; ")})`)
+        : tr("Dữ liệu gửi lên không hợp lệ", "Invalid input");
     }
   } catch {
     /* response was not JSON */
@@ -229,6 +244,7 @@ async function send(path: string, init: RequestInit | undefined, extra: Record<s
   const headers = new Headers(init?.headers);
   const isForm = typeof FormData !== "undefined" && init?.body instanceof FormData;
   if (!isForm && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+  if (!headers.has("Accept-Language")) headers.set("Accept-Language", activeLang());
   const auth = authHeaders();
   if ("Authorization" in auth && auth.Authorization && !headers.has("Authorization")) {
     headers.set("Authorization", String(auth.Authorization));
@@ -240,48 +256,51 @@ async function send(path: string, init: RequestInit | undefined, extra: Record<s
 /**
  * API call. When the backend answers 409 wallet_action_required, the investor's browser wallet
  * signs: a transaction with an action_id is confirmed at /wallet/actions/{id}/confirm (that reply
- * replaces the original one); other transactions and EIP-712 signatures are retried on the same
+ * replaces the original one); other transactions and signatures are retried on the same
  * endpoint with X-Wallet-Tx / X-Wallet-Signature. At most 4 wallet steps per call.
  */
 /** Guard names from app/services/workflow.py, in words a user understands. */
-const MISSING_LABELS: Record<string, string> = {
-  title: "tên tài sản",
-  address: "địa chỉ",
-  area_m2: "diện tích sử dụng",
-  "info.core": "tên, loại hoặc địa chỉ",
-  "info.location": "tỉnh/thành, xã/phường hoặc hiện trạng",
-  "info.building": "năm xây hoặc số tầng",
-  certificate_no: "số giấy chứng nhận",
-  certificate_sha256: "bản scan giấy chứng nhận",
-  "certificate.scan": "số GCN hoặc bản scan SHA-256",
-  "certificate.details": "số phát hành hoặc tên chủ sở hữu",
-  "certificate.parcel": "thửa, tờ bản đồ, mục đích/thời hạn/hình thức sở hữu",
-  "owner_legal.id_card": "CCCD/ĐKKD chủ sở hữu",
-  "owner_legal.co_owner_consent": "đồng ý đồng sở hữu",
-  "owner_legal.no_dispute": "xác nhận không tranh chấp",
-  "owner_legal.no_seizure": "xác nhận không kê biên",
-  "owner_legal.mortgage_cleared": "xác nhận giải chấp thế chấp",
-  "owner_legal.planning_ok": "xác nhận không vướng quy hoạch",
-  "owner_legal.building_permit": "giấy phép xây dựng",
-  "photos.min_6": "tối thiểu 6 ảnh hiện trạng",
-  inspection: "tối thiểu 1 báo cáo kiểm định",
-  "appraisals.min_2": "tối thiểu 2 báo cáo định giá độc lập có chữ ký EIP-712",
-  max_supply_tokens: "tổng số token",
-  spv: "thông tin SPV",
-  "spv.identity": "tên hoặc mã số doanh nghiệp SPV",
-  "spv.details": "người đại diện hoặc vốn điều lệ SPV",
-  "spv.docs": "hợp đồng chuyển nhượng hoặc GCN đứng tên SPV",
-  "spv.registered": "SPV đã đăng ký",
-  terms_draft: "điều khoản chào bán (giá, soft/hard cap)",
-  legal_checklist: "danh mục pháp lý",
-  valuation: "định giá còn hạn",
-  notice_period: "thời gian thông báo trước khi mở bán",
-  "dossier.approved": "hồ sơ đã duyệt niêm yết",
-  "dossier.tokenized": "token của tài sản",
-  "offering.unique": "chỉ một đợt chào bán",
-  "offering.scheduled": "đợt chào bán đã lên lịch",
+const MISSING_LABELS: Record<string, { vi: string; en: string }> = {
+  title: { vi: "tên tài sản", en: "asset name" },
+  address: { vi: "địa chỉ", en: "address" },
+  area_m2: { vi: "diện tích sử dụng", en: "usable area" },
+  "info.core": { vi: "tên, loại hoặc địa chỉ", en: "name, type, or address" },
+  "info.location": { vi: "tỉnh/thành, xã/phường hoặc hiện trạng", en: "province/city, ward, or condition" },
+  "info.building": { vi: "năm xây hoặc số tầng", en: "year built or floors" },
+  certificate_no: { vi: "số giấy chứng nhận", en: "certificate number" },
+  certificate_sha256: { vi: "bản scan giấy chứng nhận", en: "certificate scan" },
+  "certificate.scan": { vi: "số GCN hoặc bản scan xác thực", en: "certificate number or verified scan" },
+  "certificate.details": { vi: "số phát hành hoặc tên chủ sở hữu", en: "issue number or owner name" },
+  "certificate.parcel": { vi: "thửa, tờ bản đồ, mục đích/thời hạn/hình thức sở hữu", en: "parcel, map sheet, land use/term/ownership" },
+  "owner_legal.id_card": { vi: "CCCD/ĐKKD chủ sở hữu", en: "owner ID / business registration" },
+  "owner_legal.co_owner_consent": { vi: "đồng ý đồng sở hữu", en: "co-owner consent" },
+  "owner_legal.no_dispute": { vi: "xác nhận không tranh chấp", en: "no-dispute confirmation" },
+  "owner_legal.no_seizure": { vi: "xác nhận không kê biên", en: "no-seizure confirmation" },
+  "owner_legal.mortgage_cleared": { vi: "xác nhận giải chấp thế chấp", en: "mortgage release confirmation" },
+  "owner_legal.planning_ok": { vi: "xác nhận không vướng quy hoạch", en: "zoning clearance confirmation" },
+  "owner_legal.building_permit": { vi: "giấy phép xây dựng", en: "building permit" },
+  "photos.min_6": { vi: "tối thiểu 6 ảnh hiện trạng", en: "at least 6 property photos" },
+  inspection: { vi: "tối thiểu 1 báo cáo kiểm định", en: "at least 1 inspection report" },
+  "appraisals.min_2": { vi: "tối thiểu 2 báo cáo định giá độc lập đã ký xác nhận số", en: "at least 2 digitally signed independent appraisals" },
+  max_supply_tokens: { vi: "tổng số token", en: "total token supply" },
+  spv: { vi: "thông tin pháp nhân sở hữu tài sản (SPV)", en: "asset entity (SPV) details" },
+  "spv.identity": { vi: "tên hoặc mã số doanh nghiệp SPV", en: "SPV legal name or registration code" },
+  "spv.details": { vi: "người đại diện hoặc vốn điều lệ SPV", en: "SPV representative or charter capital" },
+  "spv.docs": { vi: "hợp đồng chuyển nhượng hoặc GCN đứng tên SPV", en: "transfer contract or certificate under SPV" },
+  "spv.registered": { vi: "SPV đã đăng ký", en: "registered SPV" },
+  terms_draft: { vi: "điều khoản chào bán (giá, mục tiêu tối thiểu/tối đa)", en: "offering terms (price, min/max target)" },
+  legal_checklist: { vi: "danh mục pháp lý", en: "legal checklist" },
+  valuation: { vi: "định giá còn hạn", en: "valid valuation" },
+  notice_period: { vi: "thời gian thông báo trước khi mở bán", en: "pre-opening notice period" },
+  "dossier.approved": { vi: "hồ sơ đã duyệt niêm yết", en: "approved listing dossier" },
+  "dossier.tokenized": { vi: "token của tài sản", en: "asset token" },
+  "offering.unique": { vi: "chỉ một đợt chào bán", en: "a single offering" },
+  "offering.scheduled": { vi: "đợt chào bán đã lên lịch", en: "scheduled offering" },
 };
-export const missingLabel = (k: string) => MISSING_LABELS[k] ?? k;
+export const missingLabel = (k: string) => {
+  const entry = MISSING_LABELS[k];
+  return entry ? entry[activeLang()] : k;
+};
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const txHashes: string[] = [];
@@ -302,7 +321,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       const detail = (parsed as { detail?: unknown } | null)?.detail;
       if (detail && typeof detail === "object" && "message" in detail) {
         const d = detail as { message: string; missing?: string[] };
-        const missing = d.missing?.length ? ` (thiếu: ${d.missing.map(missingLabel).join(", ")})` : "";
+        const missing = d.missing?.length
+          ? ` (${tr("thiếu", "missing")}: ${d.missing.map(missingLabel).join(", ")})`
+          : "";
         throw new ApiError(d.message + missing, res.status);
       }
       throw new ApiError(typeof detail === "string" && detail ? detail : text || res.statusText, res.status);
@@ -324,12 +345,12 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       extra["X-Wallet-Tx"] = txHashes.join(",");
       continue;
     }
-    throw new ApiError("Yêu cầu ký từ ví không hợp lệ", 409);
+    throw new ApiError(tr("Yêu cầu xác nhận từ ví không hợp lệ", "Invalid wallet confirmation request"), 409);
   }
-  throw new ApiError("Quá nhiều bước ký ví cho một thao tác", 409);
+  throw new ApiError(tr("Quá nhiều bước xác nhận ví cho một thao tác", "Too many wallet confirmation steps for one action"), 409);
 }
 
-/** RPC the wallet should add for the lab chain: whatever the backend /config reported last. */
+/** RPC the wallet should add for the demo chain: whatever the backend /config reported last. */
 let lastRpcUrl: string | undefined;
 function walletRpcUrl(): string | undefined {
   return lastRpcUrl;
@@ -338,10 +359,16 @@ function walletRpcUrl(): string | undefined {
 export async function publicRequest<T>(path: string): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(`${API_BASE}${path}`, { credentials: "omit" });
+    res = await fetch(`${API_BASE}${path}`, {
+      headers: { "Accept-Language": activeLang() },
+      credentials: "omit",
+    });
   } catch (err) {
     if (err instanceof TypeError) {
-      throw new ApiError("API không trả về phản hồi (kiểm tra backend đang chạy).", 0);
+      throw new ApiError(
+        tr("Không thể kết nối máy chủ. Vui lòng thử lại sau.", "Unable to reach the server. Please try again."),
+        0
+      );
     }
     throw err;
   }
@@ -352,13 +379,16 @@ export async function publicRequest<T>(path: string): Promise<T> {
 /** Download a file from an authenticated GET endpoint (CSV export, documents). */
 export async function downloadAuthed(path: string, fallbackName: string): Promise<string> {
   const headers = new Headers();
+  headers.set("Accept-Language", activeLang());
   const auth = authHeaders();
   if ("Authorization" in auth && auth.Authorization) headers.set("Authorization", String(auth.Authorization));
   let res: Response;
   try {
     res = await fetch(`${API_BASE}${path}`, { headers, credentials: "include" });
   } catch (err) {
-    if (err instanceof TypeError) throw new Error("API không trả về phản hồi (kiểm tra backend đang chạy).");
+    if (err instanceof TypeError) {
+      throw new Error(tr("Không thể kết nối máy chủ. Vui lòng thử lại sau.", "Unable to reach the server. Please try again."));
+    }
     throw err;
   }
   if (!res.ok) throw new ApiError(await errorText(res), res.status);
@@ -796,6 +826,7 @@ export const api = {
     }>(`/assets/${id}/documents`, { method: "POST", body: form }),
   downloadDocument: async (id: number, cid: string, fallbackName = "document") => {
     const headers = new Headers();
+    headers.set("Accept-Language", activeLang());
     const auth = authHeaders();
     if ("Authorization" in auth && auth.Authorization) {
       headers.set("Authorization", String(auth.Authorization));
@@ -808,7 +839,9 @@ export const api = {
       });
     } catch (err) {
       if (err instanceof TypeError) {
-        throw new Error("Không tải được hồ sơ. API không trả về phản hồi (kiểm tra backend đang chạy).");
+        throw new Error(
+          tr("Không thể tải hồ sơ vì máy chủ không phản hồi.", "Could not download the document — server is not responding.")
+        );
       }
       throw err;
     }
